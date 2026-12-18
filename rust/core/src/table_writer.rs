@@ -1,7 +1,10 @@
 use std::iter;
+use std::mem::MaybeUninit;
 
 use crate::{
-    Alignment, BuildError, Element, F16, OffsetType, TableLayout, element::extend_elements,
+    Alignment, BuildError, Element, F16, OffsetType, TableLayout,
+    element::extend_elements,
+    table_length::{array_head_bytes, str_vector_bytes, vector_bytes},
 };
 
 /// Counts the bytes of a table, so that a [`TableWriter`] can write it into
@@ -156,6 +159,16 @@ impl TableSizer {
     ///
     /// The [`BuildError::TooLong`] or [`BuildError::NotWholeStructs`] of
     /// [`TableSizer::byte_length()`], before allocating the bytes.
+    // Inlined into the generated code, with `TableWriter::new()`, so that
+    // the layout, which is a constant there, reaches the writer, and its
+    // offset type folds into every field's slots. Called out of line, either
+    // returned the writer into memory, where it stayed, and every field read
+    // the offset type and branched on its size: the generated code of 16
+    // strings took 1,861 instructions rather than 938, and wrote 16 strings
+    // of 8 bytes in 75 ns rather than 61 ns, and the benchmarks' document of
+    // 100 rows in 67 ns rather than 45 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn writer(&self) -> Result<TableWriter, BuildError> {
         let length = self.byte_length()?;
 
@@ -265,31 +278,22 @@ impl TableSizer {
     #[inline]
     pub fn add_table(&mut self, alignment: Alignment) {
         self.start_field();
-        self.position = self
-            .position
-            .saturating_add(padding(self.position.wrapping_sub(self.table), alignment));
+        let padding = alignment.length_padding(self.position.wrapping_sub(self.table));
+        self.position = self.position.saturating_add(padding);
     }
 
     /// Adds a vector of `count` tables, whose fields then follow, each
     /// between [`TableSizer::start_table()`] and [`TableSizer::end_table()`]
     #[inline]
     pub fn add_vector(&mut self, count: usize) {
-        // The count, and then the end of each item
-        let slots = (count as u64).saturating_add(1);
-        self.add(slots.saturating_mul(self.width()));
+        self.add(vector_bytes(count, self.width()));
     }
 
     /// Adds a vector of strings: its count, the end of each string, and the
     /// strings' UTF-8 bytes, without padding
     #[inline]
     pub fn add_str_vector<S: AsRef<str>>(&mut self, strings: &[S]) {
-        // The count, and then the end of each string
-        let slots = (strings.len() as u64).saturating_add(1);
-        let utf8 = strings.iter().fold(0_u64, |length, string| {
-            length.saturating_add(string.as_ref().len() as u64)
-        });
-
-        self.add(slots.saturating_mul(self.width()).saturating_add(utf8));
+        self.add(str_vector_bytes(strings, self.width()));
     }
 
     /// Adds `count` nested tables of `byte_length` bytes each, whose
@@ -326,11 +330,12 @@ impl TableSizer {
     /// its elements are aligned
     #[inline]
     fn add_array(&mut self, byte_length: u64, alignment: Alignment) {
-        self.start_field();
-
-        let start = self.position.saturating_add(self.width());
-        let padding = padding(start.wrapping_sub(self.table), alignment);
-        self.position = start.saturating_add(padding).saturating_add(byte_length);
+        let head = array_head_bytes(
+            self.position.wrapping_sub(self.table),
+            self.width(),
+            alignment,
+        );
+        self.add(head.saturating_add(byte_length));
     }
 
     /// Counts a field of the root, after checking the length that the root's
@@ -451,6 +456,9 @@ impl TableWriter {
     /// bytes with `length` reserved, which the sizer or `TableBuilder`
     /// checked are at least the header and at most what the offset type
     /// addresses
+    // Inlined, as `TableSizer::writer()` is
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub(crate) fn new(
         length: usize,
         fields: usize,
@@ -649,13 +657,24 @@ impl TableWriter {
         self.push(string.as_bytes());
     }
 
+    /// Writes string field `index` as [`TableWriter::set_str()`] does, with
+    /// up to 16 bytes copied by their ends, for `TableBuilder`, whose
+    /// writing of a string is emitted once
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    pub(crate) fn set_str_by_ends(&mut self, index: usize, string: &str) {
+        self.set_offset(index);
+        self.push_slot(string.len());
+        self.push_by_ends(string.as_bytes());
+    }
+
     /// Writes struct field `index` from its bytes: its scalars,
     /// little-endian, one after another, which are written as they are,
     /// without padding
     #[inline]
     pub fn set_struct(&mut self, index: usize, bytes: &[u8]) {
         self.set_offset(index);
-        self.push(bytes);
+        self.push_by_ends(bytes);
     }
 
     /// Writes field `index`, an array of structs of `size` bytes each, from
@@ -807,7 +826,13 @@ impl TableWriter {
     /// tables, whose items then follow, each between
     /// [`TableWriter::start_table()`] and [`TableWriter::end_table()`] and
     /// then [`TableWriter::set_item_end()`]
-    #[inline]
+    // Inlined, as `start_array()` is: called out of line from the generated
+    // code of a vector of tables, it took the writer's address, which kept
+    // the writer's fields in memory. A vector of 100 tables took 141
+    // instructions rather than 159 to write, and 121 ns rather than 151 ns
+    // with the rest of the writer's calls inlined.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn set_vector(&mut self, index: usize, count: usize) -> VectorPosition {
         self.set_offset(index);
 
@@ -859,7 +884,7 @@ impl TableWriter {
             self.push_slot(end);
         }
         for string in strings {
-            self.push(string.as_ref().as_bytes());
+            self.push_by_ends(string.as_ref().as_bytes());
         }
     }
 
@@ -895,7 +920,9 @@ impl TableWriter {
         self.push(table);
     }
 
-    #[inline]
+    // Inlined, as `start_array()` is
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub(crate) fn set_elements<T: Element>(&mut self, index: usize, values: &[T]) {
         self.start_array(index, values.len(), T::ALIGNMENT);
 
@@ -908,7 +935,13 @@ impl TableWriter {
 
     /// Pads an array so that its elements, after its count, are aligned, and
     /// writes its offset and count
-    #[inline]
+    // Inlined into the generated code, as `TableSizer::writer()` is: each
+    // call out of line takes the writer's address, which keeps its fields in
+    // memory rather than in registers, and its code branches on the offset
+    // type, which isn't a constant there. Inlining it alone left
+    // `set_elements()` out of line instead.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn start_array(&mut self, index: usize, count: usize, alignment: Alignment) {
         // Wrapping, since only the remainder matters
         let offset = (self.bytes.len() + self.offset_type.size()).wrapping_sub(self.table);
@@ -956,6 +989,73 @@ impl TableWriter {
         } else {
             self.fail();
         }
+    }
+
+    /// Appends `bytes` as [`TableWriter::push()`] does, but copies up to 16
+    /// bytes, such as a short string's or a struct's, by their ends, rather
+    /// than by a call to `memcpy()` with a run-time length: two loads and
+    /// two stores of 8, 4, 2 or 1 bytes, which overlap when there are fewer
+    /// than twice as many. Constant lengths, such as a generated struct's,
+    /// fold to their own copy.
+    ///
+    /// It's for code that is emitted once and copies many short lengths
+    /// known only at run time: `TableBuilder`'s strings and structs, and the
+    /// items of a vector of strings. Each copy is about 55 instructions: in
+    /// each string field of tafla-gen's code, the 16 fields of the strings
+    /// benchmark took 1.11 to 1.44 times as long to write, at every length.
+    // No bytes are a single test, first, as in C++'s writer: tested last,
+    // tables of 16 empty strings took 1.10 times as long to build. Called
+    // out of line, as `#[inline]` left it, it took the writer's address,
+    // which kept the writer's fields in memory.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_by_ends(&mut self, bytes: &[u8]) {
+        let length = bytes.len();
+        if length > self.room() {
+            self.fail();
+            return;
+        }
+
+        if length == 0 {
+            return;
+        }
+        match length {
+            17.. => self.bytes.extend_from_slice(bytes),
+            8.. => self.push_ends::<8>(bytes),
+            4.. => self.push_ends::<4>(bytes),
+            2.. => self.push_ends::<2>(bytes),
+            _ => self.push_ends::<1>(bytes),
+        }
+    }
+
+    /// Appends `bytes`, of `N` to `2 * N`, for which the table has room, as
+    /// their first `N` and their last `N`, which overlap when there are
+    /// fewer than `2 * N`: two loads and two stores of a constant length.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_ends<const N: usize>(&mut self, bytes: &[u8]) {
+        let length = bytes.len();
+        let (Some(&first), Some(&last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>())
+        else {
+            return;
+        };
+        let spare = self.bytes.spare_capacity_mut();
+        let Some(to) = spare.get_mut(..length).filter(|_| length <= 2 * N) else {
+            return;
+        };
+
+        if let Some(to_first) = to.first_chunk_mut::<N>() {
+            *to_first = first.map(MaybeUninit::new);
+        }
+        if let Some(to_last) = to.last_chunk_mut::<N>() {
+            *to_last = last.map(MaybeUninit::new);
+        }
+
+        // SAFETY: The `length` bytes past the length lie within the
+        // capacity, as `spare` holds them, and they're initialized: they're
+        // at least `N` and at most `2 * N`, so their first `N` and their last
+        // `N`, which were written, cover them.
+        unsafe { self.bytes.set_len(self.bytes.len() + length) };
     }
 
     /// Appends `count` zeros, of padding or of slots written later, if the
@@ -1083,9 +1183,4 @@ fn set_le<const N: usize>(bytes: &mut [u8], value: [u8; N]) -> bool {
         .first_chunk_mut::<N>()
         .map(|slot| *slot = value)
         .is_some()
-}
-
-/// The bytes that bring `offset` to a multiple of `alignment`
-const fn padding(offset: u64, alignment: Alignment) -> u64 {
-    offset.wrapping_neg() % alignment.bytes() as u64
 }

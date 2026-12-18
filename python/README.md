@@ -40,7 +40,8 @@ too, since those builds release a `memoryview` that threads slice at once:
 The tests run against the native classes, and again against the pure-Python
 ones with `TAFLA_PUREPYTHON` set, which `tafla.IMPLEMENTATION` confirms. The
 tests in `core/tests/test_implementations.py` compare the two directly, call
-by call, whichever `tafla` uses:
+by call, whichever `tafla` uses, within the contract that its docstring
+states:
 
 ```sh
 TAFLA_PUREPYTHON=1 uv run python -m unittest discover -s core/tests -t core

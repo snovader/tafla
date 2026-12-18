@@ -62,8 +62,9 @@ class Vec2:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Vec2s don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -125,8 +126,9 @@ class Vec2:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Vec2s don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -257,8 +259,9 @@ class Quad:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Quads don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -337,8 +340,9 @@ class Quad:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Quads don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -550,8 +554,9 @@ class Block:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Blocks don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1051,10 +1056,10 @@ class Tagged:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Tagged, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1064,7 +1069,7 @@ class Tagged:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[TaggedFields]) -> bytes:
@@ -1269,10 +1274,10 @@ class Pixel:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Pixel, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1282,7 +1287,7 @@ class Pixel:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[PixelFields]) -> bytes:
@@ -1474,10 +1479,10 @@ class Box:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Box, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1487,7 +1492,7 @@ class Box:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[BoxFields]) -> bytes:

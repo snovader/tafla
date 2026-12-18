@@ -5,7 +5,7 @@ import io.github.snovader.tafla.TableLayout;
 import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 
-/** {@code uint32} offsets, after the table's length */
+/** {@code uint32} offsets, the default, after the table's length */
 public final class Uint32OffsetsSized {
     private static final TableLayout LAYOUT = TableLayout.builder()
         .sized(true)

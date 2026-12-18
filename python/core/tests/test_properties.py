@@ -5,6 +5,7 @@ as values or fail with ``DecodeError``, and their builders reject what they
 can't write."""
 
 import struct
+import sys
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
 
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis.strategies import (
     DataObject,
     DrawFn,
@@ -122,9 +123,9 @@ def read_corrupted(data: bytes, table: Description) -> None:
     reader = TableReader(data, layout_of(layout))
     description_reader = DescriptionReader(data, layout)
 
-    reads: list[Callable[[], object]] = [reader.get_size]
+    reads: list[Callable[[], object]] = [reader.size]
     if layout["versioned"]:
-        reads.append(reader.get_version)
+        reads.append(reader.version)
 
     for index, field in enumerate(table["fields"]):
         reads.append(partial(description_reader.read_root_field, index, field))
@@ -344,27 +345,23 @@ _GETTERS: dict[str, _Getter] = {
             *(f"get_{kind}_array" for kind in FORMATS),
             "get_bool_array",
             "get_string",
-            "get_vector",
+            "get_vector_item_bytes",
             "get_vector_offsets",
         ]
     },
     "get_struct": lambda reader, position: reader.get_struct(position, 9),
     "get_struct_array": lambda reader, position: reader.get_struct_array(position, 3),
     "get_vector_offset": _last_vector_item,
-    "get_string_vector": TableReader.get_string_vector,
+    "get_strings": TableReader.get_strings,
     "get_string_vector_item": _last_string,
 }
 
-# Positions and indices that a caller gives: around the bytes, around the
-# limits of the C ssize_t that struct takes positions as, of more digits than
-# Python converts to a string by default, and any
+# Positions and indices that a caller gives, from 0 to sys.maxsize, which
+# the classes take: around the bytes, near the largest, and any
 _POSITIONS = one_of(
-    integers(-8, 72),
-    integers(2**63 - 16, 2**63 + 16),
-    integers(-(2**63) - 16, -(2**63) + 16),
-    integers(2**15000 - 16, 2**15000 + 16),
-    integers(-(2**15000) - 16, -(2**15000) + 16),
-    integers(),
+    integers(0, 72),
+    integers(sys.maxsize - 16, sys.maxsize),
+    integers(0, sys.maxsize),
 )
 
 
@@ -387,11 +384,11 @@ class TestUntrustedBytes(unittest.TestCase):
 
         if layout["sized"]:
             with suppress(DecodeError):
-                self.assertEqual(reader.get_size(), len(serialized))
+                self.assertEqual(reader.size(), len(serialized))
 
         if layout["versioned"]:
             with suppress(DecodeError):
-                self.assertEqual(reader.get_version(), table["version"])
+                self.assertEqual(reader.version(), table["version"])
 
         for index, field in enumerate(table["fields"]):
             with suppress(DecodeError):
@@ -439,9 +436,9 @@ class TestUntrustedBytes(unittest.TestCase):
 
             return _GETTERS[getter](reader, position)
 
-        reads: list[Callable[[], object]] = [reader.get_size, read_value]
+        reads: list[Callable[[], object]] = [reader.size, read_value]
         if layout["versioned"]:
-            reads.append(reader.get_version)
+            reads.append(reader.version)
 
         for read in reads:
             with suppress(DecodeError):
@@ -643,6 +640,11 @@ def draw_boundary(table: Description, data: DataObject) -> Boundary:
 
 
 class TestBuilderLimits(unittest.TestCase):
+    # Each example writes a field as long as the table's offset type
+    # addresses, such as an array of 65,535 bytes, and takes time in
+    # proportion to it, which can pass Hypothesis's deadline of 200 ms
+
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_writes_the_longest_last_field_that_the_offset_type_addresses(
         self, table: Description, data: DataObject
@@ -658,6 +660,7 @@ class TestBuilderLimits(unittest.TestCase):
             comparable_table(read_table(built, longest)), comparable_table(longest)
         )
 
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_a_too_long_field_raises_from_its_setter_and_leaves_the_builder_as_it_was(
         self, table: Description, data: DataObject

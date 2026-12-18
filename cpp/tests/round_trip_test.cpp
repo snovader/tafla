@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <string>
@@ -109,6 +110,37 @@ TEST(RoundTrip, VectorItemsFoundFromTheirEnds) {
     EXPECT_EQ(vector_of(vector.get(1)), second);
     EXPECT_EQ(vector_of(vector.get_in_place(1)), third);
     EXPECT_THROW(static_cast<void>(vector.get(3)), std::out_of_range);
+}
+
+static_assert(std::forward_iterator<Vector::Items::iterator>);
+
+TEST(RoundTrip, VectorItemsIteratedByForwardIteratorsThatOutliveTheirRange) {
+    TableBuilder builder(1, TableLayout());
+    std::vector<NestedTable> items;
+    items.emplace_back(std::vector<std::uint8_t>{1});
+    items.emplace_back(std::vector<std::uint8_t>{});
+    items.emplace_back(std::vector<std::uint8_t>{2, 3});
+    builder.set_vector(std::move(items));
+    const auto bytes = builder.to_bytes();
+    const TableReader reader(bytes, TableLayout());
+
+    Vector::Items::iterator first;
+    Vector::Items::iterator end;
+    {
+        const auto range = reader.get_vector(reader.root_offset(0)).items();
+        first = range.begin();
+        end = range.end();
+    }
+
+    // A copy steps on its own, and stepping past an item reads it as before
+    auto second = first;
+    EXPECT_EQ(vector_of(*second++), (std::vector<std::uint8_t>{1}));
+    EXPECT_EQ(vector_of(*second), std::vector<std::uint8_t>{});
+    EXPECT_EQ(vector_of(*first), (std::vector<std::uint8_t>{1}));
+    EXPECT_EQ(vector_of(*++second), (std::vector<std::uint8_t>{2, 3}));
+    EXPECT_FALSE(second == end);
+    EXPECT_TRUE(++second == end);
+    EXPECT_TRUE(Vector::Items::iterator() == Vector::Items::iterator());
 }
 
 TEST(RoundTrip, Structs) {

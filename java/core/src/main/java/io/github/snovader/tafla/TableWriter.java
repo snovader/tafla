@@ -73,12 +73,12 @@ public final class TableWriter {
         this.position = headerSize + fields * offsetSize;
 
         var slot = 0;
-        if (layout.sized()) {
+        if (layout.isSized()) {
             setLength(slot, length);
             slot += offsetSize;
         }
 
-        if (layout.versioned()) {
+        if (layout.isVersioned()) {
             setLength(slot, layout.headerVersion());
         }
     }
@@ -302,6 +302,17 @@ public final class TableWriter {
     }
 
     /**
+     * Writes an empty string, its count of 0 alone, as {@link #setString} writes one.
+     * {@link TableBuilder} records it without capturing the string.
+     */
+    void setEmptyString(int index) {
+        setOffset(index);
+
+        setLength(position, 0);
+        position += offsetSize;
+    }
+
+    /**
      * Writes a string from its UTF-8 bytes, as {@link #setString} writes a long string from the
      * bytes that the sizer encoded. {@link TableBuilder} writes the long strings that it encoded
      * to count them with it.
@@ -397,8 +408,9 @@ public final class TableWriter {
      * start of the table
      *
      * @param alignment what the structs' start is padded to a multiple of: 1, 2, 4 or 8
-     * @throws IllegalArgumentException if {@code size} is less than 1, {@code bytes} aren't a whole
-     *     number of structs, or the alignment isn't 1, 2, 4 or 8
+     * @throws BuildException if {@code size} is 0, or {@code bytes} aren't a whole number of structs
+     * @throws IllegalArgumentException if {@code size} is negative, or the alignment isn't 1, 2, 4 or
+     *     8
      */
     public void setStructArray(int index, byte[] bytes, int size, int alignment) {
         startArray(index, structCount(bytes.length, size), alignment);
@@ -411,18 +423,28 @@ public final class TableWriter {
      * {@return the number of {@code size}-byte structs in {@code byteLength} bytes}, for this
      * writer's and {@link TableBuilder}'s arrays of structs
      *
-     * @throws IllegalArgumentException if {@code size} is less than 1, or the bytes aren't a whole
-     *     number of structs
+     * @throws BuildException if {@code size} is 0, or the bytes aren't a whole number of structs
+     * @throws IllegalArgumentException if {@code size} is negative
      */
     static int structCount(int byteLength, int size) {
-        TableReader.assertStructSize(size);
-        if (byteLength % size != 0) {
-            throw new IllegalArgumentException(
-                String.format("%d bytes aren't a whole number of %d-byte structs", byteLength, size)
-            );
+        if (size < 1 || byteLength % size != 0) {
+            throw structsError(byteLength, size);
         }
 
         return byteLength / size;
+    }
+
+    /**
+     * {@return the error of {@code byteLength} bytes of structs of {@code size} bytes}: a
+     * {@link BuildException} for a size of 0, as for bytes that aren't a whole number of structs,
+     * and an {@link IllegalArgumentException} for a negative one, which no struct has
+     */
+    private static IllegalArgumentException structsError(int byteLength, int size) {
+        if (size < 0) {
+            return new IllegalArgumentException(String.format("A struct's size must be positive, not %d", size));
+        }
+
+        return BuildException.notWholeStructs(byteLength, size);
     }
 
     /**

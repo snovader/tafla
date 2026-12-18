@@ -32,6 +32,35 @@ repository's first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- `DecodeError.kind`, a `DecodeErrorKind`, and the numbers that describe the
+  error: `position`, `byte_length`, `available` and `end`, which
+  `DecodeError.invalid_utf8()` and `item_ends_before_start()` build, as
+  `out_of_range()` does. An error built from a message alone has no kind.
+- The decode error kinds `UNSUPPORTED_VERSION`, with the header's `version`
+  and the reader's `supported` one, and `VERSION_OUTSIDE_RANGE`, with the
+  header's `version` and the reader's `first` and `last`, which
+  `DecodeError.unsupported_version()` and `version_outside_range()` build,
+  with the messages of the other runtimes, for the code that tafla-gen
+  generates to raise for a table of a version that its reader doesn't read.
+  `TableReader` doesn't compare versions, so the native classes, which raise
+  the same `DecodeError`, raise neither.
+- `BuildError`, a `ValueError`, which builders, writers and `TableLayout`
+  raise for a table that they can't write, in place of the `ValueError`
+  they raised before, with the same messages: `kind`, a `BuildErrorKind`,
+  says why, and `version`, `offset_type`, `fields`, `fields_set`, `index`,
+  `length` and `size` describe it. A `TableWriter`, which doesn't count
+  fields, gives no `index` for a table too long. A message describes a
+  length longer than 64 bits by its bits, as a decode error's does, so
+  that a count of more digits than `sys.get_int_max_str_digits()`, which
+  the pure-Python classes take, raises the build error rather than the
+  conversion's `ValueError`. A negative version or struct size of a reader
+  still raises `ValueError`. The native classes raise errors of the same
+  class, kind and numbers for the arguments that the classes share, up to
+  `sys.maxsize`.
+- The runtime's decode error of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its build error of each of the
+  suite's rejections does too, and the largest table next to each builds.
 - `TableReader.get_vector_item_offset()`, which finds a vector item from the
   count that `get_vector_length()` read, so that a reader of several items
   reads and checks the count once.
@@ -75,10 +104,11 @@ repository's first commits, for code built from its source before the release.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.set_string_vector()` and `TableWriter.set_string_vector()`
   write one from a sequence of strings, rejecting a lone surrogate as
-  `set_string()` does, `TableReader.get_string_vector()` reads every string
-  into a list, `TableReader.get_string_vector_item()` reads one from its ends,
-  and `StringVector`, which the code that tafla-gen generates returns for a
-  `[string]` field, views one: `len()`, a string by index, and `tolist()`.
+  `set_string()` does, `TableReader.get_strings()` reads every string into a
+  list, `TableReader.get_string_vector_item()` reads one from its ends, and
+  `StringVector`, which `TableReader.get_string_vector()` and the code that
+  tafla-gen generates for a `[string]` field return, views one: `len()`, a
+  string by index, and `tolist()`.
 - `TableWriter` documents that an array from a list or tuple of `int`s,
   `float`s and `bool`s holds them as they are at one moment, whatever
   another thread does to the list meanwhile. On a free-threaded build, the
@@ -87,6 +117,30 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader`'s names follow the other runtimes', which `API.md` lists, in
+  the native and the pure-Python classes: `get_size()` and `get_version()` are
+  `size()` and `version()`, and `get_vector()`, which returns each item's
+  bytes, is `get_vector_item_bytes()`. `get_string_vector()` returns a
+  `StringVector`, which reads each string when it's asked for, as the other
+  runtimes' readers do, rather than every string at once: a string that
+  doesn't read raises when it's read, rather than when the vector is.
+  `get_strings()` reads every string at once, as `get_string_vector()` did.
+  `TableLayout`'s `sized()` and `versioned()` are `is_sized()` and
+  `is_versioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
+  layout.
+- The native and pure-Python classes share a narrower contract: for the
+  calls that generated code makes, with positions, indices and counts from 0
+  to `sys.maxsize`, a vector item's index of any size, and values of each
+  field's type, they write the same bytes, read the same values and raise
+  the same exception classes, but their messages and causes may differ.
+  Outside that domain, such as for a negative field index, a value whose
+  `__index__()` raises or a second `set_fields()`, each raises `TypeError`,
+  `ValueError`, `OverflowError` or the argument's own error, or writes
+  undefined bytes within the table, and they may differ: the native classes
+  raise `OverflowError` for a negative position or field index.
+  `tests/test_implementations.py` states the contract. The native classes no
+  longer reproduce the pure-Python ones' behavior outside it, which took
+  about 640 of their 3,830 lines of Rust.
 - A layout holds its table's version, `TableLayout(version=1)`, rather than
   only whether the header has a slot for one, and the argument `versioned` is
   gone. `TableBuilder`, `TableWriter` and `TableWriter.write_fields()` take
@@ -112,6 +166,19 @@ repository's first commits, for code built from its source before the release.
   100, with the native module built for the Python it runs on, and 55% and
   48% less with the abi3 wheels', whose stable ABI makes a call for each
   element.
+- With the native module, `TableBuilder` converts an array from an exact
+  `list` or `tuple` of `int`s, `float`s and `bool`s natively too, into bytes
+  that it holds until it writes them, with the values and errors of
+  `array()`. It still converts when the field is set, so a value that
+  doesn't convert raises from its setter, as with the pure-Python classes,
+  which convert as before. In CPython 3.14, the benchmarks' documents
+  written from lists through `TableBuilder` took 87% less time for 100,000
+  rows and 36% less for 100, and the builders suite's tables of 1,000 uint8
+  arrays 32% less.
+- `TableBuilder.set_vector()` counts and writes items given as `bytes`
+  without a view of each. The builders suite's new row of a vector of 5,000
+  tables of 32 B from bytes took 65% less time with the native classes, and
+  50% less with the pure-Python ones, and its vectors of builders 1% less.
 
 ### Removed
 
@@ -142,11 +209,19 @@ repository's first commits, for code built from its source before the release.
   slots alone are longer than the offset type addresses, as the constructor
   does for the root's header, rather than `MemoryError` or `OverflowError`
   from allocating them, which differed by the count and the implementation.
-- A scalar setter of an integer field raises `ValueError` for a value whose
-  `__index__()` raises an error that `struct` raises itself, `OverflowError`,
-  `IndexError` or `struct.error`, in both implementations, and so do
-  `set_fields()`, `write_table()`, `set_vector_tables()` and `write_fields()`.
-  The native ones raised the value's error as it was, where the pure-Python
-  ones, which can't tell it from `struct`'s, raised `ValueError`.
+- `TableBuilder` writes tables nested at any depth, with either
+  implementation. It wrote them by recursion, one to five Python frames per
+  level, so under CPython's default recursion limit, writing a chain of 200
+  to 1,000 nested tables, by how they were nested, raised `RecursionError`:
+  nested from builders, copied from builders whose layout has a header, or
+  recorded in place, as tables or as vectors' items. It still recurses,
+  which is CPython's fastest way to write them, and writes a table nested
+  too deep for that again in a loop, which reads the table's buffers again.
+  So a `RecursionError` that a buffer raises as it's written is retried
+  once, as the builder can't tell it from its own. Recording tables in place
+  still recurses through the fills of `set_table_in_place()` and
+  `set_vector_in_place()`, two Python frames per level, so a chain of them
+  raises `RecursionError` as it's recorded, about 500 deep under CPython's
+  default limit.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/python

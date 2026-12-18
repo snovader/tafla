@@ -24,7 +24,7 @@ as `TableBuilder` does.
 >>> data = builder.bytes()
 
 >>> reader = TableReader(data, LAYOUT)
->>> reader.get_version()
+>>> reader.version()
 1
 >>> reader.get_string(reader.root_offset(1))
 'Europe/Stockholm'
@@ -41,11 +41,13 @@ doctests.
 The classes that the code that tafla-gen generates calls are native, written
 in Rust, in the wheels for common platforms, which take about half the time
 of the pure-Python ones. On other platforms, pip installs the pure-Python
-wheel, which works the same way, with the same API and errors. Setting
+wheel, which works the same way, with the same API. For the calls that
+generated code makes, the two write the same bytes, read the same values and
+raise the same exceptions, though their messages may differ. Setting
 `TAFLA_PUREPYTHON=1` uses the pure-Python classes anywhere, and
 `tafla.IMPLEMENTATION` says which are in use: `"native"` or `"python"`. The
-docstring's Implementations section describes the few ways in which they
-differ.
+docstring's Implementations section describes that contract and the few
+ways in which they differ.
 
 The native wheels are for CPython 3.14 and later, with or without the GIL,
 on Linux x86_64 and aarch64 with glibc or musl, macOS x86_64 and arm64, and

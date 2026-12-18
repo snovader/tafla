@@ -1,66 +1,53 @@
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableReader } from 'tafla';
+import { DecodeError, TableBuilder, TableReader, type DecodeErrorDetail } from 'tafla';
 
+// The conformance suite gives the kind and numbers of each decode error, and
+// these the class, its messages and what only JavaScript's numbers can be
 describe('DecodeError', () => {
     it('should be a RangeError named DecodeError', () => {
-        const error = new DecodeError('message');
+        const error = new DecodeError({ kind: 'invalid-utf8', position: 4 });
 
         expect(error).toBeInstanceOf(RangeError);
         expect(error.name).toBe('DecodeError');
+        expect(error.detail).toStrictEqual({ kind: 'invalid-utf8', position: 4 });
     });
 
-    it.each<[string, (reader: TableReader) => unknown, string]>([
-        ['getFloat64()', reader => reader.getFloat64(4), '8 bytes at 4 of 8'],
-        ['getInt64()', reader => reader.getInt64(-1), '8 bytes at -1 of 8'],
-        ['getUint32()', reader => reader.getUint32(5), '4 bytes at 5 of 8'],
-        ['getInt8()', reader => reader.getInt8(8), '1 bytes at 8 of 8'],
-        // The slice holds a vector's count of 1 and its item's end at 13,
-        // which is also read as the length of an array or string
-        ['getUint8Array()', reader => reader.getUint8Array(4), '13 bytes at 8 of 8'],
-        ['getString()', reader => reader.getString(4), '13 bytes at 8 of 8'],
-        ['getStructArray()', reader => reader.getStructArray(4, 2), '26 bytes at 8 of 8'],
-        ['getVector()', reader => reader.getVector(0), '5 bytes at 8 of 8'],
-        ['getVectorOffset()', reader => reader.getVectorOffset(0, 0), '5 bytes at 8 of 8'],
+    it('should have no detail when it is built from a message', () => {
+        const error = new DecodeError('Expected format version 2, got 3');
+
+        expect(error.message).toBe('Expected format version 2, got 3');
+        expect(error.detail).toBeUndefined();
+    });
+
+    it.each<[DecodeErrorDetail, string]>([
         [
-            'getVectorItemOffset()',
-            reader => reader.getVectorItemOffset(0, 1, 0),
-            '5 bytes at 8 of 8'
+            { kind: 'out-of-range', position: 8, byteLength: 13, available: 8 },
+            'Read exceeds the supplied buffer: 13 bytes at 8 of 8'
+        ],
+        [{ kind: 'invalid-utf8', position: 0 }, "The string at 0 isn't valid UTF-8"],
+        [
+            { kind: 'item-ends-before-start', position: 12, end: 11 },
+            'The vector item at 12 ends before it starts, at 11'
+        ],
+        [
+            { kind: 'unsupported-version', version: 3, supported: 2 },
+            'Unsupported format version 3; the reader reads version 2'
+        ],
+        [
+            { kind: 'version-outside-range', version: 4, first: 1, last: 3 },
+            'Unsupported format version 4; the reader reads versions 1 to 3'
         ]
-    ])(
-        'should give the position and length of a read outside the slice from %s, and the bytes available',
-        (_, read, range) => {
-            // Bytes that a read past the slice's end would find
-            const backing = new Uint8Array(32).fill(0x41);
-            const bytes = backing.subarray(0, 8);
-            bytes.set([1, 0, 0, 0, 13, 0, 0, 0]);
-            const reader = new TableReader(bytes);
-
-            expect(() => read(reader)).toThrow(DecodeError);
-            expect(() => read(reader)).toThrow(`Read exceeds the supplied buffer: ${range}`);
-        }
-    );
-
-    it('should throw DecodeError for a vector item that ends before it starts', () => {
-        // A count of 2 puts the first item after the ends, at 12, but it ends at 11
-        const bytes = new Uint8Array([2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0]);
-
-        expect(() => new TableReader(bytes).getVector(0)).toThrow(
-            new DecodeError('The vector item at 12 ends before it starts, at 11')
-        );
-        expect(() => new TableReader(bytes).getVectorOffset(0, 0)).toThrow(DecodeError);
-        expect(() => new TableReader(bytes).getVectorItemOffset(0, 2, 0)).toThrow(DecodeError);
+    ])('should describe %o as %s', (detail, message) => {
+        expect(new DecodeError(detail).message).toBe(message);
     });
 
-    it.each([
-        ['a lone continuation byte', [0x80]],
-        ['a truncated sequence', [0xe2, 0x82]],
-        ['an overlong encoding', [0xc0, 0xaf]],
-        ['an encoded surrogate', [0xed, 0xa0, 0x80]]
-    ])('should throw DecodeError for a string with %s', (_, utf8) => {
-        const bytes = new Uint8Array([utf8.length, 0, 0, 0, ...utf8]);
+    it('should give a negative position, which no table has, as it was read', () => {
+        const reader = new TableReader(new Uint8Array(8));
 
-        expect(() => new TableReader(bytes).getString(0)).toThrow(
-            new DecodeError("The string at 0 isn't valid UTF-8")
+        expect(() => reader.getInt64(-1)).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position: -1, byteLength: 8, available: 8 }
+            })
         );
     });
 
@@ -109,7 +96,7 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
         'getVectorOffsets()': () => reader.getVectorOffsets(vector),
-        'getVector()': () => reader.getVector(vector)
+        'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
     };
 }
 

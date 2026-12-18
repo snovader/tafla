@@ -3,6 +3,7 @@ package tafla
 import (
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"strconv"
 	"unicode/utf8"
 	"unsafe"
@@ -17,7 +18,9 @@ const intIs64 = strconv.IntSize == 64
 //
 // Fields are found by index with [TableReader.RootOffset], or
 // [TableReader.FieldOffset] for a table nested in another, and then read at
-// that position by their type's getter.
+// that position by their type's getter. A table of uint32 offsets, the
+// default, can find them with [TableReader.Uint32Offsets] instead, whose
+// methods inline into their callers.
 //
 // Every read checks that it stays within the bytes and returns a
 // *[DecodeError] otherwise, so no bytes, however corrupted, make a read
@@ -92,11 +95,17 @@ const maxIndex = (math.MaxInt - 8) / 4
 // and panics if index is negative.
 func (r TableReader) RootOffset(index int) (int, error) {
 	// Uint32 offsets are read as the generated code reads them, without the
-	// cases of the other widths, in one call rather than two. A 32-bit int
-	// reads them in the general case, which fails at their slot past the
-	// largest int, where Uint32FieldOffset fails at the table.
+	// cases of the other widths. A slot that doesn't lie within the bytes
+	// takes the general case, which fails with the same error, so that this
+	// path makes no call, and spills nothing for one. A 32-bit int reads
+	// them in the general case, which fails at their slot past the largest
+	// int.
 	if intIs64 && r.layout.offsetType == Uint32 && uint(index) <= maxIndex {
-		return Uint32FieldOffset(r.bytes, 0, r.layout.HeaderSize()+4*index)
+		if slot := r.layout.HeaderSize() + 4*index; uint(slot) < uint(len(r.bytes)) {
+			if rest := r.bytes[slot:]; len(rest) >= 4 {
+				return int(binary.LittleEndian.Uint32(rest)), nil
+			}
+		}
 	}
 
 	return r.rootOffset(index)
@@ -122,11 +131,14 @@ func (r TableReader) rootOffset(index int) (int, error) {
 // the field that holds it. It fails with OutOfRange if the field's offset
 // doesn't lie within the bytes, and panics if index is negative.
 func (r TableReader) FieldOffset(tablePosition, index int) (int, error) {
-	// Uint32 offsets are read as the generated code reads them, which fails
-	// as the general case does, without the cases of the other widths, in
-	// one call rather than two
-	if r.layout.offsetType == Uint32 && uint(index) <= maxIndex && tablePosition >= 0 {
-		return Uint32FieldOffset(r.bytes, tablePosition, tablePosition+4*index)
+	// Uint32 offsets are read as RootOffset reads them, at the table's
+	// position, whose sum with an offset only a 32-bit int can overflow
+	if intIs64 && r.layout.offsetType == Uint32 && uint(index) <= maxIndex && tablePosition >= 0 {
+		if slot := tablePosition + 4*index; uint(slot) < uint(len(r.bytes)) {
+			if rest := r.bytes[slot:]; len(rest) >= 4 {
+				return tablePosition + int(binary.LittleEndian.Uint32(rest)), nil
+			}
+		}
 	}
 
 	return r.fieldOffset(tablePosition, index)
@@ -173,18 +185,24 @@ func (r TableReader) fieldOffset(tablePosition, index int) (int, error) {
 // its position, and a root's its header, from position 0. table is a
 // position that a read returned, which isn't negative.
 func Uint32FieldOffset(bytes []byte, table, slot int) (int, error) {
-	if slot < 0 || slot > len(bytes)-4 {
-		return 0, outOfRange(slot, 4, len(bytes))
+	// The bytes past the slot are compared with the offset's width, which
+	// leaves the read without a bounds check where the slot is a sum, as a
+	// nested table's position and the slot's offset from it are
+	if uint(slot) < uint(len(bytes)) {
+		if rest := bytes[slot:]; len(rest) >= 4 {
+			// Only a 32-bit int can overflow, at a position past any bytes,
+			// where the offset is the position less the table, modulo the
+			// width of a uint
+			position := uint(table) + uint(binary.LittleEndian.Uint32(rest))
+			if intIs64 || position >= uint(table) && position <= math.MaxInt {
+				return int(position), nil
+			}
+
+			return 0, outOfRange(table, uint64(position-uint(table)), len(bytes))
+		}
 	}
 
-	// Only a 32-bit int can overflow, at a position past any bytes
-	offset := binary.LittleEndian.Uint32(bytes[slot:])
-	position := uint(table) + uint(offset)
-	if !intIs64 && (position < uint(table) || position > math.MaxInt) {
-		return 0, outOfRange(table, uint64(offset), len(bytes))
-	}
-
-	return int(position), nil
+	return 0, outOfRange(slot, 4, len(bytes))
 }
 
 // GetInt8 reads the int8 at position. It fails with OutOfRange if the value
@@ -380,8 +398,16 @@ func (r TableReader) GetString(position int) (string, error) {
 		return "", err
 	}
 
-	if !utf8.Valid(bytes) {
-		return "", &DecodeError{Kind: InvalidUTF8, Position: position}
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) {
+		var valid bool
+		if longRest(bytes, ascii) {
+			valid = validBlocks(unsafe.SliceData(bytes), ascii, len(bytes))
+		} else {
+			valid = utf8.Valid(bytes[ascii:])
+		}
+		if !valid {
+			return "", &DecodeError{Kind: InvalidUTF8, Position: position}
+		}
 	}
 
 	return unsafe.String(unsafe.SliceData(bytes), len(bytes)), nil
@@ -487,33 +513,57 @@ func (r TableReader) getSlot(position int) (uint32, error) {
 	}
 }
 
+// readSlot reads the slot of offsetType at position in bytes, and whether it
+// lies within them. Each offset type checks its own constant width, which
+// leaves the read without the bounds checks that getSlot's one check of a
+// variable width keeps, at a cost that keeps getSlot from inlining.
+func readSlot(bytes []byte, position int, offsetType OffsetType) (uint32, bool) {
+	// Uint32, the default, first, and Uint8 last, since a layout holds no
+	// other offset type
+	if offsetType == Uint32 {
+		if position >= 0 && position <= len(bytes)-4 {
+			return binary.LittleEndian.Uint32(bytes[position:]), true
+		}
+	} else if offsetType == Uint16 {
+		if position >= 0 && position <= len(bytes)-2 {
+			return uint32(binary.LittleEndian.Uint16(bytes[position:])), true
+		}
+	} else if uint(position) < uint(len(bytes)) {
+		return uint32(bytes[position]), true
+	}
+
+	return 0, false
+}
+
 // arrayBytes returns the bytes of the elements, each of elementSize bytes,
 // after the count at position
 func (r TableReader) arrayBytes(position int, elementSize uint64) ([]byte, error) {
-	count, err := r.getSlot(position)
-	if err != nil {
-		return nil, err
+	count, ok := readSlot(r.bytes, position, r.layout.offsetType)
+	if !ok {
+		return nil, outOfRange(position, uint64(r.layout.offsetType.Size()), len(r.bytes))
 	}
 
 	// The count lies within the bytes, so the start doesn't overflow. A
 	// struct can be as large as an int, and a byte length past a uint64 lies
 	// past any bytes, so the product saturates.
 	start := position + r.layout.offsetType.Size()
-	byteLength := uint64(count) * elementSize
-	if elementSize != 0 && byteLength/elementSize != uint64(count) {
+	high, byteLength := bits.Mul64(uint64(count), elementSize)
+	if high != 0 {
 		byteLength = math.MaxUint64
 	}
 
 	return r.byteRange(start, byteLength)
 }
 
-// byteRange returns the byteLength bytes at position
+// byteRange returns the byteLength bytes at position. byteLength is compared
+// with the length of the bytes past position, which leaves their slice
+// without a bounds check of its own.
 func (r TableReader) byteRange(position int, byteLength uint64) ([]byte, error) {
-	available := len(r.bytes)
-	if position < 0 || position > available || byteLength > uint64(available-position) {
-		return nil, outOfRange(position, byteLength, available)
+	if uint(position) <= uint(len(r.bytes)) {
+		if rest := r.bytes[position:]; byteLength <= uint64(len(rest)) {
+			return rest[:byteLength:byteLength], nil
+		}
 	}
 
-	end := position + int(byteLength)
-	return r.bytes[position:end:end], nil
+	return nil, outOfRange(position, byteLength, len(r.bytes))
 }

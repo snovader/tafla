@@ -76,7 +76,8 @@ extension Array where Element: ArrayElement {
         let count = view.count
         let bytes = view.bytes
 
-        self.init(unsafeUninitializedCapacity: count) { elements, initialized in
+        self.init(unwrittenCount: count)
+        withUnsafeMutableBufferPointer { elements in
             if elementsInHostOrder {
                 // A copy of the bytes, at any alignment
                 bytes.withUnsafeBytes { bytes in
@@ -84,12 +85,9 @@ extension Array where Element: ArrayElement {
                 }
             } else {
                 for index in 0..<count {
-                    let element = Element.load(from: bytes, at: index &* MemoryLayout<Element>.size)
-                    elements.initializeElement(at: index, to: element)
+                    elements[index] = Element.load(from: bytes, at: index &* MemoryLayout<Element>.size)
                 }
             }
-
-            initialized = count
         }
     }
 }

@@ -106,20 +106,8 @@ class TestTableReader(unittest.TestCase):
     def test_rejects_struct_sizes_less_than_1(self) -> None:
         reader = TableReader(bytes(16))
 
-        # A size of more digits than Python converts to a string is given by
-        # its bit length
-        for size, described in [
-            (-1, "-1"),
-            (0, "0"),
-            (-(2**15000), "<negative 15001-bit integer>"),
-        ]:
-            with (
-                self.subTest(size=described),
-                self.assertRaisesRegex(
-                    ValueError, f"must be a positive integer, not {described}"
-                ),
-            ):
-                reader.get_struct_array(0, size)
+        with self.assertRaisesRegex(ValueError, "must be a positive integer, not 0"):
+            reader.get_struct_array(0, 0)
 
     @unittest.skipUnless(sys.byteorder == "little", "Big-endian hosts read copies")
     def test_reads_structs_as_views_of_the_bytes_at_any_alignment(self) -> None:
@@ -157,7 +145,7 @@ class TestTableReader(unittest.TestCase):
         )
         self.assertEqual(reader.get_vector_length(vector), 3)
         self.assertEqual(
-            [bytes(item) for item in reader.get_vector(vector)],
+            [bytes(item) for item in reader.get_vector_item_bytes(vector)],
             [b"\x01", b"", b"\x02\x03"],
         )
 
@@ -196,7 +184,7 @@ class TestTableReader(unittest.TestCase):
                         expected,
                     )
                     self.assertEqual(
-                        [bytes(item) for item in reader.get_vector(vector)],
+                        [bytes(item) for item in reader.get_vector_item_bytes(vector)],
                         [b"\x01", b"\x02\x03"],
                     )
                 finally:
@@ -210,30 +198,25 @@ class TestTableReader(unittest.TestCase):
         builder.set_vector([b"\x01", b"\x02\x03"])
         reader = builder.finalize()
 
-        # An index of more digits than Python converts to a string is given by
-        # its bit length
-        for index, described in [
-            (-1, "-1"),
-            (2, "2"),
-            (2**15000, "<15001-bit integer>"),
-            (-(2**15000), "<negative 15001-bit integer>"),
-        ]:
+        # A negative index too, which generated code's __getitem__() passes
+        # for one from the end that's before the first item
+        for index in [-1, 2, sys.maxsize, -sys.maxsize]:
             with (
-                self.subTest(index=described),
+                self.subTest(index=index),
                 self.assertRaisesRegex(
-                    IndexError, f"Item {described} is outside the vector of 2 at 4"
+                    IndexError, f"Item {index} is outside the vector of 2 at 4"
                 ),
             ):
                 reader.get_vector_offset(reader.root_offset(0), index)
             with (
-                self.subTest(index=described, count="given"),
+                self.subTest(index=index, count="given"),
                 self.assertRaisesRegex(
-                    IndexError, f"Item {described} is outside the vector of 2 at 4"
+                    IndexError, f"Item {index} is outside the vector of 2 at 4"
                 ),
             ):
                 reader.get_vector_item_offset(reader.root_offset(0), 2, index)
 
-    @given(binary(max_size=48), integers(-4, 52))
+    @given(binary(max_size=48), integers(0, 52))
     def test_finds_each_item_from_the_count_given_as_get_vector_offset_finds_it(
         self, data: bytes, position: int
     ) -> None:

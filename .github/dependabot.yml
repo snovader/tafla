@@ -13,13 +13,13 @@ updates:
     schedule:
       interval: "daily"
     groups:
-      # oxlint requires a version of oxlint-tsgolint, and oxfmt is released
-      # with it
+      # oxfmt is released with oxlint, and tsrs, which runs oxlint's
+      # type-aware rules, comes from oxc's maintainers
       "oxc":
         patterns:
           - "oxfmt"
           - "oxlint"
-          - "oxlint-tsgolint"
+          - "tsrs"
       # The shared configurations of oxfmt, oxlint and TypeScript, released
       # from one repository
       "snovader":

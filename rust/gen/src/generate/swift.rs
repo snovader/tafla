@@ -14,21 +14,44 @@
 //! What reads is `@inlinable`, as the runtime's getters are, and the views'
 //! stored properties are `@usableFromInline`: the package manager's release
 //! build optimizes each module on its own, so that otherwise each getter of
-//! each item would be a call into the generated module. The views and
+//! each item would be a call into the generated module. The getters, a
+//! versioned message's initializer and a vector's subscript are
+//! `@inline(__always)` too, as the runtime's reads are: the optimizer judges
+//! a getter by its size before the caller's layout folds its offset type's
+//! switches away, and left the getters out of line once the runtime's reads
+//! were inlined into them. The views and
 //! structs are `@frozen`, so that a module built with library evolution, as a
 //! binary framework is, can still set their stored properties in an
 //! inlinable initializer. That commits them to those properties: a view's
-//! reader of its bytes, and a struct's fields, which the format fixes. What
-//! writes isn't inlinable: the optimizer doesn't inline a `serialize()` into
-//! its caller, which then calls the same code, and nested tables' `add(to:)`
-//! and `write(to:)` are called within the module.
+//! bytes, a table's position in them, and a struct's fields, which the format
+//! fixes. A message's `serialize()` isn't inlinable: the optimizer doesn't
+//! inline it into its caller, which then calls the same code. Nested tables'
+//! `write(to:)` is forced inline into their parent's, as the writer's methods
+//! are, so that the root's layout, a constant in its `serialize()`, is the
+//! layout of the tables nested in it too: out of line, each nested table
+//! loads the writer's offset type and switches on it at each field. So is the
+//! `add(to:)` of a table that a vector holds, or that is nested in one, which
+//! its parent calls for each item. The `add(to:)` of a table that's sized
+//! once is left to the optimizer: forced inline, that of a document's columns
+//! made its `serialize()` some 5% slower, though shorter, in the time of the
+//! runtime's array writes that followed it. The rule is one for each table,
+//! not for each field that holds it, so a table that a vector holds has its
+//! `add(to:)` forced inline where it's nested once too. A table that holds
+//! itself, or whose code with that of the tables inlined into it writes many
+//! fields, is left to the optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
 //! `TableLayout.default` is. A caller reaches a `static let` of another
 //! module through an accessor that it can't see into, and the getters inlined
 //! into it would then load the layout's offset type from memory and switch on
-//! it at each field, rather than know it.
+//! it at each field, rather than know it. For the same reason a view holds
+//! its bytes rather than a reader, and each getter makes the reader of its
+//! type's layout: a function that takes a view as a parameter, as a caller's
+//! helper that reads an item does, would otherwise load the stored reader's
+//! layout and switch on it at each read, and then grow too large to inline
+//! into its loop. Only messages of `uint32` offsets nest tables, so a table
+//! is read in the default layout.
 //!
 //! An enum is a `RawRepresentable` struct of its integer, whose values are
 //! inlinable computed static properties, for the same reason, so that a value
@@ -44,6 +67,7 @@
 //! Swift writes every table field by field, through the sizer and the writer,
 //! so no table is written or read whole without the checks.
 
+use super::inlining::{inlined_tables, sized_per_item};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
@@ -132,8 +156,8 @@ const KEYWORDS: [&str; 55] = [
 /// The names that fields take a `_` after: `serialize()` of fields structs
 /// and structs, which a property of its name clashes with, and `self`, which
 /// an initializer's parameter of its name would hide, even in backticks. The
-/// stored properties of messages and tables, `_reader` and `_position`, start
-/// with a `_`, which no field does.
+/// properties of messages and tables, `_bytes`, `_position` and `_reader`,
+/// start with a `_`, which no field does.
 const MEMBERS: [&str; 2] = ["self", "serialize"];
 
 pub fn generate(
@@ -143,7 +167,11 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
-    let generator = Generator { schema };
+    let generator = Generator {
+        schema,
+        inlined: inlined_tables(schema, INLINE_FIELDS),
+        sized_per_item: sized_per_item(schema),
+    };
 
     let mut writer = CodeWriter::new(STYLE.indent);
     writer.line(format!("// {header}"));
@@ -187,8 +215,24 @@ pub fn generate(
     }]
 }
 
+/// The most fields that a table's `add(to:)` and `write(to:)` write, with
+/// those of the tables nested in it that they inline, for them to be inlined
+/// into their parent's in turn, as [`inlined_tables()`] describes. Fewer than
+/// C++'s, since a field takes some 50 to 90 instructions with the writer's
+/// checks: Swift 6.4 compiled the code of `cpp/tests/nesting.tafla`, when it
+/// nested tables 64 deep, in 174 s
+/// with C++'s 64, in 82 s with 16 and in 45 s with 8, against 32 s with no
+/// table forced inline.
+const INLINE_FIELDS: usize = 8;
+
 struct Generator<'a> {
     schema: &'a Schema,
+    /// Whether each table's `write(to:)` is forced inline into its parent's,
+    /// by its index
+    inlined: Vec<bool>,
+    /// Whether each table's parent sizes it for each item of a vector, so that
+    /// its `add(to:)` is forced inline too if its `write(to:)` is
+    sized_per_item: Vec<bool>,
 }
 
 /// How a getter reads its field
@@ -243,7 +287,7 @@ impl Generator<'_> {
         ));
         writer.blank();
         writer.line("@usableFromInline");
-        writer.line("let _reader: TableReader");
+        writer.line("let _bytes: RawSpan");
         let holds_version = definition.holds_version();
         if holds_version {
             swift_doc(
@@ -285,10 +329,16 @@ impl Generator<'_> {
             writer.line("@inlinable");
             writer.line("@_lifetime(copy bytes)");
             writer.open("public init(_ bytes: RawSpan) {");
-            writer.line("_reader = TableReader(bytes, layout: Self.layout)");
+            writer.line("_bytes = bytes");
             writer.close("}");
         }
 
+        writer.blank();
+        reader_property(
+            writer,
+            "TableReader(_bytes, layout: Self.layout)",
+            "The reader of the bytes in `layout`, made where a getter is inlined",
+        );
         self.getters(writer, definition, true);
         writer.close("}");
     }
@@ -298,24 +348,30 @@ impl Generator<'_> {
         writer.line("@frozen");
         writer.open(format!("public struct {}: ~Escapable {{", definition.name));
         writer.line("@usableFromInline");
-        writer.line("let _reader: TableReader");
+        writer.line("let _bytes: RawSpan");
         writer.line("@usableFromInline");
         writer.line("let _position: Int");
         writer.blank();
 
         swift_doc(
             writer,
-            &[
-                "Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it",
-            ],
+            &["Reads the table at `position` in `bytes`, as its parent's getter finds it"],
         );
         writer.line("@inlinable");
-        writer.line("@_lifetime(copy reader)");
-        writer.open("init(reader: TableReader, position: Int) {");
-        writer.line("_reader = reader");
+        writer.line("@_lifetime(copy bytes)");
+        writer.open("init(bytes: RawSpan, position: Int) {");
+        writer.line("_bytes = bytes");
         writer.line("_position = position");
         writer.close("}");
 
+        writer.blank();
+        // Only messages of `uint32` offsets nest tables, as the checker
+        // requires, so a nested table is read in the default layout
+        reader_property(
+            writer,
+            "TableReader(_bytes)",
+            "The reader of the bytes in the default layout, made where a getter is inlined",
+        );
         self.getters(writer, definition, false);
         writer.close("}");
     }
@@ -373,6 +429,7 @@ impl Generator<'_> {
             swift_doc(writer, &docs);
 
             writer.line("@inlinable");
+            writer.line("@inline(__always)");
             writer.open(format!(
                 "public var {}: {returned} {{",
                 identifier(&field.name)
@@ -521,7 +578,7 @@ impl Generator<'_> {
                 let name = &self.schema.definition(index).name;
                 (
                     name.clone(),
-                    Read::FromPosition(format!("{name}(reader: _reader, position: field)")),
+                    Read::FromPosition(format!("{name}(bytes: _bytes, position: field)")),
                 )
             }
             FieldType::Vector(index) => {
@@ -614,7 +671,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => self.size_and_write(writer, definition),
+            Kind::Table => self.size_and_write(writer, index),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -691,9 +748,16 @@ impl Generator<'_> {
     }
 
     /// The methods with which a table's parent sizes and writes it in place
-    fn size_and_write(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn size_and_write(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let count = definition.fields.len();
+        // Inlined into their parent's, so that the root's layout stays a
+        // constant, but for a table that holds itself, which they'd inline
+        // without end, and a table whose code inlined would be long. Sizing
+        // is inlined only where it's repeated for each item.
+        let inlined = self.inlined[index];
+        let sizing_inlined = inlined && self.sized_per_item[index];
 
         swift_doc(
             writer,
@@ -702,6 +766,9 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        if sizing_inlined {
+            always_inline(writer);
+        }
         writer.open("public func add(to sizer: inout TableSizer) {");
         writer.line(format!("let parent = sizer.startTable(fields: {count})"));
         self.adds(writer, definition);
@@ -716,6 +783,9 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        if inlined {
+            always_inline(writer);
+        }
         writer.open("public func write(to writer: inout TableWriter) {");
         writer.line(format!("let parent = writer.startTable(fields: {count})"));
         self.writes(writer, definition);
@@ -931,41 +1001,26 @@ impl Generator<'_> {
         );
         writer.line("@inlinable");
         writer.open("init(_ bytes: RawSpan, at offset: Int) {");
-        let mut offset = 0;
-        for field in &definition.fields {
+        for (field, at) in self.struct_offsets(definition) {
             let field_name = identifier(&field.name);
-            let at = if offset == 0 {
-                "offset".to_owned()
-            } else {
-                format!("offset + {offset}")
-            };
-            let (value, size) = match field.field_type {
+            let value = match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
-                    (format!("UInt8(littleEndianBytes: bytes, at: {at}) != 0"), 1)
+                    format!("UInt8(littleEndianBytes: bytes, at: {at}) != 0")
                 }
-                FieldType::Scalar(Scalar::Float16) => (
-                    format!("Float(Float16Bits(littleEndianBytes: bytes, at: {at}))"),
-                    2,
-                ),
+                FieldType::Scalar(Scalar::Float16) => {
+                    format!("Float(Float16Bits(littleEndianBytes: bytes, at: {at}))")
+                }
                 FieldType::Scalar(scalar) => {
                     let integer =
                         format!("{}(littleEndianBytes: bytes, at: {at})", swift_type(scalar));
-                    (
-                        self.scalar_value(field, integer),
-                        usize::from(scalar.size()),
-                    )
+                    self.scalar_value(field, integer)
                 }
                 FieldType::Struct(index) => {
-                    let inner = self.schema.definition(index);
-                    (
-                        format!("{}(bytes, at: {at})", inner.name),
-                        inner.struct_layout().size,
-                    )
+                    format!("{}(bytes, at: {at})", self.schema.definition(index).name)
                 }
                 _ => unreachable!("structs hold scalars and structs only"),
             };
             writer.line(format!("self.{field_name} = {value}"));
-            offset += size;
         }
         writer.close("}");
         writer.blank();
@@ -1038,22 +1093,59 @@ impl Generator<'_> {
             ],
         );
         writer.open("public func write(to writer: inout TableWriter) {");
-        for field in &definition.fields {
+        writer.line("self.write(to: writer.writeStruct(size: Self.size), at: 0)");
+        writer.close("}");
+        writer.blank();
+
+        // The struct's scalars are stored at constant offsets into the bytes
+        // that the writer reserved once for the whole struct, so that each
+        // store's check of its offset folds away
+        swift_doc(
+            writer,
+            &["Stores the scalars into `bytes` at `offset`, little-endian"],
+        );
+        writer.open("func write(to bytes: StructWriter, at offset: Int) {");
+        for (field, at) in self.struct_offsets(definition) {
             let field_name = identifier(&field.name);
             writer.line(match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
-                    format!("writer.writeScalar(UInt8(self.{field_name} ? 1 : 0))")
+                    format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
                 }
                 FieldType::Scalar(Scalar::Float16) => {
-                    format!("writer.writeScalar(Float16Bits(self.{field_name}))")
+                    format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
                 }
-                FieldType::Scalar(_) => format!("writer.writeScalar({})", scalar_integer(field)),
-                FieldType::Struct(_) => format!("self.{field_name}.write(to: &writer)"),
+                FieldType::Scalar(_) => {
+                    format!("bytes.store({}, at: {at})", scalar_integer(field))
+                }
+                FieldType::Struct(_) => format!("self.{field_name}.write(to: bytes, at: {at})"),
                 _ => unreachable!("structs hold scalars and structs only"),
             });
         }
         writer.close("}");
         writer.close("}");
+    }
+
+    /// Each field of a struct, with the expression of its offset in the
+    /// struct's bytes, from the variable `offset` of the struct's start:
+    /// the sum of the sizes of the fields before it
+    fn struct_offsets<'d>(&self, definition: &'d Definition) -> Vec<(&'d Field, String)> {
+        let mut offset = 0;
+        let mut fields = Vec::with_capacity(definition.fields.len());
+        for field in &definition.fields {
+            let at = if offset == 0 {
+                "offset".to_owned()
+            } else {
+                format!("offset + {offset}")
+            };
+            fields.push((field, at));
+
+            offset += match field.field_type {
+                FieldType::Scalar(scalar) => usize::from(scalar.size()),
+                FieldType::Struct(index) => self.schema.definition(index).struct_layout().size,
+                _ => unreachable!("structs hold scalars and structs only"),
+            };
+        }
+        fields
     }
 
     /// The type of a field's property in a fields struct or a struct, which
@@ -1163,6 +1255,36 @@ fn enumeration_struct(writer: &mut CodeWriter, enumeration: &Enum) {
     writer.close("}");
 }
 
+/// Forces the declaration after it inline: with `@inline(always)` from
+/// Swift 6.3, which inlines every direct call or fails to compile, and
+/// otherwise with `@inline(__always)`, which the optimizer weighs against the
+/// callee's size, and declined for a table of three arrays in Swift 6.4.
+/// `#if compiler` keeps Swift 6.2 from parsing the attribute that it doesn't
+/// know. On a public function, `@inline(always)` implies `@inlinable`.
+fn always_inline(writer: &mut CodeWriter) {
+    writer.open("#if compiler(>=6.3)");
+    writer.line("@inline(always)");
+    writer.close("#else");
+    writer.indent();
+    writer.line("@inline(__always)");
+    writer.close("#endif");
+}
+
+/// The reader of a message's or table's bytes, made where a getter reads
+/// them. The layout is the type's own, so it's a constant in every caller
+/// that the getters are inlined into, even one that takes the message or table
+/// as a parameter, where a stored reader's layout would be loaded and
+/// switched on at every read.
+fn reader_property(writer: &mut CodeWriter, reader: &str, doc: &str) {
+    swift_doc(writer, &[doc]);
+    writer.line("@inlinable");
+    writer.line("@inline(__always)");
+    writer.open("var _reader: TableReader {");
+    writer.line("@_lifetime(copy self)");
+    writer.line(format!("get {{ {reader} }}"));
+    writer.close("}");
+}
+
 /// A versioned message's initializer, which checks that the version is
 /// the message's own, or within the versions that it reads when it has a
 /// first version, which it then holds when the getters of the fields that
@@ -1185,11 +1307,12 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
         ],
     );
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.line("@_lifetime(copy bytes)");
     writer.open("public init(_ bytes: RawSpan) throws(DecodeError) {");
-    writer.line("_reader = TableReader(bytes, layout: Self.layout)");
+    writer.line("_bytes = bytes");
     writer.blank();
-    writer.line("let version = try _reader.version");
+    writer.line("let version = try TableReader(bytes, layout: Self.layout).version");
     if layout.since.is_some() {
         writer.line("let supported = Self.firstVersion...Self.formatVersion");
         writer.open("guard supported.contains(version) else {");
@@ -1249,12 +1372,13 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
         ],
     );
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.open(format!("public subscript(index: Int) -> {name} {{"));
     writer.line("@_lifetime(copy self)");
     writer.open("get throws(DecodeError) {");
     // In place, from the item's bytes and those after it in its parent's
     writer.line(format!(
-        "try {name}(reader: TableReader(vector.itemInPlace(at: index)), position: 0)"
+        "try {name}(bytes: vector.itemInPlace(at: index), position: 0)"
     ));
     writer.close("}");
     writer.close("}");
@@ -1365,6 +1489,7 @@ fn presence_property(
     swift_doc(writer, &docs);
 
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.open(format!(
         "public var {}: Bool {{",
         presence_identifier(field)
@@ -1606,6 +1731,7 @@ mod tests {
     ///
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var flags: ArrayView<UInt8> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint8Array(at: _reader.rootOffset(0)) }
@@ -1653,7 +1779,7 @@ mod tests {
             "writer.setFloat16Array(1, self.values)\n",
             "self.value = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 1))\n",
             "withUnsafeBytes(of: Float16Bits(self.value).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }\n",
-            "writer.writeScalar(Float16Bits(self.value))\n",
+            "bytes.store(Float16Bits(self.value), at: offset + 1)\n",
             "public static let alignment: Alignment = .two\n",
         ];
         for line in lines {

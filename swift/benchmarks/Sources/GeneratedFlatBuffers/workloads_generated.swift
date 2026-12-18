@@ -10,7 +10,7 @@ import FlatBuffers
 
 public struct fbs_Triple: NativeStruct, FlatbuffersVectorInitializable, Verifiable, FlatbuffersInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
 
   private var _value: Float32
   private var _first: Float32
@@ -43,7 +43,7 @@ public struct fbs_Triple: NativeStruct, FlatbuffersVectorInitializable, Verifiab
 
 public struct fbs_Triple_Mutable: FlatBufferStruct, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Struct
 
@@ -54,34 +54,32 @@ public struct fbs_Triple_Mutable: FlatBufferStruct, FlatbuffersVectorInitializab
   public var second: Float32 { return _accessor.readBuffer(of: Float32.self, at: 8) }
 }
 
-public struct fbs_Record: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Record: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case x = 4
-    case y = 6
-    case id = 8
-    case name = 10
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let x: VOffset = 4
+    static let y: VOffset = 6
+    static let id: VOffset = 8
+    static let name: VOffset = 10
   }
 
-  public var x: Double { let o = _accessor.offset(VTOFFSET.x.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
-  public var y: Double { let o = _accessor.offset(VTOFFSET.y.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
-  public var id: Int64 { let o = _accessor.offset(VTOFFSET.id.v); return o == 0 ? 0 : _accessor.readBuffer(of: Int64.self, at: o) }
-  public var name: String? { let o = _accessor.offset(VTOFFSET.name.v); return o == 0 ? nil : _accessor.string(at: o) }
-  public var nameSegmentArray: [UInt8]? { return _accessor.getVector(at: VTOFFSET.name.v) }
+  public var x: Double { let o = _accessor.offset(VT.x); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
+  public var y: Double { let o = _accessor.offset(VT.y); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
+  public var id: Int64 { let o = _accessor.offset(VT.id); return o == 0 ? 0 : _accessor.readBuffer(of: Int64.self, at: o) }
+  public var name: String? { let o = _accessor.offset(VT.name); return o == 0 ? nil : _accessor.string(at: o) }
+  public var nameSegmentArray: [UInt8]? { return _accessor.getVector(at: VT.name) }
   public static func startRecord(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 4) }
-  public static func add(x: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: x, def: 0.0, at: VTOFFSET.x.p) }
-  public static func add(y: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: y, def: 0.0, at: VTOFFSET.y.p) }
-  public static func add(id: Int64, _ fbb: inout FlatBufferBuilder) { fbb.add(element: id, def: 0, at: VTOFFSET.id.p) }
-  public static func add(name: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: name, at: VTOFFSET.name.p) }
+  public static func add(x: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: x, def: 0.0, at: VT.x) }
+  public static func add(y: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: y, def: 0.0, at: VT.y) }
+  public static func add(id: Int64, _ fbb: inout FlatBufferBuilder) { fbb.add(element: id, def: 0, at: VT.id) }
+  public static func add(name: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: name, at: VT.name) }
   public static func endRecord(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createRecord(
     _ fbb: inout FlatBufferBuilder,
@@ -100,44 +98,42 @@ public struct fbs_Record: FlatBufferTable, FlatbuffersVectorInitializable, Verif
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.x.p, fieldName: "x", required: false, type: Double.self)
-    try _v.visit(field: VTOFFSET.y.p, fieldName: "y", required: false, type: Double.self)
-    try _v.visit(field: VTOFFSET.id.p, fieldName: "id", required: false, type: Int64.self)
-    try _v.visit(field: VTOFFSET.name.p, fieldName: "name", required: false, type: ForwardOffset<String>.self)
+    try _v.visit(field: VT.x, fieldName: "x", required: false, type: Double.self)
+    try _v.visit(field: VT.y, fieldName: "y", required: false, type: Double.self)
+    try _v.visit(field: VT.id, fieldName: "id", required: false, type: Int64.self)
+    try _v.visit(field: VT.name, fieldName: "name", required: false, type: ForwardOffset<String>.self)
     _v.finish()
   }
 }
 
-public struct fbs_Columns: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Columns: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case base = 4
-    case keys = 6
-    case a = 8
-    case b = 10
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let base: VOffset = 4
+    static let keys: VOffset = 6
+    static let a: VOffset = 8
+    static let b: VOffset = 10
   }
 
-  public var base: Int64 { let o = _accessor.offset(VTOFFSET.base.v); return o == 0 ? 0 : _accessor.readBuffer(of: Int64.self, at: o) }
-  public var keys: FlatbufferVector<UInt32> { return _accessor.vector(at: VTOFFSET.keys.v, byteSize: 4) }
-  public func withUnsafePointerToKeys<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VTOFFSET.keys.v, body: body) }
-  public var a: FlatbufferVector<Float32> { return _accessor.vector(at: VTOFFSET.a.v, byteSize: 4) }
-  public func withUnsafePointerToA<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VTOFFSET.a.v, body: body) }
-  public var b: FlatbufferVector<Float32> { return _accessor.vector(at: VTOFFSET.b.v, byteSize: 4) }
-  public func withUnsafePointerToB<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VTOFFSET.b.v, body: body) }
+  public var base: Int64 { let o = _accessor.offset(VT.base); return o == 0 ? 0 : _accessor.readBuffer(of: Int64.self, at: o) }
+  public var keys: FlatbufferVector<UInt32> { return _accessor.vector(at: VT.keys, byteSize: 4) }
+  public func withUnsafePointerToKeys<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VT.keys, body: body) }
+  public var a: FlatbufferVector<Float32> { return _accessor.vector(at: VT.a, byteSize: 4) }
+  public func withUnsafePointerToA<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VT.a, body: body) }
+  public var b: FlatbufferVector<Float32> { return _accessor.vector(at: VT.b, byteSize: 4) }
+  public func withUnsafePointerToB<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VT.b, body: body) }
   public static func startColumns(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 4) }
-  public static func add(base: Int64, _ fbb: inout FlatBufferBuilder) { fbb.add(element: base, def: 0, at: VTOFFSET.base.p) }
-  public static func addVectorOf(keys: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: keys, at: VTOFFSET.keys.p) }
-  public static func addVectorOf(a: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: a, at: VTOFFSET.a.p) }
-  public static func addVectorOf(b: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: b, at: VTOFFSET.b.p) }
+  public static func add(base: Int64, _ fbb: inout FlatBufferBuilder) { fbb.add(element: base, def: 0, at: VT.base) }
+  public static func addVectorOf(keys: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: keys, at: VT.keys) }
+  public static func addVectorOf(a: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: a, at: VT.a) }
+  public static func addVectorOf(b: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: b, at: VT.b) }
   public static func endColumns(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createColumns(
     _ fbb: inout FlatBufferBuilder,
@@ -156,42 +152,40 @@ public struct fbs_Columns: FlatBufferTable, FlatbuffersVectorInitializable, Veri
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.base.p, fieldName: "base", required: false, type: Int64.self)
-    try _v.visit(field: VTOFFSET.keys.p, fieldName: "keys", required: false, type: ForwardOffset<Vector<UInt32, UInt32>>.self)
-    try _v.visit(field: VTOFFSET.a.p, fieldName: "a", required: false, type: ForwardOffset<Vector<Float32, Float32>>.self)
-    try _v.visit(field: VTOFFSET.b.p, fieldName: "b", required: false, type: ForwardOffset<Vector<Float32, Float32>>.self)
+    try _v.visit(field: VT.base, fieldName: "base", required: false, type: Int64.self)
+    try _v.visit(field: VT.keys, fieldName: "keys", required: false, type: ForwardOffset<Vector<UInt32, UInt32>>.self)
+    try _v.visit(field: VT.a, fieldName: "a", required: false, type: ForwardOffset<Vector<Float32, Float32>>.self)
+    try _v.visit(field: VT.b, fieldName: "b", required: false, type: ForwardOffset<Vector<Float32, Float32>>.self)
     _v.finish()
   }
 }
 
-public struct fbs_Document: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Document: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case x = 4
-    case y = 6
-    case name = 8
-    case columns = 10
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let x: VOffset = 4
+    static let y: VOffset = 6
+    static let name: VOffset = 8
+    static let columns: VOffset = 10
   }
 
-  public var x: Double { let o = _accessor.offset(VTOFFSET.x.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
-  public var y: Double { let o = _accessor.offset(VTOFFSET.y.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
-  public var name: String? { let o = _accessor.offset(VTOFFSET.name.v); return o == 0 ? nil : _accessor.string(at: o) }
-  public var nameSegmentArray: [UInt8]? { return _accessor.getVector(at: VTOFFSET.name.v) }
-  public var columns: fbs_Columns? { let o = _accessor.offset(VTOFFSET.columns.v); return o == 0 ? nil : fbs_Columns(_accessor.bb, o: _accessor.indirect(o + _accessor.position)) }
+  public var x: Double { let o = _accessor.offset(VT.x); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
+  public var y: Double { let o = _accessor.offset(VT.y); return o == 0 ? 0.0 : _accessor.readBuffer(of: Double.self, at: o) }
+  public var name: String? { let o = _accessor.offset(VT.name); return o == 0 ? nil : _accessor.string(at: o) }
+  public var nameSegmentArray: [UInt8]? { return _accessor.getVector(at: VT.name) }
+  public var columns: fbs_Columns? { let o = _accessor.offset(VT.columns); return o == 0 ? nil : fbs_Columns(_accessor.bb, o: _accessor.indirect(o + _accessor.position)) }
   public static func startDocument(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 4) }
-  public static func add(x: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: x, def: 0.0, at: VTOFFSET.x.p) }
-  public static func add(y: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: y, def: 0.0, at: VTOFFSET.y.p) }
-  public static func add(name: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: name, at: VTOFFSET.name.p) }
-  public static func add(columns: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: columns, at: VTOFFSET.columns.p) }
+  public static func add(x: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: x, def: 0.0, at: VT.x) }
+  public static func add(y: Double, _ fbb: inout FlatBufferBuilder) { fbb.add(element: y, def: 0.0, at: VT.y) }
+  public static func add(name: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: name, at: VT.name) }
+  public static func add(columns: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: columns, at: VT.columns) }
   public static func endDocument(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createDocument(
     _ fbb: inout FlatBufferBuilder,
@@ -210,35 +204,33 @@ public struct fbs_Document: FlatBufferTable, FlatbuffersVectorInitializable, Ver
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.x.p, fieldName: "x", required: false, type: Double.self)
-    try _v.visit(field: VTOFFSET.y.p, fieldName: "y", required: false, type: Double.self)
-    try _v.visit(field: VTOFFSET.name.p, fieldName: "name", required: false, type: ForwardOffset<String>.self)
-    try _v.visit(field: VTOFFSET.columns.p, fieldName: "columns", required: false, type: ForwardOffset<fbs_Columns>.self)
+    try _v.visit(field: VT.x, fieldName: "x", required: false, type: Double.self)
+    try _v.visit(field: VT.y, fieldName: "y", required: false, type: Double.self)
+    try _v.visit(field: VT.name, fieldName: "name", required: false, type: ForwardOffset<String>.self)
+    try _v.visit(field: VT.columns, fieldName: "columns", required: false, type: ForwardOffset<fbs_Columns>.self)
     _v.finish()
   }
 }
 
-public struct fbs_Pair: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Pair: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case first = 4
-    case second = 6
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let first: VOffset = 4
+    static let second: VOffset = 6
   }
 
-  public var first: Float32 { let o = _accessor.offset(VTOFFSET.first.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
-  public var second: Float32 { let o = _accessor.offset(VTOFFSET.second.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
+  public var first: Float32 { let o = _accessor.offset(VT.first); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
+  public var second: Float32 { let o = _accessor.offset(VT.second); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
   public static func startPair(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 2) }
-  public static func add(first: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: first, def: 0.0, at: VTOFFSET.first.p) }
-  public static func add(second: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: second, def: 0.0, at: VTOFFSET.second.p) }
+  public static func add(first: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: first, def: 0.0, at: VT.first) }
+  public static func add(second: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: second, def: 0.0, at: VT.second) }
   public static func endPair(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createPair(
     _ fbb: inout FlatBufferBuilder,
@@ -253,33 +245,31 @@ public struct fbs_Pair: FlatBufferTable, FlatbuffersVectorInitializable, Verifia
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.first.p, fieldName: "first", required: false, type: Float32.self)
-    try _v.visit(field: VTOFFSET.second.p, fieldName: "second", required: false, type: Float32.self)
+    try _v.visit(field: VT.first, fieldName: "first", required: false, type: Float32.self)
+    try _v.visit(field: VT.second, fieldName: "second", required: false, type: Float32.self)
     _v.finish()
   }
 }
 
-public struct fbs_Item: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Item: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case value = 4
-    case pair = 6
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let value: VOffset = 4
+    static let pair: VOffset = 6
   }
 
-  public var value: Float32 { let o = _accessor.offset(VTOFFSET.value.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
-  public var pair: fbs_Pair? { let o = _accessor.offset(VTOFFSET.pair.v); return o == 0 ? nil : fbs_Pair(_accessor.bb, o: _accessor.indirect(o + _accessor.position)) }
+  public var value: Float32 { let o = _accessor.offset(VT.value); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
+  public var pair: fbs_Pair? { let o = _accessor.offset(VT.pair); return o == 0 ? nil : fbs_Pair(_accessor.bb, o: _accessor.indirect(o + _accessor.position)) }
   public static func startItem(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 2) }
-  public static func add(value: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: value, def: 0.0, at: VTOFFSET.value.p) }
-  public static func add(pair: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: pair, at: VTOFFSET.pair.p) }
+  public static func add(value: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: value, def: 0.0, at: VT.value) }
+  public static func add(pair: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: pair, at: VT.pair) }
   public static func endItem(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createItem(
     _ fbb: inout FlatBufferBuilder,
@@ -294,30 +284,28 @@ public struct fbs_Item: FlatBufferTable, FlatbuffersVectorInitializable, Verifia
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.value.p, fieldName: "value", required: false, type: Float32.self)
-    try _v.visit(field: VTOFFSET.pair.p, fieldName: "pair", required: false, type: ForwardOffset<fbs_Pair>.self)
+    try _v.visit(field: VT.value, fieldName: "value", required: false, type: Float32.self)
+    try _v.visit(field: VT.pair, fieldName: "pair", required: false, type: ForwardOffset<fbs_Pair>.self)
     _v.finish()
   }
 }
 
-public struct fbs_List: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_List: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case items = 4
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let items: VOffset = 4
   }
 
-  public var items: FlatbufferVector<fbs_Item> { return _accessor.vector(at: VTOFFSET.items.v, byteSize: 4) }
+  public var items: FlatbufferVector<fbs_Item> { return _accessor.vector(at: VT.items, byteSize: 4) }
   public static func startList(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 1) }
-  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VTOFFSET.items.p) }
+  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VT.items) }
   public static func endList(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createList(
     _ fbb: inout FlatBufferBuilder,
@@ -330,31 +318,29 @@ public struct fbs_List: FlatBufferTable, FlatbuffersVectorInitializable, Verifia
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.items.p, fieldName: "items", required: false, type: ForwardOffset<Vector<ForwardOffset<fbs_Item>, fbs_Item>>.self)
+    try _v.visit(field: VT.items, fieldName: "items", required: false, type: ForwardOffset<Vector<ForwardOffset<fbs_Item>, fbs_Item>>.self)
     _v.finish()
   }
 }
 
-public struct fbs_Triples: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Triples: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case items = 4
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let items: VOffset = 4
   }
 
-  public var items: FlatbufferVector<fbs_Triple> { return _accessor.vector(at: VTOFFSET.items.v, byteSize: 12) }
-  public var mutableItems: FlatbufferVector<fbs_Triple_Mutable> { return _accessor.vector(at: VTOFFSET.items.v, byteSize: 12) }
-  public func withUnsafePointerToItems<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VTOFFSET.items.v, body: body) }
+  public var items: FlatbufferVector<fbs_Triple> { return _accessor.vector(at: VT.items, byteSize: 12) }
+  public var mutableItems: FlatbufferVector<fbs_Triple_Mutable> { return _accessor.vector(at: VT.items, byteSize: 12) }
+  public func withUnsafePointerToItems<T>(_ body: (UnsafeRawBufferPointer, Int) throws -> T) rethrows -> T? { return try _accessor.withUnsafePointerToSlice(at: VT.items, body: body) }
   public static func startTriples(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 1) }
-  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VTOFFSET.items.p) }
+  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VT.items) }
   public static func startVectorOfItems(_ size: Int, in builder: inout FlatBufferBuilder) {
     builder.startVector(size * MemoryLayout<fbs_Triple>.size, elementSize: MemoryLayout<fbs_Triple>.alignment)
   }
@@ -370,35 +356,33 @@ public struct fbs_Triples: FlatBufferTable, FlatbuffersVectorInitializable, Veri
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.items.p, fieldName: "items", required: false, type: ForwardOffset<Vector<fbs_Triple, fbs_Triple>>.self)
+    try _v.visit(field: VT.items, fieldName: "items", required: false, type: ForwardOffset<Vector<fbs_Triple, fbs_Triple>>.self)
     _v.finish()
   }
 }
 
-public struct fbs_Sample: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Sample: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case key = 4
-    case a = 6
-    case b = 8
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let key: VOffset = 4
+    static let a: VOffset = 6
+    static let b: VOffset = 8
   }
 
-  public var key: UInt32 { let o = _accessor.offset(VTOFFSET.key.v); return o == 0 ? 0 : _accessor.readBuffer(of: UInt32.self, at: o) }
-  public var a: Float32 { let o = _accessor.offset(VTOFFSET.a.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
-  public var b: Float32 { let o = _accessor.offset(VTOFFSET.b.v); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
+  public var key: UInt32 { let o = _accessor.offset(VT.key); return o == 0 ? 0 : _accessor.readBuffer(of: UInt32.self, at: o) }
+  public var a: Float32 { let o = _accessor.offset(VT.a); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
+  public var b: Float32 { let o = _accessor.offset(VT.b); return o == 0 ? 0.0 : _accessor.readBuffer(of: Float32.self, at: o) }
   public static func startSample(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 3) }
-  public static func add(key: UInt32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: key, def: 0, at: VTOFFSET.key.p) }
-  public static func add(a: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: a, def: 0.0, at: VTOFFSET.a.p) }
-  public static func add(b: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: b, def: 0.0, at: VTOFFSET.b.p) }
+  public static func add(key: UInt32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: key, def: 0, at: VT.key) }
+  public static func add(a: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: a, def: 0.0, at: VT.a) }
+  public static func add(b: Float32, _ fbb: inout FlatBufferBuilder) { fbb.add(element: b, def: 0.0, at: VT.b) }
   public static func endSample(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createSample(
     _ fbb: inout FlatBufferBuilder,
@@ -415,9 +399,9 @@ public struct fbs_Sample: FlatBufferTable, FlatbuffersVectorInitializable, Verif
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.key.p, fieldName: "key", required: false, type: UInt32.self)
-    try _v.visit(field: VTOFFSET.a.p, fieldName: "a", required: false, type: Float32.self)
-    try _v.visit(field: VTOFFSET.b.p, fieldName: "b", required: false, type: Float32.self)
+    try _v.visit(field: VT.key, fieldName: "key", required: false, type: UInt32.self)
+    try _v.visit(field: VT.a, fieldName: "a", required: false, type: Float32.self)
+    try _v.visit(field: VT.b, fieldName: "b", required: false, type: Float32.self)
     _v.finish()
   }
 }

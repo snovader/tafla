@@ -29,6 +29,36 @@ The first release.
   a reader built with it, such as
   `TableReader(vector.itemInPlace(at: index))`, reads with a constant offset
   type in the code that its getters are inlined into.
+- `TableReader`'s getters, and `Vector`'s and `StringVector`'s reads of an
+  item, are `@inline(__always)`, down to the reads of slots that they're
+  made of, so that the optimizer inlines them into the caller, where the
+  layout folds the switches on its offset type away. Inlined at only some
+  levels, the larger levels stayed calls, which switched on the offset type
+  at run time: each item of a vector was a call to find its bounds. Their
+  `DecodeError`s, with the same values, are thrown by functions that are
+  never inlined, rather than built and thrown inline at each check, and an
+  item's or array's bytes are taken from a range that its checks have already
+  ordered, without checking it again. Each check that bytes lie within the
+  reader's is a single comparison, after one of the length, which a function
+  that reads with a constant length makes once. Swift's comparison suite
+  read the last of a vector's 100 nested tables in 7.5 ns rather than
+  18.3 ns, summed a document's column in 35 ns rather than 46 ns, and read
+  its record in 58 ns rather than 61 ns. A function that takes a
+  `TableReader` whose layout it can't see grows by the switches, so the
+  optimizer may no longer inline it into its caller: the suite's sum of
+  every nested table, through such a function, took 382 ns rather than
+  361 ns.
+- `TableReader.fieldOffset(_:inTableAt:)` checks a table's position that
+  the optimizer can't see, such as the one that a view that tafla-gen
+  generates holds, with the checks of a constant position and a sign check.
+  The slot's position wraps past `Int.max` to a negative position, which
+  the check of the bytes rejects, rather than saturating, and with a 64-bit
+  `Int` the offset is added to the position without an overflow check,
+  since no bytes reach `Int.max - UInt32.max`. Its errors carry the same
+  values. Swift's comparison suite summed every nested table through a
+  function that takes a generated view in 247 ns rather than 335 ns, as
+  fast as the same function that takes the item's bytes, and read the last
+  one in 6.1 ns rather than 7.0 ns.
 - A layout holds its table's version, `TableLayout(sized: true, version: 1)`,
   which `TableBuilder` and `TableSizer` write to the header, and throw
   `BuildError.versionTooLarge` for when it doesn't fit the layout's offset
@@ -40,6 +70,10 @@ The first release.
   can't write.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `DecodeError` of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its `BuildError` of each of the
+  suite's rejections does too, and the largest table next to each builds.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.
@@ -60,6 +94,17 @@ The first release.
   its own for each, as the other runtimes' builders do, and write the bytes
   that nested builders write. The closure throws `BuildError`, and whatever
   it throws, the builder is left as it was.
+- `TableBuilder.maxDepth`, 32. A builder writes a table, and releases it,
+  by recursion, and records tables in place by the recursion of their
+  closures, so a thread of 512 KiB, a secondary thread's stack on Apple
+  platforms, overflowed at 524 vectors of builders nested one in another in
+  an optimized build, and at 106 tables recorded in place in vectors in a
+  debug one. Nested builders and tables of bytes now nest at any depth: a
+  builder that would make more than 32 tables one within another is written
+  to its bytes when it's set. Recording a table in place that would make
+  more throws `BuildError.tooDeep(depth:)` before its closure runs. 32 tables
+  recorded in place in vectors, with a chain of 32 vectors of builders in the
+  innermost, took 336 KiB of the stack in a debug build.
 - `ArrayElement`'s `init(littleEndianBytes:at:)`, which reads a scalar at a
   fixed offset in bytes, as a struct's scalars lie, and which the generated
   structs read themselves with.
@@ -111,6 +156,88 @@ The first release.
   `UTF8Span` and copied with `String(copying:)`, where the standard library
   has them, from macOS 26 and iOS 26 on and on Linux, in about half the time
   that `String(validating:as:)`, which older systems use, takes for each
-  string.
+  string. Which of them a reader uses, or its own validator on Apple's
+  systems before 2024, is chosen once, with one check of the system's
+  version, rather than for each string: since the package's platforms
+  precede macOS 15 and 26, the check is a call to the runtime, which took
+  about 10 ns of each string's read on macOS 27. The comparison suite's
+  record reads in 0.84 of the time it took, its document of 100 rows in
+  0.96 to 0.97, and the lists suite's strings in 0.78 to 0.90. Through
+  `String(validating:as:)`, the path that macOS 15 takes, timed on macOS 27
+  with its first check made to fail, they read in 0.92, 0.98 and 0.90 to
+  0.94.
+- `TableWriter.writeStruct(size:)`, which reserves a struct's bytes, zeroed,
+  after one check of the table's length, and returns a `StructWriter`, a
+  nonescapable view of them whose `store(_:at:)` stores a scalar at its
+  offset, little-endian, and stops the program for one past the struct. The
+  code that tafla-gen generates writes its structs so, at constant offsets,
+  whose checks the compiler folds.
+- `TableSizer` and `TableWriter` are inlined into the code that calls them,
+  `TableSizer.init(fields:layout:)` and `byteLength` included, and throw
+  their errors from functions of their own, so that the generated code
+  counts a table of fixed fields as a constant length, and writes its
+  header, offsets and scalars with constant stores. `ByteWriter` holds its
+  memory's start and length as fields of their own, rather than a buffer
+  pointer whose count it recomputed and whose fields it reloaded after each
+  store. A nested table's slots are zeroed with stores of a constant size
+  rather than a call to `bzero`, and padding with one store. A native
+  string's UTF-8 is copied without copying the string, with its retain and
+  release, and from 16 to 64 bytes with overlapping 16-byte loads and
+  stores, where `memmove` copies 8 and then 1 byte at a time. The generated
+  code writes the comparison suite's record in 0.73 of the time it took,
+  its document of 100 rows in 0.79, its vector of 100 tables in 0.70 and
+  its array of 100 structs in 0.74, and vectors of short strings in
+  0.21–0.25 and of 256-byte strings in 0.42–0.57. `TableBuilder`, which
+  writes through `ByteWriter` too, takes 0.60–0.99 of its time on most of
+  the builder suite's shapes, and the same on the rest, within the
+  measurement's noise.
+- `TableBuilder` throws its errors from functions of their own, rather than
+  building and throwing a `BuildError` inline in every setter, and its
+  `setScalar`, which a caller in another module calls unspecialized,
+  converts a scalar's bits with one call rather than about 20 to its
+  witnesses: 89 instructions rather than 325. The table's header, slots
+  and vectors are written without overflow checks, within the length that
+  the setters checked, a field is put in its empty slot without destroying
+  the placeholder there, and padding is written with one store. A setter
+  of a `Double` is 40 instructions rather than 79. The hand-written codec
+  of the comparison suite writes its vector of 100 nested tables in 0.92
+  of the time it took, and its record and document of 100 rows in
+  0.97–0.98. The builder suite's tables recorded in place take 0.78–0.97
+  of their time on 14 of its 26 shapes, and its nested builders 0.90–0.99
+  on 19, and both the same on the rest, within the measurement's noise:
+  the one that measured 1.04, nested builders of 1,000 arrays of 63 bytes,
+  measured 1.01 when timed again.
+- `TableBuilder.setScalar(_:)` is always inlined into the setter of each
+  scalar type, `setFloat64(_:)` and the others, which called it and then
+  rebuilt its typed throw's result: a call and 11 instructions less for each
+  scalar. An item's setters still call the builder's. The builder suite's
+  table of 20,000 `uint32`s takes 0.89 of the time it took from builders and
+  0.92 in place, its trees in place 0.97 and its vectors of tables 0.97–0.99,
+  and the rest the same, within the measurement's noise.
+- The arrays that `TableSizer.bytes(_:)` and `TableBuilder.bytes()` return,
+  and those that `Array(_:)` of an `ArrayView` and `boolArray(at:)` copy,
+  are allocated through `Array(_:)` of a collection that leaves them to be
+  written in place, rather than with
+  `Array(unsafeUninitializedCapacity:initializingWith:)`, whose allocation
+  isn't inlinable, and so looks up the metadata of the array's storage at
+  every call: 29 ns less for an array of 1,328 bytes on macOS, and 14 ns
+  less on Linux. In the comparison suite, tafla-gen writes its record in
+  0.63 of the time it took, its document of 100 rows in 0.77–0.82, its
+  array of 100 structs in 0.86 and its vector of 100 nested tables in 0.92,
+  and the hand-written codec in 0.76, 0.89, 0.84 and 0.98. Both read the
+  document of 100 rows, whose columns they copy into arrays, in 0.66–0.67.
+  The builder suite's smallest tables take 0.94–0.95 of their time, and the
+  rest the same, within the measurement's noise.
+- `TableBuilder.bytes()` writes the table with code specialized for its
+  offset type, `UInt8`, `UInt16` or `UInt32`, so that each offset is one
+  store rather than a switch on the offset type, and each scalar with one
+  store of 8 bytes where the table has room. Its fields are recorded as
+  before. The hand-written codec of the comparison suite writes its record
+  in 0.96 of the time it took, its document of 100 rows in 0.91 and its
+  array of 100 structs in 0.96, its vector of 100 nested tables in 1.04,
+  and the rest the same, within the measurement's noise. The builder
+  suite's tables recorded in place take 0.71–0.97 of their time on 24 of
+  its 26 shapes, and the same on the rest, and from nested builders
+  0.77–0.97 on 20 shapes and 0.98–1.01 on the rest.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

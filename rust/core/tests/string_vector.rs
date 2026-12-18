@@ -8,8 +8,6 @@
 
 mod common;
 
-use std::error::Error;
-
 use common::at_byte_offset;
 use proptest::{
     char,
@@ -262,97 +260,13 @@ fn test_reads_strings_long_and_short_of_ascii_and_others() {
     assert_eq!(view.get(3), Some(Ok(strings[3].as_str())));
 }
 
+/// A count that the caller passes, which the conformance suite can't give,
+/// is checked to leave its ends within the bytes, however large, before
+/// anything is allocated for it
 #[test]
-fn test_fails_for_the_strings_on_either_side_of_an_end_that_splits_a_character() {
-    let strings = ["a", "東", "京", "b"].map(str::to_owned);
-    let mut bytes = table_of(&strings, TableLayout::DEFAULT).unwrap();
-    // The end of the second string, after the table's offset, the count and
-    // the first end, a byte into the third string's character
-    bytes[12] += 1;
-    let view = view_of(&bytes);
-
-    assert_eq!(view.get(0), Some(Ok("a")));
-    assert!(matches!(
-        view.get(1),
-        Some(Err(DecodeError::InvalidUtf8 { position: 25, .. }))
-    ));
-    assert!(matches!(
-        view.get(2),
-        Some(Err(DecodeError::InvalidUtf8 { position: 29, .. }))
-    ));
-    assert_eq!(view.get(3), Some(Ok("b")));
-    assert_eq!(view.to_vec(), Err(view.get(1).unwrap().unwrap_err()));
-}
-
-#[test]
-fn test_names_the_first_byte_of_a_string_that_isnt_valid_utf8() {
-    for length in [3, 40] {
-        let strings = ["a".to_owned(), "b".repeat(length)];
-        let mut bytes = table_of(&strings, TableLayout::DEFAULT).unwrap();
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-        let view = view_of(&bytes);
-
-        let error = view.get(1).unwrap().unwrap_err();
-        assert!(matches!(
-            error,
-            DecodeError::InvalidUtf8 { position: 17, .. }
-        ));
-        assert_eq!(error.to_string(), "The string at 17 isn't valid UTF-8");
-        assert!(error.source().is_some());
-        assert_eq!(view.to_vec(), Err(error));
-    }
-}
-
-#[test]
-fn test_rejects_a_string_that_ends_before_the_string_before_it() {
-    // A count of 2 starts the first string after the ends, at 12, and its
-    // end is 13, but the second's is 12
-    let bytes = [2, 0, 0, 0, 13, 0, 0, 0, 12, 0, 0, 0, b'a'];
-    let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
-    let view = reader.get_str_vector(0).unwrap();
-
-    let error = DecodeError::ItemEndsBeforeStart { start: 13, end: 12 };
-    assert_eq!(view.get(0), Some(Ok("a")));
-    assert_eq!(view.get(1), Some(Err(error.clone())));
-    assert_eq!(view.iter().nth(1), Some(Err(error.clone())));
-    assert_eq!(
-        reader.get_str_vector_item(0, 2, 1),
-        Some(Err(error.clone()))
-    );
-    assert_eq!(view.to_vec(), Err(error));
-}
-
-#[test]
-fn test_rejects_a_string_that_ends_past_the_bytes() {
-    let bytes = [1, 0, 0, 0, 10, 0, 0, 0, b'a'];
-    let view = TableReader::new(&bytes, TableLayout::DEFAULT)
-        .get_str_vector(0)
-        .unwrap();
-
-    let error = DecodeError::OutOfRange {
-        position: 8,
-        byte_length: 2,
-        available: 9,
-    };
-    assert_eq!(view.get(0), Some(Err(error.clone())));
-    assert_eq!(view.to_vec(), Err(error));
-}
-
-#[test]
-fn test_rejects_an_impossible_count_before_anything_allocates_for_it() {
+fn test_rejects_an_impossible_count_passed_before_anything_allocates_for_it() {
     let reader = TableReader::new(&[255, 255, 255, 255], TableLayout::DEFAULT);
 
-    let error = DecodeError::OutOfRange {
-        position: 4,
-        byte_length: 4 * 0xffff_ffff,
-        available: 4,
-    };
-    assert_eq!(reader.get_str_vector(0).unwrap_err(), error);
-
-    // A count that the caller passes is checked to leave its ends within the
-    // bytes too, however large
     for count in [1, 0xffff_ffff, usize::MAX] {
         let item = reader.get_str_vector_item(0, count, 0);
         assert!(
@@ -379,36 +293,35 @@ fn test_finds_no_string_past_the_count() {
     assert_eq!(view.iter().nth(2), None);
 }
 
+// Strings whose bytes sum to 2^64 share them: 2^20 of one string of 16 TiB,
+// from a read-only mapping of zero pages, which takes address space but no
+// memory. A 32-bit target can't address it, and Miri can't map it.
 #[test]
-fn test_fills_a_table_of_short_offsets_and_rejects_a_byte_more() {
-    for offset_type in [OffsetType::Uint8, OffsetType::Uint16] {
-        let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-        let width = offset_type.size();
-        let max = offset_type.max_value() as usize;
-        // Two offsets, a uint8, and the vector's count and its one end
-        let room = max - 4 * width - 1;
-        let longest = "a".repeat(room);
-        let too_long = "a".repeat(room + 1);
+#[cfg(all(
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[cfg_attr(miri, ignore = "maps 16 TiB")]
+fn test_rejects_strings_whose_bytes_sum_past_u64_max_and_leaves_the_builder_as_it_was() {
+    let zeros = zero_pages::ZeroPages::map(1 << 44);
+    let strings = vec![zeros.as_str(); 1 << 20];
+    let too_long = BuildError::TooLong {
+        index: 0,
+        length: u64::MAX,
+        offset_type: OffsetType::Uint32,
+    };
 
-        let mut builder = TableBuilder::new(2, layout).unwrap();
-        builder.set_u8(7).unwrap();
-        assert_eq!(
-            builder.set_str_vector(vec![too_long.as_str()]),
-            Err(BuildError::TooLong {
-                index: 1,
-                length: max as u64 + 1,
-                offset_type
-            })
-        );
-        builder.set_str_vector(vec![longest.as_str()]).unwrap();
-        let bytes = builder.to_bytes().unwrap();
+    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    assert_eq!(builder.set_str_vector(strings.as_slice()), Err(too_long));
+    builder.set_str_vector(vec!["a"]).unwrap();
+    assert_eq!(
+        builder.to_bytes(),
+        table_of(&["a".to_owned()], TableLayout::DEFAULT)
+    );
 
-        let reader = TableReader::new(&bytes, layout);
-        assert_eq!(bytes.len(), max);
-        assert_eq!(reader.get_u8(reader.root_offset(0).unwrap()), Ok(7));
-        let view = reader.get_str_vector(reader.root_offset(1).unwrap());
-        assert_eq!(view.unwrap().to_vec(), Ok(vec![longest.as_str()]));
-    }
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_str_vector(&strings);
+    assert_eq!(sizer.byte_length(), Err(too_long));
 }
 
 #[test]
@@ -466,4 +379,76 @@ fn test_writes_strings_borrowed_owned_and_of_any_type_alike() {
     let mut writer = sizer.writer().unwrap();
     writer.set_str_vector(0, &borrowed);
     assert_eq!(writer.into_bytes(), Ok(expected));
+}
+
+#[cfg(all(
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod zero_pages {
+    use std::ffi::c_void;
+
+    /// A read-only mapping of zero pages, which are valid UTF-8
+    pub struct ZeroPages {
+        address: *mut c_void,
+        length: usize,
+    }
+
+    impl ZeroPages {
+        const PROT_READ: i32 = 1;
+        const MAP_PRIVATE: i32 = 2;
+        #[cfg(target_os = "linux")]
+        const MAP_ANONYMOUS: i32 = 0x20;
+        #[cfg(target_os = "macos")]
+        const MAP_ANONYMOUS: i32 = 0x1000;
+
+        pub fn map(length: usize) -> Self {
+            unsafe extern "C" {
+                fn mmap(
+                    address: *mut c_void,
+                    length: usize,
+                    protection: i32,
+                    flags: i32,
+                    file: i32,
+                    offset: i64,
+                ) -> *mut c_void;
+            }
+
+            // SAFETY: an anonymous mapping at an address the system chooses
+            let address = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    length,
+                    Self::PROT_READ,
+                    Self::MAP_PRIVATE | Self::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            // MAP_FAILED
+            assert_ne!(address.addr(), usize::MAX, "can't map {length} bytes");
+
+            Self { address, length }
+        }
+
+        pub const fn as_str(&self) -> &str {
+            // SAFETY: the mapping is readable for its length while `self` lives,
+            // and its zero bytes are UTF-8
+            unsafe {
+                let bytes = std::slice::from_raw_parts(self.address.cast::<u8>(), self.length);
+                std::str::from_utf8_unchecked(bytes)
+            }
+        }
+    }
+
+    impl Drop for ZeroPages {
+        fn drop(&mut self) {
+            unsafe extern "C" {
+                fn munmap(address: *mut c_void, length: usize) -> i32;
+            }
+
+            // SAFETY: the mapping that `map()` made, which nothing borrows now
+            unsafe { munmap(self.address, self.length) };
+        }
+    }
 }

@@ -142,6 +142,11 @@ final class Utf8 {
      * @throws CharacterCodingException if the bytes aren't valid UTF-8
      */
     static String decode(byte[] bytes, int offset, int length) throws CharacterCodingException {
+        // The constructor allocates a String for no bytes too, and takes as long as for a short one
+        if (length == 0) {
+            return "";
+        }
+
         // The String constructor replaces each invalid sequence with U+FFFD, and decodes faster than
         // a CharsetDecoder, so a string without U+FFFD was valid. A string with it is decoded again
         // strictly, to tell a U+FFFD in the bytes from a replaced sequence.

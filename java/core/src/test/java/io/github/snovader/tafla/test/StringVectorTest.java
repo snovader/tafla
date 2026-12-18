@@ -4,6 +4,7 @@ import io.github.snovader.tafla.*;
 import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
 
+import java.nio.*;
 import java.nio.charset.*;
 import java.util.*;
 import java.util.function.*;
@@ -49,7 +50,7 @@ public class StringVectorTest {
         }
 
         assertEquals(strings.size(), view.size());
-        assertEquals(strings, List.of(reader.getStringVector(reader.rootOffset(0))));
+        assertEquals(strings, List.of(reader.getStrings(reader.rootOffset(0))));
         assertEquals(strings, each);
         assertEquals(strings, List.copyOf(view));
     }
@@ -135,6 +136,12 @@ public class StringVectorTest {
         assertThrows(UnsupportedOperationException.class, () -> view.add("c"));
         assertEquals(List.of("a", "b"), view);
         assertArrayEquals(new String[] {"a", "b"}, view.toArray(String[]::new));
+
+        var strings = view.iterator();
+        strings.next();
+        strings.next();
+        assertFalse(strings.hasNext());
+        assertThrows(NoSuchElementException.class, strings::next);
     }
 
     // Reading every string at once reads what reading each string reads
@@ -174,7 +181,7 @@ public class StringVectorTest {
         try {
             view = new StringVector(reader, position);
         } catch (DecodeException expected) {
-            assertThrows(DecodeException.class, () -> reader.getStringVector(position));
+            assertThrows(DecodeException.class, () -> reader.getStrings(position));
             return;
         }
 
@@ -187,7 +194,7 @@ public class StringVectorTest {
             return strings;
         });
 
-        assertEquals(each, outcomeOf(() -> List.of(reader.getStringVector(position))), "Every string at once");
+        assertEquals(each, outcomeOf(() -> List.of(reader.getStrings(position))), "Every string at once");
         assertEquals(each, outcomeOf(() -> List.copyOf(view)), "Each string in order");
     }
 
@@ -213,63 +220,6 @@ public class StringVectorTest {
         assertEquals(String.format("Item %d is outside the vector of 2 at 4", index), exception.getMessage());
     }
 
-    @Example
-    void should_reject_an_impossible_count_before_anything_allocates_for_it() {
-        var reader = new TableReader(new byte[] {-1, -1, -1, -1});
-
-        assertThrows(DecodeException.class, () -> reader.getStringVector(0));
-        assertThrows(DecodeException.class, () -> new StringVector(reader, 0));
-    }
-
-    @Example
-    void should_reject_the_strings_on_either_side_of_an_end_that_splits_a_character_and_read_the_others() {
-        var bytes = tableOf(List.of("a", "東", "京", "b"));
-        // The end of the second string, after the table's offset, the count and the first end
-        bytes[4 + 4 + 4]--;
-        var view = viewOf(bytes);
-
-        assertEquals("a", view.get(0));
-        assertThrows(DecodeException.class, () -> view.get(1));
-        assertThrows(DecodeException.class, () -> view.get(2));
-        assertEquals("b", view.get(3));
-        assertThrows(DecodeException.class, () -> new TableReader(bytes).getStringVector(4));
-
-        var strings = view.iterator();
-        assertEquals("a", strings.next());
-        assertThrows(DecodeException.class, strings::next);
-        assertThrows(DecodeException.class, strings::next);
-        assertEquals("b", strings.next());
-        assertFalse(strings.hasNext());
-        assertThrows(NoSuchElementException.class, strings::next);
-    }
-
-    @Example
-    void should_iterate_from_the_end_of_a_string_that_ends_before_it_starts_or_past_the_bytes_as_get_does() {
-        var strings = List.of("ab", "cd", "ef", "gh");
-        // The end of the second string, after the table's offset, the count and the first end:
-        // a byte before the string starts, and then past the bytes
-        for (var end : new int[] {21, 127}) {
-            var bytes = tableOf(strings);
-            bytes[4 + 4 + 4] = (byte) end;
-            var view = viewOf(bytes);
-
-            var each = new ArrayList<>();
-            for (int index = 0; index < view.size(); index++) {
-                var item = index;
-                each.add(outcomeOf(() -> List.of(view.get(item))));
-            }
-            var iterated = new ArrayList<>();
-            for (var iterator = view.iterator(); iterator.hasNext();) {
-                iterated.add(outcomeOf(() -> List.of(iterator.next())));
-            }
-
-            assertEquals(List.of("ab"), each.get(0));
-            assertInstanceOf(String.class, each.get(1));
-            assertEquals(List.of("gh"), each.get(3));
-            assertEquals(each, iterated);
-        }
-    }
-
     @Property(generation = GenerationMode.EXHAUSTIVE)
     void should_name_the_position_of_a_string_that_isnt_valid_UTF_8(@ForAll @IntRange(min = 1, max = 70) int length) {
         var bytes = tableOf(List.of("a", "b".repeat(length)));
@@ -281,6 +231,48 @@ public class StringVectorTest {
         assertEquals("The string at 17 isn't valid UTF-8", exception.getMessage());
         assertInstanceOf(CharacterCodingException.class, exception.getCause());
         assertEquals("a", view.get(0));
+    }
+
+    // Viewed and read at once
+
+    @Example
+    void should_view_the_vector_with_getStringVector_as_the_constructor_does() {
+        var reader = new TableReader(tableOf(List.of("north", "Ö", "東")));
+        var position = reader.rootOffset(0);
+
+        var view = reader.getStringVector(position);
+
+        assertEquals(3, view.size());
+        assertEquals("東", view.get(2));
+        assertEquals(List.of(reader.getStrings(position)), List.copyOf(view));
+    }
+
+    @Example
+    void should_read_an_earlier_string_through_the_view_where_getStrings_throws_for_a_later_one() {
+        var bytes = tableOf(List.of("first", "second", "third"));
+        bytes[bytes.length - 1] = (byte) 0xff;
+        var reader = new TableReader(bytes);
+        var position = reader.rootOffset(0);
+        var message = "The string at " + (bytes.length - 5) + " isn't valid UTF-8";
+
+        var view = reader.getStringVector(position);
+
+        assertEquals("first", view.get(0));
+        assertEquals("second", view.get(1));
+        assertEquals(message, assertThrows(DecodeException.class, () -> view.get(2)).getMessage());
+        assertEquals(message, assertThrows(DecodeException.class, () -> reader.getStrings(position)).getMessage());
+    }
+
+    @Example
+    void should_throw_from_getStringVector_for_ends_outside_the_bytes_as_getStrings_does() {
+        var bytes = tableOf(List.of("a", "b"));
+        var position = new TableReader(bytes).rootOffset(0);
+        // A count of 1,000 strings, whose ends the bytes can't hold
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(position, 1000);
+        var reader = new TableReader(bytes);
+
+        assertThrows(DecodeException.class, () -> reader.getStringVector(position));
+        assertThrows(DecodeException.class, () -> reader.getStrings(position));
     }
 
     // Vectors that writers reject
@@ -310,7 +302,7 @@ public class StringVectorTest {
         var reader = new TableReader(bytes, layout);
         assertEquals(max, bytes.length);
         assertEquals(7, reader.getUint8(reader.rootOffset(0)));
-        assertArrayEquals(new String[] {"a".repeat(room)}, reader.getStringVector(reader.rootOffset(1)));
+        assertArrayEquals(new String[] {"a".repeat(room)}, reader.getStrings(reader.rootOffset(1)));
     }
 
     @Example

@@ -15,17 +15,17 @@ public struct Variant {
     }
 }
 
-/// A variant's fastest and median call, and what a call allocates
+/// A variant's times per call in nanoseconds and positions in round order.
 public struct Measurement: Sendable {
     public let name: String
-    /// The fastest round's time per call in nanoseconds, a fraction, since a
-    /// call can take less than a nanosecond
-    public let fastest: Double
-    /// The median round's time per call, which load from other processes
-    /// moves away from the fastest
-    public let median: Double
-    /// What a call allocates, where the harness can count it
+    public let aa: Bool
+    public let repetitions: Int
+    public let samples: [Double]
+    public let positions: [Int]
     public let allocated: Allocated?
+
+    public var fastest: Double { samples.min()! }
+    public var median: Double { samples.sorted()[samples.count / 2] }
 }
 
 /// How long each variant runs
@@ -42,53 +42,74 @@ public struct Options: Sendable {
     }
 }
 
-/// Times the variants interleaved: every round runs each of them once, in
-/// alternating order, and the fastest round counts. Load from other processes
-/// then slows every variant alike, and only for some rounds.
-///
-/// A round of a variant repeats its call for about `sampleTime`. The
-/// repetitions are counted from the variant's first calls, and then again
-/// from its fastest warm-up round. Then it counts what each variant's calls
-/// allocate, apart from the timed rounds.
-public func measure(_ variants: [Variant], options: Options) throws -> [Measurement] {
+/// Time each variant and a copy of the first loop in whole rotations.
+/// Every variant takes each position and follows each other variant equally
+/// often within rounds. Allocation counts are measured separately.
+public func measure(_ inputs: [Variant], options: Options) throws -> [Measurement] {
+    guard let first = inputs.first, options.rounds > 0, options.sampleTime > .zero else {
+        throw MeasurementError.invalidOptions
+    }
+    let variants = inputs + [Variant(name: first.name + " A/A", loop: first.loop)]
+    let orders = rotation(variants.count)
+    let rotations = (options.rounds - 1) / orders.count + 1
+    let (count, overflow) = rotations.multipliedReportingOverflow(by: orders.count)
+    guard !overflow else { throw MeasurementError.invalidOptions }
+
     var repetitions = try variants.map { variant in
         try calibrate(variant, sampleTime: options.sampleTime)
     }
-
     if options.warmupRounds > 0 {
-        let warm = try rounds(of: variants, repetitions: repetitions, count: options.warmupRounds)
-        for (index, samples) in warm.enumerated() {
-            repetitions[index] = repetitionsOf(perCall: samples.min()!, sampleTime: options.sampleTime)
+        let warm = try rounds(variants, repetitions, orders, count: options.warmupRounds)
+        for index in variants.indices {
+            repetitions[index] = repetitionsOf(perCall: warm[index].samples.min()!, sampleTime: options.sampleTime)
         }
     }
 
-    let timed = try rounds(of: variants, repetitions: repetitions, count: options.rounds)
-
+    let timed = try rounds(variants, repetitions, orders, count: count)
     return try variants.indices.map { index in
-        let samples = timed[index].sorted()
-
-        return Measurement(
+        Measurement(
             name: variants[index].name,
-            fastest: samples[0],
-            median: samples[samples.count / 2],
+            aa: index == inputs.count,
+            repetitions: repetitions[index],
+            samples: timed[index].samples,
+            positions: timed[index].positions,
             allocated: try allocated(by: variants[index], calls: repetitions[index])
         )
     }
 }
 
-/// Runs rounds of the variants, each once a round, in alternating order, and
-/// returns each one's time per call in every round, in nanoseconds
-func rounds(of variants: [Variant], repetitions: [Int], count: Int) throws -> [[Double]] {
-    var samples = [[Double]](repeating: [], count: variants.count)
+private enum MeasurementError: Error {
+    case invalidOptions
+}
 
+/// Williams' design. Shift 0, 1, n-1, 2, n-2, ... through all n labels.
+/// For odd n the reversed orders supply the other half of the ordered pairs.
+private func rotation(_ count: Int) -> [[Int]] {
+    let first = (0..<count).map { position in
+        position.isMultiple(of: 2) ? count - position / 2 : (position + 1) / 2
+    }
+    var orders = (0..<count).map { shift in first.map { ($0 + shift) % count } }
+    if !count.isMultiple(of: 2) {
+        orders += orders.map { Array($0.reversed()) }
+    }
+    return orders
+}
+
+private struct Rounds {
+    var samples: [Double] = []
+    var positions: [Int] = []
+}
+
+private func rounds(_ variants: [Variant], _ repetitions: [Int], _ orders: [[Int]], count: Int) throws -> [Rounds] {
+    var timed = Array(repeating: Rounds(), count: variants.count)
     for round in 0..<count {
-        for position in variants.indices {
-            let index = round % 2 == 0 ? position : variants.count - 1 - position
-            samples[index].append(try perCall(variants[index], calls: repetitions[index]))
+        for (position, index) in orders[round % orders.count].enumerated() {
+            let time = try perCall(variants[index], calls: repetitions[index])
+            timed[index].samples.append(time)
+            timed[index].positions.append(position)
         }
     }
-
-    return samples
+    return timed
 }
 
 /// Returns the time per call of `calls` calls of a variant, in nanoseconds.

@@ -84,6 +84,43 @@ func readSeries(bytes []byte) (string, error) {
 	return fmt.Sprint(latitude, " ", timeZone, " ", values.Slice()), nil
 }
 
+func ExampleTableReader_Uint32Offsets() {
+	point, err := tafla.NewTableBuilder(2, tafla.TableLayout{})
+	if err != nil {
+		panic(err)
+	}
+	_ = point.SetFloat32(59.33)
+	_ = point.SetFloat32(18.07)
+
+	builder, err := tafla.NewTableBuilder(2, layout)
+	if err != nil {
+		panic(err)
+	}
+	_ = builder.SetString("Stockholm")
+	_ = builder.SetTable(point)
+	bytes, err := builder.Bytes()
+	if err != nil {
+		panic(err)
+	}
+
+	// The layout's offsets are uint32s, which Uint32Offsets finds in code
+	// that inlines into this function, rather than in calls
+	reader := tafla.NewTableReader(bytes, layout)
+	offsets := reader.Uint32Offsets()
+
+	table, err := offsets.RootOffset(1)
+	if err != nil {
+		panic(err)
+	}
+	position, err := offsets.FieldOffset(table, 1)
+	if err != nil {
+		panic(err)
+	}
+	longitude, err := reader.GetFloat32(position)
+	fmt.Println(longitude, err)
+	// Output: 18.07 <nil>
+}
+
 func ExampleDecodeError() {
 	reader := tafla.NewTableReader([]byte{4, 0, 0, 0}, tafla.TableLayout{})
 	_, err := reader.GetFloat64(0)

@@ -1117,12 +1117,12 @@ class StringVectors:
         """
         reader = self._reader
         id = reader.get_uint32(reader.root_offset(0))
-        tags = reader.get_string_vector(reader.root_offset(1))
+        tags = reader.get_strings(reader.root_offset(1))
         labels = reader.root_offset(2)
         return (
             id,
             tags,
-            (reader.get_string_vector(reader.field_offset(labels, 0)),),
+            (reader.get_strings(reader.field_offset(labels, 0)),),
             EntryVector(reader, reader.root_offset(3)),
         )
 
@@ -1136,12 +1136,12 @@ class StringVectors:
         """
         reader = TableReader(data, cls._LAYOUT)
         id = reader.get_uint32(reader.root_offset(0))
-        tags = reader.get_string_vector(reader.root_offset(1))
+        tags = reader.get_strings(reader.root_offset(1))
         labels = reader.root_offset(2)
         return (
             id,
             tags,
-            (reader.get_string_vector(reader.field_offset(labels, 0)),),
+            (reader.get_strings(reader.field_offset(labels, 0)),),
             EntryVector(reader, reader.root_offset(3)),
         )
 
@@ -1195,9 +1195,7 @@ class Labels:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return {
-            "values": reader.get_string_vector(reader.field_offset(self._position, 0)),
-        }
+        return {"values": reader.get_strings(reader.field_offset(self._position, 0))}
 
     def field_values(self) -> LabelsFieldValues:
         """Reads every field's value into a tuple, in the fields' order, as its getter
@@ -1206,7 +1204,7 @@ class Labels:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return (reader.get_string_vector(reader.field_offset(self._position, 0)),)
+        return (reader.get_strings(reader.field_offset(self._position, 0)),)
 
 
 class LabelsFields(TypedDict):
@@ -1258,7 +1256,7 @@ class Entry:
         reader = self._reader
         return {
             "key": reader.get_string(reader.field_offset(self._position, 0)),
-            "aliases": reader.get_string_vector(reader.field_offset(self._position, 1)),
+            "aliases": reader.get_strings(reader.field_offset(self._position, 1)),
         }
 
     def field_values(self) -> EntryFieldValues:
@@ -1270,7 +1268,7 @@ class Entry:
         reader = self._reader
         return (
             reader.get_string(reader.field_offset(self._position, 0)),
-            reader.get_string_vector(reader.field_offset(self._position, 1)),
+            reader.get_strings(reader.field_offset(self._position, 1)),
         )
 
 
@@ -1394,7 +1392,7 @@ class NarrowStringVectors:
         """
         reader = self._reader
         return {
-            "names": reader.get_string_vector(reader.root_offset(0)),
+            "names": reader.get_strings(reader.root_offset(0)),
             "count": reader.get_uint8(reader.root_offset(1)),
         }
 
@@ -1406,7 +1404,7 @@ class NarrowStringVectors:
         """
         reader = self._reader
         return (
-            reader.get_string_vector(reader.root_offset(0)),
+            reader.get_strings(reader.root_offset(0)),
             reader.get_uint8(reader.root_offset(1)),
         )
 
@@ -1420,7 +1418,7 @@ class NarrowStringVectors:
         """
         reader = TableReader(data, cls._LAYOUT)
         return (
-            reader.get_string_vector(reader.root_offset(0)),
+            reader.get_strings(reader.root_offset(0)),
             reader.get_uint8(reader.root_offset(1)),
         )
 
@@ -1727,8 +1725,9 @@ class Segment:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Segments don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1873,8 +1872,9 @@ class Point:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Points don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1936,8 +1936,9 @@ class Point:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Points don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -2151,8 +2152,9 @@ class Packed:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Packeds don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -2246,8 +2248,9 @@ class Packed:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Packeds don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -2422,8 +2425,9 @@ class Documented:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Documenteds don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -2485,8 +2489,9 @@ class Documented:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Documenteds don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -3092,8 +3097,9 @@ class Mark:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Marks don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -3263,8 +3269,9 @@ class Turn:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Turns don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -3326,8 +3333,9 @@ class Turn:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Turns don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(

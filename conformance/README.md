@@ -5,8 +5,11 @@ implementation of tafla reads each table back, compares its values with the
 table's description in `cases.json`, and rebuilds it with its own
 `TableBuilder`, byte for byte. Corrupted and truncated tables must fail with a
 decode error, and tables that differ from a valid one only in bytes that
-readers accept, such as a bool's, must read its values. That makes "one
-format, several implementations" a checked claim.
+readers accept, such as a bool's, must read its values. Reads of bytes that
+aren't a table's give the value or error of each getter at the limits of its
+bytes, and rejections the tables that builders can't write, with the largest
+neighbour that they can. That makes "one format, several implementations" a
+checked claim.
 
 | Implementation | Test                                                                         |
 | -------------- | ---------------------------------------------------------------------------- |
@@ -14,7 +17,7 @@ format, several implementations" a checked claim.
 | Python         | `python/core/tests/test_conformance.py`                                      |
 | Java           | `java/core/src/test/java/io/github/snovader/tafla/test/ConformanceTest.java` |
 | Rust           | `rust/core/tests/conformance.rs`                                             |
-| Go             | `go/conformance_test.go`                                                     |
+| Go             | `go/tests/conformance_test.go`                                               |
 | C++            | `cpp/tests/conformance_test.cpp`                                             |
 | Swift          | `swift/Tests/TaflaTests/ConformanceTests.swift`                              |
 | C#             | `csharp/tests/Tafla.Tests/ConformanceTests.cs`                               |
@@ -55,7 +58,7 @@ every implementation has to follow.
 ## Descriptions
 
 `cases.json` holds
-`{ "valid": [...], "equivalent": [...], "invalid": [...], "conversions": [...] }`,
+`{ "valid": [...], "equivalent": [...], "invalid": [...], "conversions": [...], "reads": [...], "rejections": [...] }`,
 and is ASCII: every
 other character in a string is a `\u` escape, with characters outside the
 Basic Multilingual Plane as surrogate pairs, which JSON parsers combine.
@@ -121,8 +124,8 @@ Each field has a `type`:
 - A `bool[]` is the uint8 array of its bools' bytes, 1 and 0, which
   `setBoolArray()` writes as `setUint8Array()` would write those bytes, and
   `getBoolArray()` reads each byte as true when it isn't 0.
-- A `string[]` is a vector of strings, read with `getStringVector()`. Each of
-  its strings is also found from its ends alone, with
+- A `string[]` is a vector of strings, read at once with `getStrings()`. Each
+  of its strings is also found from its ends alone, with
   `getStringVectorItem()`, and compared with the string that reading every
   string finds, as a vector's items are.
 - 64-bit integers are strings, since JSON numbers lose precision past 2^53 in
@@ -152,7 +155,7 @@ in place. A nested table that has no header and its parent's offset type is
 read in place, within its parent's bytes, as `SPEC.md` describes: a vector
 item from its position, from `getVectorOffsets()`. Any other is read as a
 table of its own, with a reader of its own layout: a vector item from its
-bytes, from `getVector()`, and a table field from its position to the end of
+bytes, from `getVectorItemBytes()`, and a table field from its position to the end of
 its parent, since its length isn't written. The suite only nests tables
 without a header with `setTable()`.
 
@@ -208,7 +211,8 @@ same value from either.
     "file": "invalid/invalid-utf8-continuation.bin",
     "case": "strings",
     "corruption": { "kind": "overwrite", "at": 49, "bytes": [128] },
-    "field": 2
+    "field": 2,
+    "error": { "kind": "invalid-utf8", "position": 45 }
 }
 ```
 
@@ -220,6 +224,107 @@ decode error: `DecodeError` in TypeScript, Python, Rust, C++ and Swift,
 checked. `corruption` records how the bytes differ from the valid case's: cut
 to `length` bytes with `"kind": "truncate"`, or with `bytes` written at `at`
 with `"kind": "overwrite"`. Readers read the file rather than apply it.
+
+`error`, when a case has one, is the decode error that reading `field` fails
+with, by its kind and numbers, which every implementation reports alike:
+
+| `kind`                   | Numbers                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `out-of-range`           | `position`, `byteLength` and `available`: a read of `byteLength` bytes at `position` of `available` |
+| `invalid-utf8`           | `position`: where the string's length lies, or where a string of a vector of strings starts |
+| `item-ends-before-start` | `position` and `end`: where a vector item or string starts, and where its end says it ends |
+
+An error's message isn't described: each language words its own. A case
+without an `error` fails with an error that depends on the host, which the
+case's `description` explains: on a 64-bit host, an offset of 2^32 - 1 adds
+to a position past the bytes, which fails reading what lies there, and on a
+32-bit host, the offset itself fails, since a position can't hold it.
+
+### Reads
+
+```json
+{
+    "name": "vector-item-ends-before-start",
+    "description": "The first of two vector items, which starts after the ends, at 12, and ends at 11",
+    "bytes": [2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0],
+    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+    "read": "vector",
+    "position": 0,
+    "index": 0,
+    "error": { "kind": "item-ends-before-start", "position": 12, "end": 11 }
+}
+```
+
+One getter's read of `bytes`, which aren't a table's, with a reader of
+`layout`, at `position`: the limits of each getter's bytes, which a table's
+fields can't reach without corrupting the fields around them. `read` names
+the getter by the field type that it reads, as `getFloat64()` for
+`float64`, or is `field-offset`, `fieldOffset(position, index)`. The read
+returns `value`, as a field of its type holds it, or fails with `error`, as
+an invalid case's. `index` is the vector's item, or the string of a vector of
+strings, that the read finds from its ends, and `size` the size of a struct,
+or of each struct of a `struct[]`, whose `value` is its bytes. A read of a
+vector without an `index` reads only its count and ends.
+
+### Rejections
+
+```json
+{
+    "name": "too-long-uint8",
+    "description": "A uint8 after a uint8[] of 252 bytes, which makes a table of uint8 offsets 256 bytes, ...",
+    "table": {
+        "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+        "fields": [
+            { "type": "uint8[]", "value": { "fill": 0, "length": 252 } },
+            { "type": "uint8", "value": 7 }
+        ]
+    },
+    "fails": { "at": "field", "field": 1 },
+    "error": { "kind": "too-long", "index": 1, "length": 256, "offsetType": "uint8" },
+    "neighbour": {
+        "table": { "layout": { ... }, "fields": [{ "type": "uint8[]", "value": { "fill": 0, "length": 251 } }, ...] },
+        "length": 255
+    }
+}
+```
+
+A table that a builder can't write, which must fail at the step `fails`
+with the build error `error`, and its `neighbour`, the largest table like it
+that a builder writes, which must succeed at that step. A test builds the
+`table` with a builder of its `layout`, of `version` when it's versioned,
+and of `count` fields, or when it has no `count`, as many as `fields`, and sets
+each field in order, up to the step:
+
+- `{ "at": "constructor" }`: creating the builder.
+- `{ "at": "field", "field": i }`: setting field `i`. A neighbour of fewer
+  fields than `i` sets them all.
+- `{ "at": "finish" }`: writing the table's bytes.
+
+A neighbour with a `length` is then finished too, and must be that many
+bytes. One without is too long to write in a test, or is only created.
+
+A rejection's fields are a valid case's, except that a large value is
+described rather than stored:
+
+- An array's `value`, or a string of a `string[]`, may be
+  `{ "fill": value, "length": n }`: `n` copies of `value`, or of the
+  one-character string `value`.
+- A vector's `items` may be `{ "fill": item, "length": n }`: `n` copies of
+  one item, whose builder is built once and nested `n` times.
+- A `struct[]` holds its structs as their bytes, `bytes`, with their `size`
+  and `alignment`, which may be what no struct has, such as a size of 0.
+
+`error` is the build error, by its kind and numbers, which every
+implementation reports alike:
+
+| `kind`              | Numbers                                                                     |
+| ------------------- | --------------------------------------------------------------------------- |
+| `version-too-large` | `version` and `offsetType`: a version that the header's slot can't hold     |
+| `header-too-long`   | `fields` and `offsetType`: a header that the offset type can't address      |
+| `too-many-fields`   | `fields`: a field set past the builder's count                              |
+| `too-long`          | `index`, `length` and `offsetType`: the field that makes the table `length` bytes, past what the offset type addresses |
+| `incomplete`        | `set` and `fields`: a table finished, or nested, with `set` of its `fields` |
+| `not-whole-structs` | `length` and `size`: bytes that aren't a whole number of structs of `size`  |
 
 ### Cases of presence
 
@@ -253,10 +358,23 @@ An implementation's test loads `cases.json` and:
 3. Reads every equivalent table as its valid case describes it, and compares
    what it reads with the description.
 4. Reads every invalid table up to `field`, and checks that `field` fails with
-   a decode error.
+   a decode error, which has the case's `error`'s kind and numbers when it
+   has one.
 5. Writes every conversion's `value` with its setters of `type`, as a field
    and as an array's element, compares the bytes written with `bytes`, and
    reads `bytes` back as the value rounded.
+6. Performs every read, and compares what it returns with its `value`, or
+   its decode error with its `error`. A read of a vector item finds the item
+   in every way that the runtime has, which must agree.
+7. Builds every rejection up to its step, which must fail with its `error`,
+   and its neighbour, which must succeed, and when it has a `length`, finish
+   as that many bytes.
+
+Each test compares its errors' kinds and numbers: TypeScript's
+`error.detail`, Python's `kind` and attributes, Java's `kind()` and
+accessors, and the kinds and numbers that the other runtimes' errors already
+held. Messages aren't compared: each language words its own, and checks them
+in its own tests.
 
 ## Coverage
 
@@ -284,6 +402,12 @@ An implementation's test loads `cases.json` and:
 | Offsets, lengths, counts and item ends past the end        | `offset-past-end`, `array-length-*`, `bool-array-length-past-end`, `float16-array-length-*`, `float16-struct-array-count-past-end`, `string-length-past-end`, `struct-array-count-*`, `vector-*`, `string-vector-count-*`, `string-vector-end-*`, `nested-offset-past-end` |
 | A vector item or a string that ends before it starts       | `vector-item-ends-before-start`, `string-vector-item-ends-before-start`                             |
 | Invalid UTF-8, and an end that splits a character          | `invalid-utf8-*`, `string-vector-invalid-utf8-*`, `string-vector-end-splits-character`              |
+| The decode error of each invalid table, by kind and numbers | `error` in `invalid`                                                                               |
+| Each getter at the end of its bytes: scalars, float16s, structs, field offsets, arrays, strings, vectors and their items, and counts whose byte length overflows | `*-past-end`, `*-last-bytes`, `*-length-overflows`, `vector-*`, `string-vector-*` in `reads` |
+| Invalid UTF-8 of every kind, and vectors of strings whose ends split a character, end before they start, or past the bytes | `string-invalid-utf8-*`, `string-vector-*` in `reads` |
+| Tables too long for each offset type, by a field, a string of a vector of strings, or a vector past 4 GiB | `too-long-*`, `string-vector-too-long-*` in `rejections` |
+| Headers too long and versions too large for each offset type, sized or not | `header-too-long-*`, `version-too-large-*` in `rejections`                          |
+| Fields past the count, tables finished or nested incomplete, and bytes that aren't whole structs | `too-many-fields`, `incomplete*`, `not-whole-structs`, `struct-size-zero*` in `rejections` |
 | Absent fields, of every kind and in nested tables           | `presence/absent-*`                                                                                 |
 | Fields that a later revision appends, missing from a table | `presence/missing-fields*`                                                                          |
 
@@ -300,6 +424,10 @@ It doesn't cover:
   table.
 - Bools in structs, which are their uint8 to the runtimes. The tests of the
   code that tafla-gen generates from `schemas/all_types.tafla` cover them.
+- Positions, counts and sizes that a language's integers hold but the
+  suite's can't, such as negative positions, and panics for an index past a
+  vector's count, which each runtime's own tests check, with the messages of
+  its errors.
 
 ## Implementation notes
 
@@ -334,8 +462,10 @@ The tests follow each implementation's API where it differs:
   test parses `cases.json` with Foundation's `JSONDecoder`, rather than
   `JSONSerialization`, which drops a leading U+FEFF from a string, as the
   `strings` case holds.
-- Go's, C++'s, Swift's and C#'s readers return a `StringVector` of a
-  `string[]`, which holds the count as their `Vector` does, so their tests
+- Every reader's `getStringVector()`, or its language's form of the name,
+  returns a `StringVector` of a `string[]`, which holds the count. Go's,
+  C++'s, Swift's and C#'s `StringVector` holds it as their `Vector` does, and
+  those readers have no getter of one string that takes the count, so their tests
   find each string from its ends with the view's `Get(i)`, `get(i)`,
   subscript or indexer, rather than with a getter that takes the count.
   Java's `getStringVectorItem()`, Python's `get_string_vector_item()` and
@@ -345,3 +475,20 @@ The tests follow each implementation's API where it differs:
   its view, in order where the view iterates, and checks that every way
   returns the same strings, or fails with the same error, that of the first
   string that fails.
+- An int of 32 bits doesn't hold a count past 2^31 - 1, so on a 32-bit host,
+  Go's reader fails for such a vector's count where the count lies, with
+  the count as its byte length, rather than where the vector's ends would
+  lie, and its builder rejects a table past 2^31 - 1 bytes as too long. The
+  Go test expects those errors on a 32-bit host. C++'s lengths are 64-bit,
+  so it gives the suite's errors on i686 too.
+- A Java array holds up to 2^31 - 9 bytes and a .NET array
+  `Array.MaxLength`, so Java's and C#'s builders reject a table longer than
+  that as too long, on every host. Their tests, and Go's on a 32-bit host,
+  accept that error for a neighbour without a `length`, which is past 2 GiB.
+- TypeScript, Python and Java reject a version too large for its slot when
+  the layout is created, so their tests create it in the constructor step.
+- Python's `BuildError` names `set` `fields_set`, as Java's `fieldsSet()`
+  and C#'s `FieldsSet` do, and C#'s names `size` `StructSize`. Swift's
+  `itemEndsBeforeStart` names `position` `start`.
+- Under Miri, the Rust test skips the rejections with a fill longer than
+  1 MiB, which Miri interprets too slowly.

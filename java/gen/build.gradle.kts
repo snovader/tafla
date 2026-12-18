@@ -125,8 +125,18 @@ abstract class CompileGeneratorModule : DefaultTask() {
     }
 }
 
+// A module built elsewhere, which TAFLA_GEN_WASM names, as the release workflow builds one for
+// every package of tafla-gen, in place of the one that buildGeneratorModule builds. An empty
+// TAFLA_GEN_WASM, as a workflow sets from an expression without a value, names none.
+val prebuiltGeneratorModule =
+    providers.environmentVariable("TAFLA_GEN_WASM").orNull?.ifEmpty { null }
+
 val compileGeneratorModule = tasks.register<CompileGeneratorModule>("compileGeneratorModule") {
-    module = layout.file(buildGeneratorModule.map { it.outputs.files.singleFile })
+    if (prebuiltGeneratorModule != null) {
+        module = repository.file(prebuiltGeneratorModule)
+    } else {
+        module = layout.file(buildGeneratorModule.map { it.outputs.files.singleFile })
+    }
     className = "io.github.snovader.tafla.gen.CompiledGenerator"
 
     val generated = layout.buildDirectory.dir("generated/chicory")

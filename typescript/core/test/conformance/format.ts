@@ -29,6 +29,14 @@ export function headerSizeOf({
     return (Number(sized) + Number(versioned)) * OFFSET_SIZES[offsetType];
 }
 
+/** The bytes of a header slot, offset, length or count, little-endian */
+export function littleEndian(value: number, size: OffsetSize): number[] {
+    return Array.from(
+        { length: size },
+        (_, index) => Math.floor(value / 256 ** index) % 256
+    );
+}
+
 /**
  * Reads a header slot, offset, length or count, which are little-endian
  *

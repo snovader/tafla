@@ -1,21 +1,23 @@
 import { describe, expect, it } from 'hypotes';
 import { fc, it as property } from 'hypotes/fast-check';
 import {
+    BuildError,
     DecodeError,
     StringVector,
     TableBuilder,
     TableLayout,
     TableReader,
-    TableSizer
+    TableSizer,
+    type DecodeErrorDetail
 } from 'tafla';
-import { MAX_VALUES, STRINGS } from './conformance/arbitraries.ts';
+import { STRINGS } from './conformance/arbitraries.ts';
 
 const ENCODER = new TextEncoder();
 
 const VECTORS = fc.array(STRINGS, { maxLength: 8 });
 
 /** A table whose only field is a vector of `strings` */
-function tableOf(strings: readonly string[], layout?: TableLayout): Uint8Array {
+function tableOf(strings: string[], layout?: TableLayout): Uint8Array {
     const builder = new TableBuilder(1, layout);
     builder.setStringVector(strings);
 
@@ -33,7 +35,7 @@ describe('a vector of strings', () => {
         'should read back every string, at once and each from its ends alone',
         strings => {
             const view = viewOf(tableOf(strings));
-            const each = Array.from({ length: view.length() }, (_, index) => view.get(index));
+            const each = readEach(view);
 
             expect(view.length()).toBe(strings.length);
             expect(view.toArray()).toStrictEqual(strings);
@@ -90,7 +92,7 @@ describe('a vector of strings', () => {
     });
 });
 
-/** Strings of ASCII, which getStringVector() reads as one run */
+/** Strings of ASCII, which getStrings() reads as one run */
 const ASCII_VECTORS = fc.array(fc.string({ maxLength: 40 }), { minLength: 1, maxLength: 12 });
 
 /** Strings of ASCII among others, which a run holds and reads on their own */
@@ -101,7 +103,7 @@ const MIXED_VECTORS = fc.array(fc.oneof(fc.string({ maxLength: 40 }), STRINGS), 
 
 /**
  * Lists of many strings, mostly ASCII, whose bytes span several of the runs
- * that getStringVector() decodes, of at most 16 KiB
+ * that getStrings() decodes, of at most 16 KiB
  */
 const LONG_VECTORS = fc
     .tuple(
@@ -120,21 +122,27 @@ const LONG_VECTORS = fc
         return strings;
     });
 
-/** Every string of a view, each from its ends, or the error that reading one throws */
-function eachOrError(view: StringVector): unknown {
+/** Compare the first failing string too, including its position and the reason. */
+function readOrError(read: () => string[]): string[] | DecodeErrorDetail {
     try {
-        return Array.from({ length: view.length() }, (_, index) => view.get(index));
+        return read();
     } catch (error) {
-        return error;
+        if (error instanceof DecodeError && error.detail != null) {
+            return error.detail;
+        }
+
+        throw error;
     }
 }
 
-function allOrError(view: StringVector): unknown {
-    try {
-        return view.toArray();
-    } catch (error) {
-        return error;
-    }
+function readEach(view: StringVector): string[] {
+    return Array.from({ length: view.length() }, (_, index) => view.get(index));
+}
+
+function expectFailure(bytes: Uint8Array, detail: DecodeErrorDetail, layout?: TableLayout): void {
+    const view = viewOf(bytes, layout);
+    expect(readOrError(() => readEach(view))).toStrictEqual(detail);
+    expect(readOrError(() => view.toArray())).toStrictEqual(detail);
 }
 
 describe('reading every string at once', () => {
@@ -182,14 +190,8 @@ describe('reading every string at once', () => {
                 return;
             }
 
-            const each = eachOrError(view);
-            const all = allOrError(view);
-            if (each instanceof Error) {
-                expect(each).toBeInstanceOf(DecodeError);
-                expect(all).toBeInstanceOf(DecodeError);
-            } else {
-                expect(all).toStrictEqual(each);
-            }
+            const each = readOrError(() => readEach(view));
+            expect(readOrError(() => view.toArray())).toStrictEqual(each);
         }
     );
 
@@ -218,15 +220,109 @@ describe('reading every string at once', () => {
                 return;
             }
 
-            const each = eachOrError(view);
-            const all = allOrError(view);
-            if (each instanceof Error) {
-                expect(all).toBeInstanceOf(DecodeError);
-            } else {
-                expect(all).toStrictEqual(each);
-            }
+            const each = readOrError(() => readEach(view));
+            expect(readOrError(() => view.toArray())).toStrictEqual(each);
         }
     );
+
+    it.each([0, 31, 32, 33, 16_383, 16_384, 16_385])(
+        'should read a sparse list with %s payload bytes after two empty strings',
+        length => {
+            const strings = new Array<string>(8192).fill('');
+            strings[4096] = 'a'.repeat(length);
+            const view = viewOf(tableOf(strings));
+
+            const all = view.toArray();
+            expect(all).toStrictEqual(strings);
+            expect(all).toStrictEqual(readEach(view));
+        }
+    );
+
+    it('should read empty and ASCII strings after consecutive multibyte strings', () => {
+        const items = ['', '', 'é', '東', '🌍', '', 'abc', 'def'];
+        const strings = Array.from({ length: 8192 }, (_, i) => items[i % items.length]);
+        const view = viewOf(tableOf(strings));
+
+        const all = view.toArray();
+        expect(all).toStrictEqual(strings);
+        expect(all).toStrictEqual(readEach(view));
+    });
+
+    it.each(['uint8', 'uint16'] as const)(
+        'should read and reject a run of strings whose ends are %s',
+        offsetType => {
+            const layout = TableLayout.create({ offsetType });
+            const strings = [
+                ...new Array<string>(60).fill(''),
+                'a',
+                'y'.repeat(20),
+                'é',
+                '東',
+                '',
+                'z'.repeat(20),
+                'tail'.repeat(5)
+            ];
+            const bytes = tableOf(strings, layout);
+            const view = viewOf(bytes, layout);
+
+            const all = view.toArray();
+            expect(all).toStrictEqual(strings);
+            expect(all).toStrictEqual(readEach(view));
+
+            // The last string starts 20 bytes before the end
+            const position = bytes.length - 20;
+            bytes[bytes.length - 1] = 0xff;
+            expectFailure(bytes, { kind: 'invalid-utf8', position }, layout);
+            expectFailure(
+                bytes.subarray(0, -1),
+                {
+                    kind: 'out-of-range',
+                    position,
+                    byteLength: 20,
+                    available: bytes.length - 1
+                },
+                layout
+            );
+        }
+    );
+
+    it('should read strings of ASCII before and after the last multibyte character', () => {
+        const tail = Array.from({ length: 500 }, (_, i) => String(i).padStart(16, 'x'));
+        const strings = ['a', 'b', '東京', 'é', ...tail, '🌍', '', ...tail];
+        const view = viewOf(tableOf(strings));
+
+        expect(view.toArray()).toStrictEqual(strings);
+    });
+
+    it('should reject invalid UTF-8 before a later truncated string after many empty strings', () => {
+        const strings = new Array<string>(8192).fill('');
+        strings.push('a'.repeat(40), 'bad', 'last');
+        const bytes = tableOf(strings);
+        const position = bytes.length - 7;
+        bytes[position] = 0xff;
+
+        expectFailure(bytes, { kind: 'invalid-utf8', position });
+        expectFailure(bytes.subarray(0, -1), { kind: 'invalid-utf8', position });
+    });
+
+    it('should reject a decreasing end or truncated payload after a long valid prefix', () => {
+        const strings = new Array<string>(8192).fill('');
+        strings.push('a'.repeat(32), 'last');
+        const bytes = tableOf(strings);
+        const position = bytes.length - 4;
+
+        expectFailure(bytes.subarray(0, -1), {
+            kind: 'out-of-range',
+            position,
+            byteLength: 4,
+            available: bytes.length - 1
+        });
+
+        // Each end is relative to the vector, which follows the table's one offset.
+        const ends = new DataView(bytes.buffer, bytes.byteOffset);
+        ends.setUint32(4 + 4 * strings.length, position - 4 - 1, true);
+        expectFailure(bytes, { kind: 'item-ends-before-start', position, end: position - 1 });
+    });
 
     it('should read a string longer than a run among strings of ASCII', () => {
         const strings = [
@@ -247,17 +343,20 @@ describe('reading every string at once', () => {
         expect(viewOf(tableOf(strings)).toArray()).toStrictEqual(strings);
     });
 
-    it('should throw DecodeError for an end that splits a character within a run', () => {
-        const strings = ['first', 'a'.repeat(20), 'é東', 'b'.repeat(20), 'c'.repeat(20)];
-        const bytes = tableOf(strings);
-        // The end of 'é東', the third string, after the table's offset, the
-        // count and two ends, is a byte less, within 東
-        const view = new DataView(bytes.buffer);
-        const end = 4 + 4 + 2 * 4;
-        view.setUint32(end, view.getUint32(end, true) - 1, true);
+    it.each([0, 2])(
+        'should reject a split character after %s multibyte strings in a run',
+        count => {
+            const prefix = ['first', 'second', ...new Array<string>(count).fill('🌍')];
+            const bytes = tableOf([...prefix, 'é東', 'b'.repeat(40)]);
+            const ends = new DataView(bytes.buffer, bytes.byteOffset);
+            const end = 4 + 4 + prefix.length * 4;
+            const position = 4 + ends.getUint32(end - 4, true);
 
-        expect(() => viewOf(bytes).toArray()).toThrow(DecodeError);
-    });
+            // Move the end of 'é東' back one byte, splitting 東.
+            ends.setUint32(end, ends.getUint32(end, true) - 1, true);
+            expectFailure(bytes, { kind: 'invalid-utf8', position });
+        }
+    );
 
     it('should read a list whose first strings are ASCII and later ones aren’t', () => {
         const strings = [
@@ -289,8 +388,47 @@ describe('reading every string at once', () => {
         bytes[bytes.length - 1] = 0xff;
 
         expect(() => viewOf(bytes).toArray()).toThrow(
-            new DecodeError(`The string at ${bytes.length - 20} isn't valid UTF-8`)
+            new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 20 })
         );
+    });
+});
+
+describe('a vector of strings viewed and read at once', () => {
+    it('should view the vector with getStringVector(), as the view’s constructor does', () => {
+        const bytes = tableOf(['north', 'Ö', '東']);
+        const reader = new TableReader(bytes);
+        const view = reader.getStringVector(reader.rootOffset(0));
+
+        expect(view).toBeInstanceOf(StringVector);
+        expect(view.length()).toBe(3);
+        expect(view.get(2)).toBe('東');
+        expect(view.toArray()).toStrictEqual(reader.getStrings(reader.rootOffset(0)));
+    });
+
+    it('should read an earlier string through the view, where getStrings() throws for a later one', () => {
+        const bytes = tableOf(['first', 'second', 'third']);
+        bytes[bytes.length - 1] = 0xff;
+        const reader = new TableReader(bytes);
+        const position = reader.rootOffset(0);
+        const error = new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 5 });
+
+        const view = reader.getStringVector(position);
+
+        expect(view.get(0)).toBe('first');
+        expect(view.get(1)).toBe('second');
+        expect(() => view.get(2)).toThrow(error);
+        expect(() => reader.getStrings(position)).toThrow(error);
+    });
+
+    it('should throw from getStringVector() for ends that lie outside the bytes, as getStrings() does', () => {
+        const bytes = tableOf(['a', 'b']);
+        const reader = new TableReader(bytes);
+        const position = reader.rootOffset(0);
+        // A count of 1,000 strings, whose ends the bytes can't hold
+        new DataView(bytes.buffer).setUint32(position, 1000, true);
+
+        expect(() => reader.getStringVector(position)).toThrow(DecodeError);
+        expect(() => reader.getStrings(position)).toThrow(DecodeError);
     });
 });
 
@@ -305,69 +443,9 @@ describe('a vector of strings that readers reject', () => {
             );
         }
     );
-
-    it('should reject an impossible count before anything allocates for it', () => {
-        const reader = new TableReader(new Uint8Array([255, 255, 255, 255]));
-
-        expect(() => reader.getStringVector(0)).toThrow(DecodeError);
-        expect(() => new StringVector(reader, 0)).toThrow(DecodeError);
-    });
-
-    it('should throw DecodeError for the strings on either side of an end that splits a character, and read the others', () => {
-        const bytes = tableOf(['a', '東', '京', 'b']);
-        // The end of the second string, after the table's offset, the count
-        // and the first end
-        bytes[4 + 4 + 4]--;
-        const view = viewOf(bytes);
-
-        expect(view.get(0)).toBe('a');
-        expect(() => view.get(1)).toThrow(DecodeError);
-        expect(() => view.get(2)).toThrow(DecodeError);
-        expect(view.get(3)).toBe('b');
-        expect(() => view.toArray()).toThrow(DecodeError);
-    });
-
-    it.each([
-        ['a short string', 3],
-        ['a string too long to read a byte at a time', 40]
-    ])('should name the position of %s that isn’t valid UTF-8', (_, length) => {
-        const bytes = tableOf(['a', 'b'.repeat(length)]);
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-
-        expect(() => viewOf(bytes).get(1)).toThrow(
-            new DecodeError("The string at 17 isn't valid UTF-8")
-        );
-    });
 });
 
 describe('a vector of strings that writers reject', () => {
-    it.each(['uint8', 'uint16'] as const)(
-        'should fill a table of %s offsets, and throw RangeError for a byte more, leaving the builder as it was',
-        offsetType => {
-            const layout = TableLayout.create({ offsetType });
-            const size = layout.offsetSize();
-            // Two offsets, a uint8, and the vector's count and its one end
-            const room = MAX_VALUES[offsetType] - 4 * size - 1;
-            const builder = new TableBuilder(2, layout);
-            builder.setUint8(7);
-
-            expect(() => builder.setStringVector(['a'.repeat(room + 1)])).toThrow(
-                new RangeError(
-                    `Field 2 makes the table ${MAX_VALUES[offsetType] + 1} bytes, too long for ${offsetType} offsets`
-                )
-            );
-            builder.setStringVector(['a'.repeat(room)]);
-
-            const bytes = builder.bytes();
-            const reader = new TableReader(bytes, layout);
-            expect(bytes).toHaveLength(MAX_VALUES[offsetType]);
-            expect(reader.getUint8(reader.rootOffset(0))).toBe(7);
-            expect(reader.getStringVector(reader.rootOffset(1))).toStrictEqual(['a'.repeat(room)]);
-        }
-    );
-
     it('should throw RangeError for strings longer than those sized, without moving the writer', () => {
         const sizer = new TableSizer(1);
         sizer.addStringVector(['a', 'b']);
@@ -380,14 +458,17 @@ describe('a vector of strings that writers reject', () => {
         expect(writer.bytes()).toStrictEqual(tableOf(['a', 'b']));
     });
 
-    it('should throw RangeError from bytes() for strings shorter than those sized', () => {
+    it('should throw BuildError from bytes() for strings shorter than those sized', () => {
         const sizer = new TableSizer(1);
         sizer.addStringVector(['ab']);
         const writer = sizer.writer();
         writer.setStringVector(0, ['a']);
 
         expect(() => writer.bytes()).toThrow(
-            new RangeError("The fields wrote 13 of the table's 14 bytes")
+            new BuildError({ kind: 'not-as-sized', written: 13, length: 14 })
+        );
+        expect(() => writer.bytes()).toThrow(
+            expect.objectContaining({ detail: { kind: 'not-as-sized', written: 13, length: 14 } })
         );
     });
 });

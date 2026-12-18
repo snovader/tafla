@@ -102,6 +102,50 @@ public class RoundTripTest {
     }
 
     @Provide
+    Arbitrary<String> nestedWriteStrategies() {
+        return Arbitraries.of(List.copyOf(TaflaCodec.nestedDocumentWrites().keySet()));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_the_bytes_of_documents_in_place_by_each_strategy(
+        @ForAll("nestedWriteStrategies") String strategy,
+        @ForAll("documentRows") int rows
+    ) {
+        var writes = TaflaCodec.nestedDocumentWrites();
+        var workload = Objects.requireNonNull(writes.get(strategy));
+        var input = Workloads.documentInput(rows);
+        var bytes = workload.serialize(input);
+
+        assertEquals(TaflaCodec.IN_PLACE, writes.firstEntry().getKey());
+        assertArrayEquals(TaflaCodec.create().document().serialize(input), bytes);
+        assertReadBack(workload, input);
+        // The check that the nested writes run before timing
+        assertArrayEquals(bytes, Codecs.serializeAsChecked(workload, writes.firstEntry().getValue(), input));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_the_bytes_of_the_vector_in_place_by_each_strategy(@ForAll("nestedWriteStrategies") String strategy) {
+        var writes = TaflaCodec.nestedListWrites();
+        var workload = Objects.requireNonNull(writes.get(strategy));
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var bytes = workload.serialize(input);
+
+        assertEquals(List.copyOf(TaflaCodec.nestedDocumentWrites().keySet()), List.copyOf(writes.keySet()));
+        assertArrayEquals(TaflaCodec.create().list().serialize(input), bytes);
+        assertReadBack(workload, input);
+        assertArrayEquals(bytes, Codecs.serializeAsChecked(workload, writes.firstEntry().getValue(), input));
+    }
+
+    @Example
+    void should_fail_the_check_of_a_write_of_other_bytes_that_read_back() {
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var structs = TaflaCodec.create().structs();
+        var tables = TaflaCodec.create().list();
+
+        assertThrows(IllegalStateException.class, () -> Codecs.serializeAsChecked(structs, tables, input));
+    }
+
+    @Provide
     Arbitrary<String> listCodecs() {
         return Arbitraries.of(List.copyOf(StringListCodecs.all().keySet()));
     }
@@ -156,69 +200,6 @@ public class RoundTripTest {
         assertEquals(every, access.everyTable(tables));
         assertEquals(last, access.lastStruct(structs));
         assertEquals(every, access.everyStruct(structs));
-    }
-
-    @Provide
-    Arbitrary<BuilderShapes.Shape> builderShapes() {
-        return Arbitraries.of(BuilderShapes.ALL);
-    }
-
-    @Property(generation = GenerationMode.EXHAUSTIVE)
-    void should_build_each_shape_from_builders_as_in_place(@ForAll("builderShapes") BuilderShapes.Shape shape) {
-        var fromBuilders = shape.fromBuilders().buildChecked();
-        var inPlace = shape.inPlace().buildChecked();
-
-        assertArrayEquals(fromBuilders, inPlace);
-        assertSame(shape.fromBuilders(), BuilderShapes.variant(shape.fromBuilders().name()));
-        assertSame(shape.inPlace(), BuilderShapes.variant(shape.inPlace().name()));
-    }
-
-    /** The encoded size of each shape, in bytes, by the name of its variant from builders */
-    private static final Map<String, Integer> BUILDER_SHAPE_SIZES = Map.ofEntries(
-        Map.entry("chain of 10 builders", 1_228),
-        Map.entry("chain of 200 builders", 22_508),
-        Map.entry("chain of 400 builders", 44_908),
-        Map.entry("deep tree (depth 12 and fanout 2) of builders", 294_888),
-        Map.entry("wide tree (depth 4 and fanout 10) of builders", 542_216),
-        Map.entry("vector of 100000 builders of a uint32", 1_200_008),
-        Map.entry("vector of 5000 builders of a string", 1_600_008),
-        Map.entry("padded nesting of depth 1 from builders", 104_080),
-        Map.entry("padded nesting of depth 10 from builders", 104_224),
-        Map.entry("padded nesting of depth 100 from builders", 105_664),
-        Map.entry("padded nesting of depth 400 from builders", 110_464),
-        Map.entry("table of 1000 uint8 arrays of 63 B from builders", 71_004),
-        Map.entry("table of 1000 uint8 arrays of 255 B from builders", 263_004),
-        Map.entry("table of 100 int16 arrays of 1000 from builders", 200_804),
-        Map.entry("table of 100 float64 arrays of 1000 from builders", 801_216),
-        Map.entry("table of 2000 strings of 63 B from builders", 142_004),
-        Map.entry("table of 2000 strings of 64 B from builders", 144_004),
-        Map.entry("table of 2000 strings of 255 B from builders", 526_004),
-        Map.entry("table of 2000 strings of 256 B from builders", 528_004),
-        Map.entry("padded document of 1000 rows from builders", 12_040),
-        Map.entry("table of 16 strings of 8 B from builders", 260),
-        Map.entry("table of 100 strings of 8 B from builders", 1_604),
-        Map.entry("table of 20000 strings of 8 B from builders", 320_004),
-        Map.entry("vector of 5000 tables of 32 B from builders", 180_008),
-        Map.entry("vector of 1000 tables of 512 B from builders", 516_008),
-        Map.entry("table of 20000 uint32s from builders", 160_004),
-        Map.entry("rejected vector of 2000 tables of 1000 B from builders", 0)
-    );
-
-    @Property(generation = GenerationMode.EXHAUSTIVE)
-    void should_write_each_shape_in_its_encoded_size(@ForAll("builderShapes") BuilderShapes.Shape shape) {
-        var size = Objects.requireNonNull(BUILDER_SHAPE_SIZES.get(shape.fromBuilders().name()), shape::toString);
-
-        assertEquals(size, shape.fromBuilders().build().get().length);
-        assertEquals(size, shape.inPlace().build().get().length);
-    }
-
-    @Example
-    void should_fail_the_check_of_a_chain_of_another_length() {
-        var shorter = BuilderShapes.variant("chain of 10 builders");
-        var longer = BuilderShapes.variant("chain of 200 builders");
-
-        assertThrows(IllegalStateException.class, () -> shorter.check().accept(longer.build().get()));
-        assertThrows(IllegalStateException.class, () -> longer.check().accept(shorter.build().get()));
     }
 
     @Example

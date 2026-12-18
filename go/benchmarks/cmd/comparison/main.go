@@ -1,17 +1,18 @@
 // Command comparison times tafla's codecs and the libraries that it's
-// compared with on every workload, interleaved, and prints each benchmark's
-// fastest call, its ratio to tafla's, the median call and what a call
-// allocates. README.md describes the method.
+// compared with on every workload, interleaved, with an A/A copy of tafla's,
+// and writes every round as JSON with -json, which
+// typescript/benchmarks/report compares in tables of each call's time, its
+// ratio to tafla's and what a call allocates. After them, the nested writes
+// time tafla's writes of nested tables in place, as its codec writes them,
+// against separate builders. README.md describes the method.
 //
-//	go run ./cmd/comparison [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick]
+//	go run ./cmd/comparison [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick] [-json path]
 package main
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"time"
 
@@ -41,18 +42,8 @@ type benchmark struct {
 }
 
 func main() {
-	run := flag.String("run", "", "a regular expression of the benchmarks to run")
-	rounds := flag.Int("rounds", 30, "the timed rounds of each benchmark")
-	warmup := flag.Int("warmup", 3, "the warm-up rounds of each benchmark")
-	sample := flag.Duration("sample", 20*time.Millisecond, "the time of a round of a variant")
-	quick := flag.Bool("quick", false, "runs every benchmark briefly, to check that it works")
-	flag.Parse()
-
-	options := harness.Options{Rounds: *rounds, WarmupRounds: *warmup, SampleTime: *sample}
-	if *quick {
-		options = harness.Options{Rounds: 2, WarmupRounds: 0, SampleTime: time.Millisecond}
-	}
-	selected := regexp.MustCompile(*run)
+	command := harness.ParseFlags()
+	options, selected := command.Options, command.Selected
 
 	benchmarks, err := benchmarks()
 	if err != nil {
@@ -61,24 +52,26 @@ func main() {
 	}
 
 	fmt.Printf("%s on %s/%s, %d CPUs\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Printf("Start: %s", harness.Uptime())
+	fmt.Printf("Start: %s\n", harness.Uptime())
 	started := time.Now()
 
-	var results []harness.Result
+	run := harness.NewRun("comparison", options)
 	for _, benchmark := range benchmarks {
 		if !selected.MatchString(benchmark.name) {
 			continue
 		}
 
 		measurements := harness.Measure(benchmark.variants, options)
-		results = append(results, harness.Result{Name: benchmark.name, Measurements: measurements})
-		fmt.Fprintf(os.Stderr, "%s: %s\n", benchmark.name, harness.Summary(measurements))
+		run.Add(harness.Result{Name: benchmark.name, Measurements: measurements})
 	}
 
-	fmt.Printf("End: %s", harness.Uptime())
-	fmt.Printf("Took %s, %d rounds of %s after %d warm-up rounds\n\n",
+	fmt.Printf("End: %s\n", harness.Uptime())
+	fmt.Printf("Took %s, at least %d rounds of %s after %d warm-up rounds\n\n",
 		time.Since(started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
-	harness.Report(results)
+	if err := run.Finish(command.JSON); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	keepResults()
 }
@@ -101,10 +94,15 @@ func benchmarks() ([]benchmark, error) {
 	list := workloads.NewList(workloads.ListItems)
 	sample := workloads.TheSample
 
+	documents := make([]workloads.Document, len(workloads.DocumentRows))
+	for index, rows := range workloads.DocumentRows {
+		documents[index] = workloads.NewDocument(rows)
+	}
+
 	var all []benchmark
 	all = append(all, recordBenchmarks(record)...)
-	for _, rows := range workloads.DocumentRows {
-		all = append(all, documentBenchmarks(workloads.NewDocument(rows))...)
+	for _, document := range documents {
+		all = append(all, documentBenchmarks(document)...)
 	}
 	all = append(all, listBenchmarks(list)...)
 	all = append(all, structsBenchmarks(list)...)
@@ -115,8 +113,13 @@ func benchmarks() ([]benchmark, error) {
 		return nil, err
 	}
 	all = append(all, items...)
+	all = append(all, nestedWriteBenchmarks(documents, list)...)
 
-	return all, check(record, list, sample)
+	if err := check(record, list, sample); err != nil {
+		return nil, err
+	}
+
+	return all, checkNestedWrites(documents, list)
 }
 
 func recordBenchmarks(record workloads.Record) []benchmark {
@@ -331,6 +334,45 @@ func itemBenchmarks(list workloads.List) ([]benchmark, error) {
 	return benchmarks, nil
 }
 
+// nestedWriteBenchmarks are the groups that time tafla's writes of nested
+// tables, apart from the libraries: in place, as the tafla codec writes
+// them, which the others are compared with, and from separate builders, a
+// builder for every nested table, which write the same bytes
+func nestedWriteBenchmarks(documents []workloads.Document, list workloads.List) []benchmark {
+	var benchmarks []benchmark
+	for _, document := range documents {
+		name := fmt.Sprintf("nested writes: document of %s rows", harness.Thousands(len(document.A)))
+		benchmarks = append(benchmarks, benchmark{name: name, variants: []harness.Variant{
+			{Name: "in place", Loop: func(n int) {
+				for range n {
+					sinkBytes, sinkErr = codecs.Tafla{}.SerializeDocument(document)
+				}
+			}},
+			{Name: "separate builders", Loop: func(n int) {
+				for range n {
+					sinkBytes, sinkErr = codecs.Tafla{}.SerializeDocumentFromBuilders(document)
+				}
+			}},
+		}})
+	}
+
+	name := fmt.Sprintf("nested writes: vector of %d nested tables", len(list.Items))
+	benchmarks = append(benchmarks, benchmark{name: name, variants: []harness.Variant{
+		{Name: "in place", Loop: func(n int) {
+			for range n {
+				sinkBytes, sinkErr = codecs.Tafla{}.SerializeList(list)
+			}
+		}},
+		{Name: "separate builders", Loop: func(n int) {
+			for range n {
+				sinkBytes, sinkErr = codecs.Tafla{}.SerializeListFromBuilders(list)
+			}
+		}},
+	}})
+
+	return benchmarks
+}
+
 // check checks that every codec reads back exactly what it wrote, with
 // floats compared by their bits, and sums column a to the same bits, before
 // any is timed
@@ -373,6 +415,52 @@ func check(record workloads.Record, list workloads.List, sample workloads.Sample
 				return err
 			}
 		}
+	}
+
+	return nil
+}
+
+// checkNestedWrites checks that tafla's separate builders write the bytes
+// that it writes in place, which read back as the documents and the list,
+// with floats compared by their bits, before the nested writes are timed
+func checkNestedWrites(documents []workloads.Document, list workloads.List) error {
+	tafla := codecs.Tafla{}
+	for _, document := range documents {
+		err := sameWrites("a document", document, tafla.SerializeDocument, tafla.SerializeDocumentFromBuilders,
+			tafla.DeserializeDocument, workloads.Document.Same)
+		if err != nil {
+			return err
+		}
+	}
+
+	return sameWrites("the vector", list, tafla.SerializeList, tafla.SerializeListFromBuilders,
+		tafla.DeserializeList, workloads.List.Same)
+}
+
+// sameWrites checks that two writes of a value write the same bytes, which
+// read back as the value
+func sameWrites[T any](
+	name string,
+	value T,
+	inPlace, fromBuilders func(T) ([]byte, error),
+	deserialize func([]byte) (T, error),
+	same func(T, T) bool,
+) error {
+	expected, err := inPlace(value)
+	if err != nil {
+		return fmt.Errorf("tafla can't write %s in place: %w", name, err)
+	}
+	written, err := fromBuilders(value)
+	if err != nil {
+		return fmt.Errorf("tafla can't write %s from separate builders: %w", name, err)
+	}
+	if !bytes.Equal(written, expected) {
+		return fmt.Errorf("tafla's separate builders don't write the bytes of %s that it writes in place", name)
+	}
+
+	read, err := deserialize(written)
+	if err != nil || !same(read, value) {
+		return fmt.Errorf("tafla doesn't read back %s written from separate builders: %v", name, err)
 	}
 
 	return nil

@@ -8,7 +8,12 @@ import {
     TableReader,
     type TableItem
 } from 'tafla';
-import type { DocumentOutput, ItemInput } from '../workloads.ts';
+import type {
+    DocumentInput,
+    DocumentOutput,
+    ItemInput,
+    ListInput
+} from '../workloads.ts';
 import type { Codec } from './codec.ts';
 
 const DOCUMENT_VERSION = 1;
@@ -177,11 +182,56 @@ export const tafla: Codec = {
     }
 };
 
+/**
+ * tafla's writes of the document and of the vector of nested tables with a
+ * builder for each nested table, which `setTable()` and `setVector()` nest in
+ * its parent, rather than in place, as `tafla` writes them. Each call creates
+ * the root, every nested builder and the array of the vector's items, and
+ * writes the same bytes as `tafla`'s `serialize()`.
+ */
+export const separateBuilders = {
+    document(input: DocumentInput): Uint8Array {
+        const document = new TableBuilder(4, DOCUMENT_LAYOUT);
+        document.setFloat64(input.x);
+        document.setFloat64(input.y);
+        document.setString(input.name);
+
+        const columns = new TableBuilder(4);
+        columns.setInt64(input.base);
+        columns.setUint32Array(input.keys);
+        columns.setFloat32Array(input.a);
+        columns.setFloat32Array(input.b);
+        document.setTable(columns);
+
+        return document.bytes();
+    },
+    list({ items }: ListInput): Uint8Array {
+        const builders = new Array<TableBuilder>(items.length);
+        for (let i = 0; i < items.length; i++) {
+            const { value, first, second } = items[i];
+
+            const pair = new TableBuilder(2);
+            pair.setFloat32(first);
+            pair.setFloat32(second);
+
+            const item = new TableBuilder(2);
+            item.setFloat32(value);
+            item.setTable(pair);
+            builders[i] = item;
+        }
+
+        const builder = new TableBuilder(1);
+        builder.setVector(builders);
+
+        return builder.bytes();
+    }
+};
+
 /** @throws {Error} If the document is in another version */
 function openDocument(bytes: Uint8Array): TableReader {
     const reader = new TableReader(bytes, DOCUMENT_LAYOUT);
-    if (reader.getVersion() !== DOCUMENT_VERSION) {
-        throw new Error(`Unsupported document version ${reader.getVersion()}`);
+    if (reader.version() !== DOCUMENT_VERSION) {
+        throw new Error(`Unsupported document version ${reader.version()}`);
     }
 
     return reader;

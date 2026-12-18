@@ -3,6 +3,7 @@ from functools import partial
 from operator import index
 from typing import ClassVar, override
 
+from .errors import BuildError, describe_int
 from .types import ElementSize, OffsetSize, OffsetType
 
 # The offset size of each offset type
@@ -39,7 +40,7 @@ class TableLayout:
       ``sized``, which gives it a slot for one: an integer that fits in the
       offset type, or ``None``, the default, for a header without one. Writers
       write it, and readers can check the one that a table holds, with
-      ``TableReader.get_version()``, before reading any field.
+      ``TableReader.version()``, before reading any field.
     - ``offset_type``: the offset type, the unsigned integer type of the header
       slots, field offsets, counts, lengths and item ends, which limits the
       table's length: ``"uint8"``, of offset size 1, for up to 255 bytes,
@@ -53,8 +54,9 @@ class TableLayout:
     makes them.
 
     Raises ``ValueError`` if ``offset_type`` isn't ``"uint8"``, ``"uint16"`` or
-    ``"uint32"``, or ``version`` doesn't fit in it, and ``TypeError`` if
-    ``version`` isn't an integer.
+    ``"uint32"``, or ``version`` is negative, ``BuildError``, a ``ValueError``
+    of the kind ``version-too-large``, if ``version`` is too large for its
+    slot, and ``TypeError`` if ``version`` isn't an integer.
     """
 
     __slots__ = [
@@ -87,9 +89,14 @@ class TableLayout:
             # An int, or an object with __index__(), as the native class and
             # struct take one: a float would pass the comparison
             version = index(version)
-            if not 0 <= version <= MAX_LENGTHS[offset_size]:
+            if version > MAX_LENGTHS[offset_size]:
+                raise BuildError.version_too_large(
+                    version=version, offset_type=offset_type
+                )
+            if version < 0:
                 raise ValueError(
-                    f"Version {version} doesn't fit in a {offset_type} slot"
+                    f"Version {describe_int(version)} doesn't fit in a "
+                    f"{offset_type} slot"
                 )
 
         self.__sized = sized
@@ -118,10 +125,11 @@ class TableLayout:
             f"offset_type={self.__offset_type!r})"
         )
 
-    def sized(self) -> bool:
+    def is_sized(self) -> bool:
+        """Whether the header starts with the table's total byte length"""
         return self.__sized
 
-    def versioned(self) -> bool:
+    def is_versioned(self) -> bool:
         """Whether the header has a slot for a version"""
         return self.__version is not None
 
@@ -135,7 +143,8 @@ class TableLayout:
         for one, so its header is a slot longer.
 
         Raises ``TypeError`` if ``version`` isn't an integer, and ``ValueError``
-        if it doesn't fit in the offset type.
+        if it doesn't fit in the offset type: ``BuildError`` if it's too
+        large.
         """
         # None, which the constructor takes for no version, isn't a version
         return TableLayout(
@@ -161,7 +170,7 @@ def header_length(fields: int, layout: TableLayout) -> int:
     """Returns the byte length of the header of a table of ``fields`` fields in
     ``layout``.
 
-    Raises ``ValueError`` if the header alone is longer than the layout
+    Raises ``BuildError`` if the header alone is longer than the layout
     addresses.
     """
     size = layout.offset_size()
@@ -169,8 +178,8 @@ def header_length(fields: int, layout: TableLayout) -> int:
 
     length = layout.header_size() + fields * size
     if length > max_length:
-        raise ValueError(
-            f"A header of {fields} fields doesn't fit in {layout.offset_type()} offsets"
+        raise BuildError.header_too_long(
+            fields=fields, offset_type=layout.offset_type()
         )
 
     return length

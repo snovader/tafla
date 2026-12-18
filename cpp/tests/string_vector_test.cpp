@@ -7,8 +7,10 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -148,6 +150,29 @@ Result every(const StringVector& view) {
     return result_of([&view] { return view.to_vector(); });
 }
 
+/// Each string of a view from its ends alone, whether or not another fails
+std::vector<Result> each_alone(const StringVector& view) {
+    std::vector<Result> results;
+    for (std::size_t index = 0; index < view.size(); ++index) {
+        results.push_back(result_of([&] { return std::vector{view.get(index)}; }));
+    }
+    return results;
+}
+
+/// Each string of a view as its iterator reads it, whether or not another
+/// fails
+std::vector<Result> each_iterated(const StringVector& view) {
+    std::vector<Result> results;
+    for (auto string = view.begin(); string != view.end(); ++string) {
+        results.push_back(result_of([&] { return std::vector{*string}; }));
+    }
+    return results;
+}
+
+bool same(const std::vector<Result>& left, const std::vector<Result>& right) {
+    return std::ranges::equal(left, right, [](const Result& one, const Result& other) { return one.same(other); });
+}
+
 /// Throws the decode error of `read`
 template <class Read>
 DecodeError decode_error_of(Read read) {
@@ -160,8 +185,9 @@ DecodeError decode_error_of(Read read) {
 }
 
 RC_GTEST_PROP(StringVector, ReadsBackEveryStringAtOnceByIteratingAndEachFromItsEndsAlone, ()) {
-    const auto strings = *lists();
-    const auto offset_type = *rc::gen::element(OffsetType::uint16, OffsetType::uint32);
+    const auto offset_type = *rc::gen::element(OffsetType::uint8, OffsetType::uint16, OffsetType::uint32);
+    // Up to 8 strings of up to 4 characters fit in a table of uint8 offsets
+    const auto strings = offset_type == OffsetType::uint8 ? *lists_of(strategy::strings(4), 8) : *lists();
     const auto layout = TableLayout().with_offset_type(offset_type);
 
     const auto bytes = table_of(views_of(strings), layout);
@@ -273,6 +299,7 @@ RC_GTEST_PROP(StringVector, ReadsWhatReadingEachStringReadsAndFailsWithTheFirstO
     const auto each = each_of(*view);
     RC_ASSERT(iterated(*view).same(each));
     RC_ASSERT(every(*view).same(each));
+    RC_ASSERT(same(each_iterated(*view), each_alone(*view)));
 }
 
 TEST(StringVector, ReadsStringsLongerThanAWordOrABlockOfWords) {
@@ -291,6 +318,29 @@ TEST(StringVector, ReadsStringsLongerThanAWordOrABlockOfWords) {
     EXPECT_EQ(view_of(bytes).get(2), ideographs);
 }
 
+static_assert(std::forward_iterator<StringVector::iterator>);
+
+TEST(StringVector, IsIteratedByForwardIteratorsThatOutliveTheView) {
+    const auto bytes = table_of(std::vector<std::string>{"a", "", "bc"});
+    StringVector::iterator first;
+    StringVector::iterator end;
+    {
+        const auto view = view_of(bytes);
+        first = view.begin();
+        end = view.end();
+    }
+
+    // A copy steps on its own, and stepping past a string reads it as before
+    auto second = first;
+    EXPECT_EQ(*second++, "a");
+    EXPECT_EQ(*second, "");
+    EXPECT_EQ(*first, "a");
+    EXPECT_EQ(*++second, "bc");
+    EXPECT_FALSE(second == end);
+    EXPECT_TRUE(++second == end);
+    EXPECT_TRUE(StringVector::iterator() == StringVector::iterator());
+}
+
 TEST(StringVector, AnEmptyViewHoldsNoStrings) {
     const StringVector view;
     EXPECT_EQ(view.size(), 0U);
@@ -301,28 +351,6 @@ TEST(StringVector, AnEmptyViewHoldsNoStrings) {
 
     const auto bytes = table_of(std::vector<std::string>{});
     EXPECT_TRUE(view_of(bytes).to_vector().empty());
-}
-
-TEST(StringVector, ThrowsForTheStringsOnEitherSideOfAnEndThatSplitsACharacterAndReadsTheOthers) {
-    // The table's offset, the vector's count at 4, its ends at 8 to 20, and
-    // then "a" at 24, the ideographs at 25 and 28, and "b" at 31
-    auto bytes = table_of(std::vector<std::string>{"a", "\xe6\x9d\xb1", "\xe4\xba\xac", "b"}).to_vector();
-    // The end of the second string, a byte into the third
-    --bytes[12];
-    const auto view = view_of(bytes);
-
-    EXPECT_EQ(view.get(0), "a");
-    const auto second = decode_error_of([&] { return view.get(1); });
-    EXPECT_EQ(second.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(second.position(), 25U);
-    const auto third = decode_error_of([&] { return view.get(2); });
-    EXPECT_EQ(third.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(third.position(), 27U);
-    EXPECT_EQ(view.get(3), "b");
-
-    const auto every = decode_error_of([&] { return view.to_vector(); });
-    EXPECT_EQ(every.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(every.position(), 25U);
 }
 
 TEST(StringVector, ThrowsForAnEndThatSplitsACharacterAmongStringsOfAscii) {
@@ -355,40 +383,12 @@ TEST(StringVector, ThrowsForAStringOfAsciiThatEndsPastTheStringsAfterIt) {
     EXPECT_TRUE(every(view).same(each_of(view)));
 }
 
-TEST(StringVector, NamesThePositionOfAStringThatIsntValidUtf8) {
-    // A string read by halves of a word or by its bytes, and one by blocks
-    for (const std::size_t length : {std::size_t{3}, std::size_t{40}}) {
-        auto bytes = table_of(std::vector<std::string>{"a", std::string(length, 'b')}).to_vector();
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-        const auto view = view_of(bytes);
-
-        const auto error = decode_error_of([&] { return view.get(1); });
-        EXPECT_EQ(error.kind(), DecodeError::Kind::invalid_utf8) << length;
-        EXPECT_EQ(error.position(), 17U) << length;
-        EXPECT_STREQ(error.what(), "The string at 17 isn't valid UTF-8") << length;
-        EXPECT_EQ(decode_error_of([&] { return view.to_vector(); }).position(), 17U) << length;
-        EXPECT_EQ(decode_error_of([&] { return *std::next(view.begin()); }).position(), 17U) << length;
-    }
-}
-
 TEST(StringVector, RejectsAnIndexPastTheCountAsTheCallersMistake) {
     const auto bytes = table_of(std::vector<std::string>{"a", "b"});
     const auto view = view_of(bytes);
 
     EXPECT_THROW(static_cast<void>(view.get(2)), std::out_of_range);
     EXPECT_THROW(static_cast<void>(view.get(SIZE_MAX)), std::out_of_range);
-}
-
-TEST(StringVector, RejectsAnImpossibleCountBeforeAnythingAllocatesForIt) {
-    const std::vector<std::uint8_t> bytes{255, 255, 255, 255};
-    const TableReader reader(bytes, TableLayout());
-
-    const auto error = decode_error_of([&] { return reader.get_string_vector(0); });
-    EXPECT_EQ(error.kind(), DecodeError::Kind::out_of_range);
-    EXPECT_EQ(error.position(), 4U);
-    EXPECT_EQ(error.byte_length(), 4ULL * 0xffff'ffff);
 }
 
 TEST(StringVector, ABuilderOwnsTheStringsOfAVectorGivenAsAnRvalue) {

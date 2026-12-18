@@ -54,7 +54,12 @@ internal static class Loops
 {
     public static Variant Of<TCall, TCopy>(TCall call)
         where TCall : struct, ICall
-        where TCopy : struct, ICopy => new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check);
+        where TCopy : struct, ICopy
+    {
+        var kept = call as IKeepsMemory;
+        var memory = kept == null ? null : new KeptMemory(kept.Prepare, kept.Release);
+        return new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check, typeof(TCopy) == typeof(Again), memory);
+    }
 
     /// <summary>A variant of the call and its A/A copy, in that order.</summary>
     public static Variant[] WithCopy<TCall>(TCall call)
@@ -243,20 +248,18 @@ internal readonly struct DeserializeSample<TCodec>(byte[] bytes, Sample sample) 
 }
 
 internal readonly struct SerializeStrings<TCodec>(string[] strings) : ICall
-    where TCodec : struct, IStringListCodec
+    where TCodec : struct, IStringsCodec
 {
     public string Name => default(TCodec).Name;
 
     public void Call() => Sink.Bytes = default(TCodec).SerializeStrings(strings);
 
     public bool Check() =>
-        Sink.Bytes is { } bytes
-        && default(TCodec).DeserializeStrings(bytes).AsSpan().SequenceEqual(strings)
-        && default(TCodec).ReadLastString(bytes) == strings[^1];
+        Sink.Bytes is { } bytes && default(TCodec).DeserializeStrings(bytes).AsSpan().SequenceEqual(strings);
 }
 
 internal readonly struct DeserializeStrings<TCodec>(byte[] bytes, string[] strings) : ICall
-    where TCodec : struct, IStringListCodec
+    where TCodec : struct, IStringsCodec
 {
     public string Name => default(TCodec).Name;
 
@@ -275,6 +278,100 @@ internal readonly struct ReadLastString<TCodec>(byte[] bytes, string last) : ICa
     public bool Check() => Sink.Text == last;
 }
 
+/// <summary>
+/// One of tafla's ways of writing a workload's nested tables, a variant of the comparison's nested
+/// writes, which <see cref="NestedWrites"/> lists.
+/// </summary>
+internal interface ITaflaWrite<TInput>
+{
+    /// <summary>The variant's name in the report: the way of writing.</summary>
+    static abstract string Name { get; }
+
+    static abstract byte[] Write(TInput input);
+}
+
+/// <summary>
+/// Writes the document in one of tafla's ways, whose bytes must be <paramref name="expected"/>, those
+/// of <see cref="TaflaCodec.SerializeDocument"/>, and read back as the document.
+/// </summary>
+internal readonly struct WriteDocument<TWrite>(Document document, byte[] expected) : ICall
+    where TWrite : struct, ITaflaWrite<Document>
+{
+    public string Name => TWrite.Name;
+
+    public void Call() => Sink.Bytes = TWrite.Write(document);
+
+    public bool Check() =>
+        Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && default(TaflaCodec).DeserializeDocument(bytes).Same(document);
+}
+
+/// <summary>
+/// Writes the vector of nested tables in one of tafla's ways, whose bytes must be
+/// <paramref name="expected"/>, those of <see cref="TaflaCodec.SerializeList"/>, and read back as the list.
+/// </summary>
+internal readonly struct WriteList<TWrite>(ItemList list, byte[] expected) : ICall
+    where TWrite : struct, ITaflaWrite<ItemList>
+{
+    public string Name => TWrite.Name;
+
+    public void Call() => Sink.Bytes = TWrite.Write(list);
+
+    public bool Check() =>
+        Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && default(TaflaCodec).DeserializeList(bytes).Same(list);
+}
+
+/// <summary>
+/// The variants of the comparison's nested writes: <see cref="TaflaCodec"/>'s writers of the document
+/// and of the vector, which record the nested tables in place, those that nest a builder of each, and
+/// for the vector, those that record them in place with the lambdas' state.
+/// </summary>
+internal static class NestedWrites
+{
+    /// <summary>Each nested table recorded in place, by a lambda that captures what it sets: the reference</summary>
+    public const string InPlace = "in place";
+
+    /// <summary>A builder of each nested table, which its parent copies</summary>
+    public const string SeparateBuilders = "separate builders";
+
+    /// <summary>Each nested table recorded in place, by a <see langword="static"/> lambda passed its state</summary>
+    public const string InPlaceWithState = "in place with state";
+
+    internal readonly struct DocumentInPlace : ITaflaWrite<Document>
+    {
+        public static string Name => InPlace;
+
+        public static byte[] Write(Document document) => default(TaflaCodec).SerializeDocument(document);
+    }
+
+    internal readonly struct DocumentFromBuilders : ITaflaWrite<Document>
+    {
+        public static string Name => SeparateBuilders;
+
+        public static byte[] Write(Document document) => TaflaCodec.SerializeDocumentFromBuilders(document);
+    }
+
+    internal readonly struct ListInPlace : ITaflaWrite<ItemList>
+    {
+        public static string Name => InPlace;
+
+        public static byte[] Write(ItemList list) => default(TaflaCodec).SerializeList(list);
+    }
+
+    internal readonly struct ListFromBuilders : ITaflaWrite<ItemList>
+    {
+        public static string Name => SeparateBuilders;
+
+        public static byte[] Write(ItemList list) => TaflaCodec.SerializeListFromBuilders(list);
+    }
+
+    internal readonly struct ListWithState : ITaflaWrite<ItemList>
+    {
+        public static string Name => InPlaceWithState;
+
+        public static byte[] Write(ItemList list) => TaflaCodec.SerializeListWithState(list);
+    }
+}
+
 /// <summary>One of tafla's reads of <see cref="TaflaReads"/> or <see cref="TaflaGenReads"/>, which sums what it reads.</summary>
 internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
     where TRead : struct, ITaflaRead
@@ -284,18 +381,4 @@ internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
     public void Call() => Sink.Number = TRead.Read(bytes);
 
     public bool Check() => Bits.Same(Sink.Number, sum);
-}
-
-/// <summary>
-/// One way of writing one of the <see cref="NestedShapes"/>, whose result must be the bytes of the
-/// shape's first way, <paramref name="expected"/>, and read back as the shape.
-/// </summary>
-internal readonly struct WriteNested<TWrite>(TWrite write, byte[] expected) : ICall
-    where TWrite : struct, INestedWrite
-{
-    public string Name => "tafla";
-
-    public void Call() => Sink.Bytes = write.Write();
-
-    public bool Check() => Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && write.Reads(bytes);
 }

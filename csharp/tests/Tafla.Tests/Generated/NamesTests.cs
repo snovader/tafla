@@ -30,8 +30,11 @@ public class NamesTests
             PrintMembers_ = 10,
             Members_ = 11,
             MembersFields_ = 12,
-            Nested = new() { AddTo_ = 13, WriteTo_ = 14, Nested_ = 15 },
+            Nested = new() { AddTo_ = 13, WriteTo_ = 14, MaxByteLength_ = 18, Nested_ = 15 },
             Frame = frame,
+            SerializeCounted_ = 16,
+            SerializeTo_ = 17,
+            Label = "label",
         };
 
         var bytes = fields.Serialize();
@@ -61,6 +64,29 @@ public class NamesTests
         );
         Assert.Equal(frame, members.Frame);
         Assert.Equal(5, Frame.Size);
+        Assert.Equal(16, members.SerializeCounted_);
+        Assert.Equal((17, 18), (members.SerializeTo_, members.Nested.MaxByteLength_));
+        Assert.Equal("label", members.Label);
+
+        var bufferWriter = new System.Buffers.ArrayBufferWriter<byte>();
+        Assert.Equal(bytes.Length, fields.SerializeTo(bufferWriter));
+        Assert.Equal(bytes, bufferWriter.WrittenSpan.ToArray());
+
+        // Its fields' SerializeCounted() writes a string with more room than a scratch has
+        var longer = fields with { Label = new string('a', StringScratch.MaxRoom / 3) };
+        var counted = new Members(longer.Serialize());
+
+        Assert.Equal(16, counted.SerializeCounted_);
+        Assert.Equal(longer.Label, counted.Label);
+        Assert.Equal(SerializedInto(longer), longer.Serialize());
+    }
+
+    private static byte[] SerializedInto(MembersFields fields)
+    {
+        var bytes = new byte[fields.Serialize().Length];
+        fields.SerializeInto(bytes);
+
+        return bytes;
     }
 
     [Fact]

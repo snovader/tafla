@@ -19,10 +19,11 @@ const DIAGNOSTICS = join(TESTS, 'diagnostics');
 
 /**
  * Where each target's golden files lie: a directory of each example schema
- * under `root`, and `subdirectory` of it when targets share the root, as
+ * under `root`, and `subdirectory` of it when targets share the root, and
+ * the schemas whose code the target keeps, when it keeps only some, as
  * `GOLDEN_ROOTS` in tests/common/mod.rs lists them
  *
- * @type {Record<string, { root: string, subdirectory?: string }>}
+ * @type {Record<string, { root: string, subdirectory?: string, schemas?: string[] }>}
  */
 const GOLDEN_ROOTS = {
     typescript: {
@@ -31,7 +32,8 @@ const GOLDEN_ROOTS = {
     },
     javascript: {
         root: 'typescript/core/test/generated',
-        subdirectory: 'javascript'
+        subdirectory: 'javascript',
+        schemas: ['all_types', 'presence', 'shapes']
     },
     python: { root: 'python/core/tests/generated' },
     java: {
@@ -292,7 +294,10 @@ let compiles = 0;
 for (const schema of namesWith(SCHEMAS, '.tafla')) {
     const source = readFileSync(join(SCHEMAS, `${schema}.tafla`), 'utf8');
 
-    for (const target of Object.keys(GOLDEN_ROOTS)) {
+    for (const [target, { schemas }] of Object.entries(GOLDEN_ROOTS)) {
+        if (schemas !== undefined && !schemas.includes(schema)) {
+            continue;
+        }
         const fileName = `schemas/${schema}.tafla`;
         const { directory, packageName, prefix } = goldenOf(schema, target);
         const response = call(instance, [
@@ -340,10 +345,252 @@ for (const name of namesWith(DIAGNOSTICS, '.tafla')) {
     }
 }
 
+/**
+ * Tables nested in pairs, as `tables_in_pairs()` in tests/compile.rs
+ * generates them: `T0` of a `uint64`, each table after it of two fields of
+ * the one before, up to `T{last}`, of `20 × 2^last - 8` bytes, and a message
+ * `Top` of fields of the types in `top`
+ *
+ * @param {number} last
+ * @param {string[]} top
+ * @returns {string}
+ */
+function tablesInPairs(last, top) {
+    let source = 'table T0 { x: uint64; }\n';
+    for (let index = 1; index <= last; index++) {
+        const child = `T${index - 1}`;
+        source += `table T${index} { a: ${child}; b: ${child}; }\n`;
+    }
+    const fields = top.map((fieldType, index) => `f${index}: ${fieldType};`);
+    return `${source}message Top { ${fields.join(' ')} }\n`;
+}
+
+/**
+ * The fields of a `Top` of `tablesInPairs()` up to `T26` whose tables end 4
+ * bytes before `uint32` offsets address no more, where the count of a string
+ * after them begins, as `tables_before_a_string_count()` in tests/compile.rs
+ * lists them: only the count makes the message too long, and only the count
+ * overflows a 32-bit `usize`
+ */
+const TABLES_BEFORE_A_STRING_COUNT = [
+    ...[26, 26, 26, 23, 22, 19, 18, 15, 14, 11, 10, 7, 6, 3, 2, 1, 0, 0].map(
+        index => `T${index}`
+    ),
+    'string'
+];
+
+/**
+ * Whether a target's code writes `Top` whole, at positions that the
+ * generator works out, what precedes the length of each nested table that
+ * it writes whole, and the longest of those, as `written_whole()` and
+ * `whole_table_lengths()` in tests/compile.rs check natively
+ *
+ * @type {Record<string, { whole: (code: string, fields: number) => boolean, size?: string, longest: number }>}
+ */
+const LAYING_OUT = {
+    typescript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static readonly SIZE = ',
+        longest: 0xffffffff
+    },
+    javascript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static SIZE = ',
+        longest: 0xffffffff
+    },
+    rust: {
+        whole: (code, fields) =>
+            !code.includes(`TableSizer::new(${fields}, Top::LAYOUT)`),
+        size: 'pub const SIZE: usize = ',
+        longest: 8192
+    },
+    go: {
+        whole: (code, fields) =>
+            code.includes(
+                `tafla.AppendTable(bytes, ${fields}, Top{}.layout(),`
+            ),
+        longest: 0x7fffffff
+    },
+    cpp: {
+        whole: (code, fields) =>
+            !code.includes(
+                `::tafla::TableSizer sizer_(${fields}, Top::LAYOUT)`
+            ),
+        size: 'static constexpr std::size_t SIZE = ',
+        longest: 0xffffffff
+    },
+    csharp: {
+        whole: (code, fields) =>
+            code.includes(
+                `TableWriter.CreateTableBytes(${fields}, Top.TableLayout,`
+            ),
+        size: 'which hold its ',
+        longest: 0x7fffffff
+    }
+};
+
+/** The most room that C#'s `BufferWriterTable` asks a buffer writer for, its `MaxRoom` */
+const BUFFER_WRITER_MAX_ROOM = 0x7fffffc7;
+
+/**
+ * Checks that generated C#'s `SerializeTo()` of a `Top` of `tablesInPairs()`
+ * writes it into new bytes when its room is more than an array's, as native
+ * generation does, rather than asking a buffer writer for a room that a
+ * 32-bit `usize` wrapped: `Top` falls back to `Serialize()`, no room is a
+ * constant that `BufferWriterTable.Get()` takes, and each table's
+ * `MaxByteLength()` starts with at most one byte past `MaxRoom`
+ *
+ * @param {string} what
+ * @param {string} code
+ */
+function checkBufferWriterRooms(what, code) {
+    // Only a message has a SerializeTo()
+    const serializeTo = code.slice(code.indexOf('public int SerializeTo('));
+    if (
+        !serializeTo.includes(
+            'return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());'
+        )
+    ) {
+        fail(`${what}: SerializeTo() doesn't write Top into new bytes`);
+    }
+    if (/BufferWriterTable\.Get\(bufferWriter, \d/.test(code)) {
+        fail(`${what}: SerializeTo() asks for a constant room`);
+    }
+    for (const [, room] of code.matchAll(
+        /long MaxByteLength\(\) => (\d+)L/g
+    )) {
+        if (Number(room) > BUFFER_WRITER_MAX_ROOM + 1) {
+            fail(`${what}: a MaxByteLength() of ${room}`);
+        }
+    }
+}
+
+/**
+ * Checks that generated TypeScript's and JavaScript's `serializeInto()` of a
+ * `Top` of `tablesInPairs()` counts its room for a forward write in full, as
+ * native generation does, rather than in a 32-bit `usize` that wrapped, which
+ * would write a message too long for its offsets: the fixed bytes that start
+ * `Top`'s room are its offsets, its nested tables of fixed size, a string's
+ * count and the 4 bytes that a forward write keeps spare, and the `room()` of
+ * each nested table too long to have a fixed size returns its length, as
+ * `forward_rooms_count_tables_longer_than_a_32_bit_usize()` in
+ * tests/compile.rs checks natively
+ *
+ * @param {string} what
+ * @param {string} code
+ * @param {string[]} top
+ */
+function checkForwardRooms(what, code, top) {
+    const lengthOf = fieldType => 20 * 2 ** Number(fieldType.slice(1)) - 8;
+    let fixed = 4 * top.length + 4;
+    for (const fieldType of top) {
+        if (fieldType === 'string') {
+            fixed += 4;
+        } else if (lengthOf(fieldType) <= 0xffffffff) {
+            fixed += lengthOf(fieldType);
+        }
+    }
+
+    const room = /(?:const|let) room = (\d+)/.exec(code);
+    if (room === null || Number(room[1]) !== fixed) {
+        fail(`${what}: a room of ${room?.[1]} rather than ${fixed}`);
+    }
+    // Each table too long to have a fixed size works out its room itself,
+    // in a static room() of its own class
+    const unfixed = top.filter(fieldType => lengthOf(fieldType) > 0xffffffff);
+    for (const table of new Set(unfixed)) {
+        const classes = code.split(/^(?=(?:export )?class )/m);
+        const body = classes.find(part =>
+            new RegExp(`^(?:export )?class ${table} \\{`).test(part)
+        );
+        const length = /static room\([^)]*\)[^{]*\{\s*return (\d+);/.exec(
+            body ?? ''
+        )?.[1];
+        if (Number(length) !== lengthOf(table)) {
+            fail(
+                `${what}: ${table}.room() returns ${length} rather than ${lengthOf(table)}`
+            );
+        }
+    }
+}
+
+// T28 is longer than `uint32` offsets address, and four T26 are too, though
+// each isn't, and other tables fit with a string's offset, but not with its
+// count
+for (const [last, top] of [
+    [28, Array(1).fill('T28')],
+    [26, Array(4).fill('T26')],
+    [26, TABLES_BEFORE_A_STRING_COUNT]
+]) {
+    const source = tablesInPairs(last, top);
+    const fields = top.length;
+
+    for (const target of Object.keys(GOLDEN_ROOTS)) {
+        const what = `Top of ${top.join(', ')} for ${target}`;
+        // A module of its own, since a trap leaves one unusable
+        let response;
+        try {
+            response = call(new WebAssembly.Instance(module, {}), [
+                target,
+                'pairs.tafla',
+                source,
+                '',
+                ''
+            ]);
+        } catch (error) {
+            fail(`${what}: ${error}`);
+            continue;
+        }
+        compiles++;
+        if (response.status !== 0) {
+            fail(`${what}: ${response.errors}`);
+            continue;
+        }
+        const layingOut = LAYING_OUT[target];
+        if (layingOut === undefined) {
+            continue;
+        }
+
+        const code = [...response.files.values()][0];
+        if (target === 'csharp') {
+            checkBufferWriterRooms(what, code);
+        }
+        if (target === 'typescript' || target === 'javascript') {
+            checkForwardRooms(what, code, top);
+        }
+        if (layingOut.whole(code, fields)) {
+            fail(`${what}: Top is written whole`);
+        }
+        if (layingOut.size !== undefined) {
+            const lengths = code
+                .split(layingOut.size)
+                .slice(1)
+                .map(rest =>
+                    Number(/^[\d_]+/.exec(rest)[0].replaceAll('_', ''))
+                );
+            const expected = [];
+            for (let index = 0; index <= last; index++) {
+                const length = 20 * 2 ** index - 8;
+                if (length > layingOut.longest) {
+                    break;
+                }
+                expected.push(length);
+            }
+            expectEqual(
+                `${what}: the nested tables' lengths`,
+                lengths,
+                expected
+            );
+        }
+    }
+}
+
 const unknown = call(instance, ['cobol', 'point.tafla', '', '', '']);
 if (
     unknown.status !== 1 ||
-    !unknown.errors.startsWith('unknown target `cobol`: this build generates')
+    !unknown.errors.startsWith('unknown target `cobol`: the targets are')
 ) {
     fail(`an unknown target: ${JSON.stringify(unknown)}`);
 }

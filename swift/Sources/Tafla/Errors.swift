@@ -51,6 +51,35 @@ public enum DecodeError: Error, Hashable, Sendable, CustomStringConvertible {
     }
 }
 
+// Readers throw their errors through these functions, which are never
+// inlined, so that the code that builds and throws an error stays out of the
+// readers that are inlined into their callers. Each throw inlined takes about
+// 22 instructions: the error built on the stack, a check of the OS's version,
+// and calls for `DecodeError`'s witness table and `swift_willThrowTypedImpl`.
+extension DecodeError {
+    /// Throws ``outOfRange(position:byteLength:available:)``
+    @usableFromInline
+    @inline(never)
+    static func throwOutOfRange(position: Int, byteLength: UInt64, available: Int) throws(DecodeError) -> Never {
+        throw .outOfRange(position: position, byteLength: byteLength, available: available)
+    }
+
+    /// Throws ``outOfRange(position:byteLength:available:)`` for a
+    /// `byteLength` that isn't negative
+    @usableFromInline
+    @inline(never)
+    static func throwOutOfRange(position: Int, byteLength: Int, available: Int) throws(DecodeError) -> Never {
+        throw .outOfRange(position: position, byteLength: UInt64(byteLength), available: available)
+    }
+
+    /// Throws ``invalidUTF8(position:)``
+    @usableFromInline
+    @inline(never)
+    static func throwInvalidUTF8(position: Int) throws(DecodeError) -> Never {
+        throw .invalidUTF8(position: position)
+    }
+}
+
 /// Thrown when a `TableBuilder`, or a `TableSizer` and its `TableWriter`,
 /// can't write a table, whatever the values' bytes. A setter that throws
 /// leaves the builder as it was.
@@ -77,6 +106,10 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
     /// A `TableWriter`'s fields differ from those that its `TableSizer`
     /// added: they wrote `written` of the table's `length` bytes
     case notAsSized(written: Int, length: Int)
+    /// Recording the table in place would make `depth` tables recorded one
+    /// within another, the builder's own included, more than
+    /// ``TableBuilder/maxDepth``
+    case tooDeep(depth: Int)
 
     public var description: String {
         switch self {
@@ -96,6 +129,8 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
             "\(length) bytes aren't a whole number of \(size)-byte structs"
         case .notAsSized(let written, let length):
             "The fields wrote \(written) of the table's \(length) bytes"
+        case .tooDeep(let depth):
+            "\(depth) tables recorded in place one within another are more than the \(TableBuilder.maxDepth) that a builder records"
         }
     }
 }

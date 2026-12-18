@@ -149,12 +149,16 @@ public struct TableLayout: Sendable, Hashable {
     ///
     /// Throws ``BuildError/headerTooLong(fields:offsetType:)`` if the header
     /// is longer than the layout's offsets address.
+    ///
+    /// It's inlined, as `TableSizer.init(fields:layout:)` is, so that the
+    /// header of a constant layout and number of fields is a constant.
+    @inlinable
     func headerLength(fields: Int) throws(BuildError) -> UInt32 {
         let slots = UInt64(fields) + UInt64(headerSlots)
         let (length, overflow) = slots.multipliedReportingOverflow(by: UInt64(offsetType.size))
 
         guard !overflow, length <= UInt64(offsetType.maxValue) else {
-            throw .headerTooLong(fields: fields, offsetType: offsetType)
+            try BuildError.throwHeaderTooLong(fields: fields, offsetType: offsetType)
         }
 
         return UInt32(length)
@@ -164,9 +168,32 @@ public struct TableLayout: Sendable, Hashable {
     ///
     /// Throws ``BuildError/versionTooLarge(version:offsetType:)`` if it
     /// doesn't fit in the layout's offset type.
+    @inlinable
     func checkVersion() throws(BuildError) {
         if let version, version > offsetType.maxValue {
-            throw .versionTooLarge(version: version, offsetType: offsetType)
+            try BuildError.throwVersionTooLarge(version: version, offsetType: offsetType)
         }
+    }
+}
+
+// The layout's checks, which are inlined, throw their errors through these
+// functions, which are never inlined, so that the code that builds and
+// throws an error stays out of their callers. Each throw inlined takes about
+// 22 instructions: the error built on the stack, a check of the OS's
+// version, and calls for `BuildError`'s witness table and
+// `swift_willThrowTypedImpl`.
+extension BuildError {
+    /// Throws ``headerTooLong(fields:offsetType:)``
+    @usableFromInline
+    @inline(never)
+    static func throwHeaderTooLong(fields: Int, offsetType: OffsetType) throws(BuildError) -> Never {
+        throw .headerTooLong(fields: fields, offsetType: offsetType)
+    }
+
+    /// Throws ``versionTooLarge(version:offsetType:)``
+    @usableFromInline
+    @inline(never)
+    static func throwVersionTooLarge(version: UInt32, offsetType: OffsetType) throws(BuildError) -> Never {
+        throw .versionTooLarge(version: version, offsetType: offsetType)
     }
 }

@@ -55,6 +55,35 @@ fn imports_the_runtime_that_the_options_name() {
     }
 }
 
+/// A bundler may drop a layout marked as removable, with its class, so the
+/// generated code marks only tafla's, which has no side effects
+#[test]
+fn marks_a_layout_removable_only_with_taflas_runtime() {
+    let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
+    let created = "#LAYOUT = TableLayout.DEFAULT;\n";
+
+    for (target, runtime, layout) in [
+        ("typescript", None, removable),
+        ("javascript", None, removable),
+        ("typescript", Some("tafla"), removable),
+        ("typescript", Some("./tafla.ts"), created),
+        ("javascript", Some("./tafla.js"), created),
+    ] {
+        let options = Options {
+            runtime: runtime.map(str::to_owned),
+            package: None,
+        };
+
+        for file in generate("point.tafla", SCHEMA, target, &options) {
+            assert!(
+                file.contents.contains(layout),
+                "{target}, {runtime:?}: {}",
+                file.contents
+            );
+        }
+    }
+}
+
 #[test]
 fn imports_taflas_runtimes_by_default() {
     for (target, import) in [
@@ -66,7 +95,7 @@ fn imports_taflas_runtimes_by_default() {
         ),
         ("java", "import io.github.snovader.tafla.TableReader;\n"),
         ("rust", "use tafla::{"),
-        ("cpp", "\n#include <tafla/tafla.hpp>\n"),
+        ("cpp", "\n#include <tafla/generated.hpp>\n"),
         ("swift", "\nimport Tafla\n"),
         (
             "csharp",
@@ -78,6 +107,51 @@ fn imports_taflas_runtimes_by_default() {
                 file.contents.contains(import),
                 "{target}: {}",
                 file.contents
+            );
+        }
+    }
+}
+
+/// The lines of a C++ header that include the runtime, by default or as the
+/// options name it: those of a header with a `/` or `.`, which the standard
+/// headers that it includes have neither of
+fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
+    let options = Options {
+        runtime: runtime.map(str::to_owned),
+        package: None,
+    };
+    let files = generate("point.tafla", source, "cpp", &options);
+
+    files[0]
+        .contents
+        .lines()
+        .filter(|line| line.starts_with("#include <") && line.contains(['/', '.']))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_options_name() {
+    for (runtime, include) in [
+        (None, "#include <tafla/generated.hpp>"),
+        (Some("tafla/tafla.hpp"), "#include <tafla/tafla.hpp>"),
+        (Some("vendor/tables.h"), "#include <vendor/tables.h>"),
+    ] {
+        assert_eq!(
+            cpp_runtime_includes(SCHEMA, runtime),
+            [include],
+            "{runtime:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_of_a_schema_that_needs_no_runtime_includes_none_that_the_options_name() {
+    for source in ["", "enum Level: uint8 { low = 0; }"] {
+        for runtime in [None, Some("tafla/tafla.hpp"), Some("vendor/tables.h")] {
+            assert!(
+                cpp_runtime_includes(source, runtime).is_empty(),
+                "{source:?} {runtime:?}"
             );
         }
     }
@@ -467,7 +541,9 @@ fn a_schema_without_definitions_generates_modules_without_imports() {
 fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
     // Go writes a message's fields of fixed size itself, with
     // encoding/binary for offsets and scalars wider than a byte, and math
-    // for floats, and others with the runtime's writer
+    // for floats, and others with the runtime's writer. Fields() reads those
+    // of a message or table with uint32 offsets itself, with encoding/binary
+    // for every offset, and math for floats, and others with the reader.
     for (source, binary, math) in [
         (
             "message M (offset_type: uint8) { b: bool; s: string; }",
@@ -477,7 +553,8 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
         ("message M (offset_type: uint16) { a: uint8; }", true, false),
         ("message M (offset_type: uint8) { a: int16; }", true, false),
         ("message M (offset_type: uint8) { a: float32; }", true, true),
-        ("message M { a: float32; s: [uint8]; }", false, false),
+        ("message M { a: float32; s: [uint8]; }", true, true),
+        ("message M { s: [uint8]; }", true, false),
         (
             "message M { a: [uint8]; }\ntable T { a: float64; }",
             true,
@@ -489,6 +566,20 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
         assert_eq!(imports("encoding/binary"), binary, "{source}");
         assert_eq!(imports("math"), math, "{source}");
     }
+}
+
+#[test]
+fn go_writes_each_line_of_a_doc_comment_as_a_line_comment() {
+    // As the schema holds it, blank and indented lines too, without the
+    // reformatting of gofmt, which the README describes
+    let source = "/// A point, in two lines\n/// of prose.\n///\n///     an indented line\n\
+                  /// - an item\nmessage Point { x: uint8; }\n";
+
+    let files = generate("point.tafla", source, "go", &Options::default());
+
+    let comment = "\n// A point, in two lines\n// of prose.\n//\n//     an indented line\n\
+                   // - an item\ntype Point struct {\n";
+    assert!(files[0].contents.contains(comment), "{}", files[0].contents);
 }
 
 #[test]
@@ -725,4 +816,327 @@ fn enums_freeze_with_the_global_object_in_javascript_and_typescript() {
             );
         }
     }
+}
+
+/// Tables nested in pairs: `T0` of a `uint64`, each table after it of two
+/// fields of the one before, up to `T{last}`, and a message `Top` of fields
+/// of the types in `top`. Each table's length is its offsets and its fields,
+/// `s(0) = 12` and `s(i) = 2 × s(i - 1) + 8`, which is `20 × 2^i - 8`, so
+/// `T28` is longer than `uint32` offsets address, and four `T26` are too,
+/// although each is not.
+fn tables_in_pairs(last: usize, top: &[String]) -> String {
+    let mut source = "table T0 { x: uint64; }\n".to_owned();
+    for index in 1..=last {
+        let child = index - 1;
+        writeln!(source, "table T{index} {{ a: T{child}; b: T{child}; }}").unwrap();
+    }
+    let fields: Vec<String> = top
+        .iter()
+        .enumerate()
+        .map(|(index, field_type)| format!("f{index}: {field_type};"))
+        .collect();
+    writeln!(source, "message Top {{ {} }}", fields.join(" ")).unwrap();
+
+    source
+}
+
+/// The byte length of `T{index}` of [`tables_in_pairs()`]
+fn length_in_pairs(index: usize) -> u64 {
+    20 * (1 << index) - 8
+}
+
+/// The fields of a `Top` of [`tables_in_pairs()`] up to `T26` whose tables,
+/// each of which is written whole, end 4 bytes before `uint32` offsets
+/// address no more, where the count of a string after them begins: only the
+/// count makes the message too long for its offsets
+fn tables_before_a_string_count() -> Vec<String> {
+    let tables = [
+        26, 26, 26, 23, 22, 19, 18, 15, 14, 11, 10, 7, 6, 3, 2, 1, 0, 0,
+    ];
+    let mut top: Vec<String> = tables.iter().map(|index| format!("T{index}")).collect();
+    top.push("string".to_owned());
+
+    // The offsets, and then the tables
+    let lengths: u64 = tables.into_iter().map(length_in_pairs).sum();
+    let end = 4 * top.len() as u64 + lengths;
+    assert_eq!(end, (1 << 32) - 4);
+
+    top
+}
+
+/// The targets whose generated code lays out fields of fixed size itself
+const LAYING_OUT: [&str; 6] = ["typescript", "javascript", "rust", "go", "cpp", "csharp"];
+
+/// Whether `code` of `target` writes the message `name` of `fields` fields
+/// whole, at positions that the generator works out, rather than with the
+/// runtime's sizer and writer
+fn written_whole(target: &str, code: &str, name: &str, fields: usize) -> bool {
+    match target {
+        "typescript" | "javascript" => {
+            !code.contains(&format!("new TableSizer({fields}, {name}.#LAYOUT)"))
+        }
+        "rust" => !code.contains(&format!("TableSizer::new({fields}, {name}::LAYOUT)")),
+        "go" => code.contains(&format!(
+            "tafla.AppendTable(bytes, {fields}, {name}{{}}.layout(),"
+        )),
+        "cpp" => !code.contains(&format!(
+            "::tafla::TableSizer sizer_({fields}, {name}::LAYOUT)"
+        )),
+        "csharp" => code.contains(&format!(
+            "TableWriter.CreateTableBytes({fields}, {name}.TableLayout,"
+        )),
+        _ => unreachable!("{target} lays out no fields"),
+    }
+}
+
+/// The lengths of the nested tables that `code` of `target` writes whole, in
+/// the order that it declares them, or `None` for Go, which states them in
+/// prose
+fn whole_table_lengths(target: &str, code: &str) -> Option<Vec<u64>> {
+    let marker = match target {
+        "typescript" => "static readonly SIZE = ",
+        "javascript" => "static SIZE = ",
+        "rust" => "pub const SIZE: usize = ",
+        "cpp" => "static constexpr std::size_t SIZE = ",
+        "csharp" => "which hold its ",
+        _ => return None,
+    };
+    let lengths = code.split(marker).skip(1).map(|rest| {
+        let digits: String = rest
+            .chars()
+            .take_while(|&c| c.is_ascii_digit() || c == '_')
+            .filter(char::is_ascii_digit)
+            .collect();
+        digits.parse().unwrap()
+    });
+
+    Some(lengths.collect())
+}
+
+/// The longest nested table that each target writes whole
+fn longest_whole_table(target: &str) -> u64 {
+    match target {
+        "rust" => 8192,
+        "go" | "csharp" => i32::MAX as u64,
+        _ => u64::from(u32::MAX),
+    }
+}
+
+#[test]
+fn tables_longer_than_their_offsets_address_are_written_field_by_field() {
+    // `T28` is longer than `uint32` offsets address, so neither it nor `Top`
+    // is written whole, while the tables in them are, up to each target's
+    // longest. Four `T26` fit field by field, but not together, and other
+    // tables fit with a string's offset, but not with its count.
+    let pairs = |index: usize, fields: usize| vec![format!("T{index}"); fields];
+    for (last, top) in [
+        (28, pairs(28, 1)),
+        (26, pairs(26, 4)),
+        (26, tables_before_a_string_count()),
+    ] {
+        let source = tables_in_pairs(last, &top);
+        let fields = top.len();
+
+        for target in Target::names() {
+            let files = generate("pairs.tafla", &source, target, &Options::default());
+            assert_ne!(files, Vec::new(), "{target}");
+            if !LAYING_OUT.contains(&target) {
+                continue;
+            }
+
+            let code = &files[0].contents;
+            assert!(!written_whole(target, code, "Top", fields), "{target}");
+            let expected: Vec<u64> = (0..=last)
+                .map(length_in_pairs)
+                .take_while(|&length| length <= longest_whole_table(target))
+                .collect();
+            if let Some(lengths) = whole_table_lengths(target, code) {
+                assert_eq!(lengths, expected, "{target}");
+            }
+        }
+    }
+}
+
+#[test]
+fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
+    // TypeScript's serializeInto() writes a message forward only into bytes
+    // with its room, so a room that a 32-bit generator wrapped, as the
+    // WebAssembly module's did, would write a message too long for its
+    // offsets: each room here is more than `uint32` offsets address
+    let pairs = |index: usize, fields: usize| vec![format!("T{index}"); fields];
+    let four = 4 * 4 + 4 * length_in_pairs(26) + 4;
+    let count = (1u64 << 32) + 4;
+    for (last, top, rooms) in [
+        (
+            28,
+            pairs(28, 1),
+            vec![
+                "const room = 8 + T28.room(fields.f0);".to_owned(),
+                format!("return {};", length_in_pairs(28)),
+            ],
+        ),
+        (26, pairs(26, 4), vec![format!("const room = {four};")]),
+        (
+            26,
+            tables_before_a_string_count(),
+            vec![format!("const room = {count} + 3 * fields.f18.length;")],
+        ),
+    ] {
+        let source = tables_in_pairs(last, &top);
+        for target in ["typescript", "javascript"] {
+            let files = generate("pairs.tafla", &source, target, &Options::default());
+            let code = &files[0].contents;
+            for room in &rooms {
+                assert!(code.contains(room.as_str()), "{room} in {target}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rooms_of_tables_and_vectors_add_up_past_32_bits() {
+    // Four T26 take more than 32 bits, though each
+    // table fits in them, as T27 does in TypeScript, whose vector's items
+    // have a stride of their end and their bytes. C# lays out no table past
+    // an `int`'s length, so its T27 has a MaxByteLength() of its own, and
+    // the fixed bytes alone are more than a buffer writer's MaxRoom.
+    let top = ["T26", "T26", "T26", "T26", "[T27]", "[T26]?"].map(str::to_owned);
+    let source = tables_in_pairs(27, &top);
+    // The offsets, the tables and the vectors' counts
+    let fixed = 4 * 6 + 4 * length_in_pairs(26) + 4 + 4;
+    assert!(fixed > u64::from(u32::MAX));
+
+    let room = format!(
+        "const room = {} + {} * fields.f4.length + (fields.f5 == null ? 0 : {} * fields.f5.length);",
+        fixed + 4,
+        4 + length_in_pairs(27),
+        4 + length_in_pairs(26),
+    );
+    for target in ["typescript", "javascript"] {
+        let files = generate("pairs.tafla", &source, target, &Options::default());
+        // As one line, though it's broken at each term
+        let code = files[0].contents.split_whitespace().collect::<Vec<_>>();
+        assert!(code.join(" ").contains(&room), "{room} in {target}");
+    }
+
+    let files = generate("pairs.tafla", &source, "csharp", &Options::default());
+    let code = &files[0].contents;
+    let serialize_to = &code[code.find("public int SerializeTo(").unwrap()..];
+    let body = &serialize_to[..serialize_to.find("\n    }").unwrap()];
+    assert!(
+        body.contains("return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());"),
+        "{body}"
+    );
+    assert!(!body.contains("BufferWriterTable.Get("), "{body}");
+}
+
+#[test]
+fn messages_are_written_whole_up_to_the_last_byte_of_their_offset_type() {
+    // A struct of `n` bytes in `uint16`s and a `uint8`
+    let padding = |n: usize| {
+        let mut fields: Vec<String> = (0..n / 2).map(|i| format!("w{i}: uint16;")).collect();
+        if n % 2 == 1 {
+            fields.push("b: uint8;".to_owned());
+        }
+        format!("struct P{n} {{ {} }}\n", fields.join(" "))
+    };
+    let mut source: String = (250..=255).map(padding).collect();
+    // Each message's length, its header and offsets included, is in its
+    // name, but for a string's bytes, whose count takes the last byte
+    for (name, attributes, fields, whole) in [
+        ("Fixed255", "", "a: P254;", true),
+        ("Fixed256", "", "a: P255;", false),
+        ("String255", "", "a: P252; s: string;", true),
+        ("String256", "", "a: P253; s: string;", false),
+        (
+            "Header255",
+            "sized, version: 1, ",
+            "a: P250; b: uint8;",
+            true,
+        ),
+        (
+            "Header256",
+            "sized, version: 1, ",
+            "a: P251; b: uint8;",
+            false,
+        ),
+        (
+            "HeaderString255",
+            "sized, version: 1, ",
+            "a: P250; s: string;",
+            true,
+        ),
+        (
+            "HeaderString256",
+            "sized, version: 1, ",
+            "a: P251; s: string;",
+            false,
+        ),
+    ] {
+        writeln!(
+            source,
+            "message {name} ({attributes}offset_type: uint8) {{ {fields} }}"
+        )
+        .unwrap();
+        let count = fields.matches(';').count();
+
+        for target in LAYING_OUT {
+            let files = generate("bounds.tafla", &source, target, &Options::default());
+            let code = &files[0].contents;
+            assert_eq!(
+                written_whole(target, code, name, count),
+                whole,
+                "{name} in {target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn messages_are_written_whole_with_every_required_field_and_no_optional_one() {
+    // Nested tables of fixed size, in several fields, and fields of later
+    // versions that are required are written whole, at their positions,
+    // but a message with an optional field isn't
+    let source = "\
+table A { x: uint8; y: uint64; }
+table B { a: A; b: A; z: uint16; }
+table C { b: B; b2: B; a: A; }
+message Nested { c: C; c2: C; b: B; s: string; }
+message Versioned (version: 2, since: 1) { a: uint32; b: uint16 (since: 2); s: string (since: 2); }
+message OptionalTail { a: uint8; b: uint16; c: uint32?; }
+message OptionalString { a: uint8; b: uint16; s: string?; }
+message OptionalAdded (version: 2, since: 1) { a: uint32; b: uint16 (since: 2); c: uint8? (since: 2); }
+";
+    for target in LAYING_OUT {
+        let files = generate("presence.tafla", source, target, &Options::default());
+        let code = &files[0].contents;
+
+        for (name, fields, whole) in [
+            ("Nested", 4, true),
+            ("Versioned", 3, true),
+            ("OptionalTail", 3, false),
+            ("OptionalString", 3, false),
+            ("OptionalAdded", 3, false),
+        ] {
+            assert_eq!(
+                written_whole(target, code, name, fields),
+                whole,
+                "{name} in {target}"
+            );
+        }
+    }
+
+    // A is 17 bytes, B 48 and C 125. Nested's string's count follows its
+    // offsets and fields at 16 + 2 × 125 + 48 = 314, and Versioned's the
+    // version, its offsets and its fields, at 4 + 12 + 6 = 22.
+    let go = &generate("presence.tafla", source, "go", &Options::default())[0].contents;
+    for whole in [
+        "tafla.AppendTable(bytes, 4, Nested{}.layout(), 318+uint64(len(f.S)))",
+        "tafla.AppendTable(bytes, 3, Versioned{}.layout(), 26+uint64(len(f.S)))",
+    ] {
+        assert!(go.contains(whole), "{go}");
+    }
+    // Go lays out the fields before an optional one together
+    assert_eq!(go.matches("sizer.AddFields(2, 3)").count(), 2, "{go}");
+    assert!(go.contains("sizer.AddFields(2, 6)"), "{go}");
 }

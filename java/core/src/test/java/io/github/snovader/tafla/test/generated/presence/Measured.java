@@ -42,16 +42,9 @@ public final class Measured {
     public Measured(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.getVersion();
+        long version = reader.version();
         if (version < FIRST_VERSION || version > FORMAT_VERSION) {
-            throw new DecodeException(
-                String.format(
-                    "Expected format versions %d to %d of Measured, got %d",
-                    FIRST_VERSION,
-                    FORMAT_VERSION,
-                    version
-                )
-            );
+            throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
         this.version = version;
     }
@@ -63,7 +56,7 @@ public final class Measured {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).getVersion();
+        return new TableReader(bytes, LAYOUT).version();
     }
 
     /** Writes a {@code Measured} with every field */

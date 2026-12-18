@@ -3,11 +3,12 @@
 //! as `std::string_view`s, `tafla::ArrayView`s and `tafla::StringVector`s of
 //! strings, arrays and vectors of strings; they're written from structs of
 //! their fields, which hold a vector of strings as a span of
-//! `std::string_view`s, and which a `TableSizer` sizes and a `TableWriter`
-//! writes, nested tables in place. Beside the fields
+//! `std::string_view`s, and which a `TableSizer` sizes and its unchecked
+//! writer writes, nested tables in place. Beside the fields
 //! struct of a table with vectors or arrays of structs, a template in the
 //! namespace `generic` takes them as views of any items that convert into
-//! theirs, rather than as spans of their own.
+//! theirs, rather than as spans of their own, and writes them with a
+//! `TableWriter`, which checks each write.
 //! Structs are aggregates read and written at fixed offsets.
 //!
 //! An enum is an `enum class` of its integer type, which holds any value of
@@ -31,7 +32,8 @@
 //! does: a message of only such fields, and a string after them, is written
 //! whole into bytes of its length, each field at a constant position, without
 //! a sizer and a writer, and a nested table of only such fields has a
-//! `to_bytes()` with which such a message writes it.
+//! `to_bytes()` with which such a message writes it, and with which
+//! `TableWriter::set_fixed_vector()` writes a vector of them, sized at once.
 //!
 //! A field that may be missing, an optional one or one that a later version
 //! or revision added, is read after the checks that find it in the table:
@@ -48,17 +50,20 @@
 
 use std::collections::HashSet;
 
-use super::fixed::FixedSizes;
+use super::fixed::{FixedPrefix, FixedSizes};
+use super::inlining::inlined_tables;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
+    ScalarValue, Schema,
 };
 
-/// The runtime's header, unless [`Options::runtime`] names another
-const RUNTIME: &str = "tafla/tafla.hpp";
+/// The runtime's header, unless [`Options::runtime`] names another: the
+/// runtime but `TableBuilder`, which the generated code doesn't call, and
+/// which `tafla/tafla.hpp` adds
+const RUNTIME: &str = "tafla/generated.hpp";
 
 const INDENT: &str = "    ";
 
@@ -223,9 +228,7 @@ const TYPE_MACROS: [&str; 14] = [
 
 /// The most fields that a table's `size()` and `write()` write, with those
 /// of the tables nested in it that they inline, for them to be inlined into
-/// their parent's in turn. Forcing every table's inline would copy a table's
-/// code into each field that holds it, so that tables that hold others in
-/// pairs, a few levels deep, compiled for minutes.
+/// their parent's in turn, as [`inlined_tables()`] describes
 const INLINE_FIELDS: usize = 64;
 
 /// The longest table that the generated code lays out itself: the longest
@@ -266,11 +269,12 @@ pub fn generate(
             .join("::"),
         None => namespace_of(stem),
     };
-    let recursive = recursive_tables(schema);
+    let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     let generator = Generator {
         schema,
-        inlined: inlined_tables(schema, &recursive),
-        fixed: FixedSizes::new(schema, MAX_LAID_OUT),
+        inlined: inlined_tables(schema, INLINE_FIELDS),
+        wholes: whole_messages(schema, &fixed),
+        fixed,
         generic: generic_fields(schema, &namespace),
         namespace: namespace.clone(),
     };
@@ -362,8 +366,12 @@ struct Generator<'a> {
     /// their parent's, by its index
     inlined: Vec<bool>,
     /// The byte length of each nested table whose fields' sizes the schema
-    /// fixes, which a message written whole writes with its `to_bytes()`
+    /// fixes, which a message written whole and a vector of them write with
+    /// its `to_bytes()`
     fixed: FixedSizes,
+    /// How the generated code writes each message whole, by each
+    /// definition's index, and `None` for every other definition
+    wholes: Vec<Option<Whole<'a>>>,
     /// The fields of each definition that a generic fields struct takes as
     /// views of any items, by their position: its vectors and arrays of
     /// structs
@@ -393,30 +401,39 @@ struct GenericField {
 /// string after them, and they fit in its offset type with the string's
 /// count, so that only the string's length can make it too long
 struct Whole<'a> {
-    /// The width of the message's header slots, offsets and counts
-    width: usize,
-    /// The position of each field of fixed size, after the header and the
-    /// offsets
-    positions: Vec<usize>,
-    /// Where those fields end, and the string's count starts
-    end: usize,
+    /// The message's fields of fixed size, after the header and the offsets,
+    /// which are all of its fields but the string
+    prefix: FixedPrefix,
+    /// The message's length without the string's bytes
+    length: usize,
     /// The string after them, and its index
     string: Option<(usize, &'a Field)>,
 }
 
-impl Whole<'_> {
-    /// The message's length without the string's bytes
-    fn fixed_length(&self) -> usize {
-        match self.string {
-            Some(_) => self.end + self.width,
-            None => self.end,
-        }
-    }
+/// How the generated code writes each message whole, by each definition's
+/// index, and `None` for every other definition: a message whose fields'
+/// sizes are all fixed but for a string after them, which fit in its offset
+/// type with the string's count. A field that may be left out has no
+/// position of its own. A field added since a version is written as any
+/// other.
+fn whole_messages<'a>(schema: &'a Schema, fixed: &FixedSizes) -> Vec<Option<Whole<'a>>> {
+    fixed.whole_messages(schema, |definition, prefix| {
+        let length = prefix.whole(usize::MAX)?;
+        let fields = &definition.fields;
+        let string = prefix
+            .has_string()
+            .then(|| (fields.len() - 1, &fields[fields.len() - 1]));
+
+        Some(Whole {
+            prefix,
+            length,
+            string,
+        })
+    })
 }
 
 impl Generator<'_> {
     /// The standard headers that the code includes, and the runtime's.
-    /// `std::memcpy()` copies the string of a message written whole,
     /// `std::optional` holds an optional field to write and a field that a
     /// getter may find missing, but for a scalar, which reads as its default,
     /// and `std::ranges::size()` counts the items of a generic fields
@@ -428,7 +445,6 @@ impl Generator<'_> {
             return;
         }
 
-        let copies_strings = self.writes_whole_strings();
         let any_optional = self
             .schema
             .definitions
@@ -441,7 +457,6 @@ impl Generator<'_> {
         for include in [
             "cstddef",
             "cstdint",
-            "cstring",
             "optional",
             "ranges",
             "span",
@@ -449,7 +464,6 @@ impl Generator<'_> {
             "vector",
         ] {
             let included = match include {
-                "cstring" => copies_strings,
                 "optional" => any_optional,
                 "ranges" => any_generic,
                 _ => true,
@@ -1008,7 +1022,7 @@ impl Generator<'_> {
             ));
         }
         writer.blank();
-        self.writer_declarations(writer, index);
+        self.writer_declarations(writer, index, in_generic);
         writer.dedent();
         writer.line("};");
         if in_generic {
@@ -1018,12 +1032,23 @@ impl Generator<'_> {
     }
 
     /// The declarations of the functions with which a fields struct writes
-    /// its message, or with which a parent writes its table
-    fn writer_declarations(&self, writer: &mut CodeWriter, index: usize) {
+    /// its message, or with which a parent writes its table, from its plain
+    /// fields struct or, `in_generic`, its generic one
+    fn writer_declarations(&self, writer: &mut CodeWriter, index: usize, in_generic: bool) {
         let definition = self.schema.definition(index);
         let name = &type_name(&definition.name);
         match definition.kind {
             Kind::Message(layout) => {
+                // A message written whole is a few constant stores and the
+                // string's copy, inlined into its caller as the runtime's
+                // copy is. Clang called it out of line once the copy took
+                // up to 16 bytes inline, which made an empty string and
+                // those of more than 16 bytes 3 to 4% slower to write.
+                let inline = if self.wholes[index].is_some() {
+                    "TAFLA_ALWAYS_INLINE "
+                } else {
+                    ""
+                };
                 cpp_doc(
                     writer,
                     &[format!(
@@ -1033,7 +1058,9 @@ impl Generator<'_> {
                         layout.offset_type.name()
                     )],
                 );
-                writer.line("[[nodiscard]] ::tafla::Bytes serialize() const;");
+                writer.line(format!(
+                    "[[nodiscard]] {inline}::tafla::Bytes serialize() const;"
+                ));
                 writer.blank();
                 cpp_doc(
                     writer,
@@ -1046,9 +1073,9 @@ impl Generator<'_> {
                         article(name)
                     )],
                 );
-                writer.line(
-                    "[[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;",
-                );
+                writer.line(format!(
+                    "[[nodiscard]] {inline}std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;"
+                ));
             }
             Kind::Table => {
                 cpp_doc(
@@ -1084,17 +1111,7 @@ impl Generator<'_> {
                     "{inline}void size(::tafla::TableSizer& sizer_) const;"
                 ));
                 writer.blank();
-                cpp_doc(
-                    writer,
-                    &[format!(
-                        "Writes {} where its parent's writer is, after the field or vector that \
-                         holds it",
-                        article(name)
-                    )],
-                );
-                writer.line(format!(
-                    "{inline}void write(::tafla::TableWriter& writer_) const;"
-                ));
+                Self::table_write_declaration(writer, name, inline, in_generic);
 
                 if let Some(size) = self.fixed.table(index) {
                     fixed_table_declarations(writer, name, size);
@@ -1102,6 +1119,46 @@ impl Generator<'_> {
             }
             Kind::Struct(_) => unreachable!("structs are written by their own functions"),
         }
+    }
+
+    /// The declaration of the function with which a parent writes a table:
+    /// from a generic fields struct, with a `TableWriter`, and from a plain
+    /// one, with a writer of either checking
+    fn table_write_declaration(
+        writer: &mut CodeWriter,
+        name: &str,
+        inline: &str,
+        in_generic: bool,
+    ) {
+        if in_generic {
+            cpp_doc(
+                writer,
+                &[format!(
+                    "Writes {} where its parent's writer is, after the field or vector that \
+                     holds it",
+                    article(name)
+                )],
+            );
+            writer.line(format!(
+                "{inline}void write(::tafla::TableWriter& writer_) const;"
+            ));
+            return;
+        }
+
+        cpp_doc(
+            writer,
+            &[format!(
+                "Writes {} where its parent's writer is, after the field or vector that holds \
+                 it: a `tafla::TableWriter`, which checks each write, as a generic fields \
+                 struct's is, or the unchecked writer that a plain fields struct's \
+                 `serialize()` writes with",
+                article(name)
+            )],
+        );
+        writer.line("template <bool Checked>");
+        writer.line(format!(
+            "{inline}void write(::tafla::BasicTableWriter<Checked>& writer_) const;"
+        ));
     }
 
     /// The generic fields of a definition, as its documentation names them,
@@ -1214,11 +1271,10 @@ impl Generator<'_> {
     /// its fields and then writes them, into new bytes of that length or the
     /// start of the caller's, or writes them whole
     fn serialize(&self, writer: &mut CodeWriter, index: usize, layout: Layout, in_generic: bool) {
-        let definition = self.schema.definition(index);
         let class = self.fields_class(index, in_generic);
         // A generic fields struct has vectors or arrays of structs, so its
         // message is never written whole
-        let whole = self.whole(definition, layout);
+        let whole = self.wholes[index].as_ref();
         // A message written whole writes through its own `bytes_`, a pointer
         let given = if whole.is_some() { "given_" } else { "bytes_" };
 
@@ -1227,13 +1283,7 @@ impl Generator<'_> {
         writer.line(format!(
             "inline ::tafla::Bytes {class}::serialize() const {{"
         ));
-        self.serialize_body(
-            writer,
-            index,
-            layout,
-            whole.as_ref(),
-            (Output::NewBytes, in_generic),
-        );
+        self.serialize_body(writer, index, layout, whole, (Output::NewBytes, in_generic));
         writer.line("}");
 
         writer.blank();
@@ -1245,7 +1295,7 @@ impl Generator<'_> {
             writer,
             index,
             layout,
-            whole.as_ref(),
+            whole,
             (Output::GivenBytes, in_generic),
         );
         writer.line("}");
@@ -1256,6 +1306,14 @@ impl Generator<'_> {
     /// writer into its output, the fields, and what it returns. Each is
     /// written whole, rather than calling a function that the other shares,
     /// so that `serialize()` stays as it was.
+    ///
+    /// A plain fields struct writes with the sizer's unchecked writer: its
+    /// strings, spans and nested fields are the same when they're written
+    /// as when they were sized, since nothing of the caller's runs between,
+    /// so no write fails a check of the room or of an index. A generic one
+    /// converts each item with the caller's code again as it writes it,
+    /// which may give another item than it sized, so its writer checks
+    /// each write and fails rather than writing past the bytes.
     fn serialize_body(
         &self,
         writer: &mut CodeWriter,
@@ -1281,9 +1339,11 @@ impl Generator<'_> {
         ));
         self.sizes(writer, index, in_generic);
         writer.blank();
-        writer.line(match output {
-            Output::NewBytes => "auto writer_ = sizer_.writer();",
-            Output::GivenBytes => "auto writer_ = sizer_.writer(bytes_);",
+        writer.line(match (output, in_generic) {
+            (Output::NewBytes, false) => "auto writer_ = sizer_.unchecked_writer();",
+            (Output::GivenBytes, false) => "auto writer_ = sizer_.unchecked_writer(bytes_);",
+            (Output::NewBytes, true) => "auto writer_ = sizer_.writer();",
+            (Output::GivenBytes, true) => "auto writer_ = sizer_.writer(bytes_);",
         });
         self.writes(writer, index, in_generic);
         writer.blank();
@@ -1292,70 +1352,6 @@ impl Generator<'_> {
             Output::GivenBytes => "return writer_.finish_into();",
         });
         writer.dedent();
-    }
-
-    /// How the generated code writes a message whole, when its fields' sizes
-    /// are all fixed but for a string after them, and they fit in its offset
-    /// type with the string's count
-    fn whole<'a>(&self, definition: &'a Definition, layout: Layout) -> Option<Whole<'a>> {
-        // A field that may be left out has no position of its own. A field
-        // added since a version is written as any other.
-        if definition.fields.iter().any(|field| field.optional) {
-            return None;
-        }
-
-        let width = layout.offset_type.size();
-        let slots = layout.header_slots();
-        let (fixed, string) = match definition.fields.split_last() {
-            Some((last, rest)) if last.field_type == FieldType::String => {
-                (rest, Some((rest.len(), last)))
-            }
-            _ => (definition.fields.as_slice(), None),
-        };
-
-        // The fields follow the header and the offsets
-        let start = (slots + definition.fields.len()).checked_mul(width)?;
-        let (positions, end) = self.lay_out(fixed, start)?;
-        let whole = Whole {
-            width,
-            positions,
-            end,
-            string,
-        };
-        let max = usize::try_from(layout.offset_type.max_value()).unwrap_or(usize::MAX);
-        (whole.fixed_length() <= max).then_some(whole)
-    }
-
-    /// The positions of fields of fixed size, one after another from `start`,
-    /// and where they end, or nothing if a field's size isn't fixed or the
-    /// positions overflow. A nested table of only such fields has an
-    /// alignment of 1, so that its parent's writer pads it with nothing.
-    fn lay_out(&self, fields: &[Field], start: usize) -> Option<(Vec<usize>, usize)> {
-        let mut position = start;
-        let mut positions = Vec::with_capacity(fields.len());
-        for field in fields {
-            let size = self.fixed.field(self.schema, field.field_type)?;
-            if let FieldType::Table(index) = field.field_type {
-                debug_assert_eq!(self.schema.table_alignment(index), 1);
-            }
-            positions.push(position);
-            position = position.checked_add(size)?;
-        }
-        Some((positions, position))
-    }
-
-    /// Whether a message that the generated code writes whole holds a string,
-    /// which it copies with `std::memcpy()`
-    fn writes_whole_strings(&self) -> bool {
-        self.schema
-            .definitions
-            .iter()
-            .any(|definition| match definition.kind {
-                Kind::Message(layout) => self
-                    .whole(definition, layout)
-                    .is_some_and(|whole| whole.string.is_some()),
-                Kind::Table | Kind::Struct(_) => false,
-            })
     }
 
     /// A nested table's `to_bytes()`, which writes the table of only fields
@@ -1369,12 +1365,12 @@ impl Generator<'_> {
             "inline void {name}Fields::to_bytes(std::uint8_t* bytes_) const noexcept {{"
         ));
         writer.indent();
-        let start = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let (positions, _) = self
-            .lay_out(&definition.fields, start)
-            .expect("a table written whole has only fields of fixed size");
-        put_offsets(writer, NESTED_OFFSET_SIZE, 0, &positions);
-        put_fields(writer, &definition.fields, &positions);
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a table written whole has positions within its size");
+        put_offsets(writer, &prefix);
+        put_fields(writer, &definition.fields, prefix.positions());
         writer.dedent();
         writer.line("}");
     }
@@ -1401,9 +1397,16 @@ impl Generator<'_> {
 
         writer.blank();
         self.member_template(writer, index, in_generic);
-        writer.line(format!(
-            "inline void {class}::write(::tafla::TableWriter& writer_) const {{"
-        ));
+        if in_generic {
+            writer.line(format!(
+                "inline void {class}::write(::tafla::TableWriter& writer_) const {{"
+            ));
+        } else {
+            writer.line("template <bool Checked>");
+            writer.line(format!(
+                "inline void {class}::write(::tafla::BasicTableWriter<Checked>& writer_) const {{"
+            ));
+        }
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
@@ -1442,7 +1445,8 @@ impl Generator<'_> {
     /// counted with `std::ranges::size()`, and each of its items converted
     /// into the vector's table's fields as it's sized, by a reference of its
     /// own rather than the loop's, which GCC's `-Wrange-loop-construct` warns
-    /// of when it binds a converted item.
+    /// of when it binds a converted item. A vector of tables of fixed size is
+    /// added by its count alone.
     fn size(
         &self,
         writer: &mut CodeWriter,
@@ -1484,6 +1488,16 @@ impl Generator<'_> {
                 let table = self.fields_type(table, in_generic);
                 writer.line(format!("sizer_.add_table({table}::ALIGNMENT);"));
                 writer.line(format!("{};", value.member("size(sizer_)")));
+            }
+            // Tables of the same length are added at once
+            FieldType::Vector(table) if self.fixed.table(table).is_some() => {
+                let count = if generic.is_some() {
+                    format!("std::ranges::size({})", value.get())
+                } else {
+                    value.member("size()")
+                };
+                let table = self.fields_type(table, in_generic);
+                writer.line(format!("sizer_.add_fixed_vector({count}, {table}::SIZE);"));
             }
             FieldType::Vector(_) => {
                 if let Some(generic) = generic {
@@ -1530,7 +1544,8 @@ impl Generator<'_> {
     /// The calls that write field `position` with `writer_`. A generic
     /// field's view is iterated rather than indexed, with the items' index
     /// beside it, so that any view that can be iterated more than once will
-    /// do.
+    /// do. A vector of tables of fixed size is written whole by the runtime,
+    /// which writes at most the count that it takes as it starts.
     fn write(
         &self,
         writer: &mut CodeWriter,
@@ -1578,6 +1593,15 @@ impl Generator<'_> {
                     "writer_.set_table({position}, {table}::ALIGNMENT);"
                 ));
                 writer.line(format!("{};", value.member("write(writer_)")));
+            }
+            // Tables of the same length are written whole, one after another.
+            // A plain table's write() takes a writer of either checking, so
+            // the call names the member template as one.
+            FieldType::Vector(table) if self.fixed.table(table).is_some() => {
+                let table = self.fields_type(table, in_generic);
+                writer.line(format!(
+                    "writer_.template set_fixed_vector<{table}>({position}, {get});"
+                ));
             }
             FieldType::Vector(_) => {
                 // Named by the field's position, so that the vectors of a
@@ -2036,7 +2060,7 @@ impl Value {
 
 /// The declarations of the `SIZE` and `to_bytes()` of a nested table of
 /// `size` bytes of only fields of fixed size, which a message written whole
-/// writes it with
+/// and a vector of such tables write it with
 fn fixed_table_declarations(writer: &mut CodeWriter, name: &str, size: usize) {
     writer.blank();
     cpp_doc(
@@ -2072,8 +2096,9 @@ fn serialize_whole(
     whole: &Whole,
     output: Output,
 ) {
-    let fixed_length = whole.fixed_length();
-    let fields = &definition.fields[..whole.positions.len()];
+    let prefix = &whole.prefix;
+    let width = prefix.width();
+    let fields = &definition.fields[..prefix.positions().len()];
 
     let length = allocate_whole(writer, layout, whole, output);
     if let Output::NewBytes = output {
@@ -2084,39 +2109,33 @@ fn serialize_whole(
     // The header: the length, and then the version
     let mut slot = 0;
     if layout.sized {
-        put_slot(writer, whole.width, slot, length);
-        slot += whole.width;
+        put_slot(writer, width, slot, length);
+        slot += width;
     }
     if let Some(version) = layout.version {
         let version = usize::try_from(version).expect("a version fits in a usize");
-        put_slot(writer, whole.width, slot, SlotValue::Constant(version));
-        slot += whole.width;
+        put_slot(writer, width, slot, SlotValue::Constant(version));
+        slot += width;
     }
+    debug_assert_eq!(slot, prefix.header());
 
     // The string's offset is where its count starts, after the other fields
-    put_offsets(writer, whole.width, slot, &whole.positions);
-    if whole.string.is_some() {
-        let string_slot = slot + whole.positions.len() * whole.width;
-        put_slot(
-            writer,
-            whole.width,
-            string_slot,
-            SlotValue::Constant(whole.end),
-        );
-    }
-    put_fields(writer, fields, &whole.positions);
+    put_offsets(writer, prefix);
+    put_fields(writer, fields, prefix.positions());
 
     if let Some((_, field)) = whole.string {
         let string = identifier(&field.name);
         let size = format!("{string}.size()");
-        put_slot(writer, whole.width, whole.end, SlotValue::Expression(&size));
-        // An empty string's data may be null, which `std::memcpy()` can't take
-        writer.line(format!("if (!{string}.empty()) {{"));
+        let count = prefix
+            .string()
+            .expect("a string after the fields has a count");
+        put_slot(writer, width, count, SlotValue::Expression(&size));
+        // Copied as `TableWriter` copies a string, up to 16 bytes inline, from
+        // data that may be null when the string is empty
         writer.line(format!(
-            "{INDENT}std::memcpy({}, {string}.data(), {string}.size());",
-            at_offset("bytes_", fixed_length)
+            "::tafla::copy_bytes({}, {string}.data(), {string}.size());",
+            at_offset("bytes_", whole.length)
         ));
-        writer.line("}");
     }
 
     writer.blank();
@@ -2141,7 +2160,7 @@ fn allocate_whole(
     whole: &Whole,
     output: Output,
 ) -> SlotValue<'static> {
-    let fixed_length = whole.fixed_length();
+    let fixed_length = whole.length;
     let Some((index, field)) = whole.string else {
         match output {
             Output::NewBytes => writer.line(format!(
@@ -2153,17 +2172,20 @@ fn allocate_whole(
     };
 
     // Counted in 64 bits, as `TableSizer` counts it, which no string's
-    // length wraps
+    // length wraps. The check is of the string's length against the room that
+    // the fixed fields leave, which `whole()` found they fit in, rather than
+    // of the sum, so that the compiler knows the sum is in range and isn't 0:
+    // once `serialize()` is inlined, GCC's `-Wnull-dereference` otherwise
+    // warns of the stores into no bytes that a wrapped sum would allocate.
     let string = identifier(&field.name);
+    let fixed = u64::try_from(fixed_length).expect("a fixed length fits in a u64");
+    let room = layout.offset_type.max_value() - fixed;
     writer.line(format!(
         "const std::uint64_t length_ = {fixed_length}U + std::uint64_t{{{string}.size()}};"
     ));
+    writer.line(format!("if ({string}.size() > {room}U) [[unlikely]] {{"));
     writer.line(format!(
-        "if (length_ > {}U) [[unlikely]] {{",
-        layout.offset_type.max_value()
-    ));
-    writer.line(format!(
-        "{INDENT}throw ::tafla::BuildError::too_long({index}, length_, ::tafla::OffsetType::{});",
+        "{INDENT}::tafla::throw_too_long({index}, length_, ::tafla::OffsetType::{});",
         layout.offset_type.name()
     ));
     writer.line("}");
@@ -2196,15 +2218,15 @@ enum SlotValue<'a> {
     Expression(&'a str),
 }
 
-/// The lines that write the offsets of fields at `positions` from the
-/// table's start, into its slots of `width` bytes from `first`
-fn put_offsets(writer: &mut CodeWriter, width: usize, first: usize, positions: &[usize]) {
-    for (index, position) in positions.iter().enumerate() {
+/// The lines that write the offsets of the fields of `prefix`, and of a
+/// string after them, from the table's start, into their slots
+fn put_offsets(writer: &mut CodeWriter, prefix: &FixedPrefix) {
+    for (index, position) in prefix.whole_positions().enumerate() {
         put_slot(
             writer,
-            width,
-            first + index * width,
-            SlotValue::Constant(*position),
+            prefix.width(),
+            prefix.slot(index),
+            SlotValue::Constant(position),
         );
     }
 }
@@ -2353,12 +2375,12 @@ fn version_definitions(writer: &mut CodeWriter, class: &str, layout: Layout, hol
             "if ({version} < FIRST_VERSION || {version} > FORMAT_VERSION) {{"
         ));
         writer.line(format!(
-            "{INDENT}throw ::tafla::DecodeError::unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
+            "{INDENT}::tafla::throw_unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
         ));
     } else {
         writer.line("if (version != FORMAT_VERSION) {");
         writer.line(format!(
-            "{INDENT}throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);"
+            "{INDENT}::tafla::throw_unsupported_version(version, FORMAT_VERSION);"
         ));
     }
     writer.line("}");
@@ -2390,7 +2412,7 @@ fn struct_read(writer: &mut CodeWriter, name: &str) {
     writer.indent();
     writer.line("if (bytes.size() < SIZE) {");
     writer.line(format!(
-        "{INDENT}throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());"
+        "{INDENT}::tafla::throw_out_of_range(0, SIZE, bytes.size());"
     ));
     writer.line("}");
     writer.line("return from_bytes(bytes.data());");
@@ -2454,95 +2476,6 @@ fn view_aliases(writer: &mut CodeWriter, schema: &Schema) {
             ));
         }
     }
-}
-
-/// Whether each definition is a table that can hold itself, through vectors
-/// and nested tables, which a vector of its own type, or of a table that
-/// nests it, makes it
-fn recursive_tables(schema: &Schema) -> Vec<bool> {
-    let tables = |definition: &Definition| {
-        definition
-            .fields
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(index) | FieldType::Vector(index) => Some(index),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-    };
-    let components = strongly_connected_components(&schema.definitions, tables);
-
-    // Counted once, so that a schema of many definitions takes linear time
-    let mut sizes = vec![0_usize; schema.definitions.len()];
-    for &component in &components {
-        sizes[component] += 1;
-    }
-
-    (0..schema.definitions.len())
-        .map(|index| {
-            sizes[components[index]] > 1
-                || tables(schema.definition(index)).any(|nested| nested == index)
-        })
-        .collect()
-}
-
-/// Whether each table's `size()` and `write()` are forced inline into their
-/// parent's: those of a table that doesn't hold itself, whose code, with
-/// that of the tables that it inlines in turn, writes at most
-/// [`INLINE_FIELDS`] fields. The code of a function that's forced inline is
-/// then at most that long, wherever it's inlined, and the code of the
-/// others is that of their own fields, with that of the tables they inline,
-/// so that the code of a schema grows linearly with its definitions.
-fn inlined_tables(schema: &Schema, recursive: &[bool]) -> Vec<bool> {
-    let nested = |index: usize| {
-        schema
-            .definition(index)
-            .fields
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(nested) | FieldType::Vector(nested) => Some(nested),
-                _ => None,
-            })
-    };
-
-    // The fields that each table's functions write, counted after those of
-    // the tables nested in it, which, but for tables that hold themselves,
-    // nest without cycles. A stack, rather than recursion, visits them,
-    // since vectors may nest tables arbitrarily deep.
-    let mut fields: Vec<Option<usize>> = vec![None; schema.definitions.len()];
-    for root in 0..schema.definitions.len() {
-        let mut stack = vec![(root, false)];
-        while let Some((index, counted_nested)) = stack.pop() {
-            if fields[index].is_some() || recursive[index] {
-                continue;
-            }
-            if !counted_nested {
-                stack.push((index, true));
-                stack.extend(nested(index).map(|table| (table, false)));
-                continue;
-            }
-
-            let written = schema
-                .definition(index)
-                .fields
-                .iter()
-                .map(|field| match field.field_type {
-                    FieldType::Table(table) | FieldType::Vector(table) => match fields[table] {
-                        Some(inlined) if inlined <= INLINE_FIELDS => inlined.saturating_add(1),
-                        _ => 1,
-                    },
-                    _ => 1,
-                })
-                .fold(0, usize::saturating_add);
-            fields[index] = Some(written);
-        }
-    }
-
-    fields
-        .iter()
-        .map(|written| written.is_some_and(|written| written <= INLINE_FIELDS))
-        .collect()
 }
 
 /// The definitions that `selected` selects, each after those that it holds

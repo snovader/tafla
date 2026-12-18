@@ -1,16 +1,21 @@
 // A setter that throws leaves its builder as it was, even when an allocation
-// fails partway through it. The test replaces the global `operator new`, so
-// that it can fail each allocation of a setter in turn, and every other
-// unaligned form of `new` and `delete`, so that memory from any of them is
-// freed by its own, as AddressSanitizer checks.
+// fails partway through it, and a builder allocates in proportion to its
+// table. The test replaces the global `operator new`, so that it can fail
+// each allocation of a setter in turn, or the allocation that takes more
+// bytes in all than a budget, and count the allocations still live. It
+// replaces every other unaligned form of `new` and `delete` too, so that
+// memory from any of them is freed by its own, as AddressSanitizer checks.
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -21,9 +26,22 @@ namespace {
 /// The allocations left before one fails, or -1 while none is to fail
 long allocations_left = -1;
 
+/// The bytes that allocations may yet ask for in all before one fails, or
+/// `SIZE_MAX` while they're unlimited
+std::size_t bytes_left = SIZE_MAX;
+
+/// The allocations not yet freed
+long live_allocations = 0;
+
 }  // namespace
 
 void* operator new(std::size_t size) {
+    if (bytes_left != SIZE_MAX) {
+        if (size > bytes_left) {
+            throw std::bad_alloc();
+        }
+        bytes_left -= size;
+    }
     if (allocations_left == 0) {
         allocations_left = -1;
         throw std::bad_alloc();
@@ -34,6 +52,7 @@ void* operator new(std::size_t size) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-no-malloc): this is the allocator
     if (void* allocated = std::malloc(size == 0 ? 1 : size)) {
+        ++live_allocations;
         return allocated;
     }
     throw std::bad_alloc();
@@ -62,6 +81,9 @@ void* operator new[](std::size_t size, const std::nothrow_t& nothrow) noexcept {
 }
 
 void operator delete(void* allocated) noexcept {
+    if (allocated != nullptr) {
+        --live_allocations;
+    }
     std::free(allocated);  // NOLINT(cppcoreguidelines-no-malloc)
 }
 
@@ -235,6 +257,232 @@ TEST(ExceptionSafety, ASetterWhoseAllocationFailsLeavesTheBuilderAsItWas) {
             EXPECT_EQ(parent.alignment(), alignment) << "setter " << setter << ", allocation " << allocations;
             EXPECT_EQ(parent_after(parent, set), expected) << "setter " << setter << ", allocation " << allocations;
         }
+    }
+}
+
+/// The two setters of an array of structs, the one that views its bytes and
+/// the one that owns them, each of which records two fields, three words
+const std::vector<Setter> struct_array_setters{
+    [](TableBuilder& builder, const Arm& arm) {
+        static const std::vector<std::uint8_t> bytes{1, 2, 3, 4, 5, 6};
+        arm();
+        builder.set_struct_array(bytes, 2, Alignment::two);
+    },
+    [](TableBuilder& builder, const Arm& arm) {
+        std::vector<std::uint8_t> bytes{1, 2, 3, 4, 5, 6};
+        arm();
+        builder.set_struct_array(std::move(bytes), 2, Alignment::two);
+    },
+};
+
+/// A builder of a table of `fields` fields, of which it sets `scalars`
+/// uint8s and then `arrays` arrays of structs, which `set` sets
+TableBuilder struct_arrays(std::size_t fields, std::size_t scalars, std::size_t arrays, Setter set) {
+    TableBuilder builder(fields, TableLayout());
+    for (std::size_t scalar = 0; scalar < scalars; ++scalar) {
+        builder.set_uint8(7);
+    }
+    for (std::size_t array = 0; array < arrays; ++array) {
+        set(builder, Arm(-1));
+    }
+    return builder;
+}
+
+/// Fails each allocation in turn of setting the array of structs at `array`
+/// of a table of `scalars` scalars and `arrays` arrays, until the setter
+/// makes no more, and checks that the builder is left as it was, and then
+/// writes `expected` once that array and the others are set
+void fail_struct_array_allocations(Setter set, std::size_t scalars, std::size_t arrays, std::size_t array,
+                                   const Bytes& expected) {
+    for (long allocations = 0;; ++allocations) {
+        auto builder = struct_arrays(scalars + arrays, scalars, array, set);
+        const auto length = builder.byte_length();
+
+        bool failed = false;
+        try {
+            set(builder, Arm(allocations));
+        } catch (const std::bad_alloc&) {
+            failed = true;
+        }
+        allocations_left = -1;
+
+        const auto at = ::testing::Message() << scalars << " scalars, " << arrays << " arrays, array " << array
+                                             << ", allocation " << allocations;
+        if (failed) {
+            EXPECT_EQ(builder.byte_length(), length) << at;
+            set(builder, Arm(-1));
+        }
+        for (std::size_t after = array + 1; after < arrays; ++after) {
+            set(builder, Arm(-1));
+        }
+        EXPECT_EQ(builder.to_bytes(), expected) << at;
+
+        if (!failed) {
+            return;
+        }
+    }
+}
+
+/// An array of structs, in a table of a few scalars and any number of them,
+/// leaves the builder as it was when an allocation that setting it makes
+/// fails, wherever in the table the builder's room for its fields runs out,
+/// whether it views its bytes or owns them. Its three words follow 1 to 3
+/// scalars of a word each, so that the room runs out at each of them.
+TEST(ExceptionSafety, AnArrayOfStructsWhoseAllocationFailsLeavesTheBuilderAsItWasAtAnyField) {
+    for (std::size_t setter = 0; setter < struct_array_setters.size(); ++setter) {
+        SCOPED_TRACE(::testing::Message() << "setter " << setter);
+        const auto set = struct_array_setters[setter];
+
+        for (std::size_t scalars = 1; scalars <= 3; ++scalars) {
+            for (std::size_t arrays = 1; arrays <= 24; ++arrays) {
+                const auto expected = struct_arrays(scalars + arrays, scalars, arrays, set).to_bytes();
+                for (std::size_t array = 0; array < arrays; ++array) {
+                    fail_struct_array_allocations(set, scalars, arrays, array, expected);
+                }
+            }
+        }
+    }
+}
+
+/// Fails the allocation that takes the bytes allocated while it lives past
+/// `bytes`, freed or not
+class AllocationBudget {
+public:
+    explicit AllocationBudget(std::size_t bytes) noexcept {
+        bytes_left = bytes;
+    }
+
+    AllocationBudget(const AllocationBudget&) = delete;
+    AllocationBudget& operator=(const AllocationBudget&) = delete;
+
+    ~AllocationBudget() {
+        bytes_left = SIZE_MAX;
+    }
+};
+
+/// A vector recorded in place whose first item is far longer than the
+/// others, here a vector of 5,000 strings of 200 bytes before 9,999 items of
+/// one byte, allocates in proportion to the fields that it records, rather
+/// than making room for 9,999 more items as long as the first. The budget is
+/// this table's: recording and writing its 1.15 MB allocated 2.95 times its
+/// bytes in all on a 64-bit host when this test was written, so that 4
+/// times them fails an over-reservation of 2 or 4 times. It's no bound of
+/// the builder's, whose allocations follow the fields recorded rather than
+/// the bytes written: the same vector of shorter strings takes more times
+/// its table's bytes.
+TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
+    constexpr std::size_t length = 1'150'011;
+    constexpr std::size_t allowed = 4 * length;
+    const std::string string(200, 's');
+
+    std::size_t written = 0;
+    try {
+        const AllocationBudget budget(allowed);
+
+        TableBuilder builder(1, TableLayout());
+        builder.set_vector(10'000, 1, [&](std::size_t index, TableBuilder::Item& item) {
+            if (index == 0) {
+                item.set_vector(5'000, 1, [&](std::size_t, TableBuilder::Item& inner) {
+                    inner.set_string(std::string_view(string));
+                });
+            } else {
+                item.set_uint8(1);
+            }
+        });
+        written = builder.to_bytes().size();
+    } catch (const std::bad_alloc&) {
+        FAIL() << "Recording and writing the table allocated more than " << allowed << " bytes in all";
+    }
+    EXPECT_EQ(written, length);
+}
+
+/// Items that make a vector too long throw once every item is recorded, with
+/// the vector's whole length, or what an item throws later, without the
+/// builder keeping their fields: here 30,000 items of 30 strings of 200 bytes,
+/// which make 184 MB in a table of `uint16` offsets. The first item makes it
+/// too long on its own, or, when its strings are empty, fits, and the items
+/// after it make the vector too long.
+TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
+    // What `fill` throws, which no error of the builder's is, so that only it
+    // matches
+    struct CallerError {};
+
+    constexpr std::size_t count = 30'000;
+    constexpr std::size_t fields = 30;
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+    const std::string value(200, 'a');
+
+    for (const bool first_empty : {false, true}) {
+        const auto fill = [&value, first_empty](std::size_t throwing) {
+            return [&value, first_empty, throwing](std::size_t index, TableBuilder::Item& item) {
+                if (index == throwing) {
+                    throw CallerError();
+                }
+                const auto string = first_empty && index == 0 ? std::string_view() : std::string_view(value);
+                for (std::size_t field = 0; field < fields; ++field) {
+                    item.set_string(string);
+                }
+            };
+        };
+
+        TableBuilder builder(1, layout);
+        std::optional<BuildError> error;
+        try {
+            const AllocationBudget budget(std::size_t{1} << 20U);
+            builder.set_vector(count, fields, fill(count));
+        } catch (const BuildError& thrown) {
+            error = thrown;
+        } catch (const std::bad_alloc&) {
+            FAIL() << "Recording the items allocated more than 1 MiB in all, first empty: " << first_empty;
+        }
+
+        // The offset, the count and the ends, then the items of 30 offsets
+        // and 30 strings of a count and 200 bytes, or none in the first
+        const std::uint64_t length =
+            2 + 2 + (count * 2) + (count * fields * (2 + 2 + 200)) - (first_empty ? fields * 200 : 0);
+        ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
+        EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
+        EXPECT_EQ(error->index(), 0U) << "first empty: " << first_empty;
+        EXPECT_EQ(error->length(), length) << "first empty: " << first_empty;
+
+        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), CallerError);
+        builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
+        EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
+    }
+}
+
+/// Items that make a vector too long don't keep the values that they move
+/// into the builder either: here the same 30,000 items, whose strings each
+/// take two allocations, their bytes and the builder's hold of them, which
+/// the vector would keep 1.8 million of. Each string is allocated anew, so
+/// the allocations still live, rather than a budget of them all, show it.
+TEST(Allocation, AVectorOfOwnedItemsTooLongThrowsWithoutKeepingTheirValues) {
+    constexpr std::size_t count = 30'000;
+    constexpr std::size_t fields = 30;
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+
+    for (const bool first_empty : {false, true}) {
+        TableBuilder builder(1, layout);
+        const auto before = live_allocations;
+        long most_live = 0;
+        const auto fill = [&](std::size_t index, TableBuilder::Item& item) {
+            most_live = (std::max)(most_live, live_allocations - before);
+            const std::size_t length = first_empty && index == 0 ? 0 : 200;
+            for (std::size_t field = 0; field < fields; ++field) {
+                item.set_string(std::string(length, 'a'));
+            }
+        };
+
+        std::optional<BuildError> error;
+        try {
+            builder.set_vector(count, fields, fill);
+        } catch (const BuildError& thrown) {
+            error = thrown;
+        }
+
+        ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
+        EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
+        EXPECT_LT(most_live, 1'000) << "first empty: " << first_empty;
     }
 }
 

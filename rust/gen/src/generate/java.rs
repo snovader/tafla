@@ -453,7 +453,7 @@ fn version_of(writer: &mut CodeWriter) {
         "@throws DecodeException if the header doesn't fit in {@code bytes}".to_owned(),
     ]));
     writer.open("public static long versionOf(byte[] bytes) {");
-    writer.line("return new TableReader(bytes, LAYOUT).getVersion();");
+    writer.line("return new TableReader(bytes, LAYOUT).version();");
     writer.close("}");
 }
 
@@ -577,42 +577,30 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
 
     if layout.since.is_some() {
         writer.blank();
-        writer.line("long version = reader.getVersion();");
+        writer.line("long version = reader.version();");
         writer.open("if (version < FIRST_VERSION || version > FORMAT_VERSION) {");
-        let message = call(
-            "String.format",
+        let error = call(
+            "DecodeException.versionOutsideRange",
             vec![
-                text(format!(
-                    "\"Expected format versions %d to %d of {name}, got %d\""
-                )),
+                text("version"),
                 text("FIRST_VERSION"),
                 text("FORMAT_VERSION"),
-                text("version"),
             ],
         );
-        writer.statement(
-            &STYLE,
-            "throw ",
-            &call("new DecodeException", vec![message]),
-            ";",
-        );
+        writer.statement(&STYLE, "throw ", &error, ";");
         writer.close("}");
         if holds_version {
             writer.line("this.version = version;");
         }
     } else if layout.version.is_some() {
         writer.blank();
-        writer.line("long version = reader.getVersion();");
+        writer.line("long version = reader.version();");
         writer.open("if (version != FORMAT_VERSION) {");
-        let message = format!(
-            "\"Expected format version \" + FORMAT_VERSION + \" of {name}, got \" + version"
+        let error = call(
+            "DecodeException.unsupportedVersion",
+            vec![text("version"), text("FORMAT_VERSION")],
         );
-        writer.statement(
-            &STYLE,
-            "throw ",
-            &call("new DecodeException", vec![text(message)]),
-            ";",
-        );
+        writer.statement(&STYLE, "throw ", &error, ";");
         writer.close("}");
     }
     writer.close("}");
@@ -1805,18 +1793,11 @@ fn offset_expression(base: &str, offset: usize) -> String {
 /// bytes, which throws a `DecodeException` as the runtime's reads do
 fn struct_bounds_check(writer: &mut CodeWriter, length: &str) {
     writer.open(format!("if (offset < 0 || offset > {length} - SIZE) {{"));
-    writer.line("throw new DecodeException(");
-    writer.indent();
-    writer.line("String.format(");
-    writer.indent();
-    writer.line("\"Read exceeds the supplied buffer: %d bytes at %d of %d\",");
-    writer.line("SIZE,");
-    writer.line("offset,");
-    writer.line(length);
-    writer.dedent();
-    writer.line(")");
-    writer.dedent();
-    writer.line(");");
+    let error = call(
+        "DecodeException.outOfRange",
+        vec![text("offset"), text("SIZE"), text(length)],
+    );
+    writer.statement(&STYLE, "throw ", &error, ";");
     writer.close("}");
     writer.blank();
 }

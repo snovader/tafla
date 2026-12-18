@@ -298,12 +298,30 @@ private:
     Details details_;
 };
 
-namespace detail {
-
+/// Throw the errors of their names from cold functions, out of line, for code
+/// that checks bytes or lengths itself, such as tafla-gen's and the readers'.
+/// Building an error and its message where it's thrown makes the function
+/// that checks set up a larger frame, and save more registers, on the path
+/// that doesn't throw.
 [[noreturn]] TAFLA_COLD inline void throw_out_of_range(std::size_t position, std::uint64_t byte_length,
                                                        std::size_t available) {
     throw DecodeError::out_of_range(position, byte_length, available);
 }
+
+[[noreturn]] TAFLA_COLD inline void throw_unsupported_version(std::uint32_t version, std::uint32_t supported) {
+    throw DecodeError::unsupported_version(version, supported);
+}
+
+[[noreturn]] TAFLA_COLD inline void throw_unsupported_version(std::uint32_t version, std::uint32_t first,
+                                                              std::uint32_t supported) {
+    throw DecodeError::unsupported_version(version, first, supported);
+}
+
+[[noreturn]] TAFLA_COLD inline void throw_too_long(std::size_t index, std::uint64_t length, OffsetType offset_type) {
+    throw BuildError::too_long(index, length, offset_type);
+}
+
+namespace detail {
 
 /// Throws the error of `details`, which it takes by value, so that a writer
 /// that throws one of its own doesn't give its address away

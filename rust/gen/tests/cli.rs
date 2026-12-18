@@ -87,6 +87,7 @@ fn accepts_abbreviated_targets() {
         ("js", "javascript"),
         ("py", "python"),
         ("rs", "rust"),
+        ("cs", "csharp"),
     ] {
         let out = tempfile::tempdir().unwrap();
         let output = tafla_gen(
@@ -345,7 +346,7 @@ fn rejects_wrong_arguments() {
         (&["rust"], "no schema is given"),
         (
             &["cobol", "schemas/shapes.tafla"],
-            "unknown target `cobol`: this build generates typescript, javascript, python, java, rust, go, cpp, swift, csharp",
+            "unknown target `cobol`: the targets are typescript, javascript, python, java, rust, go, cpp, swift, csharp",
         ),
         (
             &["rust", "schemas/shapes.tafla", "--outdir", "out"],

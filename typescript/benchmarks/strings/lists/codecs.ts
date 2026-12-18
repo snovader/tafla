@@ -16,7 +16,7 @@ import { NameList, StringList } from './generated/lists.ts';
 /** One library's encoding of a list of strings */
 export interface ListCodec {
     name: string;
-    serialize: (strings: readonly string[]) => Uint8Array;
+    serialize: (strings: string[]) => Uint8Array;
     /** Reads every string, in order */
     deserialize: (bytes: Uint8Array) => string[];
     /**
@@ -28,7 +28,7 @@ export interface ListCodec {
 
 /**
  * The vector of strings, written with `TableBuilder` and read with
- * `TableReader.getStringVector()`, or a string from its ends with a
+ * `TableReader.getStrings()`, or a string from its ends with a
  * `StringVector`
  */
 export const taflaStrings: ListCodec = {
@@ -42,7 +42,7 @@ export const taflaStrings: ListCodec = {
     deserialize(bytes) {
         const reader = new TableReader(bytes);
 
-        return reader.getStringVector(reader.rootOffset(0));
+        return reader.getStrings(reader.rootOffset(0));
     },
     readLast(bytes) {
         const reader = new TableReader(bytes);

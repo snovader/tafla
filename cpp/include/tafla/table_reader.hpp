@@ -20,6 +20,17 @@
 
 namespace tafla {
 
+// A getter of a later version reads a field that an earlier version's
+// table lacks only after checking the version, and every read checks its
+// range. GCC reports such a read of bytes whose length it knows, such as an
+// earlier version's 12 bytes in a `std::array`, with -Warray-bounds before
+// it folds the range's check, which throws there. It's off for the reader
+// alone, where it can't find a read out of range, and the code is the same.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
+
 /// Reads a table from the supplied bytes, in the layout it was written with.
 ///
 /// Fields are found by index with `root_offset()`, or `field_offset()` for a
@@ -94,7 +105,7 @@ public:
         // overflow, at a position past any bytes
         if constexpr (sizeof(std::size_t) < sizeof(std::uint64_t)) {
             if (offset > SIZE_MAX - table_position) [[unlikely]] {
-                detail::throw_out_of_range(table_position, offset, size_);
+                throw_out_of_range(table_position, offset, size_);
             }
         }
         return table_position + offset;
@@ -326,8 +337,14 @@ private:
     /// Returns the start of the `byte_length` bytes at `position`, which
     /// must lie within the bytes
     [[nodiscard]] TAFLA_ALWAYS_INLINE const std::uint8_t* range(std::size_t position, std::uint64_t byte_length) const {
-        if (position > size_ || byte_length > size_ - position) [[unlikely]] {
-            detail::throw_out_of_range(position, byte_length, size_);
+        // The range's end, in 64 bits, which wraps only past any bytes.
+        // Where the position and length are constants, as for a root
+        // table's slots, the check folds to one compare of the size, which
+        // Clang doesn't find in `position > size_ || byte_length > size_ -
+        // position`; GCC also checks a variable range with one branch.
+        const std::uint64_t end = position + byte_length;
+        if (end < position || end > size_) [[unlikely]] {
+            throw_out_of_range(position, byte_length, size_);
         }
         return data_ + position;
     }
@@ -340,6 +357,10 @@ private:
     std::size_t size_;
     TableLayout<Versioned> layout_;
 };
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 template <bool Versioned>
 TableReader(std::span<const std::uint8_t>, TableLayout<Versioned>) -> TableReader<Versioned>;

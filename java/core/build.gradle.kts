@@ -3,6 +3,8 @@ import com.vanniktech.maven.publish.JavaLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
 import net.ltgt.gradle.errorprone.errorprone
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 
 plugins {
     `java-library`
@@ -74,6 +76,14 @@ tasks.named<Test>("test") {
 
     useJUnitPlatform {
         includeEngines("jqwik")
+    }
+
+    // The report of a property that fails, with its seed and shrunk sample, which jqwik prints to
+    // the standard output, as src/test/resources/junit-platform.properties has it, so that a
+    // failure in CI can be rerun. The standard error holds only jqwik's logged notes.
+    testLogging {
+        events(TestLogEvent.FAILED, TestLogEvent.STANDARD_OUT)
+        exceptionFormat = TestExceptionFormat.FULL
     }
 
     // The conformance suite at the root of the repository, with the cases of the generated code in

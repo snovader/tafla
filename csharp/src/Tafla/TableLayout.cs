@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Tafla;
 
@@ -90,13 +92,9 @@ public readonly record struct TableLayout
     internal static int HeaderLength(int fields, TableLayout layout)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(fields);
+        CheckVersion(layout);
 
         var offsetType = layout.OffsetType;
-        if (layout.Version.GetValueOrDefault() > offsetType.MaxValue)
-        {
-            throw BuildException.VersionTooLarge(layout.Version.GetValueOrDefault(), offsetType);
-        }
-
         long header = ((long)layout.HeaderSlots + fields) * layout.OffsetSize;
         if (header > layout.MaxLength)
         {
@@ -105,6 +103,24 @@ public readonly record struct TableLayout
 
         return (int)header;
     }
+
+    /// <summary>
+    /// Rejects a layout whose version doesn't fit in its offset type, as <see cref="HeaderLength"/>
+    /// does, for a caller that works out the header's length itself
+    /// </summary>
+    /// <exception cref="BuildException">The layout's version doesn't fit in its offset type.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CheckVersion(TableLayout layout)
+    {
+        if (layout.Version.GetValueOrDefault() > layout.OffsetType.MaxValue)
+        {
+            ThrowVersionTooLarge(layout);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void ThrowVersionTooLarge(TableLayout layout) =>
+        throw BuildException.VersionTooLarge(layout.Version.GetValueOrDefault(), layout.OffsetType);
 
     /// <summary>The padding that brings <paramref name="offset"/> to a multiple of <paramref name="alignment"/>, a power of 2.</summary>
     internal static int Padding(long offset, int alignment) => (int)(-offset & (alignment - 1));

@@ -6,7 +6,7 @@ mod common;
 
 use std::path::Path;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use common::{
@@ -170,9 +170,9 @@ fn structs_whose_paths_to_scalars_take_1024_fields_generate_code_for_every_targe
 
 #[test]
 fn declarations_cant_take_a_name_that_the_generated_code_imports() {
-    let mut names = BTreeSet::new();
+    let mut names_of_targets: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for schema in example_schemas() {
-        for (_, target) in targets() {
+        for (name, target) in targets() {
             let files = compile(
                 &schema.file_name,
                 &schema.source,
@@ -180,15 +180,24 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
                 &Options::default(),
             )
             .unwrap();
+            let names = names_of_targets.entry(name).or_default();
             for file in &files {
                 names.extend(imported_names(&file.contents));
             }
         }
     }
-    // Some of each target's
-    for name in ["TableLayout", "Unpack", "List", "Vector"] {
-        assert!(names.contains(name), "{name} in {names:?}");
+    // One of each target's that imports names, by its own syntax
+    for (target, name) in [
+        ("typescript", "TableLayout"),
+        ("javascript", "TableLayout"),
+        ("python", "Unpack"),
+        ("java", "List"),
+        ("rust", "Vector"),
+    ] {
+        let names = &names_of_targets[target];
+        assert!(names.contains(name), "{name} in {target}'s {names:?}");
     }
+    let names: BTreeSet<String> = names_of_targets.into_values().flatten().collect();
 
     for name in names {
         let source = format!("table {name} {{ x: uint8; }}");
@@ -230,8 +239,10 @@ fn declarations_cant_take_a_macro_of_the_c_standard_library() {
 
 /// C#'s generated code names the runtime and the standard library in full, so
 /// it imports no names, but a type can't declare a member of its own name,
-/// such as the `ToArray()` of `ToArray`, the view of an array of `To`s, and
-/// the views nest an `Enumerator`
+/// such as the `ToArray()` of `ToArray`, the view of an array of `To`s, the
+/// views nest an `Enumerator`, and the methods of a message's fields would
+/// hide a declaration of their name, such as the message's reader, whose
+/// `TableLayout` they name
 #[test]
 fn declarations_cant_take_the_name_of_a_member_of_the_generated_csharp() {
     for name in [
@@ -242,6 +253,9 @@ fn declarations_cant_take_the_name_of_a_member_of_the_generated_csharp() {
         "FirstVersion",
         "To",
         "Enumerator",
+        "SerializeInto",
+        "SerializeTo",
+        "SerializeCounted",
     ] {
         let source = format!("struct {name} {{ x: uint8; }}");
         let diagnostics = parse(&source).unwrap_err();

@@ -71,7 +71,6 @@ impl CodeWriter {
     }
 
     /// The width of the current depth's indentation
-    #[cfg(feature = "cpp")]
     pub const fn indentation(&self) -> usize {
         self.depth * self.indent.len()
     }
@@ -104,7 +103,6 @@ pub enum Expr {
     Text(String),
     Call(String, Vec<Expr>),
     /// An object literal of `key: value` entries, which oxfmt hugs
-    #[cfg(feature = "typescript")]
     Object(Vec<(String, String)>),
 }
 
@@ -124,15 +122,24 @@ impl Expr {
                 let arguments: Vec<String> = arguments.iter().map(Self::flat).collect();
                 format!("{callee}({})", arguments.join(", "))
             }
-            #[cfg(feature = "typescript")]
             Self::Object(entries) => {
                 let entries: Vec<String> = entries
                     .iter()
-                    .map(|(key, value)| format!("{key}: {value}"))
+                    .map(|(key, value)| object_entry(key, value))
                     .collect();
                 format!("{{ {} }}", entries.join(", "))
             }
         }
+    }
+}
+
+/// An entry of an object literal, in shorthand when its value is the variable
+/// that its key names
+fn object_entry(key: &str, value: &str) -> String {
+    if key == value {
+        key.to_owned()
+    } else {
+        format!("{key}: {value}")
     }
 }
 
@@ -164,7 +171,6 @@ impl Style {
         let inner = width.saturating_sub(self.indent.len());
         match expression {
             Expr::Text(_) => vec![format!("{prefix}{flat}{suffix}")],
-            #[cfg(feature = "typescript")]
             Expr::Object(entries) => {
                 let mut lines = vec![format!("{prefix}{{")];
                 for (index, (key, value)) in entries.iter().enumerate() {
@@ -173,14 +179,17 @@ impl Style {
                     } else {
                         ""
                     };
-                    lines.push(format!("{}{key}: {value}{comma}", self.indent));
+                    lines.push(format!(
+                        "{}{}{comma}",
+                        self.indent,
+                        object_entry(key, value)
+                    ));
                 }
                 lines.push(format!("}}{suffix}"));
                 lines
             }
             Expr::Call(callee, arguments) => {
                 // Hug a lone object, as Prettier and oxfmt do
-                #[cfg(feature = "typescript")]
                 if let [Expr::Object(_)] = arguments.as_slice() {
                     return self.render(
                         &format!("{prefix}{callee}("),
@@ -227,7 +236,6 @@ impl Style {
 
 /// A `/** ... */` comment, as `JSDoc` and Javadoc write them, on one line when
 /// it's one line of text
-#[cfg(any(feature = "typescript", feature = "java"))]
 pub fn doc_comment(docs: &[String]) -> Vec<String> {
     match docs {
         [] => Vec::new(),
@@ -249,7 +257,6 @@ pub fn doc_comment(docs: &[String]) -> Vec<String> {
 /// spans escaped, and its code spans as they are. A code span starts at
 /// every other backtick, and ends at the next or at the end of the line, as
 /// Java's `{@code ...}` does.
-#[cfg(any(feature = "typescript", feature = "java", feature = "cpp"))]
 pub fn escape_outside_code_spans(line: &str, escape: impl Fn(&str) -> String) -> String {
     let mut escaped = String::with_capacity(line.len());
     for (index, part) in line.split('`').enumerate() {
@@ -268,7 +275,6 @@ pub fn escape_outside_code_spans(line: &str, escape: impl Fn(&str) -> String) ->
 /// Text for a `/* ... */` comment, with `*/` written as an HTML entity, which
 /// `JSDoc` and Javadoc render as the characters, so that it doesn't end the
 /// comment
-#[cfg(any(feature = "typescript", feature = "java", feature = "cpp"))]
 pub fn comment_text(text: &str) -> String {
     text.replace("*/", "*&#47;")
 }

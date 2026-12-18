@@ -26,11 +26,9 @@ public final class RecordV1 {
     public RecordV1(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.getVersion();
+        long version = reader.version();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of RecordV1, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 
@@ -41,7 +39,7 @@ public final class RecordV1 {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).getVersion();
+        return new TableReader(bytes, LAYOUT).version();
     }
 
     /** Writes a {@code RecordV1} with every field */

@@ -1,23 +1,32 @@
-import { TableReader } from 'tafla';
+import { TableBuilder, TableReader } from 'tafla';
 import {
     toJsonNumber,
     type Alignment,
+    type BuildErrorDescription,
+    type BuildStep,
     type Conversion,
     type Corruption,
+    type DecodeErrorDescription,
     type EquivalentCase,
     type FieldDescription,
     type InvalidCase,
     type JsonNumber,
     type LayoutDescription,
     type NestedTable,
-    type OffsetSize,
     type OffsetType,
+    type Read,
+    type ReadType,
+    type Rejection,
+    type RejectionField,
+    type RejectionItem,
+    type RejectionTable,
     type ScalarType,
     type Suite,
     type TableDescription,
     type TableField,
     type ValidCase
 } from './description.ts';
+import { littleEndian, OFFSET_SIZES } from './format.ts';
 import { buildTable, layoutOf } from './tables.ts';
 
 // The cases of the conformance suite, which `generate.ts` writes to
@@ -27,7 +36,7 @@ const DEFAULT = layout();
 
 // The extremes of each integer type, and a value whose bytes all differ, so
 // that their order shows
-const INTEGERS: ReadonlyArray<{
+const INTEGERS: Array<{
     type: ScalarType;
     min: number | bigint;
     max: number | bigint;
@@ -100,7 +109,7 @@ const FLOAT16S = [
 
 // The element types of empty-arrays and of the arrays that every case before
 // float16 held, which float16 doesn't join so that their bytes stay the same
-const ELEMENT_TYPES: readonly ScalarType[] = [
+const ELEMENT_TYPES: ScalarType[] = [
     ...INTEGERS.map(({ type }) => type),
     'float32',
     'float64'
@@ -147,6 +156,17 @@ const VECTOR_STRINGS = [
 const FULL_STRINGS = Array.from({ length: 7 }, (_, index) =>
     String.fromCharCode(0x61 + index).repeat(index < 6 ? 35 : 36)
 );
+
+/** A table of a uint8[] of 2^26 bytes */
+const HUGE_ITEM: RejectionItem = {
+    from: 'builder',
+    table: rejectionTable([
+        { type: 'uint8[]', value: { fill: 0, length: 2 ** 26 } }
+    ])
+};
+
+const AT_CONSTRUCTOR: BuildStep = { at: 'constructor' };
+const AT_FINISH: BuildStep = { at: 'finish' };
 
 const EMPTY = table([]);
 
@@ -531,7 +551,9 @@ export const SUITE: Suite = {
     valid: VALID_CASES,
     equivalent: equivalentCases(),
     invalid: invalidCases(),
-    conversions: float16Conversions()
+    conversions: float16Conversions(),
+    reads: reads(),
+    rejections: rejections()
 };
 
 function equivalentCases(): EquivalentCase[] {
@@ -577,9 +599,11 @@ function invalidCases(): InvalidCase[] {
     const stringVectors = inspect('string-vectors');
     const fullStrings = inspect('string-vector-offset-type-uint8-full');
 
-    // The vector of vector-item-layouts holds four items
+    // The vector of vector-item-layouts holds four items, the first of which
+    // starts after the count and the four ends
     const itemsVector = itemLayouts.reader.rootOffset(0);
     const lastEnd = itemsVector + 4 * 4;
+    const firstItem = itemsVector + 5 * 4;
 
     // The first vector of string-vectors holds seven strings: its count,
     // the end of each, and then their bytes
@@ -590,69 +614,92 @@ function invalidCases(): InvalidCase[] {
     // The vector of three empty strings
     const empties = stringVectors.reader.rootOffset(2);
 
+    // The vector of seven strings of string-vector-offset-type-uint8-full,
+    // whose count and ends are a byte each
+    const fullVector = fullStrings.reader.rootOffset(0);
+    const fullStart = (index: number): number =>
+        fullVector + fullStrings.reader.getUint8(fullVector + index);
+
     return [
         invalidCase(
             'truncated-offsets',
             'Cut inside the offset of the first field',
             integerScalars,
             truncate(2),
-            0
+            0,
+            outOfRange(0, 4, 2)
         ),
         invalidCase(
             'truncated-array',
             'Cut inside the last element of the last array',
             integerArrays,
             truncate(integerArrays.bytes.length - 1),
-            7
+            7,
+            elementsPastEnd(integerArrays, 7, 8, -1)
         ),
         invalidCase(
             'truncated-string',
             'Cut inside the last character of the last string',
             strings,
             truncate(strings.bytes.length - 1),
-            8
+            8,
+            elementsPastEnd(strings, 8, 1, -1)
         ),
         invalidCase(
             'truncated-offset-type-uint8',
             'offset-type-uint8-full without its last byte, its last field',
             full,
             truncate(full.bytes.length - 1),
-            1
+            1,
+            outOfRange(full.bytes.length - 1, 1, full.bytes.length - 1)
         ),
         invalidCase(
             'offset-past-end',
             'The offset of the first field, an int8, points at the end of the table',
             integerScalars,
             overwrite(0, littleEndian(integerScalars.bytes.length, 4)),
-            0
+            0,
+            outOfRange(
+                integerScalars.bytes.length,
+                1,
+                integerScalars.bytes.length
+            )
         ),
         invalidCase(
             'array-length-past-end',
             'The length of the last array counts one element more than the table holds',
             floatArrays,
             lengthenByOne(floatArrays, floatArrays.reader.rootOffset(1)),
-            1
+            1,
+            elementsPastEnd(floatArrays, 1, 8)
         ),
         invalidCase(
             'bool-array-length-past-end',
             'The count of the last array of bools counts one bool more than the table holds',
             boolArrays,
             lengthenByOne(boolArrays, boolArrays.reader.rootOffset(3)),
-            3
+            3,
+            elementsPastEnd(boolArrays, 3, 1)
         ),
         invalidCase(
             'truncated-float16',
             'Cut inside the last float16 of float16-scalars, the smallest normal value',
             float16Scalars,
             truncate(float16Scalars.bytes.length - 1),
-            9
+            9,
+            outOfRange(
+                float16Scalars.reader.rootOffset(9),
+                2,
+                float16Scalars.bytes.length - 1
+            )
         ),
         invalidCase(
             'float16-array-length-past-end',
             'The count of the last array of float16s counts one float16 more than the table holds',
             float16Arrays,
             lengthenByOne(float16Arrays, float16Arrays.reader.rootOffset(3)),
-            3
+            3,
+            elementsPastEnd(float16Arrays, 3, 2)
         ),
         invalidCase(
             'float16-array-length-max',
@@ -662,14 +709,16 @@ function invalidCases(): InvalidCase[] {
                 float16Arrays.reader.rootOffset(0),
                 littleEndian(0xffff_ffff, 4)
             ),
-            0
+            0,
+            maxElements(float16Arrays, 0, 2)
         ),
         invalidCase(
             'float16-struct-array-count-past-end',
             'The count of the array of structs of a uint8 and a float16 counts one struct more than the table holds',
             float16Structs,
             lengthenByOne(float16Structs, float16Structs.reader.rootOffset(2)),
-            2
+            2,
+            elementsPastEnd(float16Structs, 2, 3)
         ),
         invalidCase(
             'array-length-max',
@@ -679,7 +728,8 @@ function invalidCases(): InvalidCase[] {
                 integerArrays.reader.rootOffset(0),
                 littleEndian(0xffff_ffff, 4)
             ),
-            0
+            0,
+            maxElements(integerArrays, 0, 1)
         ),
         invalidCase(
             'array-length-max-offset-type-uint16',
@@ -689,35 +739,44 @@ function invalidCases(): InvalidCase[] {
                 uint16Offsets.reader.rootOffset(3),
                 littleEndian(0xffff, 2)
             ),
-            3
+            3,
+            outOfRange(
+                uint16Offsets.reader.rootOffset(3) + 2,
+                0xffff * 8,
+                uint16Offsets.bytes.length
+            )
         ),
         invalidCase(
             'string-length-past-end',
             'The length of the last string counts one byte more than the table holds',
             strings,
             lengthenByOne(strings, strings.reader.rootOffset(8)),
-            8
+            8,
+            elementsPastEnd(strings, 8, 1)
         ),
         invalidCase(
             'invalid-utf8-continuation',
             'A string starts with a continuation byte, 0x80',
             strings,
             overwrite(strings.reader.rootOffset(2) + 4, [0x80]),
-            2
+            2,
+            invalidUtf8(strings.reader.rootOffset(2))
         ),
         invalidCase(
             'invalid-utf8-overlong',
             'A string has an overlong encoding of "/", 0xc0 0xaf',
             strings,
             overwrite(strings.reader.rootOffset(8) + 5, [0xc0, 0xaf]),
-            8
+            8,
+            invalidUtf8(strings.reader.rootOffset(8))
         ),
         invalidCase(
             'invalid-utf8-surrogate',
             'A string has the encoded surrogate U+D800, 0xed 0xa0 0x80',
             strings,
             overwrite(strings.reader.rootOffset(3) + 4, [0xed, 0xa0, 0x80]),
-            3
+            3,
+            invalidUtf8(strings.reader.rootOffset(3))
         ),
         invalidCase(
             'vector-count-past-end',
@@ -727,35 +786,48 @@ function invalidCases(): InvalidCase[] {
                 vectors.reader.rootOffset(1),
                 littleEndian(0xffff_ffff, 4)
             ),
-            1
+            1,
+            // Its ends, 4 bytes each
+            maxElements(vectors, 1, 4)
         ),
         invalidCase(
             'vector-item-past-end',
             'The end of the last item of the vector is one byte past the end of the table',
             itemLayouts,
             lengthenByOne(itemLayouts, lastEnd),
-            0
+            0,
+            // From the end of the item before
+            itemPastEnd(itemLayouts, itemsVector, 3)
         ),
         invalidCase(
             'vector-item-ends-before-start',
             'The end of the first item of the vector is one byte before its start, which is right after the four ends',
             itemLayouts,
             overwrite(itemsVector + 4, littleEndian(5 * 4 - 1, 4)),
-            0
+            0,
+            itemEndsBeforeStart(firstItem, firstItem - 1)
         ),
         invalidCase(
             'struct-past-end',
             'Cut inside the last scalar of the last struct',
             structs,
             truncate(structs.bytes.length - 1),
-            3
+            3,
+            // A float32, a float64 and an int16
+            outOfRange(
+                structs.reader.rootOffset(3),
+                4 + 8 + 2,
+                structs.bytes.length - 1
+            )
         ),
         invalidCase(
             'struct-array-count-past-end',
             'The count of the last array of structs counts one struct more than the table holds',
             structArrays,
             lengthenByOne(structArrays, structArrays.reader.rootOffset(9)),
-            9
+            9,
+            // Structs of every integer type
+            elementsPastEnd(structArrays, 9, 30)
         ),
         invalidCase(
             'struct-array-count-max',
@@ -765,7 +837,8 @@ function invalidCases(): InvalidCase[] {
                 structArrays.reader.rootOffset(6),
                 littleEndian(0xffff_ffff, 4)
             ),
-            6
+            6,
+            maxElements(structArrays, 6, 12)
         ),
         invalidCase(
             'nested-offset-past-end',
@@ -776,34 +849,49 @@ function invalidCases(): InvalidCase[] {
                 littleEndian(0xffff_ffff, 4)
             ),
             1
+            // No error: a 64-bit host fails to read the string's length at
+            // the sum of the position and the offset, past 2^32, and a
+            // 32-bit host fails for the offset, whose sum it doesn't hold
         ),
         invalidCase(
             'truncated-string-vector-ends',
             'Cut inside the end of the last string of the first vector of strings',
             stringVectors,
             truncate(endOf(6) + 2),
-            0
+            0,
+            outOfRange(firstVector + 4, 7 * 4, endOf(6) + 2)
         ),
         invalidCase(
             'truncated-string-vector',
             'string-vector-offset-type-uint8-full without its last byte, the last of its last string',
             fullStrings,
             truncate(fullStrings.bytes.length - 1),
-            0
+            0,
+            outOfRange(
+                fullStart(6),
+                fullStrings.bytes.length - fullStart(6),
+                fullStrings.bytes.length - 1
+            )
         ),
         invalidCase(
             'string-vector-count-past-end',
             'The count of the first vector of strings counts more strings than the table has bytes for their ends',
             stringVectors,
             overwrite(firstVector, littleEndian(stringVectors.bytes.length, 4)),
-            0
+            0,
+            outOfRange(
+                firstVector + 4,
+                stringVectors.bytes.length * 4,
+                stringVectors.bytes.length
+            )
         ),
         invalidCase(
             'string-vector-count-max',
             'The count of the vector of three empty strings is 2^32 - 1, which a reader must not allocate for',
             stringVectors,
             overwrite(empties, littleEndian(0xffff_ffff, 4)),
-            2
+            2,
+            maxElements(stringVectors, 2, 4)
         ),
         invalidCase(
             'string-vector-end-past-end',
@@ -813,14 +901,20 @@ function invalidCases(): InvalidCase[] {
                 endOf(6),
                 littleEndian(stringVectors.bytes.length - firstVector + 1, 4)
             ),
-            0
+            0,
+            itemPastEnd(stringVectors, firstVector, 6)
         ),
         invalidCase(
             'string-vector-end-max',
             'The end of the second string of the first vector of strings is 2^32 - 1',
             stringVectors,
             overwrite(endOf(1), littleEndian(0xffff_ffff, 4)),
-            0
+            0,
+            outOfRange(
+                startOf(1),
+                firstVector + 0xffff_ffff - startOf(1),
+                stringVectors.bytes.length
+            )
         ),
         invalidCase(
             'string-vector-item-ends-before-start',
@@ -830,7 +924,8 @@ function invalidCases(): InvalidCase[] {
                 endOf(2),
                 littleEndian(stringVectors.reader.getUint32(endOf(0)), 4)
             ),
-            0
+            0,
+            itemEndsBeforeStart(startOf(2), startOf(1))
         ),
         invalidCase(
             'string-vector-end-splits-character',
@@ -840,30 +935,813 @@ function invalidCases(): InvalidCase[] {
                 endOf(3),
                 littleEndian(stringVectors.reader.getUint32(endOf(3)) - 1, 4)
             ),
-            0
+            0,
+            invalidUtf8(startOf(3))
         ),
         invalidCase(
             'string-vector-invalid-utf8-continuation',
             'The second string of the first vector of strings is a continuation byte, 0x80',
             stringVectors,
             overwrite(startOf(1), [0x80]),
-            0
+            0,
+            invalidUtf8(startOf(1))
         ),
         invalidCase(
             'string-vector-invalid-utf8-overlong',
             'The fourth string of the first vector of strings starts with an overlong encoding of U+0000, 0xe0 0x80 0x80',
             stringVectors,
             overwrite(startOf(3), [0xe0, 0x80, 0x80]),
-            0
+            0,
+            invalidUtf8(startOf(3))
         ),
         invalidCase(
             'string-vector-invalid-utf8-surrogate',
             'The fourth string of the first vector of strings starts with the surrogate U+D800, 0xed 0xa0 0x80',
             stringVectors,
             overwrite(startOf(3), [0xed, 0xa0, 0x80]),
-            0
+            0,
+            invalidUtf8(startOf(3))
         )
     ];
+}
+
+/**
+ * Reads of bytes that aren't a valid table's, at positions that their
+ * values, lengths, counts and ends lie at or that leave them, whose errors
+ * the invalid cases' tables can't place so exactly
+ */
+function reads(): Read[] {
+    const zeros = [0, 0, 0, 0, 0, 0, 0, 0];
+    // A vector's count of 1 and its item's end at 13, which is also read
+    // from 4 as the length or count of an array, string or array of structs
+    const countAndEnd = uint32s(1, 13);
+    const threeItems = uint32s(3, 0);
+    // A count of 2 puts the first item after the ends, at 12, but it ends at
+    // 11
+    const endsBeforeStart = uint32s(2, 11, 12);
+    const maxCount = uint32s(0xffff_ffff, 0);
+
+    return [
+        read(
+            'float64-past-end',
+            'A float64 that starts within 8 bytes and ends past them',
+            zeros,
+            'float64',
+            4,
+            {
+                error: outOfRange(4, 8, 8)
+            }
+        ),
+        read(
+            'uint32-past-end',
+            'A uint32 that starts within 8 bytes and ends past them',
+            zeros,
+            'uint32',
+            5,
+            {
+                error: outOfRange(5, 4, 8)
+            }
+        ),
+        read('int8-at-end', 'An int8 at the end of 8 bytes', zeros, 'int8', 8, {
+            error: outOfRange(8, 1, 8)
+        }),
+        read(
+            'float16-past-end',
+            'A float16 at the last byte of 8 bytes',
+            zeros,
+            'float16',
+            7,
+            {
+                error: outOfRange(7, 2, 8)
+            }
+        ),
+        read(
+            'float16-last-bytes',
+            'A float16 in the last two of 8 bytes, which reads',
+            zeros,
+            'float16',
+            6,
+            {
+                value: 0
+            }
+        ),
+        read(
+            'uint32-last-bytes',
+            'A uint32 in the last four of 8 bytes, which reads',
+            zeros,
+            'uint32',
+            4,
+            {
+                value: 0
+            }
+        ),
+        read(
+            'field-offset-past-end',
+            'The offset of field 1 of a table at 4 of 8 bytes, which starts at the end',
+            zeros,
+            'field-offset',
+            4,
+            {
+                index: 1,
+                error: outOfRange(8, 4, 8)
+            }
+        ),
+        read(
+            'struct-past-end',
+            'A struct of 5 bytes at 4 of 8 bytes',
+            zeros,
+            'struct',
+            4,
+            {
+                size: 5,
+                error: outOfRange(4, 5, 8)
+            }
+        ),
+        read(
+            'struct-last-bytes',
+            'A struct of 4 bytes at 4 of 8 bytes, which reads as its bytes',
+            zeros,
+            'struct',
+            4,
+            {
+                size: 4,
+                value: [0, 0, 0, 0]
+            }
+        ),
+        read(
+            'uint8-array-past-end',
+            'A uint8[] at 4 of 8 bytes whose length of 13 counts bytes past them',
+            countAndEnd,
+            'uint8[]',
+            4,
+            {
+                error: outOfRange(8, 13, 8)
+            }
+        ),
+        read(
+            'bool-array-past-end',
+            'A bool[] at 4 of 8 bytes whose count of 13 counts bools past them',
+            countAndEnd,
+            'bool[]',
+            4,
+            {
+                error: outOfRange(8, 13, 8)
+            }
+        ),
+        read(
+            'string-past-end',
+            'A string at 4 of 8 bytes whose length of 13 counts bytes past them',
+            countAndEnd,
+            'string',
+            4,
+            {
+                error: outOfRange(8, 13, 8)
+            }
+        ),
+        read(
+            'float16-array-past-end',
+            'A float16[] at 4 of 8 bytes whose count of 13 counts 26 bytes',
+            countAndEnd,
+            'float16[]',
+            4,
+            {
+                error: outOfRange(8, 26, 8)
+            }
+        ),
+        read(
+            'float32-array-past-end',
+            'A float32[] at 4 of 8 bytes whose count of 13 counts 52 bytes',
+            countAndEnd,
+            'float32[]',
+            4,
+            {
+                error: outOfRange(8, 52, 8)
+            }
+        ),
+        read(
+            'struct-array-past-end',
+            'An array of 2-byte structs at 4 of 8 bytes whose count of 13 counts 26 bytes',
+            countAndEnd,
+            'struct[]',
+            4,
+            {
+                size: 2,
+                error: outOfRange(8, 26, 8)
+            }
+        ),
+        read(
+            'vector-item-past-end',
+            'A vector of 8 bytes whose ends lie within them, and whose item, after the end, ends at 13, past them',
+            countAndEnd,
+            'vector',
+            0,
+            {
+                index: 0,
+                error: outOfRange(8, 5, 8)
+            }
+        ),
+        read(
+            'vector-ends-past-end',
+            'A vector at 0 of 8 bytes whose count of 3 has ends of 12 bytes from 4',
+            threeItems,
+            'vector',
+            0,
+            {
+                error: outOfRange(4, 12, 8)
+            }
+        ),
+        read(
+            'vector-item-ends-past-end',
+            'The first item of a vector whose ends lie past the bytes, which fails for them',
+            threeItems,
+            'vector',
+            0,
+            {
+                index: 0,
+                error: outOfRange(4, 12, 8)
+            }
+        ),
+        read(
+            'vector-index-past-count-ends-past-end',
+            'An index past the count of a vector whose ends lie past the bytes, which fails for them before the index is checked',
+            threeItems,
+            'vector',
+            0,
+            {
+                index: 3,
+                error: outOfRange(4, 12, 8)
+            }
+        ),
+        read(
+            'vector-item-ends-before-start',
+            'The first of two vector items, which starts after the ends, at 12, and ends at 11',
+            endsBeforeStart,
+            'vector',
+            0,
+            {
+                index: 0,
+                error: itemEndsBeforeStart(12, 11)
+            }
+        ),
+        read(
+            'float64-array-length-overflows',
+            'A float64[] whose count of 2^32 - 1 counts 8 × (2^32 - 1) bytes, past 2^32',
+            maxCount,
+            'float64[]',
+            0,
+            {
+                error: outOfRange(4, 8 * 0xffff_ffff, 8)
+            }
+        ),
+        ...invalidStrings(),
+        ...stringVectorReads()
+    ];
+}
+
+/** Strings of a lone byte or a sequence that isn't UTF-8 */
+function invalidStrings(): Read[] {
+    const strings: Array<[string, string, number[]]> = [
+        ['continuation', 'a continuation byte alone, 0x80', [0x80]],
+        [
+            'truncated',
+            'a sequence of 3 bytes cut after 2, 0xe2 0x82',
+            [0xe2, 0x82]
+        ],
+        ['overlong', 'an overlong encoding of "/", 0xc0 0xaf', [0xc0, 0xaf]],
+        [
+            'surrogate',
+            'the encoded surrogate U+D800, 0xed 0xa0 0x80',
+            [0xed, 0xa0, 0x80]
+        ]
+    ];
+
+    return strings.map(([name, description, utf8]) =>
+        read(
+            `string-invalid-utf8-${name}`,
+            `A string of ${description}`,
+            [...uint32s(utf8.length), ...utf8],
+            'string',
+            0,
+            {
+                error: invalidUtf8(0)
+            }
+        )
+    );
+}
+
+/**
+ * Vectors of strings whose strings are found from their ends, which fail
+ * for the first string that fails, when read whole
+ */
+function stringVectorReads(): Read[] {
+    // The end of the second string is a byte into the third's character, so
+    // that neither is UTF-8
+    const split = stringVectorTable(['a', '東', '京', 'b']);
+    split.bytes[12] += 1;
+    const splitStart = (index: number): number =>
+        split.startOf(index) + (index === 2 ? 1 : 0);
+
+    // Strings that end before the string before them, past the bytes, and
+    // of a count whose ends can't lie within them
+    const endsBeforeStart = [...uint32s(2, 13, 12), 0x61];
+    const endsPastEnd = [...uint32s(1, 10), 0x61];
+    const maxCount = uint32s(0xffff_ffff);
+
+    return [
+        ...[0, 1, 2, 3].map(index =>
+            read(
+                `string-vector-split-character-${index}`,
+                `String ${index} of a vector of "a", "東", "京" and "b" whose second string ends a byte into the third's character, so that neither is UTF-8`,
+                split.bytes,
+                'string[]',
+                4,
+                index === 1 || index === 2
+                    ? { index, error: invalidUtf8(splitStart(index)) }
+                    : { index, value: ['a', '東', '京', 'b'][index] }
+            )
+        ),
+        read(
+            'string-vector-split-character',
+            'The vector of strings of string-vector-split-character-*, read whole, which fails for its second string',
+            split.bytes,
+            'string[]',
+            4,
+            {
+                error: invalidUtf8(splitStart(1))
+            }
+        ),
+        ...[3, 40].flatMap(length => {
+            const invalid = stringVectorTable(['a', 'b'.repeat(length)]);
+            invalid.bytes[invalid.startOf(1)] = 0xff;
+
+            return [
+                read(
+                    `string-vector-invalid-first-byte-${length}`,
+                    `The second string of a vector of "a" and ${length} "b"s, whose first byte is 0xff`,
+                    invalid.bytes,
+                    'string[]',
+                    4,
+                    {
+                        index: 1,
+                        error: invalidUtf8(invalid.startOf(1))
+                    }
+                ),
+                read(
+                    `string-vector-invalid-first-byte-${length}-whole`,
+                    `The vector of string-vector-invalid-first-byte-${length}, read whole`,
+                    invalid.bytes,
+                    'string[]',
+                    4,
+                    {
+                        error: invalidUtf8(invalid.startOf(1))
+                    }
+                )
+            ];
+        }),
+        read(
+            'string-vector-ends-before-start-first',
+            'The first of two strings, "a", which starts after the ends, at 12, and ends at 13',
+            endsBeforeStart,
+            'string[]',
+            0,
+            {
+                index: 0,
+                value: 'a'
+            }
+        ),
+        read(
+            'string-vector-ends-before-start',
+            'The second of two strings, which starts at the end of the first, 13, and ends at 12',
+            endsBeforeStart,
+            'string[]',
+            0,
+            {
+                index: 1,
+                error: itemEndsBeforeStart(13, 12)
+            }
+        ),
+        read(
+            'string-vector-ends-before-start-whole',
+            'The strings of string-vector-ends-before-start, read whole',
+            endsBeforeStart,
+            'string[]',
+            0,
+            {
+                error: itemEndsBeforeStart(13, 12)
+            }
+        ),
+        read(
+            'string-vector-string-past-end',
+            'The one string of a vector, which starts after its end, at 8, and ends at 10, past the 9 bytes',
+            endsPastEnd,
+            'string[]',
+            0,
+            {
+                index: 0,
+                error: outOfRange(8, 2, 9)
+            }
+        ),
+        read(
+            'string-vector-string-past-end-whole',
+            'The strings of string-vector-string-past-end, read whole',
+            endsPastEnd,
+            'string[]',
+            0,
+            {
+                error: outOfRange(8, 2, 9)
+            }
+        ),
+        read(
+            'string-vector-count-max',
+            'A vector of strings whose count of 2^32 - 1 has ends of 4 × (2^32 - 1) bytes, which a reader must not allocate for',
+            maxCount,
+            'string[]',
+            0,
+            {
+                error: outOfRange(4, 4 * 0xffff_ffff, 4)
+            }
+        )
+    ];
+}
+
+/**
+ * The bytes of a table of a vector of `strings` alone, at 4, and where each
+ * string starts
+ */
+function stringVectorTable(strings: string[]): {
+    bytes: number[];
+    startOf: (index: number) => number;
+} {
+    const builder = new TableBuilder(1);
+    builder.setStringVector(strings);
+    const bytes = builder.bytes();
+    const reader = new TableReader(bytes);
+
+    return {
+        bytes: [...bytes],
+        // After the end of the string before, or the ends for the first
+        startOf: index =>
+            4 +
+            (index === 0
+                ? 4 + 4 * strings.length
+                : reader.getUint32(4 + 4 * index))
+    };
+}
+
+function read(
+    name: string,
+    description: string,
+    bytes: number[],
+    type: ReadType,
+    position: number,
+    {
+        index,
+        size,
+        value,
+        error
+    }: Pick<Read, 'index' | 'size' | 'value' | 'error'>,
+    layout = DEFAULT
+): Read {
+    return {
+        name,
+        description,
+        bytes,
+        layout,
+        read: type,
+        position,
+        ...(index == null ? {} : { index }),
+        ...(size == null ? {} : { size }),
+        ...(value == null ? {} : { value }),
+        ...(error == null ? {} : { error })
+    };
+}
+
+/** The little-endian bytes of uint32s */
+function uint32s(...values: number[]): number[] {
+    return values.flatMap(value => littleEndian(value, 4));
+}
+
+/**
+ * Tables that builders reject, each beside the nearest table that they
+ * build, at the limits of the offset types, the header and the counts of
+ * fields, and of structs' sizes
+ */
+function rejections(): Rejection[] {
+    const uint8 = layout({ offsetType: 'uint8' });
+    const uint16 = layout({ offsetType: 'uint16' });
+
+    return [
+        rejection(
+            'too-many-fields',
+            'A second field set on a table of one',
+            rejectionTable([scalar('uint8', 1), scalar('uint8', 2)], {
+                count: 1
+            }),
+            atField(1),
+            { kind: 'too-many-fields', fields: 1 },
+            neighbour(rejectionTable([scalar('uint8', 1)]), 5)
+        ),
+        rejection(
+            'incomplete-empty',
+            'A table of one field finished before it is set',
+            rejectionTable([], { count: 1 }),
+            AT_FINISH,
+            { kind: 'incomplete', set: 0, fields: 1 },
+            neighbour(rejectionTable([scalar('uint8', 1)]), 5)
+        ),
+        rejection(
+            'incomplete',
+            'A table of three fields finished after two are set',
+            rejectionTable([scalar('uint8', 1), scalar('uint8', 2)], {
+                count: 3
+            }),
+            AT_FINISH,
+            { kind: 'incomplete', set: 2, fields: 3 },
+            neighbour(
+                rejectionTable([
+                    scalar('uint8', 1),
+                    scalar('uint8', 2),
+                    scalar('uint8', 3)
+                ]),
+                15
+            )
+        ),
+        ...(['uint8', 'uint16'] as const).flatMap(offsetType =>
+            tooLong(offsetType)
+        ),
+        rejection(
+            'too-long-uint32',
+            'A vector of 64 copies of a table of a uint8[] of 2^26 bytes, nested from one builder, makes a table of uint32 offsets longer than 2^32 - 1 bytes, which is rejected before anything is written. Its neighbour of 63 copies is too long to finish in a test.',
+            rejectionTable([
+                { type: 'vector', items: { fill: HUGE_ITEM, length: 64 } }
+            ]),
+            atField(0),
+            // An offset, the count, 64 ends, and 64 tables of an offset, a
+            // length and 2^26 bytes
+            {
+                kind: 'too-long',
+                index: 0,
+                length: 4 + 4 + 64 * 4 + 64 * (8 + 2 ** 26),
+                offsetType: 'uint32'
+            },
+            neighbour(
+                rejectionTable([
+                    { type: 'vector', items: { fill: HUGE_ITEM, length: 63 } }
+                ])
+            )
+        ),
+        ...(['uint8', 'uint16'] as const).flatMap(offsetType =>
+            stringVectorTooLong(offsetType)
+        ),
+        ...(
+            [
+                ['not-whole-structs', '5 bytes of structs of 2 bytes', 5, 2],
+                ['struct-size-zero', '4 bytes of structs of 0 bytes', 4, 0],
+                [
+                    'struct-size-zero-empty',
+                    'An empty array of structs of 0 bytes',
+                    0,
+                    0
+                ]
+            ] as const
+        ).map(([name, description, length, size]) =>
+            rejection(
+                name,
+                description,
+                rejectionTable([
+                    {
+                        type: 'struct[]',
+                        size,
+                        alignment: 1,
+                        bytes: new Array<number>(length).fill(0)
+                    }
+                ]),
+                atField(0),
+                { kind: 'not-whole-structs', length, size },
+                neighbour(
+                    rejectionTable([
+                        {
+                            type: 'struct[]',
+                            size: 2,
+                            alignment: 2,
+                            bytes: [1, 2, 3, 4]
+                        }
+                    ]),
+                    12
+                )
+            )
+        ),
+        ...([uint8, uint16] as const).flatMap(headerLayout =>
+            [false, true].map(sized =>
+                headerTooLong(layout({ ...headerLayout, sized }))
+            )
+        ),
+        ...(
+            [
+                [uint8, 0x100],
+                [uint16, 0x1_0000]
+            ] as const
+        ).map(([versionLayout, version]) => {
+            const versioned = layout({ ...versionLayout, versioned: true });
+            const { offsetType } = versioned;
+
+            return rejection(
+                `version-too-large-${offsetType}`,
+                `Version ${version}, one past the largest that a ${offsetType} slot holds`,
+                rejectionTable([], { layout: versioned, version }),
+                AT_CONSTRUCTOR,
+                { kind: 'version-too-large', version, offsetType },
+                neighbour(
+                    rejectionTable([], {
+                        layout: versioned,
+                        version: version - 1
+                    }),
+                    OFFSET_SIZES[offsetType]
+                )
+            );
+        }),
+        rejection(
+            'incomplete-nested-table',
+            'A table nested from a builder of two fields, of which one is set',
+            rejectionTable([
+                {
+                    type: 'table',
+                    from: 'builder',
+                    table: rejectionTable([scalar('uint8', 1)], { count: 2 })
+                }
+            ]),
+            atField(0),
+            { kind: 'incomplete', set: 1, fields: 2 },
+            neighbour(
+                rejectionTable([
+                    nested(
+                        fromBuilder(
+                            table([scalar('uint8', 1), scalar('uint8', 2)])
+                        )
+                    )
+                ]),
+                14
+            )
+        ),
+        rejection(
+            'incomplete-vector-item',
+            'A vector of a table and then a builder of two fields, of which one is set',
+            rejectionTable([
+                {
+                    type: 'vector',
+                    items: [
+                        fromBuilder(
+                            table([scalar('uint8', 1), scalar('uint8', 2)])
+                        ),
+                        {
+                            from: 'builder',
+                            table: rejectionTable([scalar('uint8', 1)], {
+                                count: 2
+                            })
+                        }
+                    ]
+                }
+            ]),
+            atField(0),
+            { kind: 'incomplete', set: 1, fields: 2 },
+            neighbour(
+                rejectionTable([
+                    vector([
+                        fromBuilder(
+                            table([scalar('uint8', 1), scalar('uint8', 2)])
+                        ),
+                        fromBuilder(
+                            table([scalar('uint8', 1), scalar('uint8', 2)])
+                        )
+                    ])
+                ]),
+                36
+            )
+        )
+    ];
+}
+
+function atField(field: number): BuildStep {
+    return { at: 'field', field };
+}
+
+/**
+ * A uint8[] and a uint8 that make a table of an offset type a byte longer
+ * than its offsets address, and one byte shorter, which fills it
+ */
+function tooLong(offsetType: 'uint8' | 'uint16'): Rejection[] {
+    const max = MAX_VERSIONS[offsetType];
+    // Two offsets, the array's length and its bytes, and the uint8
+    const room = max - 3 * OFFSET_SIZES[offsetType];
+    const fields = (length: number): RejectionField[] => [
+        { type: 'uint8[]', value: { fill: 0, length } },
+        scalar('uint8', 7)
+    ];
+    const tableLayout = layout({ offsetType });
+
+    return [
+        rejection(
+            `too-long-${offsetType}`,
+            `A uint8 after a uint8[] of ${room} bytes, which makes a table of ${offsetType} offsets ${max + 1} bytes, a byte longer than they address`,
+            rejectionTable(fields(room), { layout: tableLayout }),
+            atField(1),
+            { kind: 'too-long', index: 1, length: max + 1, offsetType },
+            neighbour(
+                rejectionTable(fields(room - 1), { layout: tableLayout }),
+                max
+            )
+        )
+    ];
+}
+
+/**
+ * A uint8 and a vector of one string that make a table of an offset type a
+ * byte longer than its offsets address, and one byte shorter
+ */
+function stringVectorTooLong(offsetType: 'uint8' | 'uint16'): Rejection[] {
+    const max = MAX_VERSIONS[offsetType];
+    // Two offsets, the uint8, and the vector's count and its one end
+    const room = max - 4 * OFFSET_SIZES[offsetType] - 1;
+    const fields = (length: number): RejectionField[] => [
+        scalar('uint8', 7),
+        { type: 'string[]', value: [{ fill: 'a', length }] }
+    ];
+    const tableLayout = layout({ offsetType });
+
+    return [
+        rejection(
+            `string-vector-too-long-${offsetType}`,
+            `A vector of a string of ${room + 1} bytes after a uint8, which makes a table of ${offsetType} offsets ${max + 1} bytes, a byte longer than they address`,
+            rejectionTable(fields(room + 1), { layout: tableLayout }),
+            atField(1),
+            { kind: 'too-long', index: 1, length: max + 1, offsetType },
+            neighbour(
+                rejectionTable(fields(room), { layout: tableLayout }),
+                max
+            )
+        )
+    ];
+}
+
+/**
+ * A header of one more offset than a layout's offsets address, with the
+ * size slot when it's sized, beside the longest that they do
+ */
+function headerTooLong(headerLayout: LayoutDescription): Rejection {
+    const { offsetType, sized } = headerLayout;
+    const size = OFFSET_SIZES[offsetType];
+    const fields = Math.floor(MAX_VERSIONS[offsetType] / size) - Number(sized);
+    const name = `header-too-long-${offsetType}${sized ? '-sized' : ''}`;
+
+    return rejection(
+        name,
+        `A builder of ${fields + 1} fields, whose ${sized ? 'size slot and ' : ''}offsets are longer than ${offsetType} offsets address`,
+        rejectionTable([], { layout: headerLayout, count: fields + 1 }),
+        AT_CONSTRUCTOR,
+        { kind: 'header-too-long', fields: fields + 1, offsetType },
+        neighbour(rejectionTable([], { layout: headerLayout, count: fields }))
+    );
+}
+
+function rejection(
+    name: string,
+    description: string,
+    rejected: RejectionTable,
+    fails: BuildStep,
+    error: BuildErrorDescription,
+    near: Rejection['neighbour']
+): Rejection {
+    return {
+        name,
+        description,
+        table: rejected,
+        fails,
+        error,
+        neighbour: near
+    };
+}
+
+function rejectionTable(
+    fields: RejectionField[],
+    {
+        layout: tableLayout = DEFAULT,
+        version,
+        count
+    }: { layout?: LayoutDescription; version?: number; count?: number } = {}
+): RejectionTable {
+    return {
+        layout: tableLayout,
+        ...(version == null ? {} : { version }),
+        ...(count == null ? {} : { count }),
+        fields
+    };
+}
+
+function neighbour(
+    near: RejectionTable,
+    length?: number
+): Rejection['neighbour'] {
+    return length == null ? { table: near } : { table: near, length };
 }
 
 /**
@@ -917,6 +1795,7 @@ function float16Conversions(): Conversion[] {
         ['negative-infinity', '-Infinity', Number.NEGATIVE_INFINITY],
         ['nan', 'NaN, which is written as the quiet NaN 0x7e00', Number.NaN],
         ['max', 'The largest finite float16, 65,504', 65_504],
+        ['negative-max', 'The least finite float16, -65,504', -65_504],
         [
             'below-overflow',
             '65,520 - 2^-8, less than halfway from 65,504 to 65,536, which rounds down to 65,504',
@@ -928,6 +1807,16 @@ function float16Conversions(): Conversion[] {
             65_520
         ],
         ['negative-overflow', '-65,520, which rounds to -Infinity', -65_520],
+        [
+            'float32-max',
+            'The largest finite float32, 2^128 - 2^104, which rounds to infinity',
+            2 ** 128 - 2 ** 104
+        ],
+        [
+            'negative-float32-max',
+            'The least finite float32, which rounds to -Infinity',
+            -(2 ** 128 - 2 ** 104)
+        ],
         [
             'large',
             '10^10, far past the largest float16, which rounds to infinity',
@@ -945,6 +1834,11 @@ function float16Conversions(): Conversion[] {
             2 ** -14 - 2 ** -25
         ],
         ['min-subnormal', 'The smallest subnormal float16, 2^-24', 2 ** -24],
+        [
+            'negative-min-subnormal',
+            'The negative subnormal float16 nearest 0, -2^-24',
+            -(2 ** -24)
+        ],
         [
             'subnormal-tie-up',
             '3 × 2^-25, halfway between 2^-24 and 2^-23, which rounds to 2^-23',
@@ -970,6 +1864,16 @@ function float16Conversions(): Conversion[] {
             'underflow',
             '2^-30, far below the smallest subnormal, which rounds to 0',
             2 ** -30
+        ],
+        [
+            'float32-min-normal',
+            'The smallest normal float32, 2^-126, which rounds to 0',
+            2 ** -126
+        ],
+        [
+            'negative-float32-subnormal',
+            'The negative subnormal float32 nearest 0, -2^-149, which rounds to -0',
+            -(2 ** -149)
         ]
     ];
 
@@ -1029,9 +1933,10 @@ function invalidCase(
     description: string,
     { name: validName }: Inspected,
     corruption: Corruption,
-    field: number
+    field: number,
+    error?: DecodeErrorDescription
 ): InvalidCase {
-    return {
+    const invalid: InvalidCase = {
         name,
         description,
         file: `invalid/${name}.bin`,
@@ -1039,6 +1944,76 @@ function invalidCase(
         corruption,
         field
     };
+
+    return error == null ? invalid : { ...invalid, error };
+}
+
+function outOfRange(
+    position: number,
+    byteLength: number,
+    available: number
+): DecodeErrorDescription {
+    return { kind: 'out-of-range', position, byteLength, available };
+}
+
+function invalidUtf8(position: number): DecodeErrorDescription {
+    return { kind: 'invalid-utf8', position };
+}
+
+function itemEndsBeforeStart(
+    position: number,
+    end: number
+): DecodeErrorDescription {
+    return { kind: 'item-ends-before-start', position, end };
+}
+
+/**
+ * The error of root field `index`, an array, string or vector of uint32
+ * length, whose elements of `size` bytes, after the length, leave the bytes
+ * of the valid case, cut by `cut` bytes: those that the length counts, and
+ * one more unless the case is cut
+ */
+function elementsPastEnd(
+    { bytes, reader }: Inspected,
+    index: number,
+    size: number,
+    cut = 0
+): DecodeErrorDescription {
+    const position = reader.rootOffset(index);
+    const count = reader.getUint32(position) + (cut === 0 ? 1 : 0);
+
+    return outOfRange(position + 4, count * size, bytes.length + cut);
+}
+
+/**
+ * The error of root field `index` whose uint32 count is overwritten with
+ * 2^32 - 1, of elements, structs or ends of `size` bytes each
+ */
+function maxElements(
+    { bytes, reader }: Inspected,
+    index: number,
+    size: number
+): DecodeErrorDescription {
+    return outOfRange(
+        reader.rootOffset(index) + 4,
+        0xffff_ffff * size,
+        bytes.length
+    );
+}
+
+/**
+ * The error of item `index` of the vector at `vector`, of uint32 ends,
+ * whose end is overwritten to lie a byte past the end of the bytes: it
+ * starts at the end of the item before, which follows the count
+ */
+function itemPastEnd(
+    { bytes, reader }: Inspected,
+    vector: number,
+    index: number
+): DecodeErrorDescription {
+    const start = vector + reader.getUint32(vector + index * 4);
+
+    return outOfRange(start, bytes.length + 1 - start, bytes.length);
 }
 
 /** Counts one more element or byte in the uint32 length at `position` */
@@ -1052,13 +2027,6 @@ function truncate(length: number): Corruption {
 
 function overwrite(at: number, bytes: number[]): Corruption {
     return { kind: 'overwrite', at, bytes };
-}
-
-function littleEndian(value: number, size: OffsetSize): number[] {
-    return Array.from(
-        { length: size },
-        (_, index) => Math.floor(value / 256 ** index) % 256
-    );
 }
 
 function validCase(
@@ -1078,7 +2046,7 @@ function layoutCases(): ValidCase[] {
         { suffix: '-sized-versioned', sized: true, versioned: true }
     ];
 
-    const offsetTypes: readonly OffsetType[] = ['uint8', 'uint16', 'uint32'];
+    const offsetTypes: OffsetType[] = ['uint8', 'uint16', 'uint32'];
 
     return offsetTypes.flatMap(offsetType =>
         headers.map(({ suffix, sized, versioned }) =>
@@ -1213,7 +2181,7 @@ function bool(value: boolean): FieldDescription {
 
 function array(
     type: ScalarType,
-    values: ReadonlyArray<number | bigint>
+    values: Array<number | bigint>
 ): FieldDescription {
     return {
         type: `${type}[]`,
@@ -1243,7 +2211,7 @@ function toJson(type: ScalarType, value: number | bigint): JsonNumber {
 
 /** A struct of scalars of these types and values */
 function struct(
-    scalars: ReadonlyArray<readonly [ScalarType, number | bigint]>
+    scalars: Array<[ScalarType, number | bigint]>
 ): FieldDescription {
     return {
         type: 'struct',
@@ -1257,7 +2225,7 @@ function struct(
 /** An array of structs of scalars of these types, with each struct's values */
 function structArray(
     types: ScalarType[],
-    items: ReadonlyArray<ReadonlyArray<number | bigint>>
+    items: Array<Array<number | bigint>>
 ): FieldDescription {
     return {
         type: 'struct[]',

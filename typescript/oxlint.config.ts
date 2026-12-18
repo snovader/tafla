@@ -10,10 +10,21 @@ export default defineConfig({
         'unicorn/prefer-spread': 'off',
         // Escapes of code units in lower case, as JSON writes them
         'unicorn/escape-case': 'off',
+        // The readonly arrays that the runtime's and the generated code's
+        // methods take and never change, and the runtime's lookup tables,
+        // which AGENTS.md allows besides class fields and exported constants
+        'snovader/no-readonly-types': 'off',
         // A class's own fields are `declare private _name`, since V8 holds
         // a `#name` field, which is defined before it's assigned, as mutable
         // and of any type
-        'eslint/no-underscore-dangle': ['error', { allowAfterThis: true }]
+        'eslint/no-underscore-dangle': ['error', { allowAfterThis: true }],
+        // The shared base's, which allows a JSDoc cast inline, and the
+        // `/* @__PURE__ */` annotation that tafla-gen writes inline before
+        // the call that creates a message's layout, where bundlers expect it
+        'eslint/no-inline-comments': [
+            'error',
+            { ignorePattern: String.raw`^\*\s*@type\s|^\s*[@#]__PURE__\s*$` }
+        ]
     },
     overrides: [
         {

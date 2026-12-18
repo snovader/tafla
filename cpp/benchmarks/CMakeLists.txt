@@ -6,6 +6,15 @@ find_package(flatbuffers CONFIG REQUIRED)
 find_package(Protobuf CONFIG REQUIRED)
 find_package(msgpack-cxx CONFIG REQUIRED)
 
+# Reuse the tests' pinned JSON writer for timing reports, including builds
+# that omit the tests.
+if(NOT TARGET nlohmann_json::nlohmann_json)
+    include(FetchContent)
+    include(../tests/dependencies.cmake)
+    set(JSON_BuildTests OFF CACHE INTERNAL "")
+    FetchContent_MakeAvailable(nlohmann_json)
+endif()
+
 set(TAFLA_GENERATED ${CMAKE_CURRENT_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${TAFLA_GENERATED})
 
@@ -36,13 +45,20 @@ target_compile_definitions(tafla_benchmarks_common INTERFACE MSGPACK_NO_BOOST)
 target_link_libraries(tafla_benchmarks_common INTERFACE tafla::tafla tafla_warnings tafla_benchmarks_protobuf
                                                         flatbuffers::flatbuffers msgpack-cxx)
 
-foreach(program comparison strings encoding allocation lists builders)
+add_library(tafla_benchmark_report STATIC src/report.cpp)
+target_link_libraries(tafla_benchmark_report PUBLIC tafla::tafla PRIVATE tafla_warnings nlohmann_json::nlohmann_json)
+target_compile_definitions(tafla_benchmark_report PRIVATE
+    TAFLA_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+    TAFLA_PLATFORM="${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_VERSION}"
+    TAFLA_ARCH="${CMAKE_SYSTEM_PROCESSOR}")
+
+foreach(program comparison strings encoding allocation lists)
     add_executable(tafla_${program} src/${program}.cpp)
-    target_link_libraries(tafla_${program} PRIVATE tafla_benchmarks_common)
+    target_link_libraries(tafla_${program} PRIVATE tafla_benchmarks_common tafla_benchmark_report)
 endforeach()
 
 if(TAFLA_BUILD_TESTS)
-    add_executable(benchmarks_test tests/benchmarks_test.cpp)
-    target_link_libraries(benchmarks_test PRIVATE tafla_benchmarks_common GTest::gtest_main)
+    add_executable(benchmarks_test tests/benchmarks_test.cpp tests/harness_test.cpp)
+    target_link_libraries(benchmarks_test PRIVATE tafla_benchmarks_common tafla_benchmark_report nlohmann_json::nlohmann_json GTest::gtest_main)
     gtest_discover_tests(benchmarks_test DISCOVERY_TIMEOUT 60)
 endif()

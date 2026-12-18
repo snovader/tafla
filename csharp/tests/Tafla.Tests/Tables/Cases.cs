@@ -11,9 +11,10 @@ public sealed record ValidCase(string Name, byte[] Bytes, Table Table)
 
 /// <summary>
 /// A table whose bytes differ from those of a valid case, <see cref="Case"/>, which describes them.
-/// <see cref="Field"/> is the root field that fails to read, for an invalid case.
+/// <see cref="Field"/> is the root field that fails to read, for an invalid case, and
+/// <see cref="Error"/> the error that it fails with, when the case describes it.
 /// </summary>
-public sealed record ChangedCase(string Name, byte[] Bytes, string Case, int Field)
+public sealed record ChangedCase(string Name, byte[] Bytes, string Case, int Field, DecodeError? Error)
 {
     public override string ToString() => Name;
 }
@@ -37,12 +38,21 @@ public sealed class Suite
 
     private static readonly Lazy<Suite> LoadedPresence = new(() => Load(Path.Combine(Directory, "presence")));
 
-    private Suite(List<ValidCase> valid, List<ChangedCase> equivalent, List<ChangedCase> invalid, List<Conversion> conversions)
+    private Suite(
+        List<ValidCase> valid,
+        List<ChangedCase> equivalent,
+        List<ChangedCase> invalid,
+        List<Conversion> conversions,
+        List<ReadCase> reads,
+        List<Rejection> rejections
+    )
     {
         Valid = valid;
         Equivalent = equivalent;
         Invalid = invalid;
         Conversions = conversions;
+        Reads = reads;
+        Rejections = rejections;
     }
 
     /// <summary>The suite, which is loaded once.</summary>
@@ -61,6 +71,10 @@ public sealed class Suite
     public IReadOnlyList<ChangedCase> Invalid { get; }
 
     public IReadOnlyList<Conversion> Conversions { get; }
+
+    public IReadOnlyList<ReadCase> Reads { get; }
+
+    public IReadOnlyList<Rejection> Rejections { get; }
 
     /// <summary>Returns the description of the valid case that an equivalent or invalid case names.</summary>
     public Table TableOf(string name) => Valid.Single(valid => valid.Name == name).Table;
@@ -103,7 +117,9 @@ public sealed class Suite
             valid,
             ChangedCases(directory, root.GetProperty("equivalent")),
             ChangedCases(directory, root.GetProperty("invalid")),
-            LoadConversions(root.GetProperty("conversions"))
+            LoadConversions(root.GetProperty("conversions")),
+            [.. root.GetProperty("reads").EnumerateArray().Select(ReadCase.Parse)],
+            [.. root.GetProperty("rejections").EnumerateArray().Select(Rejection.Parse)]
         );
     }
 
@@ -132,12 +148,14 @@ public sealed class Suite
         foreach (var description in cases.EnumerateArray())
         {
             var field = description.TryGetProperty("field", out var index) ? index.GetInt32() : 0;
+            var error = description.TryGetProperty("error", out var described) ? DecodeError.Parse(described) : null;
             loaded.Add(
                 new ChangedCase(
                     description.GetProperty("name").GetString()!,
                     ReadFile(directory, description),
                     description.GetProperty("case").GetString()!,
-                    field
+                    field,
+                    error
                 )
             );
         }
@@ -150,8 +168,27 @@ public sealed class Suite
 
     private static Table ParseTable(JsonElement table)
     {
-        var layout = table.GetProperty("layout");
-        var offsetType = layout.GetProperty("offsetType").GetString() switch
+        var version = table.TryGetProperty("version", out var value) ? value.GetUInt32() : 0;
+        var fields = table.GetProperty("fields").EnumerateArray().Select(ParseField);
+        int? missing = table.TryGetProperty("missing", out var count) ? count.GetInt32() : null;
+
+        return new Table(ParseLayout(table.GetProperty("layout")), version, new Seq<Field>(fields))
+        {
+            Missing = missing,
+        };
+    }
+
+    /// <summary>Parses a table's layout, which is written out in full</summary>
+    public static Layout ParseLayout(JsonElement layout) =>
+        new(
+            layout.GetProperty("sized").GetBoolean(),
+            layout.GetProperty("versioned").GetBoolean(),
+            ParseOffsetType(layout.GetProperty("offsetType"))
+        );
+
+    /// <summary>Parses the name of an offset type</summary>
+    public static OffsetType ParseOffsetType(JsonElement name) =>
+        name.GetString() switch
         {
             "uint8" => OffsetType.UInt8,
             "uint16" => OffsetType.UInt16,
@@ -159,22 +196,8 @@ public sealed class Suite
             var other => throw new InvalidDataException($"{other} isn't an offset type"),
         };
 
-        var version = table.TryGetProperty("version", out var value) ? value.GetUInt32() : 0;
-        var fields = table.GetProperty("fields").EnumerateArray().Select(ParseField);
-        int? missing = table.TryGetProperty("missing", out var count) ? count.GetInt32() : null;
-
-        return new Table(
-            new Layout(layout.GetProperty("sized").GetBoolean(), layout.GetProperty("versioned").GetBoolean(), offsetType),
-            version,
-            new Seq<Field>(fields)
-        )
-        {
-            Missing = missing,
-        };
-    }
-
     /// <summary>Parses a field from JSON that holds 64-bit integers as strings and the floats that JSON has no number for by name.</summary>
-    private static Field ParseField(JsonElement field)
+    public static Field ParseField(JsonElement field)
     {
         var type = field.GetProperty("type").GetString()!;
         if (Scalars.Named(type) is { } scalarType)
@@ -225,17 +248,17 @@ public sealed class Suite
         }
     }
 
-    private static Nested ParseNested(JsonElement nested)
-    {
-        var from = nested.GetProperty("from").GetString() switch
+    private static Nested ParseNested(JsonElement nested) =>
+        new(ParseSource(nested.GetProperty("from")), ParseTable(nested.GetProperty("table")));
+
+    /// <summary>Parses where a nested table comes from: its builder or its bytes</summary>
+    public static Source ParseSource(JsonElement from) =>
+        from.GetString() switch
         {
             "builder" => Source.Builder,
             "bytes" => Source.Bytes,
             var other => throw new InvalidDataException($"{other} isn't a source"),
         };
-
-        return new Nested(from, ParseTable(nested.GetProperty("table")));
-    }
 
     /// <summary>
     /// Parses a scalar of a type, as cases.json and conformance/generated/shapes.json write them: 64-bit

@@ -59,7 +59,7 @@ final class DescriptionReader {
     /** Reads the header's slots, checking a strict reader's size, and returns the version */
     OptionalLong readHeader() {
         if (layout.sized()) {
-            var size = reader.getSize();
+            var size = reader.size();
             if (strict) {
                 assertEquals(reader.bytes().length, size, "The size slot doesn't hold the table's length");
             }
@@ -72,8 +72,16 @@ final class DescriptionReader {
         return readField(0, reader.rootOffset(index), field);
     }
 
+    /**
+     * {@return the field at {@code position} of bytes that aren't a table's}, read as a field of
+     * its type is, as {@code field} describes it
+     */
+    FieldDescription readFieldAt(int position, FieldDescription field) {
+        return readField(0, position, field);
+    }
+
     private OptionalLong readVersion() {
-        return layout.versioned() ? OptionalLong.of(reader.getVersion()) : OptionalLong.empty();
+        return layout.versioned() ? OptionalLong.of(reader.version()) : OptionalLong.empty();
     }
 
     private List<FieldDescription> readRootFields(List<FieldDescription> fields) {
@@ -175,7 +183,7 @@ final class DescriptionReader {
 
     private List<NestedTable> readVector(int position, List<NestedTable> items) {
         var offsets = reader.getVectorOffsets(position);
-        var vector = reader.getVector(position);
+        var vector = reader.getVectorItemBytes(position);
         if (strict) {
             assertEquals(items.size(), offsets.length, "The vector doesn't hold its items");
         }
@@ -211,7 +219,7 @@ final class DescriptionReader {
      * strings
      */
     private List<String> readStringVector(int position) {
-        var strings = reader.getStringVector(position);
+        var strings = reader.getStrings(position);
         var count = reader.getVectorLength(position);
         var view = new StringVector(reader, position);
         assertEquals(strings.length, count, "The vector's length");

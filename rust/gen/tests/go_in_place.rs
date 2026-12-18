@@ -102,8 +102,7 @@ fn as_slice_returns(go: &str, structure: &str) -> String {
 
 #[test]
 fn go_reads_an_array_in_place_only_where_its_struct_lies_as_its_bytes() {
-    let target = Target::from_name("go").unwrap();
-    let files = compile("in_place.tafla", SCHEMA, target, &Options::default()).unwrap();
+    let files = compile("in_place.tafla", SCHEMA, Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
 
     for structure in ["Aligned", "Nested", "SingleBytes"] {
@@ -171,8 +170,7 @@ enum Single: uint8 {
 
 #[test]
 fn go_reads_an_array_of_a_struct_of_enums_in_place_as_one_of_their_integer_types() {
-    let target = Target::from_name("go").unwrap();
-    let files = compile("in_place.tafla", ENUMS, target, &Options::default()).unwrap();
+    let files = compile("in_place.tafla", ENUMS, Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
 
     assert_eq!(

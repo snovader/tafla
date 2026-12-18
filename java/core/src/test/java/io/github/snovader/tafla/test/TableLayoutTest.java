@@ -11,8 +11,8 @@ public class TableLayoutTest {
     @Example
     void should_default_to_no_header_slots_and_uint32_offsets() {
         for (var layout : List.of(TableLayout.DEFAULT, TableLayout.builder().build())) {
-            assertFalse(layout.sized());
-            assertFalse(layout.versioned());
+            assertFalse(layout.isSized());
+            assertFalse(layout.isVersioned());
             assertEquals(OffsetType.UINT32, layout.offsetType());
             assertEquals(0, layout.headerSize());
         }
@@ -29,7 +29,7 @@ public class TableLayoutTest {
         var slots = (sized ? 1 : 0) + (versioned ? 1 : 0);
 
         assertEquals(slots * offsetType.size(), layout.headerSize());
-        assertEquals(versioned, layout.versioned());
+        assertEquals(versioned, layout.isVersioned());
         assertEquals(versioned ? OptionalLong.of(1) : OptionalLong.empty(), layout.version());
     }
 
@@ -39,7 +39,7 @@ public class TableLayoutTest {
         var second = first.withVersion(2);
 
         assertEquals(OptionalLong.of(2), second.version());
-        assertTrue(second.sized());
+        assertTrue(second.isSized());
         assertEquals(OffsetType.UINT16, second.offsetType());
         assertEquals(OptionalLong.of(1), first.version());
 

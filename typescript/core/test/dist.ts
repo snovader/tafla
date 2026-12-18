@@ -25,6 +25,23 @@ if (wide != null) {
     );
 }
 
+// Missing the transform still reads and writes the right values, but
+// makes different types share a length load, constructor or method call.
+for (const name of [
+    '#readScalar',
+    '#readArray',
+    'setElements',
+    '#setScalar',
+    '#setArray',
+    'writeScalar',
+    'read64',
+    'store64'
+]) {
+    if (bundle.includes(`${name}(`)) {
+        throw new Error(`The bundle still contains ${name}()`);
+    }
+}
+
 // TurboFan never inlines a function of more bytecode than V8's
 // --max-inlined-bytecode-size, 460 bytes. TableBuilder keeps these functions
 // over it, as table-builder.ts describes, so that V8 compiles each on its own

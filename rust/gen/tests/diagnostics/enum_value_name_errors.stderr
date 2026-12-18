@@ -1,0 +1,59 @@
+error: `first` is declared twice in `Shade`
+ --> enum_value_name_errors.tafla:5:5
+  |
+5 |     first = 2;
+  |     ^^^^^
+
+error: `Third` should be snake_case
+ --> enum_value_name_errors.tafla:7:5
+  |
+7 |     Third = 3;
+  |     ^^^^^
+
+error: `Third` should be snake_case
+ --> enum_value_name_errors.tafla:8:5
+  |
+8 |     Third = 4;
+  |     ^^^^^
+
+error: `Third` is declared twice in `Shade`
+ --> enum_value_name_errors.tafla:8:5
+  |
+8 |     Third = 4;
+  |     ^^^^^
+
+error: `A_1` should be snake_case
+  --> enum_value_name_errors.tafla:10:5
+   |
+10 |     A_1 = 5;
+   |     ^^^
+
+error: `a_1` and `a1` are both `a1` in camelCase
+  --> enum_value_name_errors.tafla:12:5
+   |
+12 |     a_1 = 7;
+   |     ^^^ TypeScript, JavaScript, Go, Swift and C# name values without underscores
+
+error: `a1_` should be snake_case
+  --> enum_value_name_errors.tafla:13:5
+   |
+13 |     a1_ = 8;
+   |     ^^^
+
+error: `a_1` is declared twice in `Shade`
+  --> enum_value_name_errors.tafla:15:5
+   |
+15 |     a_1 = 9;
+   |     ^^^
+
+error: `x12` and `x_1_2` are both `x12` in camelCase
+  --> enum_value_name_errors.tafla:17:5
+   |
+17 |     x12 = 11;
+   |     ^^^ TypeScript, JavaScript, Go, Swift and C# name values without underscores
+
+error: `x1_2` and `x_1_2` are both `x12` in camelCase
+  --> enum_value_name_errors.tafla:18:5
+   |
+18 |     x1_2 = 12;
+   |     ^^^^ TypeScript, JavaScript, Go, Swift and C# name values without underscores

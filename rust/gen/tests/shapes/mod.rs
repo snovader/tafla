@@ -12,7 +12,7 @@ use generated::{
     Pair, PairFields, Point, PointFields, Sample, Step, Task, TaskFields,
 };
 
-use crate::tables::{Fields, Value, table, to_vec, vector};
+use crate::tables::{Fields, Value, ViewOrder, table, to_vec, vector, view_items};
 
 // Reading every field with the generated getters, including those after one
 // that fails
@@ -46,11 +46,13 @@ fn read_columns(columns: &Columns) -> Fields {
     ]
 }
 
-/// Reads the items in order through the view that the getter returns, or
+/// Reads the items through the view that the getter returns in `order`, or
 /// the first error of their bytes, and then each item's fields
-pub fn read_item_list(item_list: &ItemList) -> Fields {
+pub fn read_item_list(item_list: &ItemList, order: ViewOrder) -> Fields {
     vec![item_list.items().and_then(|view| {
-        let items: Vec<Item> = view.iter().collect::<Result<_, _>>()?;
+        let items: Vec<Item> = view_items!(view, order)
+            .into_iter()
+            .collect::<Result<_, _>>()?;
         vector(items.iter().map(read_item))
     })]
 }

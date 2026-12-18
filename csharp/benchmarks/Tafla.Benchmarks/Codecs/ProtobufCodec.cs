@@ -12,9 +12,15 @@ namespace Tafla.Benchmarks.Codecs;
 /// bytes first, and read with each message's parser. Building a message copies the input's columns
 /// into its repeated fields, and reading copies them out into the document's arrays. protobuf has no
 /// structs, so the array of them is a repeated message of the three floats, which it writes as
-/// fixed32s.
+/// fixed32s. The strings suite's strings are a repeated string, of <c>schemas/strings.proto</c>.
 /// </summary>
-internal readonly struct ProtobufCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct ProtobufCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     public string Name => "protobuf";
 
@@ -172,6 +178,18 @@ internal readonly struct ProtobufCodec : IRecordCodec, IDocumentCodec, IListCode
 
         return new Sample(message.Key, message.A, message.B);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings)
+    {
+        var message = new Proto.Strings();
+        message.Items.AddRange(strings);
+
+        return message.ToByteArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes) => ToArray(Proto.Strings.Parser.ParseFrom(bytes).Items);
 
     /// <summary>Copies a repeated field into an array of its length.</summary>
     private static T[] ToArray<T>(RepeatedField<T> field)

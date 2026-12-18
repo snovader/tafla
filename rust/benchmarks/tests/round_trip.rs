@@ -3,7 +3,7 @@
 
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Error, Workload};
-use tafla_benchmarks::codecs::{LeBytes, Tafla, TaflaGen};
+use tafla_benchmarks::codecs::{InPlace, LeBytes, Tafla, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemBytes};
 use tafla_benchmarks::sized_items;
 use tafla_benchmarks::string_workloads::{StringsShape, string_workloads};
@@ -11,7 +11,7 @@ use tafla_benchmarks::workloads::{
     self, DOCUMENT_ROWS, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape, SAMPLE,
     SampleShape, Shape, StructsShape,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access};
+use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
 
 #[test]
 fn every_codec_reads_back_the_record() -> Result<(), Error> {
@@ -86,6 +86,25 @@ fn every_sized_item_reads_back_as_a_table_of_its_own() -> Result<(), Error> {
     let bytes = sized_items::write(&list)?;
 
     sized_items::check(&list, &bytes)
+}
+
+#[test]
+fn every_nested_write_writes_the_bytes_in_place_and_reads_them_back() -> Result<(), Error> {
+    for rows in DOCUMENT_ROWS {
+        let document = workloads::document(rows);
+        for_each_nested_write!(|codec| {
+            check::same_bytes::<DocumentShape, _, _>(InPlace, codec, &document)?;
+            check::round_trip::<DocumentShape, _>(codec, &document)?;
+        });
+    }
+
+    let list = workloads::list(LIST_ITEMS);
+    for_each_nested_write!(|codec| {
+        check::same_bytes::<ListShape, _, _>(InPlace, codec, &list)?;
+        check::round_trip::<ListShape, _>(codec, &list)?;
+    });
+
+    Ok(())
 }
 
 #[test]

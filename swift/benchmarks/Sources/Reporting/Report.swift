@@ -9,12 +9,48 @@ struct BenchmarkResult {
 }
 
 /// Prints the fastest call of each benchmark, and its ratio to the first
-/// variant's, which `reference` names, the median call's distance from it,
-/// and then the bytes and allocations of a call, as tables of Markdown
-func report(_ results: [BenchmarkResult], reference: String) {
-    let columns = columns(of: results)
+/// variant's, the median call's distance from it, and then the bytes and
+/// allocations of a call, as tables of Markdown: a section of tables for each
+/// first variant, such as tafla, or the writes in place of the nested writes,
+/// with the columns of its own benchmarks
+func report(_ results: [BenchmarkResult]) {
+    let counted = results.contains { $0.measurements.contains { $0.allocated != nil } }
+    for (index, section) in sections(of: results).enumerated() {
+        if index > 0 {
+            print("")
+        }
+        report(section, allocations: counted)
+    }
 
-    // The builders', rather than the builders's
+    if !counted {
+        print("\nAllocations aren't counted on this platform.")
+    }
+}
+
+/// The benchmarks of each first variant, in its first benchmark's order
+func sections(of results: [BenchmarkResult]) -> [[BenchmarkResult]] {
+    var references: [String] = []
+    var sections: [[BenchmarkResult]] = []
+    for result in results {
+        let reference = result.measurements[0].name
+        if let index = references.firstIndex(of: reference) {
+            sections[index].append(result)
+        } else {
+            references.append(reference)
+            sections.append([result])
+        }
+    }
+
+    return sections
+}
+
+/// Prints a section's tables, whose benchmarks have the same first variant,
+/// and the bytes and allocations of a call if the platform counts them
+func report(_ results: [BenchmarkResult], allocations: Bool) {
+    let columns = columns(of: results)
+    let reference = results[0].measurements[0].name
+
+    // The vector of strings', rather than the vector of strings's
     let possessive = reference.hasSuffix("s") ? "\(reference)'" : "\(reference)'s"
     print("Fastest call in µs, and its ratio to \(possessive):\n")
     table(results, columns) { measurement, first in
@@ -27,8 +63,7 @@ func report(_ results: [BenchmarkResult], reference: String) {
         String(format: "%+.1f%%", 100 * (measurement.median / measurement.fastest - 1))
     }
 
-    guard results.contains(where: { $0.measurements.contains { $0.allocated != nil } }) else {
-        print("\nAllocations aren't counted on this platform.")
+    guard allocations else {
         return
     }
 
@@ -67,6 +102,14 @@ func table(
     }
 }
 
+/// `text` padded with spaces to `width` characters, on the left, or on the
+/// right when `width` is negative, as the suites print the sizes of their
+/// bytes
+public func padded(_ text: String, to width: Int) -> String {
+    let padding = String(repeating: " ", count: max(abs(width) - text.count, 0))
+    return width < 0 ? text + padding : padding + text
+}
+
 func summary(_ measurements: [Harness.Measurement]) -> String {
     measurements.map { "\($0.name) \(micros($0.fastest)) µs" }.joined(separator: ", ")
 }
@@ -100,24 +143,24 @@ func trimmed(_ value: Double) -> String {
     return text
 }
 
-/// The system and architecture that the comparison runs on
-func platform() -> String {
+/// The architecture that the comparison runs on
+func architecture() -> String {
     #if arch(arm64)
-        let architecture = "arm64"
+        return "arm64"
     #elseif arch(x86_64)
-        let architecture = "x86_64"
+        return "x86_64"
     #else
-        let architecture = "another architecture"
+        return "another architecture"
     #endif
+}
 
+func platform() -> String {
     // macOS's version string doesn't name the system, as Linux's does
     #if os(macOS)
-        let system = "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        return "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
     #else
-        let system = ProcessInfo.processInfo.operatingSystemVersionString
+        return ProcessInfo.processInfo.operatingSystemVersionString
     #endif
-
-    return "\(system) on \(architecture)"
 }
 
 /// The load averages of the last 1, 5 and 15 minutes, which show how busy the

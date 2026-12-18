@@ -21,11 +21,9 @@ public final class Box {
     public Box(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.getVersion();
+        long version = reader.version();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of Box, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 
@@ -36,7 +34,7 @@ public final class Box {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).getVersion();
+        return new TableReader(bytes, LAYOUT).version();
     }
 
     /** Writes a {@code Box} with every field */

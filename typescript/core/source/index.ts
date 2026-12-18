@@ -1,5 +1,10 @@
 export { TableReader } from './table-reader.ts';
-export { DecodeError } from './errors.ts';
+export {
+    BuildError,
+    DecodeError,
+    type BuildErrorDetail,
+    type DecodeErrorDetail
+} from './errors.ts';
 export { TableLayout, type TableLayoutOptions } from './layout.ts';
 export { TableBuilder, type TableItem } from './table-builder.ts';
 export { TableSizer, TableWriter } from './table-writer.ts';
@@ -34,3 +39,11 @@ export {
     writeUtf8
 } from './utils.ts';
 export { utf8Length } from './encoding.ts';
+export { arrayRoom, stringVectorRoom } from './table-room.ts';
+export {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch
+} from './string-scratch.ts';

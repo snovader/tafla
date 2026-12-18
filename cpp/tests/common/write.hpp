@@ -31,6 +31,14 @@ Bytes write_as(const Table& sized, const Table& written);
 /// `bytes`, and returns its length
 std::size_t write_into(const Table& table, std::span<std::uint8_t> bytes);
 
+/// Sizes and writes the table as `write()` does, but with the sizer's
+/// unchecked writer
+Bytes write_unchecked(const Table& table);
+
+/// Sizes and writes the table as `write_into()` does, but with the sizer's
+/// unchecked writer
+std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> bytes);
+
 /// The table with every table nested in it made one that a `TableWriter`
 /// writes in place: from its builder, without a header, and with the root's
 /// offset type
@@ -39,8 +47,10 @@ Table nested_in_place(const Table& table);
 /// Adds the field to the sizer, with what decides its length
 void add_field(const Field& field, TableSizer& sizer);
 
-/// Writes the field as field `index` of the writer's table
-void write_field(const Field& field, TableWriter& writer, std::size_t index);
+/// Writes the field as field `index` of the writer's table, through a
+/// `TableWriter` or an unchecked writer
+template <bool Checked>
+void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index);
 
 }  // namespace tafla::test
 

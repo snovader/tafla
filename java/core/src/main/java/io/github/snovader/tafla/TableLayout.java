@@ -55,12 +55,12 @@ public final class TableLayout {
     }
 
     /** {@return whether the header starts with the table's total byte length} */
-    public boolean sized() {
+    public boolean isSized() {
         return sized;
     }
 
     /** {@return whether the header has a slot for a version, after the length when sized} */
-    public boolean versioned() {
+    public boolean isVersioned() {
         return version != NO_VERSION;
     }
 
@@ -73,7 +73,8 @@ public final class TableLayout {
      * {@return the layout with {@code version} as its version}, for another version of the same
      * format. A layout without a version gains the slot for one, so its header is a slot longer.
      *
-     * @throws IllegalArgumentException if the version doesn't fit in the offset type
+     * @throws BuildException if the version is larger than a slot of the offset type holds
+         * @throws IllegalArgumentException if the version is negative
      */
     public TableLayout withVersion(long version) {
         return new TableLayout(sized, checkedVersion(version, offsetType), offsetType);
@@ -86,12 +87,22 @@ public final class TableLayout {
 
     private static long checkedVersion(long version, OffsetType offsetType) {
         if (version < 0 || version > offsetType.maxValue()) {
-            throw new IllegalArgumentException(
-                String.format("Version %d doesn't fit in a %s slot", version, offsetType)
-            );
+            throw versionError(version, offsetType);
         }
 
         return version;
+    }
+
+    /**
+     * {@return the error of a version outside the slot}: a {@link BuildException} for one too
+     * large, and an {@link IllegalArgumentException} for a negative one, which no format has
+     */
+    private static IllegalArgumentException versionError(long version, OffsetType offsetType) {
+        if (version < 0) {
+            return new IllegalArgumentException(String.format("Version %d doesn't fit in a %s slot", version, offsetType));
+        }
+
+        return BuildException.versionTooLarge(version, offsetType);
     }
 
     /**
@@ -138,8 +149,8 @@ public final class TableLayout {
      * {@return the byte length of the header slots and field offsets of a table of {@code fields}
      * fields}
      *
-     * @throws IllegalArgumentException if the number of fields is negative, or the header alone is
-     *     longer than the layout addresses
+     * @throws BuildException if the header alone is longer than the layout addresses
+     * @throws IllegalArgumentException if the number of fields is negative
      */
     int headerLength(int fields) {
         if (fields < 0) {
@@ -148,9 +159,7 @@ public final class TableLayout {
 
         var length = headerSize + (long) fields * offsetType.size();
         if (length > maxLength()) {
-            throw new IllegalArgumentException(
-                String.format("A header of %d fields doesn't fit in %s offsets", fields, offsetType)
-            );
+            throw BuildException.headerTooLong(fields, offsetType);
         }
 
         return (int) length;
@@ -204,7 +213,7 @@ public final class TableLayout {
         /**
          * The version that the header holds, after the length when sized, which gives it a slot for
          * one; a layout has none by default. Builders and writers write it, and readers can check
-         * the one that a table holds, with {@link TableReader#getVersion()}, before reading any
+         * the one that a table holds, with {@link TableReader#version()}, before reading any
          * field. {@link #build()} checks that it fits in the offset type.
          */
         public Builder version(long version) {
@@ -227,7 +236,8 @@ public final class TableLayout {
         /**
          * {@return the layout that the options set out}
          *
-         * @throws IllegalArgumentException if the version doesn't fit in the offset type
+         * @throws BuildException if the version is larger than a slot of the offset type holds
+         * @throws IllegalArgumentException if the version is negative
          */
         public TableLayout build() {
             return new TableLayout(

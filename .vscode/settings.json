@@ -24,7 +24,7 @@
     "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
     "oxc.path.oxfmt": "typescript/node_modules/.bin/oxfmt",
     "oxc.path.oxlint": "typescript/node_modules/.bin/oxlint",
-    "oxc.path.tsgolint": "typescript/node_modules/.bin/tsgolint",
+    "oxc.path.tsgolint": "typescript/node_modules/.bin/tsrs-lint",
     "[python]": {
         "editor.defaultFormatter": "charliermarsh.ruff",
         "editor.codeActionsOnSave": {

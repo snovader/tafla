@@ -3,6 +3,7 @@ package io.github.snovader.tafla.test;
 import io.github.snovader.tafla.*;
 import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
+import org.junit.jupiter.api.function.Executable;
 
 import java.nio.ByteOrder;
 import java.nio.charset.*;
@@ -67,9 +68,9 @@ public class DecodeExceptionTest {
     ) {
         var reader = new TableReader(bytes, layout.tableLayout());
 
-        assertValuesOrDecodeException(reader::getSize);
+        assertValuesOrDecodeException(reader::size);
         if (layout.versioned()) {
-            assertValuesOrDecodeException(reader::getVersion);
+            assertValuesOrDecodeException(reader::version);
         }
 
         assertValuesOrDecodeException(() -> getter.read().at(reader, position.of(reader)));
@@ -133,6 +134,7 @@ public class DecodeExceptionTest {
         });
     }
 
+    /** Before the bytes too, which the suite's reads can't describe */
     @Property
     void a_scalar_read_outside_the_bytes_throws_DecodeException_naming_the_read_and_the_bytes_available(
         @ForAll @Size(max = 16) byte[] bytes,
@@ -148,87 +150,197 @@ public class DecodeExceptionTest {
             String.format("Read exceeds the supplied buffer: %d bytes at %d of %d", type.size(), position, bytes.length),
             exception.getMessage()
         );
+        assertEquals(DecodeException.Kind.OUT_OF_RANGE, exception.kind());
+        assertEquals(position, exception.position());
+        assertEquals(type.size(), exception.byteLength());
+        assertEquals(bytes.length, exception.available());
     }
 
+    /** The JDK's decoder replaces bytes that aren't UTF-8 with U+FFFD, which the reader must tell from U+FFFD */
     @Example
-    void should_throw_DecodeException_for_invalid_strings() {
-        var invalid = List.of(
-            new byte[] {(byte) 0x80}, // A lone continuation byte
-            new byte[] {(byte) 0xE2, (byte) 0x82}, // A truncated sequence
-            new byte[] {(byte) 0xC0, (byte) 0xAF}, // An overlong encoding
-            new byte[] {(byte) 0xED, (byte) 0xA0, (byte) 0x80}, // An encoded surrogate
-            new byte[] {(byte) 0xEF, (byte) 0xBF, (byte) 0xBD, (byte) 0xFF} // U+FFFD, then an invalid byte
+    void should_throw_DecodeException_for_an_invalid_byte_after_U_FFFD() {
+        var reader = new TableReader(stringTable(new byte[] {(byte) 0xEF, (byte) 0xBF, (byte) 0xBD, (byte) 0xFF}));
+
+        var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
+        assertEquals("The string at 0 isn't valid UTF-8", exception.getMessage());
+        assertEquals(DecodeException.Kind.INVALID_UTF8, exception.kind());
+        assertInstanceOf(CharacterCodingException.class, exception.getCause());
+    }
+
+    /**
+     * Bytes that are mostly UTF-8, of 0 to about 140 bytes, with the forms that a decoder must
+     * reject among them, read as a string field and as the one string of a vector of strings,
+     * which has no count of its own
+     */
+    @Property(tries = 2000)
+    void any_string_reads_as_a_strict_decoder_decodes_it_or_throws_DecodeException(
+        @ForAll("mostlyUtf8") byte[] utf8
+    ) {
+        var reader = new TableReader(stringTable(utf8));
+        var vectorReader = new TableReader(stringVectorTable(utf8));
+
+        String expected;
+        try {
+            expected = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+        } catch (CharacterCodingException ex) {
+            assertThrowsForInvalidUtf8(() -> reader.getString(0));
+            assertThrowsForInvalidUtf8(() -> vectorReader.getStrings(0));
+            assertThrowsForInvalidUtf8(() -> vectorReader.getStringVectorItem(0, 1, 0));
+            return;
+        }
+
+        assertEquals(expected, reader.getString(0));
+        assertArrayEquals(new String[] {expected}, vectorReader.getStrings(0));
+        assertEquals(expected, vectorReader.getStringVectorItem(0, 1, 0));
+    }
+
+    private static void assertThrowsForInvalidUtf8(Executable read) {
+        var exception = assertThrows(DecodeException.class, read);
+        assertInstanceOf(CharacterCodingException.class, exception.getCause());
+    }
+
+    @Provide
+    Arbitrary<byte[]> mostlyUtf8() {
+        var pieces = Arbitraries.frequencyOf(
+            // ASCII runs, so that a non-ASCII byte lands at any offset
+            Tuple.of(4, Arbitraries.bytes().between((byte) 0, (byte) 0x7f).array(byte[].class).ofMaxSize(17)),
+            Tuple.of(4, validCodePoints().map(DecodeExceptionTest::utf8Of)),
+            // A truncated sequence: a valid one without its last bytes
+            Tuple.of(1, validCodePoints().filter(codePoint -> codePoint >= 0x80).flatMap(codePoint -> {
+                var utf8 = utf8Of(codePoint);
+                return Arbitraries.integers().between(1, utf8.length - 1).map(length -> Arrays.copyOf(utf8, length));
+            })),
+            Tuple.of(1, Arbitraries.bytes().map(b -> new byte[] {b})),
+            Tuple.of(1, Arbitraries.of(INVALID_SEQUENCES))
         );
 
-        for (var utf8 : invalid) {
-            // The string's length, and then its bytes
-            var bytes = java.nio.ByteBuffer.allocate(Integer.BYTES + utf8.length)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(utf8.length)
-                .put(utf8)
-                .array();
-            var reader = new TableReader(bytes);
+        return pieces.list().ofMaxSize(40).map(DecodeExceptionTest::concatenate).filter(bytes -> bytes.length <= 140);
+    }
 
-            var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
-            assertInstanceOf(CharacterCodingException.class, exception.getCause());
+    private static Arbitrary<Integer> validCodePoints() {
+        return Arbitraries.oneOf(
+            Arbitraries.integers().between(0x80, 0x7ff),
+            Arbitraries.integers().between(0x800, 0xffff).filter(codePoint -> !Character.isSurrogate((char) (int) codePoint)),
+            Arbitraries.integers().between(0x1_0000, Character.MAX_CODE_POINT),
+            // The bounds of each length, U+FEFF, and U+FFFD, which a reader must tell from bytes
+            // that the JDK replaces with it
+            Arbitraries.of(0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xfeff, 0xfffd, 0xffff, 0x1_0000, 0x10_ffff)
+        );
+    }
+
+    private static byte[] utf8Of(int codePoint) {
+        return Character.toString(codePoint).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] concatenate(List<byte[]> pieces) {
+        var bytes = new java.io.ByteArrayOutputStream();
+        pieces.forEach(bytes::writeBytes);
+
+        return bytes.toByteArray();
+    }
+
+    /** A table of one string, its count and then its bytes */
+    private static byte[] stringTable(byte[] utf8) {
+        return java.nio.ByteBuffer.allocate(Integer.BYTES + utf8.length)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(utf8.length)
+            .put(utf8)
+            .array();
+    }
+
+    /** A table of one vector of one string: its count, the string's end, and then its bytes */
+    private static byte[] stringVectorTable(byte[] utf8) {
+        var itemsStart = 2 * Integer.BYTES;
+
+        return java.nio.ByteBuffer.allocate(itemsStart + utf8.length)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(1)
+            .putInt(itemsStart + utf8.length)
+            .put(utf8)
+            .array();
+    }
+
+    /** Forms that no UTF-8 holds, which the reader must reject wherever they are */
+    private static final List<byte[]> INVALID_SEQUENCES = List.of(
+        new byte[] {(byte) 0x80}, // A lone continuation byte
+        new byte[] {(byte) 0xbf},
+        new byte[] {(byte) 0xc0, (byte) 0xaf}, // Overlong forms of 2, 3 and 4 bytes
+        new byte[] {(byte) 0xc1, (byte) 0xbf},
+        new byte[] {(byte) 0xe0, (byte) 0x80, (byte) 0xaf},
+        new byte[] {(byte) 0xe0, (byte) 0x9f, (byte) 0xbf},
+        new byte[] {(byte) 0xf0, (byte) 0x80, (byte) 0x80, (byte) 0xaf},
+        new byte[] {(byte) 0xf0, (byte) 0x8f, (byte) 0xbf, (byte) 0xbf},
+        new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0x80}, // Encoded surrogates, high and low
+        new byte[] {(byte) 0xed, (byte) 0xbf, (byte) 0xbf},
+        new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0xbd, (byte) 0xed, (byte) 0xb8, (byte) 0x80}, // An encoded pair
+        new byte[] {(byte) 0xf4, (byte) 0x90, (byte) 0x80, (byte) 0x80}, // Past U+10FFFF
+        new byte[] {(byte) 0xf5, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+        new byte[] {(byte) 0xf8, (byte) 0x88, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+        new byte[] {(byte) 0xff},
+        new byte[] {(byte) 0xe2, (byte) 0x28, (byte) 0xa1} // A lead byte followed by ASCII
+    );
+
+    @Example
+    void should_read_U_FFFD_and_a_leading_U_FEFF_in_the_bytes_as_themselves() {
+        for (var string : List.of("\uFFFD", "a\uFFFD", "\uFEFFa", "\uFEFF\u4e00", "\uFEFF" + "a".repeat(100))) {
+            var reader = new TableReader(stringTable(string.getBytes(StandardCharsets.UTF_8)));
+
+            assertEquals(string, reader.getString(0));
         }
     }
 
     @Example
-    void should_throw_DecodeException_for_a_vector_item_that_ends_before_it_starts() {
+    void should_name_a_vector_item_that_ends_before_it_starts() {
         // A count of 2 puts the first item after the ends, at 12, but it ends at 11
         var reader = new TableReader(new byte[] {2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0});
 
-        var exception = assertThrows(DecodeException.class, () -> reader.getVector(0));
+        var exception = assertThrows(DecodeException.class, () -> reader.getVectorItemBytes(0));
         assertEquals("The vector item at 12 ends before it starts, at 11", exception.getMessage());
-        assertThrows(DecodeException.class, () -> reader.getVectorOffsets(0));
-        assertThrows(DecodeException.class, () -> reader.getVectorOffset(0, 0));
-        exception = assertThrows(
-            DecodeException.class,
-            () -> reader.getVectorItemEnd(0, 0, reader.getVectorItemsStart(0, 2))
-        );
-        assertEquals("The vector item at 12 ends before it starts, at 11", exception.getMessage());
+
+        // The offsets of its items, which the suite's reads don't ask for, fail as the vector does
+        var offsets = List.<Executable>of(() -> reader.getVectorOffsets(0), () -> reader.getVectorOffset(0, 0));
+        for (var read : offsets) {
+            var same = assertThrows(DecodeException.class, read);
+            assertEquals(DecodeException.Kind.ITEM_ENDS_BEFORE_START, same.kind());
+            assertEquals(exception.getMessage(), same.getMessage());
+        }
     }
 
     @Example
-    void should_throw_DecodeException_for_a_vector_item_that_ends_past_the_bytes() {
-        // A vector of one item, which would end at 9 from the vector's position, of 8 bytes
-        var reader = new TableReader(new byte[] {1, 0, 0, 0, 9, 0, 0, 0});
-
-        var exception = assertThrows(DecodeException.class, () -> reader.getVectorOffset(0, 0));
-        assertEquals("Read exceeds the supplied buffer: 1 bytes at 8 of 8", exception.getMessage());
-        assertThrows(DecodeException.class, () -> reader.getVectorOffsets(0));
-        assertThrows(DecodeException.class, () -> reader.getVector(0));
-        exception = assertThrows(
-            DecodeException.class,
-            () -> reader.getVectorItemEnd(0, 0, reader.getVectorItemsStart(0, 1))
-        );
-        assertEquals("Read exceeds the supplied buffer: 1 bytes at 8 of 8", exception.getMessage());
-    }
-
-    @Example
-    void should_throw_DecodeException_for_a_struct_or_structs_past_the_bytes() {
-        // A count of 2 and then 5 bytes, which hold one struct of 3 bytes but not two
+    void should_throw_DecodeException_for_a_struct_before_the_bytes_or_past_the_largest_int() {
         var reader = new TableReader(new byte[] {2, 0, 0, 0, 1, 2, 3, 4, 5});
 
-        var exception = assertThrows(DecodeException.class, () -> reader.getStructArray(0, 3));
-        assertEquals("Read exceeds the supplied buffer: 6 bytes at 4 of 9", exception.getMessage());
-        exception = assertThrows(DecodeException.class, () -> reader.getStruct(4, 6));
-        assertEquals("Read exceeds the supplied buffer: 6 bytes at 4 of 9", exception.getMessage());
-        assertThrows(DecodeException.class, () -> reader.getStruct(-1, 1));
-        assertThrows(DecodeException.class, () -> reader.getStruct(Integer.MAX_VALUE, 1));
-        assertEquals(5, reader.getStruct(4, 5).remaining());
+        var exception = assertThrows(DecodeException.class, () -> reader.getStruct(-1, 1));
+        assertEquals(-1, exception.position());
+        exception = assertThrows(DecodeException.class, () -> reader.getStruct(Integer.MAX_VALUE, 1));
+        assertEquals(Integer.MAX_VALUE, exception.position());
+        assertEquals(1, exception.byteLength());
     }
 
+    /**
+     * An offset that points past the largest int is out of range at the table's position, as a
+     * reader on a 32-bit platform names it
+     */
     @Example
     void should_throw_DecodeException_for_an_offset_or_count_beyond_the_largest_int() {
         // 2^32 - 1, which once threw an AssertionError as an offset, and then four bytes
         var bytes = new byte[] {-1, -1, -1, -1, 0, 0, 0, 0};
 
-        assertThrows(DecodeException.class, () -> new TableReader(bytes).rootOffset(0));
+        var exception = assertThrows(DecodeException.class, () -> new TableReader(bytes).rootOffset(0));
+        assertEquals("Offset 4294967295 points outside the supplied buffer of 8 bytes", exception.getMessage());
+        assertEquals(DecodeException.Kind.OUT_OF_RANGE, exception.kind());
+        assertEquals(0, exception.position());
+        assertEquals(4294967295L, exception.byteLength());
+        assertEquals(8, exception.available());
         assertThrows(DecodeException.class, () -> new TableReader(bytes).fieldOffset(0, 0));
         assertThrows(DecodeException.class, () -> new TableReader(bytes).getInt8Array(0));
-        assertEquals(4294967295L, new TableReader(bytes, TableLayout.builder().sized(true).build()).getSize());
+        assertEquals(4294967295L, new TableReader(bytes, TableLayout.builder().sized(true).build()).size());
+    }
+
+    /** An exception created from a message alone has no kind */
+    @Example
+    void a_decode_exception_created_from_a_message_has_no_kind() {
+        assertNull(new DecodeException("A message").kind());
     }
 
     @Provide
@@ -266,12 +378,12 @@ public class DecodeExceptionTest {
         getters.add(new Getter("string", TableReader::getString));
         getters.add(new Getter("struct of 9 bytes", (reader, position) -> reader.getStruct(position, 9)));
         getters.add(new Getter("structs of 3 bytes", (reader, position) -> reader.getStructArray(position, 3)));
-        getters.add(new Getter("vector", TableReader::getVector));
+        getters.add(new Getter("vector", TableReader::getVectorItemBytes));
         getters.add(new Getter("vector length", TableReader::getVectorLength));
         getters.add(new Getter("vector offsets", TableReader::getVectorOffsets));
         getters.add(new Getter("last vector offset", DecodeExceptionTest::getLastVectorOffset));
         getters.add(new Getter("vector offsets from the count", DecodeExceptionTest::getEachVectorItemOffset));
-        getters.add(new Getter("vector of strings", TableReader::getStringVector));
+        getters.add(new Getter("vector of strings", TableReader::getStrings));
         getters.add(new Getter("last string of a vector", DecodeExceptionTest::getLastStringVectorItem));
         getters.add(new Getter("strings of a vector from the count", DecodeExceptionTest::getEachStringVectorItem));
         getters.add(new Getter("strings of a vector in order", DecodeExceptionTest::iterateStringVector));

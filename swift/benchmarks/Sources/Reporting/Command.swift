@@ -25,10 +25,10 @@ extension [Benchmark] {
 }
 
 /// Times each benchmark that the arguments select, in order, and prints the
-/// report, whose ratios are to each benchmark's first variant, which
-/// `reference` names, with the machine's load when it started and ended. A
-/// `--run` that selects no benchmark fails, rather than print empty tables.
-public func run(_ benchmarks: [Benchmark], arguments: Arguments, reference: String) throws {
+/// report, whose ratios are to each benchmark's first variant, with the
+/// machine's load when it started and ended. A `--run` that selects no
+/// benchmark fails, rather than print empty tables.
+public func run(_ benchmarks: [Benchmark], suite: String, arguments: Arguments) throws {
     let selected = benchmarks.filter { benchmark in
         arguments.run.map { benchmark.name.contains($0) } ?? true
     }
@@ -36,8 +36,9 @@ public func run(_ benchmarks: [Benchmark], arguments: Arguments, reference: Stri
         fail(UsageError(description: "--run selects no benchmark"))
     }
 
-    print("\(platform()), \(ProcessInfo.processInfo.activeProcessorCount) CPUs")
-    print("Start: \(loadAverages())")
+    print("\(platform()) on \(architecture()), \(ProcessInfo.processInfo.activeProcessorCount) CPUs")
+    let start = loadAverages()
+    print("Start: \(start)")
     let clock = ContinuousClock()
     let started = clock.now
 
@@ -48,14 +49,20 @@ public func run(_ benchmarks: [Benchmark], arguments: Arguments, reference: Stri
         FileHandle.standardError.write("\(benchmark.name): \(summary(measurements))\n".data(using: .utf8)!)
     }
 
-    print("End: \(loadAverages())")
+    let end = loadAverages()
+    print("End: \(end)")
     let took = started.duration(to: clock.now)
     let options = arguments.options
     print(
-        "Took \(took.formatted(.units(allowed: [.minutes, .seconds], width: .wide))), \(options.rounds) rounds of "
+        "Took \(took.formatted(.units(allowed: [.minutes, .seconds], width: .wide))), at least \(options.rounds) rounds of "
             + "\(options.sampleTime) after \(options.warmupRounds) warm-up rounds\n"
     )
-    report(results, reference: reference)
+    if let path = arguments.json {
+        let run = Run(suite: suite, options: options, load: [start, end], results: results)
+        try JSONEncoder().encode(run).write(to: URL(fileURLWithPath: path), options: .atomic)
+    } else {
+        report(results)
+    }
 }
 
 /// Writes an error of the command to stderr, and exits with a failure
@@ -68,6 +75,7 @@ public func fail(_ error: any Error) -> Never {
 public struct Arguments {
     /// A regular expression of the benchmarks to run
     public var run: Regex<AnyRegexOutput>?
+    public var json: String?
     public var options = Options(rounds: 30, warmupRounds: 3, sampleTime: .milliseconds(20))
 
     public init(_ arguments: ArraySlice<String>) throws {
@@ -77,6 +85,8 @@ public struct Arguments {
             case "--quick":
                 // Every benchmark briefly, to check that it works
                 options = Options(rounds: 2, warmupRounds: 0, sampleTime: .milliseconds(1))
+            case "--json":
+                json = try Self.value(of: argument, in: &arguments)
             case "--run":
                 run = try Regex(try Self.value(of: argument, in: &arguments))
             case "--rounds":

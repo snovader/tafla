@@ -1,6 +1,18 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableBuilder, TableLayout, TableReader, TableSizer, TableWriter } from 'tafla';
+import {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch,
+    BuildError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableSizer,
+    TableWriter
+} from 'tafla';
 import { growing } from './array-likes.ts';
 import {
     fitsItsLayout,
@@ -28,16 +40,18 @@ import {
     readTable,
     structAlignment,
     writeTable,
+    writeTableFromScratch,
     writeTableInto,
     writeTableReserving,
     writeTableThrough,
+    writeTableWithStringScratch,
     writtenLayoutOf,
     ELEMENT_SIZES
 } from './conformance/tables.ts';
 import { LONG_STRINGS, SHORTFALL_STRINGS } from './long-strings.ts';
 
 /** Tables whose nested tables a TableWriter writes in place */
-function inPlaceTables(offsetTypes?: readonly OffsetType[]): fc.Arbitrary<TableDescription> {
+function inPlaceTables(offsetTypes?: OffsetType[]): fc.Arbitrary<TableDescription> {
     return tables({ offsetTypes }).map(nestedInPlace).filter(fitsItsLayout);
 }
 
@@ -161,7 +175,7 @@ describe('strings', () => {
 });
 
 describe('tables longer than the offsets address', () => {
-    const NARROW_OFFSET_TYPES = ['uint8', 'uint16'] as const;
+    const NARROW_OFFSET_TYPES: OffsetType[] = ['uint8', 'uint16'];
 
     // Fields after which a table's length doesn't depend on where they start
     const unpaddedFields = FIELDS.filter(
@@ -179,7 +193,7 @@ describe('tables longer than the offsets address', () => {
 
     // Each run writes and builds tables of up to 64 KiB
     it.prop([tablesWithLastFields], { numRuns: 30 })(
-        'should write a table as long as its offset type addresses, and throw RangeError for one a byte longer',
+        'should write a table as long as its offset type addresses, and throw BuildError for one a byte longer',
         ({ table, last }) => {
             const max = MAX_VALUES[table.layout.offsetType];
             const withBytes = (length: number): TableDescription =>
@@ -197,9 +211,11 @@ describe('tables longer than the offsets address', () => {
 
             const tooLong = withBytes(room + 1);
             expect(() => writeTable(tooLong)).toThrow(
-                new RangeError(
-                    `The table's fields make it ${max + 1} bytes, too long for ${table.layout.offsetType} offsets`
-                )
+                new BuildError({
+                    kind: 'too-long',
+                    length: max + 1,
+                    offsetType: table.layout.offsetType
+                })
             );
         }
     );
@@ -221,9 +237,7 @@ describe('tables longer than the offsets address', () => {
         sizer.addInt8Array(MAX_VALUES.uint32 + 1);
 
         expect(() => sizer.writer()).toThrow(
-            new RangeError(
-                "The table's fields make it 4294967304 bytes, too long for uint32 offsets"
-            )
+            new BuildError({ kind: 'too-long', length: 4_294_967_304, offsetType: 'uint32' })
         );
     });
 
@@ -285,7 +299,7 @@ describe('versions', () => {
             ];
 
             for (const table of tables) {
-                expect(new TableReader(table, layout).getVersion()).toBe(version);
+                expect(new TableReader(table, layout).version()).toBe(version);
             }
         }
     );
@@ -293,7 +307,11 @@ describe('versions', () => {
     it('should check the count before the header, as TableBuilder does', () => {
         const layout = TableLayout.create({ version: 1, offsetType: 'uint8' });
         const count = new RangeError('A count must be a non-negative integer, not -1');
-        const header = new RangeError("A header of 300 fields doesn't fit in uint8 offsets");
+        const header = new BuildError({
+            kind: 'header-too-long',
+            fields: 300,
+            offsetType: 'uint8'
+        });
 
         expect(() => new TableBuilder(-1, layout)).toThrow(count);
         expect(() => new TableSizer(-1, layout)).toThrow(count);
@@ -347,7 +365,12 @@ describe('counts and sizes', () => {
     it.each([0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
         'should reject an array of structs of %s bytes, as the writer does',
         size => {
-            const error = new RangeError(`A struct's size must be a positive integer, not ${size}`);
+            // No bytes are a whole number of structs of 0 bytes, and no struct
+            // has the other sizes
+            const error =
+                size === 0
+                    ? new BuildError({ kind: 'not-whole-structs', length: 0, size })
+                    : new RangeError(`A struct's size must be a positive integer, not ${size}`);
 
             expect(() => new TableSizer(1).addStructArray(1, size, 1)).toThrow(error);
             expect(() =>
@@ -390,7 +413,7 @@ interface FieldKind {
 
 const STRUCT = Uint8Array.of(1, 2, 3, 4);
 
-const ALIGNED_KINDS: readonly FieldKind[] = [
+const ALIGNED_KINDS: FieldKind[] = [
     {
         name: 'struct[]',
         add: sizer => sizer.addStructArray(1, STRUCT.length, 4),
@@ -637,14 +660,14 @@ describe('fields that differ from those sized', () => {
         expect(() => writer.setString(0, 'ab')).toThrow(RangeError);
     });
 
-    it('should throw RangeError from bytes() for fields shorter than those sized', () => {
+    it('should throw BuildError from bytes() for fields shorter than those sized', () => {
         const sizer = new TableSizer(1);
         sizer.addString('ab');
         const writer = sizer.writer();
         writer.setString(0, 'a');
 
         expect(() => writer.bytes()).toThrow(
-            new RangeError("The fields wrote 9 of the table's 10 bytes")
+            new BuildError({ kind: 'not-as-sized', written: 9, length: 10 })
         );
     });
 });
@@ -1072,7 +1095,7 @@ describe('fields that generated code writes into the room reserved for them', ()
     );
 
     it.each(OFFSET_TYPES)(
-        'should return bytes as long as %s offsets address, and throw the sizer’s RangeError for a byte more',
+        'should return bytes as long as %s offsets address, and throw the sizer’s BuildError for a byte more',
         offsetType => {
             const max = MAX_VALUES[offsetType];
             const layout = TableLayout.create({ sized: true, offsetType });
@@ -1086,9 +1109,7 @@ describe('fields that generated code writes into the room reserved for them', ()
                 `The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
             );
             expect(() => TableWriter.tableBytes(1, layout, max + 1)).toThrow(
-                new RangeError(
-                    `The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
-                )
+                new BuildError({ kind: 'too-long', length: max + 1, offsetType })
             );
         }
     );
@@ -1157,4 +1178,362 @@ describe('fields that generated code writes into the room reserved for them', ()
             4, 0, 0, 0, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
         ]);
     });
+});
+
+describe('strings that generated code encodes into the string scratch', () => {
+    /** A string of any units, lone surrogates too, short or long */
+    const scratchStrings = fc.oneof(
+        fc.string({ unit: fc.constantFrom('a', 'é', '€', '😀', '\ud800', '\udc00') }),
+        LONG_STRINGS
+    );
+
+    /** Tables of strings in runs, among fields that pad the arrays after them */
+    const stringTables = fc
+        .tuple(
+            fc.constantFrom(...OFFSET_TYPES),
+            fc.array(
+                fc.oneof(
+                    {
+                        weight: 3,
+                        arbitrary: scratchStrings.map(value => ({ type: 'string', value }))
+                    },
+                    { weight: 1, arbitrary: FIELDS }
+                ) as fc.Arbitrary<FieldDescription>,
+                { maxLength: 8 }
+            )
+        )
+        .map(([offsetType, fields]): TableDescription =>
+            nestedInPlace({ layout: { sized: false, versioned: false, offsetType }, fields })
+        );
+
+    it.prop([inPlaceTables()])(
+        'should write the bytes of a sizer that counts each string, or throw as it does',
+        table => {
+            expect(outcomeOf(() => writeTableFromScratch(table))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
+
+    it.prop([stringTables])(
+        'should write the bytes of TableBuilder for runs of any strings, or throw as it does for a table too long for its offsets',
+        table => {
+            expect(outcomeOf(() => writeTableFromScratch(table))).toStrictEqual(
+                outcomeOf(() => buildTable(table).bytes())
+            );
+        }
+    );
+
+    it.each(Object.entries(SHORTFALL_STRINGS))(
+        'should encode a %s string that encodeInto() stops short of whole',
+        (_, string) => {
+            const table: TableDescription = {
+                layout: { sized: false, versioned: false, offsetType: 'uint32' },
+                fields: [
+                    { type: 'string', value: string },
+                    { type: 'string', value: string }
+                ]
+            };
+
+            expect(writeTableFromScratch(table)).toStrictEqual(buildTable(table).bytes());
+        }
+    );
+
+    it('should take the scratch for strings that need up to 64 KiB of room, 3 bytes a code unit and a character more, and no longer', () => {
+        // 3 bytes for each of 21,840 units, 12 of counts and 4 more are 64 KiB
+        expect(takeStringScratch(21_840, 12)).toBeGreaterThan(0);
+        expect(takeStringScratch(21_840, 13)).toBe(0);
+        expect(takeStringScratch(21_841, 12)).toBe(0);
+        expect(takeStringScratch(Number.NaN, 0)).toBe(0);
+    });
+
+    it('should hold a take’s strings until the scratch is taken again', () => {
+        const first = takeStringScratch(1, 4);
+        expect(holdsScratchStrings(first)).toBe(true);
+
+        // Strings that may not fit don't take it
+        expect(takeStringScratch(1_000_000, 4)).toBe(0);
+        expect(holdsScratchStrings(first)).toBe(true);
+
+        const second = takeStringScratch(1, 4);
+        expect(holdsScratchStrings(first)).toBe(false);
+        expect(holdsScratchStrings(second)).toBe(true);
+    });
+
+    it('should encode a string as its count and its UTF-8, and copy a run to a position', () => {
+        takeStringScratch(3, 3);
+        const first = encodeScratchString(0, 'a€', 2);
+        const end = encodeScratchString(first, '\ud800', 1);
+        const target = new Uint8Array(12).fill(0xaa);
+        copyScratchStrings(0, end, target, 1);
+
+        expect(first).toBe(6);
+        expect(end).toBe(10);
+        // U+FFFD for the lone surrogate
+        expect([...target]).toStrictEqual([
+            0xaa, 4, 0, 0x61, 0xe2, 0x82, 0xac, 3, 0xef, 0xbf, 0xbd, 0xaa
+        ]);
+    });
+
+    it('should copy runs of every length to 300 bytes, from any position', () => {
+        takeStringScratch(400, 8);
+        const string = Array.from({ length: 300 }, (_, i) =>
+            String.fromCharCode(0x21 + (i % 90))
+        ).join('');
+        const end = encodeScratchString(0, string, 4);
+        const expected = new TextEncoder().encode(string);
+
+        for (let length = 0; length <= 300; length++) {
+            const start = end - length;
+            const target = new Uint8Array(length + 2).fill(0xaa);
+            copyScratchStrings(start, end, target, 1);
+
+            expect(target.subarray(1, 1 + length)).toStrictEqual(expected.subarray(300 - length));
+            expect([target[0], target[length + 1]]).toStrictEqual([0xaa, 0xaa]);
+        }
+    });
+
+    it('should throw RangeError for a run that does not fit, without moving', () => {
+        const sizer = new TableSizer(2);
+        expect(sizer.addStringRun(5)).toBe(8);
+        sizer.addUint8();
+        const writer = sizer.writer();
+
+        expect(() => writer.reserveStringRun(7)).toThrow(
+            new RangeError("The fields need 15 bytes, more than the table's 14")
+        );
+        expect(writer.reserveStringRun(5)).toBe(8);
+        writer.setUint8(1, 3);
+        expect(writer.bytes()).toHaveLength(14);
+    });
+
+    it("should encode a string's UTF-8 alone as it does after its count", () => {
+        for (const string of Object.values(SHORTFALL_STRINGS)) {
+            takeStringScratch(2 * string.length, 4);
+            const end = encodeScratchString(0, string, 4);
+            const length = encodeScratchUtf8(end, string);
+
+            const counted = new Uint8Array(end);
+            copyScratchStrings(0, end, counted, 0);
+            const alone = new Uint8Array(length);
+            copyScratchStrings(end, end + length, alone, 0);
+
+            expect(alone).toStrictEqual(counted.subarray(4));
+            expect(new DataView(counted.buffer).getUint32(0, true)).toBe(length);
+        }
+    });
+});
+
+// A sizer that `withStringScratch()` gives a take of the scratch encodes each
+// vector of strings into it as it's added, and its writer copies them, in the
+// same order, as the code that tafla-gen generates has them do. It must write
+// the bytes of a sizer that counts each vector.
+describe('vectors of strings that a sizer encodes into the string scratch', () => {
+    /** A table of a vector of strings for each of `vectors` */
+    function vectorsTable(
+        vectors: string[][],
+        offsetType: OffsetType = 'uint32'
+    ): TableDescription {
+        return {
+            layout: { sized: false, versioned: false, offsetType },
+            fields: vectors.map(value => ({ type: 'string[]', value }))
+        };
+    }
+
+    const VECTORS = [['a', 'b€'], [], ['', '😀'], ['\ud800c']];
+
+    it.prop([inPlaceTables(), fc.nat({ max: 0x1_0000 })])(
+        'should write the bytes of a sizer that counts each vector, or throw as it does',
+        (table, position) => {
+            expect(outcomeOf(() => writeTableWithStringScratch(table, position))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
+
+    it.prop([inPlaceTables()])('should write the same bytes into bytes given', table => {
+        const room = (): Uint8Array => new Uint8Array(0x1_0000).fill(0xaa);
+
+        expect(outcomeOf(() => writeTableWithStringScratch(table, 0, room()))).toStrictEqual(
+            outcomeOf(() => writeTable(table, room()))
+        );
+    });
+
+    it('should count every vector for a take of 0', () => {
+        const table = vectorsTable(VECTORS);
+        const sizer = TableSizer.withStringScratch(VECTORS.length, TableLayout.DEFAULT, 0, 0);
+        for (const vector of VECTORS) {
+            sizer.addStringVector(vector);
+        }
+        const writer = sizer.stringScratchWriter();
+        for (const [index, vector] of VECTORS.entries()) {
+            writer.setStringVector(index, vector);
+        }
+
+        expect(writer.bytes()).toStrictEqual(writeTable(table));
+    });
+
+    it('should write the vectors with each writer of the sizer, into new bytes and into bytes given', () => {
+        const sizer = TableSizer.withStringScratch(
+            VECTORS.length,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        for (const vector of VECTORS) {
+            sizer.addStringVector(vector);
+        }
+
+        const writers = [
+            sizer.stringScratchWriter(),
+            sizer.writer(new Uint8Array(100).fill(0xaa)),
+            sizer.writer(),
+            sizer.stringScratchWriter()
+        ];
+        for (const writer of writers) {
+            for (const [index, vector] of VECTORS.entries()) {
+                writer.setStringVector(index, vector);
+            }
+        }
+
+        const expected = writeTable(vectorsTable(VECTORS));
+        for (const writer of writers) {
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    });
+
+    it('should encode the vectors that the writer is given, from the first that is another array than the sizer was given', () => {
+        const sized = [['a', 'b'], ['c'], ['d', 'e']];
+        const written = [sized[0], ['x'], sized[2]];
+        const sizer = TableSizer.withStringScratch(
+            sized.length,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        for (const vector of sized) {
+            sizer.addStringVector(vector);
+        }
+        sized[2][0] = 'f';
+        const writer = sizer.stringScratchWriter();
+        for (const [index, vector] of written.entries()) {
+            writer.setStringVector(index, vector);
+        }
+
+        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable(written)));
+    });
+
+    it('should write a vector as the sizer encoded it when the writer is given the same array, changed since', () => {
+        const vector = ['a', 'b'];
+        const sizer = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(vector);
+        vector[1] = 'c';
+        const writer = sizer.stringScratchWriter();
+        writer.setStringVector(0, vector);
+
+        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable([['a', 'b']])));
+    });
+
+    it('should have each writer of the sizer copy the vectors that it is given, whatever the other writes', () => {
+        const [a, b] = [['a'], ['b']];
+        const sizer = TableSizer.withStringScratch(
+            2,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(a);
+        sizer.addStringVector(b);
+        const first = sizer.stringScratchWriter();
+        const second = sizer.stringScratchWriter();
+
+        first.setStringVector(0, a);
+        second.setStringVector(0, b);
+        first.setStringVector(1, b);
+        second.setStringVector(1, a);
+
+        expect(first.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['b']])));
+        expect(second.bytes()).toStrictEqual(writeTable(vectorsTable([['b'], ['a']])));
+    });
+
+    it('should have every writer of the sizer write an array changed since as the sizer encoded it', () => {
+        const vector = ['a', 'b'];
+        const sizer = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(vector);
+        vector[1] = 'c';
+
+        const expected = writeTable(vectorsTable([['a', 'b']]));
+        for (let i = 0; i < 3; i++) {
+            const writer = sizer.stringScratchWriter();
+            writer.setStringVector(0, vector);
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    });
+
+    it('should count the vectors added once the scratch was taken since, rather than write over the vectors of whoever took it', () => {
+        const outer = TableSizer.withStringScratch(
+            2,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        outer.addStringVector(['a']);
+
+        const innerVector = ['inner'];
+        const inner = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        inner.addStringVector(innerVector);
+        const innerWriter = inner.stringScratchWriter();
+
+        const outerVector = ['outer'];
+        outer.addStringVector(outerVector);
+        innerWriter.setStringVector(0, innerVector);
+        const outerWriter = outer.stringScratchWriter();
+        outerWriter.setStringVector(0, ['a']);
+        outerWriter.setStringVector(1, outerVector);
+
+        expect(innerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['inner']])));
+        expect(outerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['outer']])));
+    });
+
+    it.each([-1, -4, 0.5, 3.5, Number.NaN, Infinity, -Infinity, 2 ** 32 + 1])(
+        'should count every vector from a position of %d, as for a take of 0',
+        position => {
+            for (const offsetType of OFFSET_TYPES) {
+                const table = vectorsTable(VECTORS, offsetType);
+
+                expect(writeTableWithStringScratch(table, position)).toStrictEqual(
+                    writeTable(table)
+                );
+            }
+        }
+    );
+
+    // A vector that doesn't fit has the sizer count it and every vector after
+    // it, even from the last position whose complement is 0
+    it.each([0x1_0000, 2 ** 31, 2 ** 32 - 1])(
+        'should count every vector from a position of %d, past the room that the scratch keeps',
+        position => {
+            const vector = ['a'];
+            const table = vectorsTable([vector, vector, []]);
+
+            expect(outcomeOf(() => writeTableWithStringScratch(table, position))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
 });

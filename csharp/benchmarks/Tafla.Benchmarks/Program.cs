@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -9,12 +8,14 @@ using System.Text.RegularExpressions;
 using Tafla.Benchmarks;
 
 // Times tafla's C# runtime and the libraries that it's compared with on every workload, interleaved,
-// and prints each benchmark's fastest call, its ratio to tafla's, the median call and what a call
-// allocates, or, with encoding, each codec's encoded sizes. With lists, it times the lists suite's
-// lists of strings instead, and with builders, the builders suite's nested tables, of which --long
-// adds the long rows. ../README.md describes the method.
+// prints each benchmark's fastest round as it goes, and with --json writes every round to a file,
+// which typescript/benchmarks/report compares in tables of each call's time, its ratio to tafla's and
+// what a call allocates. With encoding, it prints each codec's encoded sizes instead. With strings, it
+// times the strings suite's tables of 16 strings instead, and prints their encoded sizes, with lists,
+// the lists suite's lists of strings, and with buffer-writers, tafla-gen's writes into buffer writers.
+// ../README.md describes the method.
 //
-//   dotnet run -c Release -- [lists | builders [--long]] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--tsv path] [--markdown path]
+//   dotnet run -c Release -- [strings | lists | buffer-writers] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--json path]
 //   dotnet run -c Release -- encoding
 
 var arguments = Arguments.Parse(args);
@@ -43,8 +44,9 @@ var options = arguments.Quick
 
 var selected = new Regex(arguments.Run, RegexOptions.CultureInvariant);
 var suite =
-    arguments.Lists ? StringLists.All()
-    : arguments.Builders ? Builders.All(arguments.Long)
+    arguments.Strings ? StringTables.All()
+    : arguments.Lists ? StringLists.All()
+    : arguments.BufferWriters ? BufferWriters.All()
     : Comparison.All();
 var benchmarks = suite.Where(benchmark => selected.IsMatch(benchmark.Name)).ToList();
 foreach (var benchmark in benchmarks)
@@ -59,32 +61,28 @@ Console.WriteLine(
 Console.WriteLine($"Start: {Machine.Uptime()}");
 var started = Stopwatch.GetTimestamp();
 
-var results = new List<Result>();
+var suiteName =
+    arguments.Strings ? "strings"
+    : arguments.Lists ? "lists"
+    : arguments.BufferWriters ? BufferWriters.Group
+    : "comparison";
+var run = Run.Start(suiteName, options);
 foreach (var batch in Batch.Split(benchmarks))
 {
-    foreach (var result in Batch.Measure(batch, options))
-    {
-        results.Add(result);
-        Console.Error.WriteLine($"{result.Benchmark.Name}: {Report.Summary(result.Measurements)}");
-    }
+    var result = Batch.Measure(batch, options);
+    run.Add(result);
+    Console.Error.WriteLine(result.Summary());
 }
 
+run.Finish(arguments.Json);
 Console.WriteLine($"End: {Machine.Uptime()}");
 Console.WriteLine(
-    $"Took {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s, {options.Rounds} rounds of {options.SampleTime.TotalMilliseconds} ms "
+    $"Took {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s, at least {options.Rounds} rounds of {options.SampleTime.TotalMilliseconds} ms "
         + $"after {options.TieringPasses} tiering passes and {options.WarmupRounds} warm-up rounds"
 );
-Console.WriteLine();
-Report.Print(results);
-
-if (arguments.Tsv is { } tsv)
+if (arguments.Strings)
 {
-    Report.WriteTsv(tsv, results);
-}
-
-if (arguments.Markdown is { } markdown)
-{
-    Report.WriteMarkdown(markdown, results);
+    StringTables.PrintSizes();
 }
 
 Sink.KeepAlive();
@@ -93,51 +91,48 @@ return 0;
 /// <summary>The command's options.</summary>
 internal sealed record Arguments(
     bool Encoding,
+    bool Strings,
     bool Lists,
-    bool Builders,
-    bool Long,
+    bool BufferWriters,
     string Run,
     int Rounds,
     int Warmup,
     int SampleMilliseconds,
     int Tiering,
     bool Quick,
-    string? Tsv,
-    string? Markdown
+    string? Json
 )
 {
     public static Arguments Parse(string[] args)
     {
         var parsed = new Arguments(
             Encoding: false,
+            Strings: false,
             Lists: false,
-            Builders: false,
-            Long: false,
+            BufferWriters: false,
             Run: "",
             Rounds: 30,
             Warmup: 3,
             SampleMilliseconds: 20,
             Tiering: 4,
             Quick: false,
-            Tsv: null,
-            Markdown: null
+            Json: null
         );
         for (var index = 0; index < args.Length; index++)
         {
             parsed = args[index] switch
             {
                 "encoding" when index == 0 => parsed with { Encoding = true },
+                "strings" when index == 0 => parsed with { Strings = true },
                 "lists" when index == 0 => parsed with { Lists = true },
-                "builders" when index == 0 => parsed with { Builders = true },
-                "--long" when parsed.Builders => parsed with { Long = true },
+                "buffer-writers" when index == 0 => parsed with { BufferWriters = true },
                 "--run" => parsed with { Run = args[++index] },
                 "--rounds" => parsed with { Rounds = int.Parse(args[++index], CultureInfo.InvariantCulture) },
                 "--warmup" => parsed with { Warmup = int.Parse(args[++index], CultureInfo.InvariantCulture) },
                 "--sample" => parsed with { SampleMilliseconds = int.Parse(args[++index], CultureInfo.InvariantCulture) },
                 "--tiering" => parsed with { Tiering = int.Parse(args[++index], CultureInfo.InvariantCulture) },
                 "--quick" => parsed with { Quick = true },
-                "--tsv" => parsed with { Tsv = args[++index] },
-                "--markdown" => parsed with { Markdown = args[++index] },
+                "--json" => parsed with { Json = args[++index] },
                 var unknown => throw new ArgumentException($"Unknown option {unknown}", nameof(args)),
             };
         }

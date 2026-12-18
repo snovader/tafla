@@ -138,15 +138,15 @@ public class StringVectorTests
     }
 
     /// <summary>
-    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, and of
-    /// one byte more, read back however they're read: of characters of each width in UTF-8, with ASCII
-    /// before or after them where their width doesn't divide the length
+    /// Strings of no bytes, of a few, and of a byte fewer than, exactly as many as and one more than
+    /// the reader decodes in each of its ways, 128 and 1,024, or two of the 1,024-byte chunks that it
+    /// checks for ASCII: of characters of each width in UTF-8, with ASCII before or after them where
+    /// their width doesn't divide the length
     /// </summary>
-    [Fact]
-    public void ReadsStringsAtTheLimitsOfEachDecode()
+    private static List<string> StringsAtTheLimitsOfEachDecode()
     {
         var strings = new List<string>();
-        foreach (var byteLength in (int[])[128, 129, 1024, 1025])
+        foreach (var byteLength in (int[])[0, 1, 8, 16, 127, 128, 129, 1023, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {
@@ -159,6 +159,14 @@ public class StringVectorTests
             }
         }
 
+        return strings;
+    }
+
+    /// <summary>The <see cref="StringsAtTheLimitsOfEachDecode"/> read back however they're read</summary>
+    [Fact]
+    public void ReadsStringsAtTheLimitsOfEachDecode()
+    {
+        var strings = StringsAtTheLimitsOfEachDecode();
         var bytes = TableOf([.. strings]);
         var texts = strings.Select(value => new Text(value, null));
 
@@ -236,51 +244,21 @@ public class StringVectorTests
         }
     }
 
-    /// <summary>The bytes hold a count of 4,294,967,295, whose ends no bytes hold, and nothing is allocated for them</summary>
-    [Fact]
-    public void RejectsAnImpossibleCountBeforeAllocatingForIt()
-    {
-        byte[] bytes = [0xff, 0xff, 0xff, 0xff, 1, 2, 3, 4];
-
-        var error = Assert.Throws<DecodeException>(() => new TableReader(bytes).GetStringVector(0));
-        Assert.Equal((DecodeErrorKind.OutOfRange, 4L, 0xffff_ffffL * 4, 8), (error.Kind, error.Position, error.ByteLength, error.Available));
-    }
-
-    /// <summary>
-    /// The end of 東, the second string, a byte less, splits it, which leaves both it and 京 invalid,
-    /// though their bytes together are valid UTF-8, and the strings around them read. The strings
-    /// start at 24, after the table's offset, and the vector's count and four ends.
-    /// </summary>
-    [Fact]
-    public void AnEndThatSplitsACharacterFailsTheStringsOnEitherSideOfIt()
-    {
-        var bytes = TableOf(["a", "東", "京", "b"]);
-        // After the table's offset, the count and the first end
-        bytes[4 + 4 + 4]--;
-
-        Assert.Equal("a", ViewOf(bytes)[0]);
-        var second = Assert.Throws<DecodeException>(() => ViewOf(bytes)[1]);
-        Assert.Equal((DecodeErrorKind.InvalidUtf8, 25L), (second.Kind, second.Position));
-        var third = Assert.Throws<DecodeException>(() => ViewOf(bytes)[2]);
-        Assert.Equal((DecodeErrorKind.InvalidUtf8, 27L), (third.Kind, third.Position));
-        Assert.Equal("b", ViewOf(bytes)[3]);
-
-        Assert.Equal(second.Position, Assert.Throws<DecodeException>(() => ViewOf(bytes).ToArray()).Position);
-        Assert.Equal([new("a", null), new(null, Of(second)), new(null, Of(third)), new("b", null)], InOrder(ViewOf(bytes)));
-    }
-
     /// <summary>
     /// A string whose first or last byte isn't valid UTF-8 fails with its position, however it's read:
-    /// of 3 or 40 bytes, or of exactly as many as the reader decodes in each of its ways, 128 and
-    /// 1,024, or of one byte more
+    /// of a byte fewer than, exactly as many as or one more than the reader decodes in each of its
+    /// ways, 128 and 1,024, or two of the 1,024-byte chunks that it checks for ASCII. The conformance
+    /// suite reads shorter strings.
     /// </summary>
     [Theory]
-    [InlineData(3)]
-    [InlineData(40)]
+    [InlineData(127)]
     [InlineData(128)]
     [InlineData(129)]
+    [InlineData(1023)]
     [InlineData(1024)]
     [InlineData(1025)]
+    [InlineData(2048)]
+    [InlineData(2049)]
     public void NamesThePositionOfAStringThatIsntValidUtf8(int length)
     {
         foreach (var invalid in (int[])[0, length - 1])
@@ -300,36 +278,6 @@ public class StringVectorTests
         }
     }
 
-    /// <summary>
-    /// The vector at 4 holds its strings from 16, a byte each, which end at 17, 18 and 19. With the
-    /// second's end 19 and the third's 18, the second reads "bc", and the third ends before it starts.
-    /// </summary>
-    [Fact]
-    public void RejectsAStringThatEndsBeforeItStarts()
-    {
-        var bytes = TableOf(["a", "b", "c"]);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4 + 2 * 4), 19);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4 + 3 * 4), 18);
-
-        Assert.Equal("bc", ViewOf(bytes)[1]);
-        var error = Assert.Throws<DecodeException>(() => ViewOf(bytes)[2]);
-        Assert.Equal((DecodeErrorKind.ItemEndsBeforeStart, 4L + 19, 4L + 18), (error.Kind, error.Position, error.End));
-        Assert.Equal("The vector item at 23 ends before it starts, at 22", error.Message);
-        Assert.Equal(error.Position, Assert.Throws<DecodeException>(() => ViewOf(bytes).ToArray()).Position);
-    }
-
-    /// <summary>A table cut within its last string, whose ends lie within the bytes, fails when that string is read</summary>
-    [Fact]
-    public void RejectsAStringPastTheBytes()
-    {
-        var bytes = TableOf(["a", "bc"])[..^1];
-
-        Assert.Equal("a", ViewOf(bytes)[0]);
-        var error = Assert.Throws<DecodeException>(() => ViewOf(bytes)[1]);
-        Assert.Equal((DecodeErrorKind.OutOfRange, 4L + 13, 2L, 18), (error.Kind, error.Position, error.ByteLength, error.Available));
-        Assert.Throws<DecodeException>(() => ViewOf(bytes).ToArray());
-    }
-
     [Fact]
     public void TheDefaultStringVectorIsEmpty()
     {
@@ -339,39 +287,6 @@ public class StringVectorTests
         Assert.Empty(view.ToArray());
         Assert.Empty(InOrder(view));
         Assert.Throws<ArgumentOutOfRangeException>(() => default(StringVector)[0]);
-    }
-
-    /// <summary>
-    /// After a uint8, a vector of one string as long as fits fills a table of uint8 or uint16 offsets,
-    /// and a byte more is rejected, with the length that it would make the table, leaving the builder
-    /// as it was
-    /// </summary>
-    [Theory]
-    [InlineData(OffsetType.UInt8)]
-    [InlineData(OffsetType.UInt16)]
-    public void FillsATableOfNarrowOffsetsAndRejectsAByteMore(OffsetType offsetType)
-    {
-        var layout = new TableLayout { OffsetType = offsetType };
-        var most = (int)offsetType.MaxValue;
-        // Two offsets, the uint8, and the vector's count and its one end
-        var room = most - 4 * offsetType.Size - 1;
-
-        var builder = new TableBuilder(2, layout);
-        builder.SetUInt8(7);
-        var error = Assert.Throws<BuildException>(() => builder.SetStringVector(new string('a', room + 1)));
-        Assert.Equal((BuildErrorKind.TooLong, 1, most + 1L, offsetType), (error.Kind, error.Index, error.Length, error.OffsetType));
-
-        builder.SetStringVector(new string('a', room));
-        var bytes = builder.ToArray();
-        var reader = new TableReader(bytes, layout);
-        Assert.Equal(most, bytes.Length);
-        Assert.Equal(7, reader.GetUInt8(reader.RootOffset(0)));
-        Assert.Equal([new string('a', room)], reader.GetStringVector(reader.RootOffset(1)).ToArray());
-
-        var sizer = new TableSizer(2, layout);
-        sizer.AddUInt8();
-        sizer.AddStringVector([new string('a', room + 1)]);
-        Assert.Equal(BuildErrorKind.TooLong, Assert.Throws<BuildException>(() => sizer.GetByteLength()).Kind);
     }
 
     /// <summary>
@@ -428,13 +343,77 @@ public class StringVectorTests
         Assert.Throws<ArgumentNullException>(() => writer.SetStringVector(0, ["a", null!]));
     }
 
+    /// <summary>
+    /// An end that splits a character leaves both of its strings invalid, the first cut short and the
+    /// second starting with the rest of the character. The first, as cut, is of a few bytes or either
+    /// side of the limits of each decode. Each fails at its own position however it's read.
+    /// </summary>
+    [Fact]
+    public void AnEndThatSplitsACharacterLeavesBothStringsInvalid()
+    {
+        foreach (var character in (string[])["é", "東", "😀"])
+        {
+            var width = Encoding.UTF8.GetByteCount(character);
+            foreach (var byteLength in (int[])[4, 8, 16, 127, 128, 129, 1023, 1024, 1025])
+            {
+                for (var cut = 1; cut < width; cut++)
+                {
+                    // byteLength bytes once the end moves back by cut
+                    var first = new string('a', byteLength + cut - width) + character;
+                    var bytes = TableOf([first, "b"]);
+
+                    // The vector starts after the table's offset; its first end follows its count
+                    var end = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) - (uint)cut;
+                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), end);
+
+                    var view = ViewOf(bytes);
+                    var each = Each(view);
+                    var errors = each.Select(text => (text.Value, text.Error?.Kind, text.Error?.Position));
+                    Assert.Equal([(null, DecodeErrorKind.InvalidUtf8, 16L), (null, DecodeErrorKind.InvalidUtf8, 4L + end)], errors);
+                    Assert.Equal(each[0].Error, Attempt(view, static view => view.ToArray()).Error);
+                    Assert.Equal(each, InOrder(view));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reading any of <see cref="StringsAtTheLimitsOfEachDecode"/>, as a field or from a vector,
+    /// allocates the string and nothing else, once the thread has read one of its length
+    /// </summary>
+    [Fact]
+    public void ReadingAStringAllocatesOnlyTheString()
+    {
+        foreach (var value in StringsAtTheLimitsOfEachDecode())
+        {
+            var builder = new TableBuilder(1);
+            builder.SetString(value);
+            var field = builder.ToArray();
+            var vector = TableOf([value]);
+
+            var expected = Allocation(() => new string(value.AsSpan()));
+            Assert.Equal(expected, Allocation(() => new TableReader(field).GetString(4)));
+            Assert.Equal(expected, Allocation(() => ViewOf(vector)[0]));
+        }
+    }
+
+    /// <summary>The bytes that the second of two calls of <paramref name="read"/> allocates on this thread</summary>
+    private static long Allocation(Func<string> read)
+    {
+        read();
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var value = read();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        GC.KeepAlive(value);
+        return allocated;
+    }
+
     /// <summary>A string of a vector of strings, or the error of reading it, which compares by value</summary>
-    private sealed record Text(string? Value, Error? Error);
+    private sealed record Text(string? Value, DecodeError? Error);
 
-    /// <summary>A decode error's description, which compares by value</summary>
-    private sealed record Error(DecodeErrorKind Kind, long Position, long ByteLength, int Available, long End);
-
-    private static Error Of(DecodeException error) => new(error.Kind, error.Position, error.ByteLength, error.Available, error.End);
+    private static DecodeError Of(DecodeException error) => DecodeError.Of(error);
 
     /// <summary>Every string of a view, each from its ends with the indexer, or the error of reading it</summary>
     private static List<Text> Each(StringVector view)
@@ -484,7 +463,7 @@ public class StringVectorTests
         }
     }
 
-    private static (string[]? Value, Error? Error) Attempt(StringVector view, Func<StringVector, string[]> read)
+    private static (string[]? Value, DecodeError? Error) Attempt(StringVector view, Func<StringVector, string[]> read)
     {
         try
         {

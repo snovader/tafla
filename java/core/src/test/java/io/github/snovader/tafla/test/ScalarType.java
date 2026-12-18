@@ -217,18 +217,56 @@ enum ScalarType {
      * do, and the bits of float16s widened by the JDK
      */
     long[] readArrayView(TableReader reader, int position) {
+        return fromView(switch (this) {
+            case INT8 -> reader.getInt8ArrayView(position);
+            case UINT8 -> reader.getUint8ArrayView(position);
+            case INT16 -> reader.getInt16ArrayView(position);
+            case UINT16 -> reader.getUint16ArrayView(position);
+            case INT32 -> reader.getInt32ArrayView(position);
+            case UINT32 -> reader.getUint32ArrayView(position);
+            case INT64 -> reader.getInt64ArrayView(position);
+            case UINT64 -> reader.getUint64ArrayView(position);
+            case FLOAT16 -> reader.getFloat16ArrayView(position);
+            case FLOAT32 -> reader.getFloat32ArrayView(position);
+            case FLOAT64 -> reader.getFloat64ArrayView(position);
+        });
+    }
+
+    /**
+     * Reads the elements of a view of an array of this type, such as a generated getter's
+     * {@code <field>View()} returns, with unsigned elements widened as the array getters widen
+     * them, and the bits of float16s widened by the JDK
+     *
+     * @throws ClassCastException if the view isn't the buffer that views this type
+     */
+    long[] fromView(java.nio.Buffer view) {
         return switch (this) {
-            case INT8 -> fromBytes(toArray(reader.getInt8ArrayView(position)));
-            case UINT8 -> lowBits(fromBytes(toArray(reader.getUint8ArrayView(position))));
-            case INT16 -> fromShorts(toArray(reader.getInt16ArrayView(position)));
-            case UINT16 -> lowBits(fromShorts(toArray(reader.getUint16ArrayView(position))));
-            case INT32 -> fromInts(toArray(reader.getInt32ArrayView(position)));
-            case UINT32 -> lowBits(fromInts(toArray(reader.getUint32ArrayView(position))));
-            case INT64 -> toArray(reader.getInt64ArrayView(position));
-            case UINT64 -> toArray(reader.getUint64ArrayView(position));
-            case FLOAT16 -> widened(toArray(reader.getFloat16ArrayView(position)));
-            case FLOAT32 -> fromFloats(toArray(reader.getFloat32ArrayView(position)));
-            case FLOAT64 -> fromDoubles(toArray(reader.getFloat64ArrayView(position)));
+            case INT8 -> fromBytes(toArray((java.nio.ByteBuffer) view));
+            case UINT8 -> lowBits(fromBytes(toArray((java.nio.ByteBuffer) view)));
+            case INT16 -> fromShorts(toArray((ShortBuffer) view));
+            case UINT16 -> lowBits(fromShorts(toArray((ShortBuffer) view)));
+            case INT32 -> fromInts(toArray((IntBuffer) view));
+            case UINT32 -> lowBits(fromInts(toArray((IntBuffer) view)));
+            case INT64, UINT64 -> toArray((LongBuffer) view);
+            case FLOAT16 -> widened(toArray((ShortBuffer) view));
+            case FLOAT32 -> fromFloats(toArray((FloatBuffer) view));
+            case FLOAT64 -> fromDoubles(toArray((DoubleBuffer) view));
+        };
+    }
+
+    /**
+     * {@return the Java type of a value of this type, as the generated code and {@link FieldValues}
+     * take it}: an unsigned integer widened to the next wider type, a uint64 as a long of its bits,
+     * and a float16 as the float that it widens to
+     */
+    Class<?> javaType() {
+        return switch (this) {
+            case INT8 -> byte.class;
+            case UINT8, INT16 -> short.class;
+            case UINT16, INT32 -> int.class;
+            case UINT32, INT64, UINT64 -> long.class;
+            case FLOAT16, FLOAT32 -> float.class;
+            case FLOAT64 -> double.class;
         };
     }
 
@@ -315,11 +353,21 @@ enum ScalarType {
         return array;
     }
 
-    /** {@return the floats that the bits of float16s widen to} */
+    /**
+     * {@return the floats that the bits of float16s widen to}, narrowed to shorts in a loop of
+     * their own. HotSpot 21's C2 on x86-64 vectorizes a loop of
+     * {@code Float.float16ToFloat((short) values[i])}, from longs or ints, into one that widens
+     * some of them wrong, once it has compiled it, which JDK 25 doesn't, nor a loop from shorts.
+     */
     static float[] fromFloat16Bits(long[] values) {
+        var bits = new short[values.length];
+        for (int i = 0; i < values.length; i++) {
+            bits[i] = (short) values[i];
+        }
+
         var array = new float[values.length];
         for (int i = 0; i < values.length; i++) {
-            array[i] = Float.float16ToFloat((short) values[i]);
+            array[i] = Float.float16ToFloat(bits[i]);
         }
 
         return array;

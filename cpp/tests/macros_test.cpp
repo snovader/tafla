@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -49,6 +51,10 @@
 // NOLINTEND(cppcoreguidelines-macro-usage)
 
 #include "macros/macros.hpp"
+
+// The rest of the runtime, TableBuilder, which the generated code doesn't
+// include
+#include <tafla/tafla.hpp>
 
 namespace tafla::test {
 namespace {

@@ -1,10 +1,9 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
-import { utf8Length } from './encoding.ts';
+import { BuildError } from './errors.ts';
 import {
     assertAlignment,
     assertCount,
     headerLength,
-    maxLength,
     nestedHeaderLength,
     padding,
     TableLayout
@@ -17,11 +16,15 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    arrayBytes,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes
+} from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
-    copyTable,
     newTableWriter,
-    reserveScalar,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -29,11 +32,11 @@ import {
     INT16,
     INT32,
     INT64,
+    TableWriter,
     UINT8,
     UINT16,
     UINT32,
-    UINT64,
-    type TableWriter
+    UINT64
 } from './table-writer.ts';
 import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
 
@@ -141,7 +144,7 @@ export class TableBuilder {
 
     // A record of three slots per field, in one plain array sized up front
     // for the table's own fields: its kind, the alignment that it's padded
-    // to or 0, and its value. The writer pads each field and writes its
+    // to, if it is, and its value. The writer pads each field and writes its
     // offset as it reaches it, so the record needn't hold either. A table
     // recorded in place holds its number of fields, and its fields' records
     // follow, and a vector recorded in place holds its count, and its items'
@@ -166,15 +169,14 @@ export class TableBuilder {
      * @param fields - The number of fields that the table will hold.
      * @param layout - The table's header and offset type, which its readers
      * must use too, with the version to write to the header when it has one.
-     * @throws {RangeError} If `fields` isn't a non-negative integer, or the
-     * header alone is longer than the layout addresses.
+     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
-        const size = layout.offsetSize();
-
         this._layout = layout;
-        this._size = size;
-        this._maxLength = maxLength(size);
+        this._size = layout.offsetSize();
+        this._maxLength = layout.maxLength();
         this._fields = fields;
         this._offset = headerLength(fields, layout);
 
@@ -186,8 +188,9 @@ export class TableBuilder {
      * Writes the table, once, and returns a `TableReader` that reads it; later
      * calls return the same reader.
      *
-     * @throws {RangeError} If fewer fields were set than the table holds, or
-     * the fields no longer fit the table or fill it.
+     * @throws {BuildError} If fewer fields were set than the table holds, or
+     * the fields no longer fill the table.
+     * @throws {RangeError} If the fields no longer fit the table.
      */
     finalize(): TableReader {
         const written = this._written ?? this.#write();
@@ -205,8 +208,9 @@ export class TableBuilder {
      * Writes the table, once, as `finalize()` does, and returns its bytes,
      * which `finalize()` then returns a reader of
      *
-     * @throws {RangeError} If fewer fields were set than the table holds, or
-     * the fields no longer fit the table or fill it.
+     * @throws {BuildError} If fewer fields were set than the table holds, or
+     * the fields no longer fill the table.
+     * @throws {RangeError} If the fields no longer fit the table.
      */
     bytes(): Uint8Array {
         const written = this._written ?? this.#write();
@@ -214,35 +218,35 @@ export class TableBuilder {
     }
 
     setInt8(value: number): void {
-        this.#addField(INT8, value, SIZEOF_8, 0, 0);
+        this.#setScalar(value, INT8, SIZEOF_8);
     }
 
     setUint8(value: number): void {
-        this.#addField(UINT8, value, SIZEOF_8, 0, 0);
+        this.#setScalar(value, UINT8, SIZEOF_8);
     }
 
     setInt16(value: number): void {
-        this.#addField(INT16, value, SIZEOF_16, 0, 0);
+        this.#setScalar(value, INT16, SIZEOF_16);
     }
 
     setUint16(value: number): void {
-        this.#addField(UINT16, value, SIZEOF_16, 0, 0);
+        this.#setScalar(value, UINT16, SIZEOF_16);
     }
 
     setInt32(value: number): void {
-        this.#addField(INT32, value, SIZEOF_32, 0, 0);
+        this.#setScalar(value, INT32, SIZEOF_32);
     }
 
     setUint32(value: number): void {
-        this.#addField(UINT32, value, SIZEOF_32, 0, 0);
+        this.#setScalar(value, UINT32, SIZEOF_32);
     }
 
     setInt64(value: bigint): void {
-        this.#addField(INT64, value, SIZEOF_64, 0, 0);
+        this.#setScalar(value, INT64, SIZEOF_64);
     }
 
     setUint64(value: bigint): void {
-        this.#addField(UINT64, value, SIZEOF_64, 0, 0);
+        this.#setScalar(value, UINT64, SIZEOF_64);
     }
 
     /**
@@ -250,21 +254,21 @@ export class TableBuilder {
      * as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
-        this.#addField(FLOAT16, value, SIZEOF_16, 0, 0);
+        this.#setScalar(value, FLOAT16, SIZEOF_16);
     }
 
     setFloat32(value: number): void {
-        this.#addField(FLOAT32, value, SIZEOF_32, 0, 0);
+        this.#setScalar(value, FLOAT32, SIZEOF_32);
     }
 
     setFloat64(value: number): void {
-        this.#addField(FLOAT64, value, SIZEOF_64, 0, 0);
+        this.#setScalar(value, FLOAT64, SIZEOF_64);
     }
 
-    // The array setters compute their byte lengths each for one element
-    // type, so that the length loads see that type's inputs only. Converting
-    // 27,028 floats from a number[] took 15-20 µs, against 3.5-5 µs to copy a
-    // Float32Array, in Node and d8.
+    /* @inline */
+    #setScalar(value: number | bigint, kind: number, size: ElementSize): void {
+        this.#addField(kind, value, size);
+    }
 
     /**
      * Sets an array field. An `Int8Array` is copied as bytes; any other
@@ -272,7 +276,7 @@ export class TableBuilder {
      * `new Int8Array(values)` would, which takes several times as long.
      */
     setInt8Array(values: ArrayLike<number> | Int8Array): void {
-        this.#addArray(INT8_ARRAY, values, values.length, SIZEOF_8);
+        this.#setArray(values, INT8_ARRAY, SIZEOF_8);
     }
 
     /**
@@ -281,7 +285,7 @@ export class TableBuilder {
      * `new Uint8Array(values)` would, which takes several times as long.
      */
     setUint8Array(values: ArrayLike<number> | Uint8Array): void {
-        this.#addArray(UINT8_ARRAY, values, values.length, SIZEOF_8);
+        this.#setArray(values, UINT8_ARRAY, SIZEOF_8);
     }
 
     /**
@@ -290,12 +294,7 @@ export class TableBuilder {
      * `new Int16Array(values)` would, which takes several times as long.
      */
     setInt16Array(values: ArrayLike<number> | Int16Array): void {
-        this.#addArray(
-            INT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, INT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -304,12 +303,7 @@ export class TableBuilder {
      * `new Uint16Array(values)` would, which takes several times as long.
      */
     setUint16Array(values: ArrayLike<number> | Uint16Array): void {
-        this.#addArray(
-            UINT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, UINT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -318,12 +312,7 @@ export class TableBuilder {
      * `new Int32Array(values)` would, which takes several times as long.
      */
     setInt32Array(values: ArrayLike<number> | Int32Array): void {
-        this.#addArray(
-            INT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, INT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -332,12 +321,7 @@ export class TableBuilder {
      * `new Uint32Array(values)` would, which takes several times as long.
      */
     setUint32Array(values: ArrayLike<number> | Uint32Array): void {
-        this.#addArray(
-            UINT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, UINT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -346,12 +330,7 @@ export class TableBuilder {
      * `new BigInt64Array(values)` would, which takes several times as long.
      */
     setInt64Array(values: ArrayLike<bigint> | BigInt64Array): void {
-        this.#addArray(
-            INT64_ARRAY,
-            values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
-        );
+        this.#setArray(values, INT64_ARRAY, SIZEOF_64);
     }
 
     /**
@@ -360,12 +339,7 @@ export class TableBuilder {
      * `new BigUint64Array(values)` would, which takes several times as long.
      */
     setUint64Array(values: ArrayLike<bigint> | BigUint64Array): void {
-        this.#addArray(
-            UINT64_ARRAY,
-            values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
-        );
+        this.#setArray(values, UINT64_ARRAY, SIZEOF_64);
     }
 
     /**
@@ -375,12 +349,7 @@ export class TableBuilder {
      * a value.
      */
     setFloat16Array(values: ArrayLike<number> | Float16Array): void {
-        this.#addArray(
-            FLOAT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, FLOAT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -389,12 +358,7 @@ export class TableBuilder {
      * `new Float32Array(values)` would, which takes several times as long.
      */
     setFloat32Array(values: ArrayLike<number> | Float32Array): void {
-        this.#addArray(
-            FLOAT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, FLOAT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -403,11 +367,22 @@ export class TableBuilder {
      * `new Float64Array(values)` would, which takes several times as long.
      */
     setFloat64Array(values: ArrayLike<number> | Float64Array): void {
+        this.#setArray(values, FLOAT64_ARRAY, SIZEOF_64);
+    }
+
+    // Inlining gives each setter its own length load. Rolldown then folds
+    // the size check, leaving just values.length for 8-bit elements.
+    /* @inline */
+    #setArray(
+        values: ArrayLike<number> | ArrayLike<bigint>,
+        kind: number,
+        elementSize: ElementSize
+    ): void {
         this.#addArray(
-            FLOAT64_ARRAY,
+            kind,
             values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
+            elementSize === 1 ? values.length : values.length * elementSize,
+            elementSize
         );
     }
 
@@ -422,7 +397,7 @@ export class TableBuilder {
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
-        this.#addField(STRING, string, this._size + utf8Length(string), 0, 0);
+        this.#addField(STRING, string, stringBytes(string, this._size));
     }
 
     /**
@@ -438,13 +413,11 @@ export class TableBuilder {
     setStringVector(strings: readonly string[]): void {
         // The writer encodes them in place, so only their lengths are
         // counted here
-        const count = strings.length;
-        let byteLength = (count + 1) * this._size;
-        for (let i = 0; i < count; i++) {
-            byteLength += utf8Length(strings[i]);
-        }
-
-        this.#addField(STRING_VECTOR, strings, byteLength, 0, 0);
+        this.#addField(
+            STRING_VECTOR,
+            strings,
+            stringVectorBytes(strings, this._size)
+        );
     }
 
     /**
@@ -455,7 +428,7 @@ export class TableBuilder {
      * format whose readers make that check for the field can leave it out.
      */
     setAbsent(): void {
-        this.#addField(ABSENT, undefined, 0, 0, 0);
+        this.#addField(ABSENT, undefined, 0);
     }
 
     /**
@@ -463,7 +436,7 @@ export class TableBuilder {
      * after another, which are written as they are, without padding.
      */
     setStruct(bytes: Uint8Array): void {
-        this.#addField(STRUCT, bytes, bytes.length, 0, 0);
+        this.#addField(STRUCT, bytes, bytes.length);
     }
 
     /**
@@ -472,8 +445,10 @@ export class TableBuilder {
      * `alignment` from the start of the table, which is the size of the
      * structs' largest scalar.
      *
-     * @throws {RangeError} If `size` isn't a positive integer, `bytes` aren't
-     * a whole number of structs, or `alignment` isn't 1, 2, 4 or 8.
+     * @throws {RangeError} If `size` isn't a non-negative integer, or
+     * `alignment` isn't 1, 2, 4 or 8.
+     * @throws {BuildError} If `bytes` aren't a whole number of structs, or
+     * `size` is 0.
      */
     setStructArray(
         bytes: Uint8Array,
@@ -486,8 +461,7 @@ export class TableBuilder {
         this.#addField(
             STRUCT_ARRAY,
             [bytes, size],
-            this._size + bytes.length,
-            padding(this._offset + this._size, alignment),
+            arrayBytes(this._offset, this._size, bytes.length, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -511,8 +485,8 @@ export class TableBuilder {
      * alignment of its arrays and nested tables, or 1 if it has neither. For bytes, the default of 4 suits tables of 8-, 16-
      * and 32-bit elements; pass 8 for a table with 64-bit arrays.
      *
-     * @throws {RangeError} If the builder has fields left to set, or
-     * `alignment` isn't 1, 2, 4 or 8.
+     * @throws {BuildError} If the builder has fields left to set.
+     * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
      */
     setTable(
         table: TableBuilder | Uint8Array,
@@ -526,8 +500,7 @@ export class TableBuilder {
         this.#addField(
             TABLE,
             table,
-            TableBuilder.#lengthOf(table),
-            padding(this._offset, alignment),
+            padding(this._offset, alignment) + TableBuilder.#lengthOf(table),
             alignment
         );
         this.#alignTo(alignment);
@@ -543,15 +516,15 @@ export class TableBuilder {
      * their typed arrays are read as copies when they don't happen to be
      * aligned.
      *
-     * @throws {RangeError} If a builder has fields left to set.
+     * @throws {BuildError} If a builder has fields left to set.
      */
     setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
-        let byteLength = this._size + vector.length * this._size;
+        let byteLength = vectorBytes(vector.length, this._size);
         for (let i = 0; i < vector.length; i++) {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
 
-        this.#addField(VECTOR, vector, byteLength, 0, 0);
+        this.#addField(VECTOR, vector, byteLength);
     }
 
     /**
@@ -581,9 +554,10 @@ export class TableBuilder {
      * `setVector()` doesn't pad them.
      *
      * @throws {RangeError} If `count` or `fields` isn't a non-negative
-     * integer, the vector's count and item ends and its items' offsets make
-     * the table too long, before any item is recorded, `fill` leaves fields
-     * of an item unset, or as the other setters throw.
+     * integer.
+     * @throws {BuildError} If the vector's count and item ends and its items'
+     * offsets make the table too long, before any item is recorded, `fill`
+     * leaves fields of an item unset, or as the other setters throw.
      * @throws What `fill` throws. Either way, the builder is left as it was.
      */
     setVectorInPlace(
@@ -648,7 +622,7 @@ export class TableBuilder {
         const header = nestedHeaderLength(fields, this._layout);
         const index = this._count;
         const offset = this._offset;
-        const start = offset + this._size + count * this._size;
+        const start = offset + vectorBytes(count, this._size);
         const headers = start + count * header;
         if (!(headers <= this._maxLength)) {
             throw tooLong(index, headers, this._layout.offsetType());
@@ -780,8 +754,7 @@ export class TableBuilder {
         this.#addField(
             kind,
             values,
-            this._size + byteLength,
-            padding(this._offset + this._size, alignment),
+            arrayBytes(this._offset, this._size, byteLength, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -824,12 +797,10 @@ export class TableBuilder {
         this.#assertSet();
     }
 
-    /** @throws {RangeError} If the table being counted has fields left to set. */
+    /** @throws {BuildError} If the table being counted has fields left to set. */
     #assertSet(): void {
         if (this._count !== this._fields) {
-            throw new RangeError(
-                `Only ${this._count} of the table's ${this._fields} fields were set`
-            );
+            throw incomplete(this._count, this._fields);
         }
     }
 
@@ -837,7 +808,7 @@ export class TableBuilder {
      * Checks that a field can be added, as `#addField()` does, before
      * recording a table in place
      *
-     * @throws {RangeError} If the table already holds all its fields.
+     * @throws {BuildError} If the table already holds all its fields.
      * @throws {TypeError} If the table is already written.
      */
     #assertRoom(): void {
@@ -851,13 +822,14 @@ export class TableBuilder {
     }
 
     /**
-     * Records a field of `byteLength` bytes after `padding` bytes, which pad
-     * it to `alignment`. Checking the table's length here, rather than in
-     * finalize(), reports a field too long for the layout from its own setter
-     * and leaves the builder as it was. Every offset and length is shorter
-     * than the table, so the table's length is the one value to check.
+     * Records a field of `byteLength` bytes, which include the padding that
+     * aligns it to `alignment`, if it's padded. Checking the table's length
+     * here, rather than in finalize(), reports a field too long for the
+     * layout from its own setter and leaves the builder as it was. Every
+     * offset and length is shorter than the table, so the table's length is
+     * the one value to check.
      *
-     * @throws {RangeError} If the table already holds all its fields, or the
+     * @throws {BuildError} If the table already holds all its fields, or the
      * field would make it longer than the layout addresses.
      * @throws {TypeError} If the table is already written.
      */
@@ -865,8 +837,7 @@ export class TableBuilder {
         kind: number,
         value: unknown,
         byteLength: number,
-        padding: number,
-        alignment: ElementSize | 0
+        alignment?: ElementSize
     ): void {
         if (this._written !== undefined) {
             throw new TypeError('The table was already finalized');
@@ -877,7 +848,7 @@ export class TableBuilder {
             throw tooManyFields(this._fields);
         }
 
-        const length = this._offset + padding + byteLength;
+        const length = this._offset + byteLength;
         if (!(length <= this._maxLength)) {
             throw tooLong(index, length, this._layout.offsetType());
         }
@@ -941,7 +912,11 @@ export class TableBuilder {
                 // 460 bytes of bytecode, as `yarn package:check` checks, so
                 // that V8 doesn't inline it into #writeInPlace(), where the
                 // scalars would take the budget of the nested tables' calls
-                const position = reserveScalar(writer, index, SIZES[kind]);
+                const position = TableWriter.reserveScalar(
+                    writer,
+                    index,
+                    SIZES[kind]
+                );
                 const bytes = writer.target();
                 switch (kind) {
                     case INT8:
@@ -1034,7 +1009,7 @@ export class TableBuilder {
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
         if (!(table instanceof TableBuilder)) {
-            copyTable(writer, table);
+            TableWriter.copyTable(writer, table);
         } else if (
             table._written === undefined &&
             table._size === this._size &&
@@ -1044,7 +1019,7 @@ export class TableBuilder {
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
         } else {
-            copyTable(writer, table.bytes());
+            TableWriter.copyTable(writer, table.bytes());
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }
@@ -1148,18 +1123,18 @@ function writeField(
 // The errors are built outside #addField, which stays small enough to inline
 // into every setter
 
-function tooManyFields(fields: number): RangeError {
-    return new RangeError(
-        `Can't add field ${fields + 1} to a table of ${fields}`
-    );
+function tooManyFields(fields: number): BuildError {
+    return new BuildError({ kind: 'too-many-fields', fields });
 }
 
 function tooLong(
     index: number,
     length: number,
     offsetType: OffsetType
-): RangeError {
-    return new RangeError(
-        `Field ${index + 1} makes the table ${length} bytes, too long for ${offsetType} offsets`
-    );
+): BuildError {
+    return new BuildError({ kind: 'too-long', index, length, offsetType });
+}
+
+function incomplete(set: number, fields: number): BuildError {
+    return new BuildError({ kind: 'incomplete', set, fields });
 }

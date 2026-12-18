@@ -30,6 +30,10 @@ import (
 // Adding a field doesn't fail: [TableSizer.Writer] returns the error of a
 // table too long for its layout's offset type, or of an array of 0-byte
 // structs, as TableBuilder's setter of the field would have.
+//
+// A sizer is one that [NewTableSizer] returned without an error. The zero
+// TableSizer, which it returns with an error, isn't a sizer: what it counts
+// is unspecified, and its writer may panic.
 type TableSizer struct {
 	// The table's length so far, which is where the next field goes. It's in
 	// uint64, so that it holds lengths past any table, and past any int on a
@@ -45,6 +49,9 @@ type TableSizer struct {
 	rootFields int
 	// The longest table that the offset type addresses, and an int holds
 	maxLength uint64
+	// The layout's offset size, which width returns. It fits in the padding
+	// before failure, so the sizer is no larger for it.
+	offsetSize uint8
 	// The first failure, which ByteLength reports: an array of 0-byte
 	// structs, or the root field at failedIndex that made the table
 	// failedLength bytes, too long. It's kept as values, so that the methods
@@ -75,10 +82,11 @@ func NewTableSizer(fields int, layout TableLayout) (TableSizer, error) {
 	// is counted in uint64, since a header of uint32 offsets can be longer
 	// than a 32-bit int holds.
 	return TableSizer{
-		position:  uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
-		fields:    fields,
-		maxLength: layout.maxLength(),
-		layout:    layout,
+		position:   uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
+		fields:     fields,
+		maxLength:  layout.maxLength(),
+		offsetSize: uint8(layout.offsetType.Size()),
+		layout:     layout,
 	}, nil
 }
 
@@ -280,11 +288,7 @@ func (s *TableSizer) AddString(value string) {
 // AddStringVector adds a vector of strings: its count, the end of each
 // string, and the strings' bytes, which are UTF-8 if they are.
 func (s *TableSizer) AddStringVector(values []string) {
-	length := (elements(len(values)) + 1) * s.width()
-	for _, value := range values {
-		length = min(length+uint64(len(value)), past)
-	}
-	s.add(length)
+	s.add(stringVectorBytes(values, s.width()))
 }
 
 // AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
@@ -327,8 +331,7 @@ func (s *TableSizer) AddTable(alignment Alignment) {
 // AddVector adds a vector of count tables, whose fields then follow, each
 // between [TableSizer.StartTable] and [TableSizer.EndTable].
 func (s *TableSizer) AddVector(count int) {
-	// The count, and then the end of each item
-	s.add((elements(count) + 1) * s.width())
+	s.add(vectorBytes(elements(count), s.width()))
 }
 
 // AddFields adds the first count fields of the table being sized, of
@@ -381,9 +384,7 @@ func (s *TableSizer) add(byteLength uint64) {
 // that its elements are aligned
 func (s *TableSizer) addArray(byteLength uint64, alignment Alignment) {
 	s.startField()
-
-	start := s.position + s.width()
-	s.position = min(start+alignment.padding(start-s.table)+byteLength, past)
+	s.position = min(s.position+arrayBytes(s.position-s.table, s.width(), byteLength, alignment), past)
 }
 
 // startField counts a field of the root, after checking the length that the
@@ -406,18 +407,13 @@ func (s *TableSizer) startField() {
 }
 
 // width returns the offset size, the width of offsets, lengths and header
-// slots
+// slots. It reads the size that NewTableSizer stored, rather than calling
+// [OffsetType.Size], which would cost the inliner 6 more in each adder:
+// addArray, at 78, would pass the budget of 80 and no longer inline. The load
+// is also 4 instructions shorter than Size()'s shift, whose count Go checks.
 func (s *TableSizer) width() uint64 {
-	return uint64(s.layout.offsetType.Size())
+	return uint64(s.offsetSize)
 }
-
-// past is a length past any table, which the sizer counts lengths up to, so
-// that they neither wrap nor saturate at the limit of a uint64: a count or
-// length that isn't a slice's, such as a negative one, counts as past, and
-// a sum of two lengths up to past doesn't wrap. Counting up to it rather than
-// saturating each sum keeps the methods that add fields cheap enough to
-// inline.
-const past = 1 << 62
 
 // elements returns a count of elements of up to 8 bytes, as a number whose
 // product with their size is at most past
@@ -718,27 +714,27 @@ func (w *TableWriter) SetBoolArray(index int, values []bool) {
 // SetString writes string field index, as its bytes, which are UTF-8 if it
 // is.
 func (w *TableWriter) SetString(index int, value string) {
-	w.setOffset(index)
-	w.putSlot(w.position, uint32(len(value)))
-	w.position += w.width
-	w.position += copy(w.bytes[w.position:w.position+len(value)], value)
+	bytes, position, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, position, width, len(value))
+
+	position += width
+	w.position = position + copy(bytes[position:position+len(value)], value)
 }
 
 // SetStringVector writes field index, a vector of strings: its count, the
 // end of each string from the vector's position, and then the strings'
 // bytes, which are UTF-8 if they are, one after another.
 func (w *TableWriter) SetStringVector(index int, values []string) {
-	w.setOffset(index)
+	bytes, vector, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, vector, width, len(values))
 
-	// The count, and then the end of each string, which is written after
-	// the string
-	vector := w.position
-	w.putSlot(vector, uint32(len(values)))
-	w.position += (len(values) + 1) * w.width
+	// The end of each string, which is written after the string
+	position := vector + (len(values)+1)*width
 	for item, value := range values {
-		w.position += copy(w.bytes[w.position:w.position+len(value)], value)
-		w.putSlot(vector+(item+1)*w.width, uint32(w.position-vector))
+		position += copy(bytes[position:position+len(value)], value)
+		putSlot(bytes, vector+(item+1)*width, width, uint32(position-vector))
 	}
+	w.position = position
 }
 
 // SetAbsent writes field index as absent: an offset of 0 and no value, which
@@ -847,7 +843,11 @@ func (w *TableWriter) ReserveTableBytes(byteLength int) []byte {
 // a multiple of alignment, whose fields then follow between
 // [TableWriter.StartTable] and [TableWriter.EndTable].
 func (w *TableWriter) SetTable(index int, alignment Alignment) {
-	w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	// A table that needs no alignment, as one of scalars and strings, which
+	// most tables nested in place are, skips the setup of padding it by 0
+	if alignment != Align1 {
+		w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	}
 	w.setOffset(index)
 }
 
@@ -855,13 +855,11 @@ func (w *TableWriter) SetTable(index int, alignment Alignment) {
 // tables, whose items then follow, each between [TableWriter.StartTable] and
 // [TableWriter.EndTable] and then [TableWriter.SetItemEnd].
 func (w *TableWriter) SetVector(index, count int) VectorPosition {
-	w.setOffset(index)
-
 	// The count, and then the end of each item, which is written after the
 	// item
-	position := w.position
-	w.putSlot(position, uint32(count))
-	w.position += (count + 1) * w.width
+	position, width := w.position, w.width
+	w.putOffsetAndCount(w.bytes, index, position, width, count)
+	w.position = position + (count+1)*width
 
 	return VectorPosition{position: position}
 }
@@ -903,15 +901,60 @@ func (w *TableWriter) reserveArray(index, count int, alignment Alignment) []byte
 // aligned, and writes its offset and count
 func (w *TableWriter) startArray(index, count int, alignment Alignment) {
 	w.pad(int(alignment.padding(uint64(w.position + w.width - w.table))))
-	w.setOffset(index)
-	w.putSlot(w.position, uint32(count))
-	w.position += w.width
+
+	bytes, position, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, position, width, count)
+	w.position = position + width
 }
 
 // setOffset writes the offset of field index of the table being written,
 // which is where the field starts
 func (w *TableWriter) setOffset(index int) {
 	w.putSlot(w.slots+index*w.width, uint32(w.position-w.table))
+}
+
+// putOffsetAndCount writes the offset of field index, which starts at
+// position, the writer's position, with a count of width bytes, of a
+// string's bytes, an array's elements or a vector's items, and that count.
+// Its callers read the writer's bytes, position and width once, into
+// registers, and write the field and the position after it from them: read
+// again from the writer, as the setters of other fields read them, they're
+// loaded after each store into the bytes, which the compiler can't tell from
+// the writer's own fields.
+func (w *TableWriter) putOffsetAndCount(bytes []byte, index, position, width, count int) {
+	putSlot(bytes, w.slots+index*width, width, uint32(position-w.table))
+	putSlot(bytes, position, width, uint32(count))
+}
+
+// setScalar writes scalar field index of size bytes, 1, 2, 4 or 8, from
+// its bits, for TableBuilder, which records scalars of every size alike. It
+// writes the bits whole, in one store of 8 bytes, wherever the table has 8
+// bytes left from the field's start, rather than choosing a store by the
+// size. The bytes past the size are zeros, since the setters record a
+// scalar's bits zero-extended, and the fields after it overwrite them: the
+// writer writes forward, so no byte after the field is written yet.
+//
+// It reads the writer's bytes and position once, into registers, as
+// putOffsetAndCount's callers do.
+func (w *TableWriter) setScalar(index int, bits uint64, size int) {
+	bytes := w.bytes
+	position := w.position
+	putSlot(bytes, w.slots+index*w.width, w.width, uint32(position-w.table))
+
+	if len(bytes)-position >= 8 {
+		binary.LittleEndian.PutUint64(bytes[position:], bits)
+	} else {
+		putScalarTail(bytes[position:position+size], bits)
+	}
+	w.position = position + size
+}
+
+// putScalarTail writes a scalar's bytes, little-endian, at the end of a
+// table, where fewer than 8 bytes are left
+func putScalarTail(bytes []byte, bits uint64) {
+	for index := range bytes {
+		bytes[index] = byte(bits >> (8 * index))
+	}
 }
 
 // pad writes count zeros of padding, at most 7
@@ -930,14 +973,16 @@ func (w *TableWriter) putSlot(position int, value uint32) {
 	putSlot(w.bytes, position, w.width, value)
 }
 
-// putSlot writes value at position in bytes, in width bytes
+// putSlot writes value at position in bytes, in width bytes. It tests for
+// uint32 offsets first, the default layout's, which every nested table
+// recorded in place and most generated tables have, so that they take one
+// comparison rather than two.
 func putSlot(bytes []byte, position, width int, value uint32) {
-	switch width {
-	case 1:
-		bytes[position] = uint8(value)
-	case 2:
-		binary.LittleEndian.PutUint16(bytes[position:], uint16(value))
-	default:
+	if width == 4 {
 		binary.LittleEndian.PutUint32(bytes[position:], value)
+	} else if width == 2 {
+		binary.LittleEndian.PutUint16(bytes[position:], uint16(value))
+	} else {
+		bytes[position] = uint8(value)
 	}
 }

@@ -149,7 +149,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, String
     let target = Target::from_name(&target_name).ok_or_else(|| {
         let targets: Vec<_> = Target::names().collect();
         format!(
-            "unknown target `{target_name}`: this build generates {}",
+            "unknown target `{target_name}`: the targets are {}",
             targets.join(", ")
         )
     })?;
@@ -167,7 +167,6 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, String
     }
     // Each schema's Go is a package of its own, and the files of two
     // packages can't share a directory
-    #[cfg(feature = "go")]
     if target == Target::Go && schemas.len() > 1 {
         return Err(
             "go generates a package of each schema, which needs a directory of its own: \
@@ -213,7 +212,7 @@ Options:
                        runtime from: `tafla` by default,
                        `io.github.snovader.tafla` in Java,
                        `github.com/snovader/tafla/go` in Go, the header
-                       `tafla/tafla.hpp` in C++, `Tafla` in Swift and the
+                       `tafla/generated.hpp` in C++, `Tafla` in Swift and the
                        namespace `Tafla` in C#
   --package <package>  The package of the Java classes, by default `generated`,
                        and the namespace of the C++, `a::b` for `a.b`, and of

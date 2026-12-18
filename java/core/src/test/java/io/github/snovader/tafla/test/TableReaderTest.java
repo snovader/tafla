@@ -67,7 +67,7 @@ public class TableReaderTest {
             case StringField ignored -> new StringField(reader.getString(position));
             case StructField struct -> StructBytes.read(reader, position, struct.types());
             case StructArrayField array -> StructBytes.readArray(reader, position, array.fields());
-            case StringVectorField ignored -> new StringVectorField(List.of(reader.getStringVector(position)));
+            case StringVectorField ignored -> new StringVectorField(List.of(reader.getStrings(position)));
             default -> throw new IllegalArgumentException("Not a value: " + field);
         };
     }
@@ -100,7 +100,7 @@ public class TableReaderTest {
             assertEquals(offsets[i] + vector[i].length, start, "The end of item " + i);
         }
         assertEquals(vector.length, reader.getVectorLength(0));
-        assertArrayEquals(vector, reader.getVector(0));
+        assertArrayEquals(vector, reader.getVectorItemBytes(0));
     }
 
     // Values as SPEC.md lays them out, put with the JDK's buffer, with counts, offsets and ends of
@@ -212,7 +212,7 @@ public class TableReaderTest {
             assertEquals(offsets[i], reader.getVectorItemOffset(vector, 3, i), "Item " + i + " of 3");
         }
         assertEquals(3, reader.getVectorLength(vector));
-        assertArrayEquals(new byte[][] {{1}, {}, {2, 3}}, reader.getVector(vector));
+        assertArrayEquals(new byte[][] {{1}, {}, {2, 3}}, reader.getVectorItemBytes(vector));
     }
 
     @Property(generation = GenerationMode.EXHAUSTIVE)
@@ -302,7 +302,7 @@ public class TableReaderTest {
         assertThrows(DecodeException.class, () -> reader.getVectorLength(0));
         assertThrows(DecodeException.class, () -> reader.getVectorOffset(0, 0));
         assertThrows(DecodeException.class, () -> reader.getVectorOffsets(0));
-        assertThrows(DecodeException.class, () -> reader.getVector(0));
+        assertThrows(DecodeException.class, () -> reader.getVectorItemBytes(0));
     }
 
     @Example
@@ -429,8 +429,8 @@ public class TableReaderTest {
         builder.setFloat64(1.5);
         var bytes = Arrays.copyOf(builder.bytes(), 20);
 
-        assertEquals(16, new TableReader(bytes, layout).getSize());
-        assertEquals(20, new TableReader(bytes).getSize());
+        assertEquals(16, new TableReader(bytes, layout).size());
+        assertEquals(20, new TableReader(bytes).size());
     }
 
     @Example
@@ -438,7 +438,7 @@ public class TableReaderTest {
         var layout = TableLayout.builder().sized(true).build();
         var reader = new TableReader(new TableBuilder(0, layout).bytes(), layout);
 
-        assertThrows(IllegalStateException.class, reader::getVersion);
+        assertThrows(IllegalStateException.class, reader::version);
     }
 
     // A 32-bit size followed by `length` bytes

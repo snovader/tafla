@@ -26,7 +26,8 @@
 /// A setter throws a ``BuildError``, and leaves the builder as it was, when
 /// the table already holds all its fields or the field would make it too long
 /// for the layout's offset type: longer than 255 bytes, 64 KiB or 4 GiB, or
-/// than an `Int` on a 32-bit host.
+/// than an `Int` on a 32-bit host. A table recorded in place throws too
+/// when it would make more than ``maxDepth`` tables one within another.
 ///
 /// ```swift
 /// var series = try TableBuilder(fields: 2)
@@ -51,6 +52,41 @@ public struct TableBuilder: Sendable {
     /// The largest alignment that a field needs from the table's start, which
     /// a parent pads this table to when it nests it
     var alignment: Alignment
+    /// How many tables one within another the builder writes by recursion,
+    /// its own included: 1, or 1 more than its deepest nested table's, at
+    /// most ``maxDepth``. A table of bytes is copied whole and counts none.
+    var depth: UInt32
+    /// How many tables recorded in place hold the one whose fields are being
+    /// set: 0, but while one is recorded. The builder's own table is as deep
+    /// as `level + depth` along the tables that hold it.
+    ///
+    /// Both fit in a byte, but as bytes, which made the builder 179 bytes
+    /// rather than 188, nesting a chain of builders took 7% longer than as
+    /// 32-bit integers, which took 2% longer than without them.
+    var level: UInt32
+
+    /// The most tables that a builder records in place one within another,
+    /// its own table included, and that it writes by recursion: 32.
+    ///
+    /// A builder records a table in place, writes a nested table and
+    /// releases it by recursion, so a thread's stack holds frames of it for
+    /// each table along the way. The closures that record tables in place
+    /// recurse too, and a builder nested in the innermost is written as it's
+    /// set when it's too deep, as below, on top of them. The deepest of
+    /// these, 32 tables recorded in place in vectors with a chain of 32
+    /// vectors of builders nested in the innermost, took 336 KiB of the stack
+    /// in a debug build and 64 KiB in an optimized one, of the 512 KiB of a
+    /// secondary thread on Apple platforms. 48 of each took 496 KiB in a
+    /// debug build. Recording a table in place that would make more than 32
+    /// throws ``BuildError/tooDeep(depth:)``, rather than overflow the stack.
+    ///
+    /// Nested builders and tables of bytes nest at any depth. A builder that
+    /// would make more than 32 tables one within another is written to its
+    /// bytes when it's set, and those are copied whole, as
+    /// ``NestedTable/bytes(_:)`` are. That writes its tables once more, so a
+    /// chain of `n` builders nested one in another copies the bytes of about
+    /// `n * n / 64` tables.
+    public static let maxDepth = 32
 
     /// The layout that the table is written in, which its readers must use
     public var layout: TableLayout { header.layout }
@@ -78,6 +114,8 @@ public struct TableBuilder: Sendable {
         self.fields = Fields()
         self.fieldsSet = 0
         self.alignment = .one
+        self.depth = 1
+        self.level = 0
     }
 
     /// Writes the table, at its exact size, into new bytes.
@@ -90,14 +128,15 @@ public struct TableBuilder: Sendable {
         // Each setter checked that the table's length fits in an Int
         let length = Int(header.length)
 
-        return [UInt8](unsafeUninitializedCapacity: length) { buffer, initialized in
-            var writer = ByteWriter(bytes: UnsafeMutableRawBufferPointer(buffer))
+        var bytes = [UInt8](unwrittenCount: length)
+        bytes.withUnsafeMutableBytes { memory in
+            var writer = ByteWriter(bytes: memory)
             write(to: &writer)
 
             // The writer wrote every byte, since the lengths agree
             precondition(writer.position == length, "The table's length changed")
-            initialized = length
         }
+        return bytes
     }
 
     /// Sets an `int8` field.
@@ -163,9 +202,32 @@ public struct TableBuilder: Sendable {
         try setScalar(value)
     }
 
-    /// Sets the scalar field of type `T`, as the setter of its type does
+    /// Sets the scalar field of type `T`, as the setter of its type does.
+    @inline(__always)
     public mutating func setScalar<T: ArrayElement>(_ value: T) throws(BuildError) {
-        try add(.scalar(bits: UInt64(value._taflaBits), size: MemoryLayout<T>.size))
+        // It's always inlined into the setter of each type, which otherwise
+        // called it and then rebuilt its typed throw's result, so couldn't
+        // call it as its last step: 11 instructions and a call more for each
+        // scalar. An item's setter of a type still calls the builder's, and
+        // rebuilds its result: calling this instead left it 14 instructions
+        // and a call fewer, and measured no faster.
+        //
+        // A caller in another module calls this unspecialized, where
+        // `UInt64(_:)`, generic over both integers, took some 20 calls of
+        // witnesses, and the truncating conversion of the bits, which are
+        // never wider, takes one. Specialized, both are a move.
+        //
+        // Only the eleven element types should conform to ArrayElement, but
+        // any type can, so the size is checked here, where it's a constant
+        // that the check folds away for each of them: the writer stores a
+        // scalar of 1, 2, 4 or 8 bytes, as wide as its bits, with one store
+        // of 8 bytes where the table has room.
+        let size = MemoryLayout<T>.size
+        precondition(
+            (size == 1 || size == 2 || size == 4 || size == 8) && MemoryLayout<T._TaflaBits>.size == size,
+            "A scalar of another size than an element's"
+        )
+        try add(.scalar(bits: UInt64(truncatingIfNeeded: value._taflaBits), size: size))
     }
 
     /// Sets an array field of `int8`s, and throws as ``setInt8(_:)`` does.
@@ -251,12 +313,7 @@ public struct TableBuilder: Sendable {
     /// table's offset and the string's count too. Throws as ``setInt8(_:)``
     /// does.
     public mutating func setStringVector(_ strings: [String]) throws(BuildError) {
-        var utf8Count: UInt64 = 0
-        for string in strings {
-            utf8Count = saturating(utf8Count, plus: UInt64(string.utf8.count))
-        }
-
-        try add(.stringVector(strings, utf8Count: utf8Count))
+        try add(.stringVector(strings, utf8Count: utf8Count(of: strings)))
     }
 
     /// Sets the next field as absent: an offset of 0 and no value. A reader
@@ -291,10 +348,10 @@ public struct TableBuilder: Sendable {
         throws(BuildError)
     {
         guard size > 0, bytes.count % size == 0 else {
-            throw .notWholeStructs(length: bytes.count, size: size)
+            try BuildError.throwNotWholeStructs(length: bytes.count, size: size)
         }
 
-        try add(.structArray(bytes, size: size, alignment: alignment))
+        try add(.structArray(bytes, count: bytes.count / size, alignment: alignment))
     }
 
     /// Embeds a table, from its builder or its bytes, without a length
@@ -312,17 +369,26 @@ public struct TableBuilder: Sendable {
     /// nested tables, or 1 if it has neither, and 4 for bytes, which suits
     /// tables of 8-, 16- and 32-bit elements.
     ///
+    /// Tables nest at any depth: a builder that would make more than
+    /// ``maxDepth`` tables one within another is written to its bytes here,
+    /// as ``maxDepth`` describes.
+    ///
     /// Throws ``BuildError/incomplete(set:fields:)`` if a builder has fields
     /// left to set, or as ``setInt8(_:)`` does.
     public mutating func setTable(_ table: NestedTable, alignment: Alignment? = nil) throws(BuildError) {
         try checkRoom()
         try table.checkComplete()
-
         let alignment = alignment ?? table.defaultAlignment
+        let nested = table.depth
+        guard fits(nesting: nested) else {
+            return try setWritten(table, alignment: alignment)
+        }
+
         switch table {
         case .builder(let builder): try add(builder, alignment: alignment)
         case .bytes(let bytes): try add(.tableBytes(bytes, alignment: alignment))
         }
+        depth = depth(nesting: nested)
     }
 
     /// Writes a vector of tables, from their builders or their bytes, after
@@ -331,15 +397,23 @@ public struct TableBuilder: Sendable {
     /// ``setTable(_:alignment:)`` writes them. Items aren't padded, so their
     /// arrays are read in place only when they happen to be aligned.
     ///
+    /// Items nest at any depth, as ``setTable(_:alignment:)`` nests a table.
+    ///
     /// Throws ``BuildError/incomplete(set:fields:)`` if a builder has fields
     /// left to set, or as ``setInt8(_:)`` does.
     public mutating func setVector(_ items: [NestedTable]) throws(BuildError) {
         try checkRoom()
+        var deepest = 0
         for item in items {
             try item.checkComplete()
+            deepest = max(deepest, item.depth)
+        }
+        guard fits(nesting: deepest) else {
+            return try setWritten(items)
         }
 
         try add(.vector(items))
+        depth = depth(nesting: deepest)
     }
 
     /// Records a table of `fields` fields, which mustn't be negative, nested
@@ -368,7 +442,9 @@ public struct TableBuilder: Sendable {
     /// Throws ``BuildError/tooManyFields(fields:)`` if this table holds all
     /// its fields already, ``BuildError/headerTooLong(fields:offsetType:)``
     /// if the nested table's offsets alone are too long for the offset type,
-    /// the error of an item's setter, which `fill` passes on,
+    /// ``BuildError/tooDeep(depth:)`` before `fill` runs if the nested table
+    /// would make more than ``maxDepth`` tables recorded in place one within
+    /// another, this builder's own included, the error of an item's setter, which `fill` passes on,
     /// ``BuildError/incomplete(set:fields:)`` if `fill` leaves fields of the
     /// nested table unset, or ``BuildError/tooLong(index:length:offsetType:)``
     /// if the nested table makes this one too long. Whatever is thrown, the
@@ -377,20 +453,24 @@ public struct TableBuilder: Sendable {
         precondition(fields >= 0, "A table can't hold \(fields) fields")
         try checkRoom()
         let table = try nestedHeader(fields: fields)
+        try checkInPlaceDepth()
 
         let parent = counters
         let start = self.fields.count
         self.fields.append(.unset, fieldCount: Int(header.fieldCount))
 
         do {
-            try record(table, fill)
+            try record(table, level: parent.level &+ 1, fill)
 
+            // The table's own setters checked the tables nested in it
             let field = Field.table(header, alignment: alignment)
+            let nested = depth
             counters = parent
             try add(field, at: start)
+            depth = max(depth, nested &+ 1)
         } catch {
             rollBack(to: start, parent: parent)
-            throw error
+            try BuildError.throwing(error)
         }
     }
 
@@ -405,8 +485,9 @@ public struct TableBuilder: Sendable {
     /// recording any item if the vector's count and the ends of its items
     /// alone make this table too long, with the length that they make it,
     /// or once its items are recorded if they do, and otherwise as
-    /// ``setTable(fields:_:)`` throws, for each item. Whatever is thrown,
-    /// the builder is left as it was.
+    /// ``setTable(fields:_:)`` throws, for each item, which a vector of no
+    /// items doesn't nest. Whatever is thrown, the builder is left as it
+    /// was.
     public mutating func setVector(
         count: Int,
         fields: Int,
@@ -418,20 +499,27 @@ public struct TableBuilder: Sendable {
 
         // The count and the ends of the items, which fail before any item is
         // recorded, and only an item for its header, as its builder would
-        var length = saturating(UInt64(layout.offsetSize), plus: Tafla.length(of: count, size: layout.offsetSize))
+        var length = vectorBytes(count: count, width: layout.offsetSize)
         _ = try checked(saturating(UInt64(header.length), plus: length))
         let itemHeader = try nestedHeader(fields: count > 0 ? fields : 0)
+        if count > 0 {
+            try checkInPlaceDepth()
+        }
 
         let parent = counters
         let start = self.fields.count
         self.fields.append(.unset, fieldCount: Int(header.fieldCount))
 
         do {
+            // As for setTable(fields:_:), each item's setters checked its
+            // nested tables
+            var deepest: UInt32 = 0
             for index in 0..<count {
                 let itemStart = self.fields.count
                 self.fields.append(.unset, fieldCount: Int(header.fieldCount))
-                try record(itemHeader) { item throws(BuildError) in try fill(index, &item) }
+                try record(itemHeader, level: parent.level &+ 1) { item throws(BuildError) in try fill(index, &item) }
 
+                deepest = max(deepest, depth)
                 self.fields.replace(at: itemStart, with: .table(header, alignment: .one))
                 length = saturating(length, plus: UInt64(header.length))
                 if index == 0 {
@@ -441,9 +529,12 @@ public struct TableBuilder: Sendable {
 
             counters = parent
             try add(.vectorInPlace(count: count, length: length), at: start)
+            if count > 0 {
+                depth = max(depth, deepest &+ 1)
+            }
         } catch {
             rollBack(to: start, parent: parent)
-            throw error
+            try BuildError.throwing(error)
         }
     }
 
@@ -490,7 +581,7 @@ public struct TableBuilder: Sendable {
     @inline(__always)
     func checked(_ length: UInt64) throws(BuildError) -> UInt32 {
         guard length <= UInt64(layout.offsetType.maxValue), length <= UInt64(Int.max) else {
-            throw .tooLong(index: fieldsSet, length: length, offsetType: layout.offsetType)
+            try BuildError.throwTooLong(index: fieldsSet, length: length, offsetType: layout.offsetType)
         }
 
         return UInt32(length)
@@ -509,6 +600,57 @@ public struct TableBuilder: Sendable {
         try add(.sharedTable(fields: shared, builder.header, alignment: alignment))
     }
 
+    /// Whether a table `nested` deep nested in this one makes at most
+    /// ``maxDepth`` tables one within another, those that hold this one in
+    /// place included
+    @inline(__always)
+    func fits(nesting nested: Int) -> Bool {
+        Int(level) &+ 1 &+ nested <= Self.maxDepth
+    }
+
+    /// The table's depth with a table `nested` deep nested in it, which
+    /// ``fits(nesting:)``, so that it neither overflows nor needs a check to
+    /// convert
+    @inline(__always)
+    func depth(nesting nested: Int) -> UInt32 {
+        max(depth, UInt32(truncatingIfNeeded: 1 &+ nested))
+    }
+
+    /// Throws ``BuildError/tooDeep(depth:)`` if a table recorded in place in
+    /// this one would make more than ``maxDepth`` tables one within another,
+    /// this builder's own table included
+    @inline(__always)
+    func checkInPlaceDepth() throws(BuildError) {
+        let total = Int(level) &+ 2
+        guard total <= Self.maxDepth else {
+            try BuildError.throwTooDeep(depth: total)
+        }
+    }
+
+    /// Nests a table too deep to fit as its bytes, which are copied whole.
+    /// Out of line, so that the check costs the usual path only a branch.
+    @inline(never)
+    mutating func setWritten(_ table: NestedTable, alignment: Alignment) throws(BuildError) {
+        try add(.tableBytes(try table.written(), alignment: alignment))
+    }
+
+    /// Nests a vector whose items don't all fit, with those that don't as
+    /// their bytes
+    @inline(never)
+    mutating func setWritten(_ items: [NestedTable]) throws(BuildError) {
+        var items = items
+        var deepest = 0
+        for index in items.indices {
+            if !fits(nesting: items[index].depth) {
+                items[index] = .bytes(try items[index].written())
+            }
+            deepest = max(deepest, items[index].depth)
+        }
+
+        try add(.vector(items))
+        depth = depth(nesting: deepest)
+    }
+
     /// The header of a table of `fields` fields recorded in place, with no
     /// header slots and this table's offset type, or
     /// ``BuildError/headerTooLong(fields:offsetType:)`` if its offsets alone
@@ -525,11 +667,15 @@ public struct TableBuilder: Sendable {
         )
     }
 
-    /// Records the fields of a table in place: counts the table's fields
-    /// rather than this one's, and gives `fill` an item of this builder to
-    /// set them on, which must set every one
-    mutating func record(_ table: TableHeader, _ fill: (inout Item) throws(BuildError) -> Void) throws(BuildError) {
-        counters = Counters(header: table, fieldsSet: 0, alignment: .one)
+    /// Records the fields of a table in place, held by `level` tables: counts
+    /// the table's fields rather than this one's, and gives `fill` an item of
+    /// this builder to set them on, which must set every one
+    mutating func record(
+        _ table: TableHeader,
+        level: UInt32,
+        _ fill: (inout Item) throws(BuildError) -> Void
+    ) throws(BuildError) {
+        counters = Counters(header: table, fieldsSet: 0, alignment: .one, depth: 1, level: level)
 
         try withUnsafeMutablePointer(to: &self) { builder throws(BuildError) in
             var item = Item(builder: builder)
@@ -561,26 +707,58 @@ public struct TableBuilder: Sendable {
     /// The counters of the table whose fields are being set, which a table
     /// recorded in place counts its own fields with while it's recorded
     var counters: Counters {
-        get { Counters(header: header, fieldsSet: fieldsSet, alignment: alignment) }
+        get { Counters(header: header, fieldsSet: fieldsSet, alignment: alignment, depth: depth, level: level) }
         set {
             header = newValue.header
             fieldsSet = newValue.fieldsSet
             alignment = newValue.alignment
+            depth = newValue.depth
+            level = newValue.level
         }
     }
 
     func checkRoom() throws(BuildError) {
         let fieldCount = Int(header.fieldCount)
         guard fieldsSet < fieldCount else {
-            throw .tooManyFields(fields: fieldCount)
+            try BuildError.throwTooManyFields(fields: fieldCount)
         }
     }
 
     func checkComplete() throws(BuildError) {
         let fieldCount = Int(header.fieldCount)
         guard fieldsSet == fieldCount else {
-            throw .incomplete(set: fieldsSet, fields: fieldCount)
+            try BuildError.throwIncomplete(set: fieldsSet, fields: fieldCount)
         }
+    }
+}
+
+// The builder's checks throw their errors through these functions, which
+// are never inlined, as the layout's do, so that the 22 or so instructions
+// that build and throw an error stay out of each setter. Inlined, the two
+// throws of a scalar's setter took 30 of its 79 instructions.
+extension BuildError {
+    /// Throws ``tooManyFields(fields:)``
+    @inline(never)
+    static func throwTooManyFields(fields: Int) throws(BuildError) -> Never {
+        throw .tooManyFields(fields: fields)
+    }
+
+    /// Throws ``incomplete(set:fields:)``
+    @inline(never)
+    static func throwIncomplete(set: Int, fields: Int) throws(BuildError) -> Never {
+        throw .incomplete(set: set, fields: fields)
+    }
+
+    /// Throws ``notWholeStructs(length:size:)``
+    @inline(never)
+    static func throwNotWholeStructs(length: Int, size: Int) throws(BuildError) -> Never {
+        throw .notWholeStructs(length: length, size: size)
+    }
+
+    /// Throws ``tooDeep(depth:)``
+    @inline(never)
+    static func throwTooDeep(depth: Int) throws(BuildError) -> Never {
+        throw .tooDeep(depth: depth)
     }
 }
 
@@ -589,6 +767,8 @@ struct Counters {
     var header: TableHeader
     var fieldsSet: Int
     var alignment: Alignment
+    var depth: UInt32
+    var level: UInt32
 }
 
 /// A table to nest in another with `TableBuilder.setTable(_:alignment:)` or
@@ -606,6 +786,24 @@ public enum NestedTable: Sendable {
         switch self {
         case .builder(let builder): UInt64(builder.header.length)
         case .bytes(let bytes): UInt64(bytes.count)
+        }
+    }
+
+    /// How many tables one within another a parent writes by recursion to
+    /// nest the table: a builder's depth, and none for bytes, which are
+    /// copied whole
+    var depth: Int {
+        switch self {
+        case .builder(let builder): Int(builder.depth)
+        case .bytes: 0
+        }
+    }
+
+    /// The table's bytes, which a builder writes
+    func written() throws(BuildError) -> [UInt8] {
+        switch self {
+        case .builder(let builder): try builder.bytes()
+        case .bytes(let bytes): bytes
         }
     }
 

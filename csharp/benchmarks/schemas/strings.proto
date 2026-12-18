@@ -1,0 +1,11 @@
+// The strings suite's message, a repeated string, the same as the TypeScript
+// strings suite's, from which protoc generates
+// ../Tafla.Benchmarks/Generated/Protobuf/Strings.cs, as ../README.md
+// describes. proto3 checks that a string is UTF-8 when it parses it.
+syntax = "proto3";
+
+package tafla.benchmarks;
+
+option csharp_namespace = "Tafla.Benchmarks.Protobuf";
+
+message Strings { repeated string items = 1; }

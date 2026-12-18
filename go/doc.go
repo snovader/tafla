@@ -104,8 +104,9 @@
 // bytes can cause: an index past an [ArrayView]'s, a [Vector]'s or a
 // [StringVector]'s length, as indexing a slice does, an offset type or alignment that isn't one of the
 // constants, a negative number of fields or of a vector's items, a negative
-// field index or struct size, the version of a layout without one, or a nil
-// nested table. A [TableWriter] given other fields than its
+// field index or struct size, the [Uint32Offsets] of a layout whose offsets
+// aren't uint32s, the version of a layout without one, or a nil nested
+// table. A [TableWriter] given other fields than its
 // sizer counted panics for a write past the table's bytes, rather than
 // writing past them.
 package tafla

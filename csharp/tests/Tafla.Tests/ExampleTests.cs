@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Tafla.Tests;
 
 /// <summary>The examples of README.md, which document how a format writes and reads a table.</summary>
@@ -73,6 +75,65 @@ public class ExampleTests
         }
 
         Assert.Equal(readings, read);
+    }
+
+    [Fact]
+    public void EncodesATablesStringsOnceAsTheReadmeShows()
+    {
+        string timeZone = "Europe/Stockholm";
+        string city = "Stockholm";
+
+        var room = StringScratch.Room(timeZone, OffsetType.UInt32) + StringScratch.Room(city, OffsetType.UInt32);
+        var strings = StringScratch.Rent(room); // at most StringScratch.MaxRoom
+        var end = strings.Encode(0, timeZone, OffsetType.UInt32);
+        end = strings.Encode(end, city, OffsetType.UInt32);
+
+        var sizer = new TableSizer(3, Layout);
+        sizer.AddFloat64();
+        sizer.AddEncodedStrings(end);
+
+        var writer = sizer.CreateWriter();
+        writer.SetFloat64(0, 59.3293);
+        writer.SetEncodedStrings(1, count: 2, strings.Encoded(0, end));
+        strings.Return();
+        byte[] encoded = writer.Bytes; // the bytes of SetString() for each string
+
+        var builder = new TableBuilder(3, Layout);
+        builder.SetFloat64(59.3293);
+        builder.SetString(timeZone);
+        builder.SetString(city);
+
+        Assert.Equal(builder.ToArray(), encoded);
+        Assert.Equal(city, new TableReader(encoded, Layout).GetString(new TableReader(encoded, Layout).RootOffset(2)));
+    }
+
+    [Fact]
+    public void WritesATableIntoABufferWriterAsTheReadmeShows()
+    {
+        string timeZone = "Europe/Stockholm";
+        string city = "Stockholm";
+        var bufferWriter = new ArrayBufferWriter<byte>();
+
+        var room =
+            8
+            + 3 * sizeof(uint)
+            + sizeof(double)
+            + StringScratch.Room(timeZone, OffsetType.UInt32)
+            + StringScratch.Room(city, OffsetType.UInt32);
+        var table = BufferWriterTable.Get(bufferWriter, room); // at most BufferWriterTable.MaxRoom
+        var writer = table.CreateWriter(3, Layout);
+        writer.SetFloat64(0, 59.3293);
+        writer.SetString(1, timeZone);
+        writer.SetString(2, city);
+        int length = table.Finish(writer, 3, Layout); // the buffer writer advanced past the table
+
+        var builder = new TableBuilder(3, Layout);
+        builder.SetFloat64(59.3293);
+        builder.SetString(timeZone);
+        builder.SetString(city);
+
+        Assert.Equal(builder.ToArray(), bufferWriter.WrittenSpan.ToArray());
+        Assert.Equal(bufferWriter.WrittenCount, length);
     }
 
     /// <summary>Writes the example's table with a sizer and a writer, as the README shows.</summary>

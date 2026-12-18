@@ -59,10 +59,10 @@ class Record:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Record, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -73,7 +73,7 @@ class Record:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[RecordFields]) -> memoryview:
@@ -233,10 +233,10 @@ class RecordV1:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of RecordV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -246,7 +246,7 @@ class RecordV1:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[RecordV1Fields]) -> memoryview:
@@ -762,8 +762,9 @@ class Extent:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Extents don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -825,8 +826,9 @@ class Extent:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Extents don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1090,10 +1092,10 @@ class Measured:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Measured, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -1104,7 +1106,7 @@ class Measured:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[MeasuredFields]) -> memoryview:
@@ -1237,10 +1239,10 @@ class MeasuredV1:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of MeasuredV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1250,7 +1252,7 @@ class MeasuredV1:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[MeasuredV1Fields]) -> memoryview:
@@ -1526,10 +1528,10 @@ class Wide:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Wide, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -1540,7 +1542,7 @@ class Wide:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[WideFields]) -> memoryview:
@@ -1600,10 +1602,10 @@ class WideV1:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of WideV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1613,7 +1615,7 @@ class WideV1:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[WideV1Fields]) -> memoryview:
@@ -1662,10 +1664,10 @@ class WideV1:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of WideV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         return (reader.get_uint32(reader.root_offset(0)),)
 
@@ -1708,10 +1710,10 @@ class Interval:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Interval, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1721,7 +1723,7 @@ class Interval:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[IntervalFields]) -> bytes:
@@ -1814,10 +1816,10 @@ class IntervalV1:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of IntervalV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1827,7 +1829,7 @@ class IntervalV1:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[IntervalV1Fields]) -> bytes:

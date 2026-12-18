@@ -231,9 +231,161 @@ first commits, for code built from its source before the release.
   runtime's does. The checker keeps declarations from taking the names that
   it relies on, such as `Int`, `RawSpan` and `Swift`, and fields named
   `serialize` or `self` take a `_` in Swift.
+- A generated `SerializeTo(IBufferWriter<byte>)` on C#'s message fields,
+  which writes the message into the memory of a caller's buffer writer,
+  such as an `ArrayBufferWriter<byte>` or a `PipeWriter`, advances the
+  buffer writer past it, and returns its length. It asks the buffer writer
+  for the most bytes that the message can take, from its fields' lengths, 3
+  bytes for each UTF-16 code unit of a string, and writes the message
+  forward into them through the runtime's `BufferWriterTable`, each string
+  encoded once, without a `TableSizer`. A nested table's room is its
+  internal `MaxByteLength()`. A message whose room is more than an array
+  holds is written by `Serialize()` and copied. The bytes and the errors
+  are those of `Serialize()`, for fields that don't change while they're
+  written, and a message that's rejected leaves the buffer writer as it
+  was, as does a buffer writer that can't give the room, which throws as
+  its `GetMemory()` does, or an `ArgumentException` for one that returns
+  fewer bytes than it was asked for, which `IBufferWriter<T>` doesn't
+  allow. Fields named `serialize_to` or `max_byte_length` are
+  the properties `SerializeTo_` and `MaxByteLength_`, and the checker keeps
+  declarations from taking the name `SerializeTo`. C#'s buffer writers suite, on an Apple M2
+  Pro with .NET 10, wrote the record into a kept `ArrayBufferWriter<byte>`
+  in 0.76 of the time that `Serialize()` took, the document of 100 rows in
+  0.60, the document of 100,000 rows in 0.20, and tables of 16 strings in
+  0.55 to 0.88, without allocating. It needs
+  the runtime with `BufferWriterTable` and `StringScratch.VectorRoom()`.
 
 ### Changed
 
+- Generated Go writes a schema's docs as they are, each line after `// `,
+  as the other targets write theirs, rather than as gofmt would reformat
+  them, which the generator did with about 700 lines of its own copy of
+  `go/doc/comment`'s parser and printer. The repository's schemas generate
+  the same Go. Docs that gofmt reformats, with indented lines, two backticks
+  or single quotes, runs of blank lines, a line alone between paragraphs or
+  link definitions before other text, generate Go that needs gofmt to pass
+  `gofmt -l`, as the README says.
+- The crate `tafla-gen` has no Cargo feature for each target: every build
+  generates every target, as the WebAssembly module and every package of
+  tafla-gen already did. A build of one target's generator alone, which a
+  crate generating one language from its build script could depend on,
+  was a third to a half of the size, 270 to 344 KB of WebAssembly rather
+  than 816 KB, and its release build took about a third of the time, but
+  every test and lint had to hold in each of the eight builds. An unknown
+  target's error now reads "the targets are" rather than "this build
+  generates" before the list of targets.
+- Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
+  `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
+  which still includes the whole runtime. A translation unit that writes
+  and reads the comparison suite's `Record` compiled in 0.75 of the time
+  with Apple Clang 21 at `-O3`, 505 rather than 671 ms, and 148 rather than
+  189 MiB, and in 0.82 of the time with GCC 16, into the same code. Code
+  that builds tables with `TableBuilder` beside generated code includes
+  `<tafla/tafla.hpp>` or `<tafla/table_builder.hpp>` itself, rather than
+  through the generated header, and `--runtime tafla/tafla.hpp` generates
+  the code as before, which C++ headers without `tafla/generated.hpp` need.
+  The code needs the C++ runtime with `tafla/generated.hpp`.
+- The TypeScript and JavaScript that tafla-gen generates create a message's
+  layout in an arrow function that they call at once, marked as removable
+  with a `/* @__PURE__ */` annotation, rather than with
+  `TableLayout.DEFAULT` or `TableLayout.create()` alone, whose reads and call
+  a bundler kept for their possible side effects, and with them every
+  message's class and the runtime's code that it reads. A consumer's bundle
+  that imports one class of a module now leaves out the messages that it
+  doesn't import. With rolldown 1.5, a minified bundle of `Sample` alone from
+  the code generated from `schemas/shapes.tafla` shrank from 42,128 bytes to
+  18,636, 10,711 to 5,486 with gzip, of `Point` alone from 41,509 to 28,428,
+  and of `Document` alone from 41,506 to 32,589. A bundle of every export
+  grew by 16 bytes, and by 176 for the 16 messages of `layouts.tafla`. A
+  class that a bundle keeps creates its layout as it's defined, as before,
+  with the same layout, and the code that imports another `--runtime`
+  creates its layouts as before, since only tafla's runtime promises that
+  they have no side effects.
+- The code generated for TypeScript, JavaScript, Python and Java reads a
+  message's version with the runtimes' `version()`, rather than
+  `getVersion()` and `get_version()`, and the `fields()` of TypeScript and
+  the values of Python read every string of a `[string]` field with
+  `getStrings()` and `get_strings()`, which the runtimes' `getStringVector()`
+  and `get_string_vector()` were renamed to. Its getters of a `[string]`
+  field still return a `StringVector`, and `fields()` an array or a list.
+- The decode errors that the code generated for TypeScript, JavaScript,
+  Python and Java builds carry their kinds and numbers, from the runtimes'
+  factories, rather than a message alone. A message's reader of another
+  format version throws `'unsupported-version'`, with the header's `version`
+  and the reader's `supported` one, and a reader of a `since` range
+  `'version-outside-range'`, with its `first` and `last`. Their messages are
+  the runtimes', as in Rust, Go and C#: `Unsupported format version 3; the
+  reader reads version 2`, rather than `Expected format version 2 of
+  Document, got 3`. A Python or Java struct's read past its bytes throws
+  `out-of-range`: from `DecodeException.outOfRange()` in Java, and in
+  Python, for bytes that aren't a whole number of structs, from
+  `DecodeError.out_of_range()` at the struct that they end within. The code
+  needs the runtimes with the version kinds. The checks' functions are
+  smaller, since the runtimes build the errors: a JavaScript constructor's
+  bytecode shrank from 103 to 97 bytes in Node 26, and from 140 to 127 for a
+  `since` range, and in Java a constructor's by 8 bytes, 31 for a `since`
+  range, and a struct's `read()` by 29.
+- The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
+  message with string fields of its own encodes those strings once, into the
+  runtime's string scratch, which gives the table's length, and copies them
+  into the table, the strings of fields that follow one another in one copy,
+  rather than counting each string's UTF-8 and then encoding it. The bytes and
+  the errors are the same. Strings that may need more than the 64 KiB that the
+  scratch keeps, at 3 bytes for each UTF-16 code unit, are counted and encoded
+  as before, by a private `#serializeSized()`, which also writes a message
+  whose field's getter serialized another message while the table was sized.
+  It reads the fields again, so their getters run once more than before.
+  `serializeInto()`, `byteLength()`, and the strings of nested tables and of
+  vectors' items are generated as before.
+  Tables of 16 strings of 8 to 32 characters are written in 0.50–0.80 times
+  the time, of 33 to 1,024 in 0.59–0.95, and of 16 empty strings in
+  0.77–0.99, in Node 24, 26 and 27. The code needs the runtime that has the
+  string scratch.
+- The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
+  message encodes its vectors of strings once too, its own and those of its
+  nested tables and vectors' items: it gives its sizer the string scratch
+  after its own strings, with the runtime's `TableSizer.withStringScratch()`,
+  and takes its writer from `stringScratchWriter()`. The sizer encodes each
+  vector as it's added, if the most that it may take fits in what's left of
+  the scratch's 64 KiB, after which the vectors are counted and encoded as
+  before. The writer copies each that it's given as the sizer was, and encodes
+  it and the vectors after it if a getter returns another array for it, or
+  took the scratch since. The strings of nested tables are
+  counted as before, the nested tables' `size()` and `write()` are unchanged,
+  and the bytes and the errors are the same. The lists suite writes vectors
+  of 10 and 100 strings that fit in 0.53–0.97 times the time, in Node 24, 26
+  and 27, and vectors too long for the scratch in 0.99–1.02, against A/A
+  copies of 0.96–1.01. It needs the runtime that
+  has `withStringScratch()`. Messages without vectors of strings make their
+  sizer and writer as before.
+- The `serializeInto()` that tafla-gen generates for a TypeScript or
+  JavaScript message writes the message forward into the caller's bytes,
+  without sizing it first, when they hold the most bytes that its fields may
+  take: 3 bytes for each UTF-16 code unit of its strings, and each array's
+  elements with the most padding before them, worked out from the fields'
+  lengths and the nested tables' own `room()`. The offset type must reach
+  past that room too, so that the table can't be too long for its layout.
+  Other bytes, such as bytes only as long as the table, are written as
+  before, by the private `#serializeSized()` of a message with strings,
+  which now takes the caller's bytes too, or by `#serializeIntoSized()`, so
+  bytes shorter than the table still throw the `RangeError` before any of
+  them is written, and a table too long for its offset type the
+  `BuildError`. A message written whole encodes its string straight into
+  the caller's bytes when they have room, rather than counting its UTF-8
+  first. The bytes, the view returned and the bytes past the table are as
+  before. A message written field by field reads its fields' getters once
+  for the room and again to write them, and, in bytes without the room,
+  twice more, so getters are to return the same values each time; the room
+  is counted in a `u64`, so that the WebAssembly module, whose `usize` is 32
+  bits, doesn't wrap it for nested tables that are long together. In Node 24, 26 and 27, the record is written in 0.77–0.81 times
+  the time, 16 strings of 8 to 256 characters in 0.55–0.84, vectors of 10
+  and 100 strings in 0.55–0.71 and the document of 100 rows in 0.91–0.96,
+  while bytes only as long as the table take 0.98–1.07 times the time,
+  against A/A copies of 0.99–1.03. It needs the runtime with
+  `TableWriter.forward()`, `arrayRoom()` and `stringVectorRoom()`.
+- `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
+  `readonly string[]`, and the members of `CompileOptions` and
+  `GeneratedFile` are no longer `readonly`.
 - The generated TypeScript declares a class's fields as `declare private
   readonly`, named with a `_`, and the generated JavaScript assigns them in
   the constructor without declaring them, rather than as `#` fields, which V8
@@ -256,14 +408,62 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `with_version(FORMAT_VERSION)`, rather
   than to its `TableSizer`, which no longer takes one. It needs the runtime
   that takes the version so.
+- The C++ that tafla-gen generates writes a plain fields struct through its
+  `TableSizer`'s `unchecked_writer()`, without checking each field's room,
+  index and slot, which the sizer's count of the same fields guarantees.
+  A string field takes 12 or 13 instructions rather than 22 in Clang's
+  code. Writing 16 strings of up to 64 bytes takes up to 12% less time, a
+  vector of 100 strings 10 to 12%, and a document of 100 rows 7 to 9%. A
+  generic fields struct, whose views and conversions run again when it's
+  written, still writes through a `TableWriter`, which checks each write. A
+  plain fields struct that another thread changes while it's written now
+  writes past its bytes, rather than throwing a `BuildError`. It needs the
+  runtime with `unchecked_writer()`.
 - The C# that tafla-gen generates for a versioned message gives the version
   to the message's layout, as `Version = FormatVersion`, rather than to each
   `TableSizer` and to `TableWriter.CreateTableBytes()`, which no longer take
   one. It needs the runtime that takes the version so.
+- The C# that tafla-gen generates encodes a message's own strings once: its
+  `Serialize()` encodes them into the scratch bytes that the runtime's
+  `StringScratch` keeps for each thread, which gives the table's length,
+  and copies them into the table, the strings of adjacent fields at once,
+  rather than counting their UTF-8 with a `TableSizer` and then encoding it
+  with a `TableWriter`. A message whose strings may take more than a
+  scratch's 64 KiB, at 3 bytes a UTF-16 code unit, is counted and encoded as
+  before, by its fields' private `SerializeCounted()`, as are
+  `SerializeInto()` and the strings of nested tables and of vectors' items.
+  The bytes and the errors are unchanged, and a field named
+  `serialize_counted` is the property `SerializeCounted_`. C#'s suites, on
+  an Apple M2 Pro with .NET 10, wrote tables of 16 strings of up to 1,025
+  characters in 0.50 to 0.83 of the time, the record, with its string of 16
+  bytes, in 0.86, and the document of 100 rows in 0.90. The document of
+  100,000 rows, whose one string is 16 of its 1.2 MB, took 1.01 of the
+  time, within the run's noise. It needs the runtime with `StringScratch`.
+- The C# that tafla-gen generates encodes a message's vectors of strings
+  once too, its own and those of its nested tables and vectors' items: its
+  `Serialize()` continues the scratch after the message's own strings with
+  the runtime's `StringCursor`, or makes one with `StringCursor.Lazy()`,
+  which a table that holds vectors of strings, in itself or in the tables
+  nested in it, takes by `ref` in its `AddTo()` and `WriteTo()`. It encodes
+  each vector as the sizer adds it, if the most that it may take fits in
+  what's left of the scratch's 64 KiB, and copies it as the writer writes
+  it, after which the vectors are counted and encoded as before. The strings
+  of nested tables are counted as before. `SerializeInto()` and
+  `SerializeCounted()` pass a cursor that counts every vector. The bytes and
+  the errors are unchanged. C#'s lists suite, on an Apple M2 Pro with .NET
+  10, wrote vectors of 10 and 100 strings that fit in 0.68–0.87 of the time,
+  and those of 10,000 strings, which don't, in 0.98–1.03. It needs the
+  runtime with `StringCursor`.
 - The Swift that tafla-gen generates for a versioned message gives the
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- The Swift that tafla-gen generates writes a struct with one
+  `writeStruct(size:)`, which checks the table's length once, and stores its
+  scalars into the `StructWriter` that it returns at constant offsets, whose
+  checks the compiler folds, rather than with a `writeScalar(_:)` of each,
+  which checked each. A struct nested in another stores its scalars into its
+  parent's. It needs the runtime with `StructWriter`.
 - The Rust that tafla-gen generates for a versioned message gives the
   version to the message's layout, as `with_version(Self::FORMAT_VERSION)`,
   rather than to `TableSizer::versioned()` and
@@ -313,6 +513,15 @@ first commits, for code built from its source before the release.
   into the workload's items took 296 ns rather than 277 ns. The record read
   took 5.5 ns rather than 5.0 ns, as by hand, until the runtime checked
   short strings for ASCII where it reads them, which brought both to 5.0 ns.
+- A generated Rust `serialize()` is `#[inline(never)]`, but for a message
+  that's written whole, so that it reads each field from `self` where it
+  sizes it and again where it writes it. Inlined into a caller that held the
+  fields as values, LLVM kept every field live from its size to its write,
+  across the calls to `memcpy()` that copy strings, and spilled the bytes'
+  pointer and length. The benchmarks' tables of 16 strings were written in
+  0.69 to 0.97 of the time, 0.69 for those of 256 bytes, and tables of 15
+  strings of 8 bytes and one of 256 in 0.93; lists of 100 strings or names
+  took 1.01 to 1.02 times as long.
 - Generated TypeScript and JavaScript write a nested table whose fields'
   sizes the schema fixes whole, with its `writeAt()`, where its parent's
   writer reserves its `SIZE` bytes, and size a vector of them in one call, as
@@ -322,6 +531,15 @@ first commits, for code built from its source before the release.
   and vectors of such tables, are written where the writer reserves them,
   rather than into bytes of their own: a run of fewer than 128 bytes with the
   runtime's write functions, and a longer one through a `DataView`.
+- Generated C++ writes a vector of nested tables whose fields' sizes the
+  schema fixes whole, with the runtime's `TableWriter::set_fixed_vector()`,
+  which checks once that the table has room for the vector and writes each
+  table with its `to_bytes()`, rather than field by field, and sizes it in
+  one call, with `TableSizer::add_fixed_vector()`. It writes at most the
+  count that it takes as it starts, and fails if a generic fields struct's
+  view yields fewer or more tables. The bytes are the same. The benchmarks'
+  vector of 100 nested tables took 0.108 µs to write rather than 0.364 µs.
+  The code needs the C++ runtime with `set_fixed_vector()`.
 - Generated TypeScript and JavaScript import the runtime's functions, then
   its classes, then its types, each in natural order, as the TypeScript
   project's oxlint configuration checks.
@@ -350,17 +568,69 @@ first commits, for code built from its source before the release.
   `Uint32FieldOffset()`, which the compiler inlines, at the slot of each
   field, rather than through `TableReader.FieldOffset()` or `RootOffset()`, so
   that a getter is one call rather than two.
+- Generated Go's `Fields()` reads a nested table's fields into the member of
+  its parent's struct of fields, in place, through an unexported
+  `readFields()` that the nested table's own `Fields()` calls too, rather
+  than returning a struct of them that its parent copies. A message or table
+  that holds a nested table reads into a pointer the same way, except an
+  item of a vector, whose small struct is faster returned. In Go 1.27 on an
+  Apple M2 Pro, the Go comparison suite's generated reader deserializes the
+  document of 100 rows in 0.86 of the time, and the vector of 100 nested
+  tables in the same time.
+- Generated Go's `Fields()` of a message or table with uint32 offsets reads
+  every offset, scalar and struct itself, after one comparison of each with
+  the bytes past its table, rather than through a getter's call for each,
+  and its nested tables and the items of its vectors inline, from the
+  items' uint32 ends, which the vector's reader has checked. A nested table
+  or item that would read more than 16 fields inline is read through its own
+  `Fields()`. Where any read fails, `Fields()` reads the table again through
+  an unexported `checkedFields()`, which reads it as before, so that it
+  fails with the same error. In Go 1.27 on an Apple M2 Pro, a vector of
+  nested tables reads each item in 60 instructions rather than 212, and the
+  Go comparison suite's generated reader deserializes the vector of 100
+  nested tables in 0.66–0.68 of the time, sums every item in 0.62–0.63, and
+  deserializes the record in 0.93–0.95 and the document of 100 rows in
+  0.92.
+- The fast path of generated Go's `Fields()` reads each field, and each field
+  of a nested table that it reads inline, into a local, and returns them in
+  one composite literal, rather than assigning each to a struct of fields as
+  it reads it. Go returns a struct that doesn't fit in registers from the
+  stack, in loads of 16 bytes, and stored each field where it was assigned,
+  a scalar or a slice's capacity in 8 bytes, so that a load straddled two
+  stores, which a store can't forward to. Go stores the composite literal in
+  the pairs that it loads. In Go 1.27 on an Apple M2 Pro, the Go comparison
+  suite's generated reader deserializes the document of 100 rows in 0.94–0.95
+  of the time, with 16 instructions more, which the Go runtime's faster check
+  of short strings had made slower than before it.
 - The generated C++ getter of a vector or an array of structs returns its
   view, a `<Table>Vector` or a `<Struct>Array`, which reads each item when
   it's asked for, rather than a `std::vector` of every item, and
   `<field>_view()` is removed. The view's `to_vector()` reads every item, as
   the getter did. A corrupt item of a vector fails when it's read, rather than
   when the getter is called.
+- Generated C++ throws its errors through the runtime's cold functions,
+  `tafla::throw_out_of_range()`, `throw_unsupported_version()` and
+  `throw_too_long()`, rather than building them where it checks: a struct's
+  `read()`, a versioned message's constructor, and the `serialize()` and
+  `serialize_into()` of a message written whole. The errors and their
+  messages are the same. The gain is in code size: in the C++ comparison
+  suite, the functions that check are 2–12% shorter, and the one that sums
+  a versioned document's column no longer saves registers. Their times are
+  the same, within code-placement noise. It needs the runtime with those
+  functions.
 - Generated C++ getters are `TAFLA_ALWAYS_INLINE`, as the runtime's getters
   are, and the getter of a nested table reads it through the runtime's
   `TableReader::get_table()`, so it throws a `tafla::DecodeError` when the
   table's offset leads past the bytes, rather than returning a reader whose
   reads all fail.
+- A C++ message that's written whole copies its string with the runtime's
+  `tafla::copy_bytes()`, as `TableWriter` copies a string: up to 16 bytes by
+  their ends, inline, rather than with a call to `std::memcpy()`. Its
+  `serialize()` and `serialize_into()` are `TAFLA_ALWAYS_INLINE`, since
+  Clang called the longer `serialize()` out of line. The benchmarks' record
+  was written in 19.0 ns rather than 21.2 ns, and its name of 0 to 256 bytes
+  otherwise as fast as before. The generated code needs the C++ runtime with
+  `copy_bytes()`, and no longer includes `<cstring>`.
 - Generated fields that clash with the generated code's members, or that are
   named `then` in TypeScript, are renamed.
 - Generated Java getters of vectors and arrays of structs return their views,
@@ -438,15 +708,63 @@ first commits, for code built from its source before the release.
   then read the last struct of its array of 100 in 4.1 ns rather than 7.1 ns,
   the last item of its vector of 100 nested tables in 21.8 ns rather than
   25.3 ns, and its record in 115 ns rather than 122 ns.
+- Generated Swift getters, a versioned message's initializer and a vector
+  view's subscript are `@inline(__always)`, as the runtime's reads are, so
+  that they're inlined into the caller, whose layout folds the switches on
+  the offset type away, rather than judged by their size before it. A
+  message or table holds its bytes, rather than a `TableReader`, and each
+  getter makes the reader of its type's layout, so that the layout is a
+  constant even in a function that takes the message or table as a
+  parameter. Swift's comparison suite read a vector of 100 nested tables in
+  0.241 µs rather than 0.423 µs, its last item in 6.9 ns rather than
+  21.6 ns, summed every item, through a function that takes each one, in
+  0.327 µs rather than 0.353 µs, and summed a document's column in 35 ns
+  rather than 52 ns.
+- Generated Swift forces a nested table's `write(to:)` inline into its
+  parent's, with `@inline(always)` from Swift 6.3 and `@inline(__always)` in
+  Swift 6.2, so that the root's layout is a constant in the writes of the
+  tables nested in it too, rather than loaded from the writer and switched
+  on at each field. Swift 6.4 weighs `@inline(__always)` against the
+  function's size. `@inline(always)` makes the public methods `@inlinable`.
+  The `add(to:)` of a table that a vector holds, or that is nested in one,
+  is forced inline too, since its parent sizes it for each item; that of a
+  table sized once is left to the optimizer, since a document's columns
+  forced inline made its serialization some 5% slower. A table that holds
+  itself, or whose methods write more than 8 fields with those of the tables
+  inlined into them, is left to the optimizer, as C++'s are past 64, so that
+  the code of tables nested many levels deep grows linearly. Swift's
+  comparison suite wrote a vector of 100 nested tables in 0.60 µs rather
+  than 0.93 µs, and lists of 100 and 10,000 name tables in 5–6% less time.
 - Generated TypeScript and JavaScript modules are named in kebab-case,
   rather than in camelCase: the schema's file name with a `-` for each `_`,
   such as `point-cloud.ts` of `point_cloud.tafla` rather than
   `pointCloud.ts`. Its other characters stay as they are. This breaks the
   imports of code generated before: an application that regenerates its
   modules imports them by their new names.
+- tafla-gen works out the rooms of C#'s `SerializeTo()` and `MaxByteLength()`
+  and of TypeScript's and JavaScript's `serializeInto()` and `room()` with
+  one calculation, from the sizes that it lays out fixed fields with: each
+  field's fixed bytes, counts and most padding, the strides of arrays and
+  vectors, and the vectors whose items' rooms vary. It counts them in a
+  `u64` that saturates, on every host, as both targets did since their
+  WebAssembly fixes. The code that it generates is the same.
+- tafla-gen checks the names of a definition's fields and of an enum's
+  values with one check: each is `snake_case` and declared once, and no two
+  valid names are one name in camelCase. Each passes its own help for a
+  camelCase collision. The errors, their order and their positions are the
+  same.
+- tafla-gen finds the tables that a definition holds, nested or as a
+  vector's items, with one iterator over its fields, which TypeScript's
+  order of classes, Go's `Fields()`, C++'s and Swift's inlining and
+  Python's missing fields share. Go, C++ and Swift no longer copy each
+  definition's tables into a vector to search them. The code that it
+  generates is the same.
 
 ### Fixed
 
+- tafla-gen keeps declarations from taking the names `SerializeInto` and
+  `SerializeCounted`, the methods of a C# message's fields, which a type of
+  that name hid within them, so that its code didn't compile.
 - Generated TypeScript structs are written into bytes of their own.
 - The `fields()` of generated JavaScript's vectors of tables and arrays of
   structs casts its new array to the type of its items in `JSDoc`, so that
@@ -458,6 +776,13 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- tafla-gen finds which Python messages and tables hold a field that may be
+  missing, in themselves or in a table nested in them or a vector's item, in
+  one pass over the schema, rather than by a search from each table, which
+  took time quadratic in the length of a chain or cycle of vectors of tables.
+  On an Apple M2 Pro, the command generates Python for 2,048 tables that each
+  hold a vector of the next in 49 ms rather than 323 ms, and for a cycle of
+  them in 49 ms rather than 662 ms. The generated code is unchanged.
 - tafla-gen skips a byte-order mark at the start of a schema, points at the
   first bytes of a schema that aren't UTF-8, and rejects doc comments that
   hold control characters, rather than generating Rust that doesn't compile.
@@ -465,5 +790,18 @@ first commits, for code built from its source before the release.
   and `JSDoc` writes `@` as one, so that a line such as `@deprecated` can't
   become a tag, and a schema's path in a generated header can't end its
   comment or hold a Unicode escape that Java reads.
+- tafla-gen checks every length and position of the fields that it lays out
+  itself, which one calculation now gives every target. Its WebAssembly
+  module, whose `usize` has 32 bits, wrapped the length of nested tables
+  longer than `uint32` offsets address, of a message whose fields were each
+  short enough but too long together, and of one that only the count of a
+  string after them made too long: generated TypeScript and C# requested too
+  few bytes and wrote the fields at wrapped positions, generated C++ did for
+  the string's count, and generating C++ trapped for the nested tables. Such
+  tables and messages are now written field by field, as the native command
+  writes them, and fail at run time as too long. Go, like the other targets,
+  counts the count of a string after a message's fixed fields when it
+  decides to write the message whole, so a message that can never fit its
+  offset type is written field by field, and fails with the same error.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/rust/gen

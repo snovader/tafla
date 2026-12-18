@@ -10,7 +10,9 @@ namespace Tafla;
 /// Writes a table forward, field by field, into new bytes of exactly its length, which a
 /// <see cref="TableSizer"/> counted, or into the start of bytes that the caller gives
 /// <see cref="TableSizer.CreateWriter(byte[])"/>. It comes from the sizer, and takes the fields that
-/// the sizer added, in the same order, each with its index in its table.
+/// the sizer added, in the same order, each with its index in its table. A writer of a
+/// <see cref="BufferWriterTable"/>, from <see cref="BufferWriterTable.CreateWriter"/>, writes the
+/// fields within the table's room instead, without a sizer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -52,13 +54,16 @@ public struct TableWriter
 
     private readonly OffsetType _offsetType;
 
+    /// <summary>The root's start in the bytes: 0, but for a table written forward into bytes that hold others before it</summary>
+    private readonly int _start;
+
     /// <summary>The length of the root's header slots, which its offsets follow</summary>
     private readonly int _headerSize;
 
     /// <summary>Where the next field goes</summary>
     private int _position;
 
-    /// <summary>The start of the table being written, which its offsets count from: 0 for the root</summary>
+    /// <summary>The start of the table being written, which its offsets count from: the root's start, for the root</summary>
     private int _table;
 
     /// <summary>The position of that table's first offset</summary>
@@ -70,16 +75,40 @@ public struct TableWriter
     /// checked them and the header
     /// </summary>
     internal TableWriter(byte[] bytes, int length, int fields, TableLayout layout)
+        : this(bytes, layout, start: 0, length, header: layout.HeaderSize + fields * layout.OffsetSize)
+    {
+        WriteHeader(bytes, 0, length, layout);
+    }
+
+    /// <summary>
+    /// A writer of a table of <paramref name="length"/> bytes in <paramref name="layout"/> into
+    /// <paramref name="bytes"/> from <paramref name="start"/>, whose first field goes
+    /// <paramref name="header"/> bytes after it, after the header and the offsets
+    /// </summary>
+    private TableWriter(byte[] bytes, TableLayout layout, int start, int length, int header)
     {
         _bytes = bytes;
-        _length = length;
+        _start = start;
+        _length = start + length;
         _offsetType = layout.OffsetType;
+        _table = start;
         _headerSize = layout.HeaderSize;
-        _slots = _headerSize;
-        _position = _headerSize + fields * layout.OffsetSize;
-
-        WriteHeader(bytes, length, layout);
+        _slots = start + _headerSize;
+        _position = start + header;
     }
+
+    /// <summary>
+    /// Returns a writer of a table whose header and offsets, <paramref name="header"/> bytes in
+    /// <paramref name="layout"/>, lie in <paramref name="bytes"/> from <paramref name="start"/>, after
+    /// which it writes the fields forward within the <paramref name="room"/> bytes from
+    /// <paramref name="start"/>, leaving the header to the <see cref="BufferWriterTable"/> that
+    /// finishes the table
+    /// </summary>
+    internal static TableWriter Forward(byte[] bytes, int start, int room, int header, TableLayout layout) =>
+        new(bytes, layout, start, room, header);
+
+    /// <summary>The bytes written from the root's start, which are the table's length once every field is written</summary>
+    internal readonly int Position => _position - _start;
 
     /// <summary>
     /// Returns new bytes for a table of <paramref name="fields"/> fields in <paramref name="layout"/>,
@@ -112,15 +141,15 @@ public struct TableWriter
         }
 
         var bytes = new byte[length];
-        WriteHeader(bytes, (int)length, layout);
+        WriteHeader(bytes, 0, (int)length, layout);
 
         return bytes;
     }
 
-    /// <summary>Writes the header of a table of <paramref name="length"/> bytes in <paramref name="layout"/>: its length when it's sized, and then its version when it's versioned</summary>
-    private static void WriteHeader(byte[] bytes, int length, TableLayout layout)
+    /// <summary>Writes the header of a table of <paramref name="length"/> bytes in <paramref name="layout"/> at <paramref name="start"/>: its length when it's sized, and then its version when it's versioned</summary>
+    internal static void WriteHeader(byte[]? bytes, int start, int length, TableLayout layout)
     {
-        var slot = 0;
+        var slot = start;
         if (layout.Sized)
         {
             WriteSlot(bytes, slot, (uint)length, layout.OffsetType);
@@ -150,7 +179,10 @@ public struct TableWriter
         }
     }
 
-    /// <summary>The table's length, the number of bytes from the start of <see cref="Bytes"/> that hold it.</summary>
+    /// <summary>
+    /// The table's length, the number of bytes from the start of <see cref="Bytes"/> that hold it, or
+    /// of a writer of a <see cref="BufferWriterTable"/>, the length of its room.
+    /// </summary>
     /// <exception cref="BuildException">
     /// The fields didn't fill the table, as when they differ from those that the sizer counted.
     /// </exception>
@@ -159,12 +191,15 @@ public struct TableWriter
         get
         {
             CheckFilled();
-            return _length;
+            return _length - _start;
         }
     }
 
     /// <summary>The offset size, the width of offsets, counts, item ends and header slots</summary>
     private readonly int Width => _offsetType.Size;
+
+    /// <summary>The offset type of the table's offsets, counts, item ends and header slots, which a <see cref="StringCursor"/> reads its vectors' by</summary>
+    internal readonly OffsetType OffsetType => _offsetType;
 
     /// <summary>
     /// Starts the fields of a nested table or vector item of <paramref name="fields"/> fields, after
@@ -189,9 +224,9 @@ public struct TableWriter
     /// <summary>Ends the fields of the table that <see cref="StartTable"/> started.</summary>
     public void EndTable(WriterParent parent)
     {
-        // Only the root starts at 0, and only its offsets follow a header
+        // Only the root starts at _start, and only its offsets follow a header
         _table = parent.Table;
-        _slots = parent.Table == 0 ? _headerSize : parent.Table;
+        _slots = parent.Table == _start ? _start + _headerSize : parent.Table;
     }
 
     // Scalars aren't aligned, so they need no padding
@@ -347,17 +382,61 @@ public struct TableWriter
         var table = _bytes.AsSpan(0, _length);
         if ((uint)(start + width) > (uint)table.Length)
         {
-            ThrowNotAsSized(start, _length);
+            ThrowNotAsSized(start - _start, _length - _start);
         }
 
         if (!Encoding.UTF8.TryGetBytes(value, table[(start + width)..], out var count))
         {
-            ThrowNotAsSized(start, _length);
+            ThrowNotAsSized(start - _start, _length - _start);
         }
 
         WriteOffset(index, start);
         WriteSlot(start, (uint)count);
         _position = start + width + count;
+    }
+
+    /// <summary>
+    /// Writes fields <paramref name="index"/> to <paramref name="index"/> + <paramref name="count"/>
+    /// - 1, strings that follow one another, from <paramref name="strings"/>, which a
+    /// <see cref="StringScratch"/> encoded as they lie in the table, each string's count and then its
+    /// UTF-8: one copy of them all, and then each field's offset, which the count of the string
+    /// before it leads to. The sizer added them with <see cref="TableSizer.AddEncodedStrings"/>.
+    /// </summary>
+    /// <remarks>
+    /// It's for the code that tafla-gen generates, which encodes a message's strings once, and it
+    /// doesn't check the strings: bytes that aren't <paramref name="count"/> strings of the table's
+    /// offset type, such as those of fewer strings, write offsets that lead elsewhere in the table,
+    /// so the table's bytes are undefined, though never outside the writer's bytes.
+    /// </remarks>
+    /// <exception cref="BuildException">The strings end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An offset or a string's count lies outside the bytes.</exception>
+    public void SetEncodedStrings(int index, int count, ReadOnlySpan<byte> strings)
+    {
+        var position = _position;
+        strings.CopyTo(Reserve(0, strings.Length));
+
+        var width = Width;
+        var slot = _slots + index * width;
+        if (_offsetType == OffsetType.UInt32)
+        {
+            // The offset type of most tables, whose slots are written and read without a switch
+            var bytes = _bytes.AsSpan();
+            for (var field = 0; field < count; field++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes[slot..], (uint)(position - _table));
+                slot += sizeof(uint);
+                position += sizeof(uint) + (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes[position..]);
+            }
+
+            return;
+        }
+
+        for (var field = 0; field < count; field++)
+        {
+            WriteSlot(slot, (uint)(position - _table));
+            slot += width;
+            position += width + ReadSlot(position);
+        }
     }
 
     /// <summary>
@@ -383,7 +462,7 @@ public struct TableWriter
         long stringsStart = vector + (values.Length + 1L) * width;
         if (stringsStart > table.Length)
         {
-            ThrowNotAsSized(vector, _length);
+            ThrowNotAsSized(vector - _start, _length - _start);
         }
 
         var end = (int)stringsStart;
@@ -393,7 +472,7 @@ public struct TableWriter
             ArgumentNullException.ThrowIfNull(value, nameof(values));
             if (!Encoding.UTF8.TryGetBytes(value, table[end..], out var count))
             {
-                ThrowNotAsSized(vector, _length);
+                ThrowNotAsSized(vector - _start, _length - _start);
             }
 
             end += count;
@@ -424,6 +503,13 @@ public struct TableWriter
     public void SetStruct(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
 
     /// <summary>
+    /// Writes field <paramref name="index"/>, a string or a vector of strings that a
+    /// <see cref="StringCursor"/> encoded, from its bytes as they lie in the table, without padding.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    internal void SetEncoded(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
+
+    /// <summary>
     /// Returns the <paramref name="size"/> bytes of field <paramref name="index"/>, a struct, for the
     /// caller to write every one of them: its scalars, little-endian, one after another.
     /// </summary>
@@ -443,20 +529,36 @@ public struct TableWriter
     /// <see cref="TableBuilder.SetStructArray"/> writes them.
     /// </summary>
     /// <exception cref="BuildException">
-    /// The bytes aren't a whole number of structs, or the field ends past the table.
+    /// <paramref name="size"/> is 0, the bytes aren't a whole number of structs, or the field ends
+    /// past the table.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="size"/> is less than 1, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// <paramref name="size"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
     /// </exception>
-    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment)
+    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment) =>
+        bytes.CopyTo(ReserveStructArray(index, StructCount(bytes.Length, size), size, alignment));
+
+    /// <summary>
+    /// Returns the number of structs of <paramref name="size"/> bytes in <paramref name="length"/>
+    /// bytes. A size of 0 is a <see cref="BuildException"/>, as bytes that aren't a whole number of
+    /// structs are, since no number of empty structs makes up the bytes; a negative size is a
+    /// mistake of the caller.
+    /// </summary>
+    internal static int StructCount(int length, int size)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
-        if (bytes.Length % size != 0)
+        if (size < 1 || length % size != 0)
         {
-            throw BuildException.NotWholeStructs(bytes.Length, size);
+            ThrowStructsError(length, size);
         }
 
-        bytes.CopyTo(ReserveStructArray(index, bytes.Length / size, size, alignment));
+        return length / size;
+    }
+
+    [DoesNotReturn]
+    private static void ThrowStructsError(int length, int size)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+        throw BuildException.NotWholeStructs(length, size);
     }
 
     /// <summary>
@@ -584,7 +686,7 @@ public struct TableWriter
         var start = (long)_position + padding;
         if (start + byteLength > _length)
         {
-            ThrowNotAsSized(_position, _length);
+            ThrowNotAsSized(_position - _start, _length - _start);
         }
 
         if (padding != 0)
@@ -604,7 +706,7 @@ public struct TableWriter
     private readonly void WriteSlot(int position, uint value) => WriteSlot(_bytes, position, value, _offsetType);
 
     /// <summary>Writes a slot of <paramref name="offsetType"/> at <paramref name="position"/> in <paramref name="bytes"/></summary>
-    private static void WriteSlot(byte[]? bytes, int position, uint value, OffsetType offsetType)
+    internal static void WriteSlot(byte[]? bytes, int position, uint value, OffsetType offsetType)
     {
         switch (offsetType)
         {
@@ -622,11 +724,17 @@ public struct TableWriter
         }
     }
 
+    /// <summary>Reads the count of a <c>uint8</c> or <c>uint16</c> table's string at <paramref name="position"/>, which the writer wrote</summary>
+    private readonly int ReadSlot(int position) =>
+        _offsetType == OffsetType.UInt8
+            ? _bytes.AsSpan(position, sizeof(byte))[0]
+            : BinaryPrimitives.ReadUInt16LittleEndian(_bytes.AsSpan(position, sizeof(ushort)));
+
     private readonly void CheckFilled()
     {
         if (_position != _length)
         {
-            ThrowNotAsSized(_position, _length);
+            ThrowNotAsSized(_position - _start, _length - _start);
         }
     }
 

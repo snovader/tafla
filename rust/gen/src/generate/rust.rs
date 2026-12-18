@@ -13,13 +13,15 @@
 use std::collections::HashSet;
 use std::fmt::Display;
 
-use super::fixed::FixedSizes;
+use std::ops::Range;
+
+use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Scalar, ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
+    Schema, strongly_connected_components,
 };
 
 /// The runtime's crate, unless [`Options::runtime`] names another
@@ -79,9 +81,11 @@ pub fn generate(
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
     let definitions = schema.definitions.iter();
     let enums = schema.enums.iter();
+    let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     let generator = Generator {
         schema,
-        fixed: FixedSizes::new(schema, MAX_LAID_OUT),
+        wholes: whole_messages(schema, &fixed),
+        fixed,
         borrows: borrowing(schema),
         vector_components: strongly_connected_components(&schema.definitions, vectors),
         declared: definitions
@@ -135,6 +139,9 @@ struct Generator<'a> {
     /// The byte length of each nested table whose fields' sizes the schema
     /// fixes, which the generated code writes whole
     fixed: FixedSizes,
+    /// How the generated code writes each message whole, by each
+    /// definition's index, and `None` for every other definition
+    wholes: Vec<Option<WholeMessage>>,
     /// Whether each definition's fields struct borrows strings or arrays, by
     /// its index
     borrows: Vec<bool>,
@@ -170,14 +177,11 @@ impl Generator<'_> {
             .iter()
             .any(|definition| definition.kind == Kind::Table);
         // Whole messages are written without a sizer, into a writer's bytes
-        let whole = |definition: &Definition| match definition.kind {
-            Kind::Message(layout) => self.whole_message(definition, layout).is_some(),
-            Kind::Table | Kind::Struct(_) => false,
-        };
-        let has_whole = definitions.iter().any(whole);
+        let has_whole = self.wholes.iter().any(Option::is_some);
         let has_sized = definitions
             .iter()
-            .any(|definition| !definition.is_struct() && !whole(definition));
+            .zip(&self.wholes)
+            .any(|(definition, whole)| !definition.is_struct() && whole.is_none());
         // Arrays of bytes, and of bools, are read as bytes
         let has_array_view = definitions
             .iter()
@@ -274,7 +278,7 @@ impl Generator<'_> {
 
         definitions.any(|(index, definition)| {
             let inline = match definition.kind {
-                Kind::Message(layout) => self.whole_message(definition, layout).is_some(),
+                Kind::Message(_) => self.wholes[index].is_some(),
                 Kind::Table => self.fixed.table(index).is_some(),
                 Kind::Struct(_) => true,
             };
@@ -640,7 +644,7 @@ impl Generator<'_> {
                 writer.open(format!("impl {name}Fields {{"));
             }
             match definition.kind {
-                Kind::Message(layout) => self.serialize(writer, definition, layout, &generic),
+                Kind::Message(layout) => self.serialize(writer, index, layout, &generic),
                 Kind::Table => {
                     self.alignment(writer, index);
                     writer.blank();
@@ -677,7 +681,7 @@ impl Generator<'_> {
         writer.close("{");
         writer.indent();
         match definition.kind {
-            Kind::Message(layout) => self.serialize(writer, definition, layout, &generic),
+            Kind::Message(layout) => self.serialize(writer, index, layout, &generic),
             Kind::Table => self.size_and_write(writer, index, &generic),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
@@ -774,10 +778,11 @@ impl Generator<'_> {
     fn serialize(
         &self,
         writer: &mut CodeWriter,
-        definition: &Definition,
+        index: usize,
         layout: Layout,
         generic: &[Option<GenericField>],
     ) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
 
         let mut docs = vec![format!("Writes {} with every field", article(name))];
@@ -789,11 +794,20 @@ impl Generator<'_> {
             ),
         ));
         rust_doc(writer, &docs);
-        if let Some(plan) = self.whole_message(definition, layout) {
-            serialize_whole(writer, definition, layout, &plan);
+        if let Some(whole) = &self.wholes[index] {
+            serialize_whole(writer, definition, layout, whole);
             return;
         }
 
+        // Out of line, so that it reads each field from `self` where it sizes
+        // it and again where it writes it. Inlined into a caller that holds
+        // the fields as values, such as the benchmarks' codec, which builds
+        // them from its own strings, LLVM kept every field live from the
+        // sizing to its write, across the copies' calls to `memcpy()`, which
+        // spilled the bytes' pointer and length: 16 strings of 256 bytes took
+        // 142 ns to write rather than 99 ns, and 16 empty strings 56 ns
+        // rather than 39 ns.
+        writer.line("#[inline(never)]");
         writer.open("pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {");
         let fields = text(integer(&definition.fields.len()));
         let layout_constant = text(format!("{name}::LAYOUT"));
@@ -806,45 +820,6 @@ impl Generator<'_> {
         writer.blank();
         writer.line("writer.into_bytes()");
         writer.close("}");
-    }
-
-    /// How the generated code writes a message whole, at constant positions,
-    /// when its fields' sizes are all fixed, but for a string after them,
-    /// and they fit in its offset type
-    fn whole_message(&self, definition: &Definition, layout: Layout) -> Option<WholeMessage> {
-        // A field that may be left out has no position of its own
-        if definition.fields.iter().any(|field| field.optional) {
-            return None;
-        }
-
-        let width = layout.offset_type.size();
-        let header = layout.header_size();
-
-        let (string, fixed) = match definition.fields.split_last() {
-            Some((last, fixed)) if last.field_type == FieldType::String => (true, fixed),
-            _ => (false, definition.fields.as_slice()),
-        };
-        let mut sizes = Vec::with_capacity(fixed.len());
-        for field in fixed {
-            sizes.push(self.fixed.field(self.schema, field.field_type)?);
-        }
-
-        // The offsets, the fields and the string's length, after the header
-        let offsets = definition.fields.len() * width;
-        let fields: usize = sizes.iter().sum();
-        let length = offsets + fields + if string { width } else { 0 };
-        let max = usize::try_from(layout.offset_type.max_value()).unwrap_or(usize::MAX);
-        if length > MAX_LAID_OUT || header + length > max {
-            return None;
-        }
-
-        Some(WholeMessage {
-            header,
-            width,
-            sizes,
-            string,
-            length,
-        })
     }
 
     /// The alignment of a nested table, which its parent pads it to
@@ -973,11 +948,10 @@ impl Generator<'_> {
     /// fields at them, one after another, as a writer would
     fn table_to_bytes(&self, writer: &mut CodeWriter, definition: &Definition, size: usize) {
         let name = &definition.name;
-        let size_of = |field: &Field| {
-            self.fixed
-                .field(self.schema, field.field_type)
-                .expect("a whole table's fields have fixed sizes")
-        };
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a whole table's positions lie within its size");
 
         rust_doc(
             writer,
@@ -996,21 +970,17 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
-        let mut position = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let mut ranges = Vec::with_capacity(definition.fields.len());
-        for (index, field) in definition.fields.iter().enumerate() {
-            let slot = index * NESTED_OFFSET_SIZE;
+        for (index, &position) in prefix.positions().iter().enumerate() {
+            let slot = prefix.slot(index);
             writer.line(format!(
                 "bytes[{}..{}].copy_from_slice(&{}_u32.to_le_bytes());",
                 integer(&slot),
-                integer(&(slot + NESTED_OFFSET_SIZE)),
+                integer(&(slot + prefix.width())),
                 integer(&position)
             ));
-            ranges.push((field, position, position + size_of(field)));
-            position += size_of(field);
         }
 
-        for (field, start, end) in ranges {
+        for (field, Range { start, end }) in definition.fields.iter().zip(prefix.ranges()) {
             let value = format!("self.{}", identifier(&field.name));
             let bytes = match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
@@ -1757,12 +1727,14 @@ fn serialize_whole(
     writer: &mut CodeWriter,
     definition: &Definition,
     layout: Layout,
-    plan: &WholeMessage,
+    whole: &WholeMessage,
 ) {
     let name = &definition.name;
     let width_type = offset_type_name(layout.offset_type);
-    let string = plan
-        .string
+    let prefix = &whole.prefix;
+    let width = prefix.width();
+    let string = prefix
+        .has_string()
         .then(|| identifier(&definition.fields[definition.fields.len() - 1].name));
 
     // The string's length is checked before it's written in its slot
@@ -1770,7 +1742,7 @@ fn serialize_whole(
         writer.line("#[allow(clippy::cast_possible_truncation)]");
     }
     writer.open("pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {");
-    let length = integer(&(plan.header + plan.length));
+    let length = integer(&whole.length);
     let length = match &string {
         Some(string) => format!("{length} + self.{string}.len() as u64"),
         None => length,
@@ -1789,21 +1761,20 @@ fn serialize_whole(
     );
     writer.blank();
 
-    // The positions in the bytes after the header
-    writer.line(format!("let mut fixed = [0; {}];", integer(&plan.length)));
-    let mut position = definition.fields.len() * plan.width;
-    let mut offsets = Vec::with_capacity(definition.fields.len());
-    for size in plan.sizes.iter().chain(plan.string.then_some(&plan.width)) {
-        offsets.push(position);
-        position += size;
+    // The bytes after the header, which the runtime wrote, at their
+    // positions less the header's length
+    let header = prefix.header();
+    writer.line(format!(
+        "let mut fixed = [0; {}];",
+        integer(&(whole.length - header))
+    ));
+    for (index, position) in prefix.whole_positions().enumerate() {
+        let value = format!("{}_{width_type}", integer(&position));
+        slot(writer, prefix.slot(index) - header, width, &value, false);
     }
-    for (index, offset) in offsets.iter().enumerate() {
-        let value = format!("{}_{width_type}", integer(&(plan.header + offset)));
-        slot(writer, index * plan.width, plan.width, &value, false);
-    }
-    for ((field, size), &start) in definition.fields.iter().zip(&plan.sizes).zip(&offsets) {
+    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
         let value = format!("self.{}", identifier(&field.name));
-        let end = start + size;
+        let (start, end) = (range.start - header, range.end - header);
         let bytes = match field.field_type {
             FieldType::Scalar(Scalar::Bool) => {
                 writer.line(format!("fixed[{}] = u8::from({value});", integer(&start)));
@@ -1820,9 +1791,9 @@ fn serialize_whole(
         ));
     }
     // The string's length is the last offset's field
-    if let (Some(string), Some(&start)) = (&string, offsets.last()) {
+    if let (Some(string), Some(count)) = (&string, prefix.string()) {
         let value = format!("self.{string}.len() as {width_type}");
-        slot(writer, start, plan.width, &value, true);
+        slot(writer, count - header, width, &value, true);
     }
     writer.line("bytes.extend_from_slice(&fixed);");
     if let Some(string) = &string {
@@ -1835,20 +1806,25 @@ fn serialize_whole(
     writer.close("}");
 }
 
-/// A message that the generated code writes whole, at constant positions
+/// A message that the generated code writes whole, at constant positions:
+/// one of fields whose sizes the schema fixes, but for a string after them,
+/// which fit in its offset type and in [`MAX_LAID_OUT`] bytes after its
+/// header
 struct WholeMessage {
-    /// The byte length of its header's slots, which the runtime writes
-    header: usize,
-    /// The width of its offsets and of its string's length
-    width: usize,
-    /// The sizes of its fields of fixed size, which are all its fields but a
-    /// string after them
-    sizes: Vec<usize>,
-    /// Whether a string follows those fields
-    string: bool,
-    /// The byte length of its offsets, of those fields, and of the string's
-    /// length, after the header: all of it but the string's bytes
+    /// Its fields of fixed size, which are all its fields but the string
+    prefix: FixedPrefix,
+    /// Its byte length, header included, but for the string's bytes
     length: usize,
+}
+
+/// How the generated code writes each message whole, by each definition's
+/// index, and `None` for every other definition
+fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessage>> {
+    fixed.whole_messages(schema, |_, prefix| {
+        let length = prefix.whole(usize::MAX)?;
+        // The array of the bytes after the header is copied on the stack
+        (length - prefix.header() <= MAX_LAID_OUT).then_some(WholeMessage { prefix, length })
+    })
 }
 
 /// Writes `value`, an expression of an offset type of `width` bytes, into

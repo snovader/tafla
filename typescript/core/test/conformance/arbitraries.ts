@@ -20,11 +20,7 @@ import { buildTable } from './tables.ts';
 // They cover every layout, value and nesting that the format allows, in tables
 // small enough to keep the tests fast.
 
-export const OFFSET_TYPES: readonly OffsetType[] = [
-    'uint8',
-    'uint16',
-    'uint32'
-];
+export const OFFSET_TYPES: OffsetType[] = ['uint8', 'uint16', 'uint32'];
 
 /**
  * The largest value of each offset type, which is also the longest table that
@@ -50,8 +46,8 @@ export const SCALAR_TYPES: readonly ScalarType[] = [
     'float64'
 ];
 
-const FROMS: ReadonlyArray<NestedTable['from']> = ['builder', 'bytes'];
-const ALIGNMENTS: readonly Alignment[] = [1, 2, 4, 8];
+const FROMS: Array<NestedTable['from']> = ['builder', 'bytes'];
+const ALIGNMENTS: Alignment[] = [1, 2, 4, 8];
 
 const FIELDS_PER_TABLE = 6;
 const ITEMS_PER_VECTOR = 3;
@@ -89,7 +85,7 @@ export const SCALAR_VALUES: {
 };
 
 /** Values of each scalar type as descriptions hold them */
-const VALUES: Readonly<Record<ScalarType, fc.Arbitrary<JsonNumber>>> = {
+const VALUES: Record<ScalarType, fc.Arbitrary<JsonNumber>> = {
     int8: SCALAR_VALUES.int8,
     uint8: SCALAR_VALUES.uint8,
     int16: SCALAR_VALUES.int16,
@@ -224,7 +220,7 @@ export const STRUCT_ARRAY_FIELDS: fc.Arbitrary<FieldDescription> =
 type Header = Pick<TableDescription, 'layout' | 'version'>;
 
 /** Every layout of the offset types, with versions that fit their slots */
-function headers(offsetTypes: readonly OffsetType[]): fc.Arbitrary<Header> {
+function headers(offsetTypes: OffsetType[]): fc.Arbitrary<Header> {
     return fc.oneof(
         ...offsetTypes.map(offsetType =>
             fc
@@ -249,7 +245,7 @@ function headerOf(layout: LayoutDescription, version: number): Header {
  * with its parent's offset type is read in place, and any other from its
  * position, as the conformance suite reads them.
  */
-function headerless(offsetTypes: readonly OffsetType[]): fc.Arbitrary<Header> {
+function headerless(offsetTypes: OffsetType[]): fc.Arbitrary<Header> {
     return fc.constantFrom(...offsetTypes).map((offsetType): Header => ({
         layout: { sized: false, versioned: false, offsetType }
     }));
@@ -369,7 +365,7 @@ export function fitsItsLayout(table: TableDescription): boolean {
 
 export interface TableOptions {
     /** The offset types of the table, and not of the tables nested in it */
-    offsetTypes?: readonly OffsetType[];
+    offsetTypes?: OffsetType[];
     /** Whether the table has no header, as `setTable()` requires */
     headerless?: boolean;
     minFields?: number;

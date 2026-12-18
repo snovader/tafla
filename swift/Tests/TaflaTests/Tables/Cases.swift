@@ -19,6 +19,8 @@ struct Suite: Sendable {
     var equivalent: [ChangedCase] = []
     var invalid: [ChangedCase] = []
     var conversions: [Conversion] = []
+    var reads: [SuiteRead] = []
+    var rejections: [Rejection] = []
 
     /// The suite, loaded once
     static let shared: Suite = {
@@ -56,7 +58,8 @@ struct Suite: Sendable {
                         name: try changed["name"].string,
                         bytes: try read(changed["file"], in: directory),
                         validCase: try changed["case"].string,
-                        field: key == "invalid" ? try changed["field"].int : 0
+                        field: key == "invalid" ? try changed["field"].int : 0,
+                        error: changed.has("error") ? try parseDecodeError(changed["error"]) : nil
                     )
                 )
             }
@@ -71,6 +74,13 @@ struct Suite: Sendable {
                     bytes: try conversion["bytes"].array.map { UInt8(try $0.int) }
                 )
             )
+        }
+
+        for read in try suite["reads"].array {
+            reads.append(try SuiteRead(read))
+        }
+        for rejection in try suite["rejections"].array {
+            rejections.append(try Rejection(rejection))
         }
     }
 
@@ -93,12 +103,14 @@ struct ValidCase: Sendable {
 }
 
 /// A table whose bytes differ from those of a valid case, which describes
-/// them. `field` is the root field that fails to read, for an invalid case.
+/// them. `field` is the root field that fails to read, for an invalid case,
+/// with `error`, when the case describes it.
 struct ChangedCase: Sendable {
     var name: String
     var bytes: [UInt8]
     var validCase: String
     var field: Int
+    var error: DecodeError?
 }
 
 /// A value that a writer converts to `type`, which doesn't hold it, and the
@@ -215,21 +227,27 @@ enum JSON: Decodable {
     }
 }
 
-private func parseTable(_ json: JSON, name: String) throws -> Table {
-    let layout = try json["layout"]
-    let offsetType: OffsetType =
-        switch try layout["offsetType"].string {
-        case "uint8": .uint8
-        case "uint16": .uint16
-        case "uint32": .uint32
-        case let other: throw ParseError(description: "\(name): an offset type \(other)")
-        }
-
-    let tableLayout = TableLayout(
+/// A layout, whose version is 0 when it's versioned, since readers read
+/// tables of any version
+func parseLayout(_ layout: JSON) throws -> TableLayout {
+    TableLayout(
         sized: try layout["sized"].bool,
         version: try layout["versioned"].bool ? 0 : nil,
-        offsetType: offsetType
+        offsetType: try parseOffsetType(layout["offsetType"])
     )
+}
+
+func parseOffsetType(_ json: JSON) throws -> OffsetType {
+    switch try json.string {
+    case "uint8": .uint8
+    case "uint16": .uint16
+    case "uint32": .uint32
+    case let other: throw ParseError(description: "An offset type \(other)")
+    }
+}
+
+private func parseTable(_ json: JSON, name: String) throws -> Table {
+    let tableLayout = try parseLayout(json["layout"])
 
     return Table(
         layout: tableLayout,
@@ -239,7 +257,7 @@ private func parseTable(_ json: JSON, name: String) throws -> Table {
     )
 }
 
-private func parseField(_ json: JSON, name: String) throws -> Field {
+func parseField(_ json: JSON, name: String) throws -> Field {
     let type = try json["type"].string
 
     if let scalarType = scalarType(named: type) {

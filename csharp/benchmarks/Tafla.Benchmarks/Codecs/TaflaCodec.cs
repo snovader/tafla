@@ -9,13 +9,23 @@ namespace Tafla.Benchmarks.Codecs;
 /// getters, as the runtime's README shows. Nested tables and vector items are recorded in place among
 /// their parent's fields, with <see cref="TableBuilder.SetTable(int, System.Action{TableBuilder.Item})"/>
 /// and <see cref="TableBuilder.SetVector(int, int, System.Action{TableBuilder.Item, int})"/>, whose
-/// lambdas capture what they set, as Go's and Java's codecs record them. Columns are read in place and
+/// lambdas capture what they set, as Go's and Java's codecs record them. The comparison's nested
+/// writes compare these writers of the document and the vector with ones that nest a builder of each
+/// table, and the vector's with one that passes the lambdas their state. Columns are read in place and
 /// copied into the document's arrays, and vector items are read in place, each with a reader of its
 /// bytes. The structs and the fixed-size
 /// record are written with <see cref="BinaryPrimitives"/>, and read from
-/// <see cref="TableReader.GetStructArray"/>'s bytes and with the getters.
+/// <see cref="TableReader.GetStructArray"/>'s bytes and with the getters. The strings suite's
+/// strings are a table of string fields, set with <see cref="TableBuilder.SetString"/> and read with
+/// <see cref="TableReader.GetString"/>.
 /// </summary>
-internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct TaflaCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     /// <summary>The document's header: its length and version</summary>
     public const uint DocumentVersion = 1;
@@ -79,6 +89,28 @@ internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, 
         return builder.ToArray();
     }
 
+    /// <summary>
+    /// Writes the bytes of <see cref="SerializeDocument"/> with a builder of the columns' own, which
+    /// <see cref="TableBuilder.SetTable(TableBuilder)"/> copies into the document's.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static byte[] SerializeDocumentFromBuilders(Document document)
+    {
+        var builder = new TableBuilder(4, DocumentLayout);
+        builder.SetFloat64(document.X);
+        builder.SetFloat64(document.Y);
+        builder.SetString(document.Name);
+
+        var columns = new TableBuilder(4);
+        columns.SetInt64(document.Base);
+        columns.SetUInt32Array(document.Keys);
+        columns.SetFloat32Array(document.A);
+        columns.SetFloat32Array(document.B);
+        builder.SetTable(columns);
+
+        return builder.ToArray();
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Document DeserializeDocument(byte[] bytes)
     {
@@ -117,6 +149,52 @@ internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, 
         return builder.ToArray();
     }
 
+    /// <summary>
+    /// Writes the bytes of <see cref="SerializeList"/> with a builder of each item's own, and of its
+    /// pair's, which <see cref="TableBuilder.SetVector(ReadOnlySpan{NestedTable})"/> and
+    /// <see cref="TableBuilder.SetTable(TableBuilder)"/> copy into their parents.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static byte[] SerializeListFromBuilders(ItemList list)
+    {
+        var items = list.Items;
+
+        var tables = new NestedTable[items.Length];
+        for (var index = 0; index < items.Length; index++)
+        {
+            var input = items[index];
+
+            var pair = new TableBuilder(2);
+            pair.SetFloat32(input.First);
+            pair.SetFloat32(input.Second);
+
+            var item = new TableBuilder(2);
+            item.SetFloat32(input.Value);
+            item.SetTable(pair);
+            tables[index] = NestedTable.FromBuilder(item);
+        }
+
+        var builder = new TableBuilder(1);
+        builder.SetVector(tables);
+
+        return builder.ToArray();
+    }
+
+    /// <summary>
+    /// Records the items and their pairs in place, as <see cref="SerializeList"/> does, with the
+    /// overloads that pass their state to <see langword="static"/> lambdas, which allocate no closures.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static byte[] SerializeListWithState(ItemList list)
+    {
+        var items = list.Items;
+
+        var builder = new TableBuilder(1);
+        builder.SetVector(items.Length, 2, items, static (item, index, inputs) => SetItemWithState(item, inputs[index]));
+
+        return builder.ToArray();
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public ItemList DeserializeList(byte[] bytes)
     {
@@ -143,6 +221,21 @@ internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, 
             {
                 pair.SetFloat32(input.First);
                 pair.SetFloat32(input.Second);
+            }
+        );
+    }
+
+    /// <summary>Records an item of the vector, and its pair, in place, from the pair's state.</summary>
+    private static void SetItemWithState(TableBuilder.Item item, Item input)
+    {
+        item.SetFloat32(input.Value);
+        item.SetTable(
+            2,
+            input,
+            static (pair, values) =>
+            {
+                pair.SetFloat32(values.First);
+                pair.SetFloat32(values.Second);
             }
         );
     }
@@ -220,6 +313,33 @@ internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, 
             reader.GetFloat32(reader.FieldOffset(pair, 0)),
             reader.GetFloat32(reader.FieldOffset(pair, 1))
         );
+    }
+
+    /// <summary>A table of the strings, each a string field, rather than a vector of strings.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings)
+    {
+        var builder = new TableBuilder(strings.Length);
+        foreach (var value in strings)
+        {
+            builder.SetString(value);
+        }
+
+        return builder.ToArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes)
+    {
+        var reader = new TableReader(bytes);
+
+        var strings = new string[StringShapes.Count];
+        for (var index = 0; index < strings.Length; index++)
+        {
+            strings[index] = reader.GetString(reader.RootOffset(index));
+        }
+
+        return strings;
     }
 
     /// <summary>Returns the bytes of the structs, in place.</summary>

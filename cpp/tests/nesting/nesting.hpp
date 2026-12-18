@@ -9,42 +9,10 @@
 #include <string_view>
 #include <vector>
 
-#include <tafla/tafla.hpp>
+#include <tafla/generated.hpp>
 
 namespace nesting {
 class Leaf;
-class Level62;
-class Level61;
-class Level60;
-class Level59;
-class Level58;
-class Level57;
-class Level56;
-class Level55;
-class Level54;
-class Level53;
-class Level52;
-class Level51;
-class Level50;
-class Level49;
-class Level48;
-class Level47;
-class Level46;
-class Level45;
-class Level44;
-class Level43;
-class Level42;
-class Level41;
-class Level40;
-class Level39;
-class Level38;
-class Level37;
-class Level36;
-class Level35;
-class Level34;
-class Level33;
-class Level32;
-class Level31;
 class Level30;
 class Level29;
 class Level28;
@@ -77,38 +45,6 @@ class Level2;
 class Level1;
 class Root;
 struct LeafFields;
-struct Level62Fields;
-struct Level61Fields;
-struct Level60Fields;
-struct Level59Fields;
-struct Level58Fields;
-struct Level57Fields;
-struct Level56Fields;
-struct Level55Fields;
-struct Level54Fields;
-struct Level53Fields;
-struct Level52Fields;
-struct Level51Fields;
-struct Level50Fields;
-struct Level49Fields;
-struct Level48Fields;
-struct Level47Fields;
-struct Level46Fields;
-struct Level45Fields;
-struct Level44Fields;
-struct Level43Fields;
-struct Level42Fields;
-struct Level41Fields;
-struct Level40Fields;
-struct Level39Fields;
-struct Level38Fields;
-struct Level37Fields;
-struct Level36Fields;
-struct Level35Fields;
-struct Level34Fields;
-struct Level33Fields;
-struct Level32Fields;
-struct Level31Fields;
 struct Level30Fields;
 struct Level29Fields;
 struct Level28Fields;
@@ -231,102 +167,6 @@ using Level29Vector = ::tafla::TableVector<Level29>;
 /** A vector of `Level30`s, which reads each item when it's asked for */
 using Level30Vector = ::tafla::TableVector<Level30>;
 
-/** A vector of `Level31`s, which reads each item when it's asked for */
-using Level31Vector = ::tafla::TableVector<Level31>;
-
-/** A vector of `Level32`s, which reads each item when it's asked for */
-using Level32Vector = ::tafla::TableVector<Level32>;
-
-/** A vector of `Level33`s, which reads each item when it's asked for */
-using Level33Vector = ::tafla::TableVector<Level33>;
-
-/** A vector of `Level34`s, which reads each item when it's asked for */
-using Level34Vector = ::tafla::TableVector<Level34>;
-
-/** A vector of `Level35`s, which reads each item when it's asked for */
-using Level35Vector = ::tafla::TableVector<Level35>;
-
-/** A vector of `Level36`s, which reads each item when it's asked for */
-using Level36Vector = ::tafla::TableVector<Level36>;
-
-/** A vector of `Level37`s, which reads each item when it's asked for */
-using Level37Vector = ::tafla::TableVector<Level37>;
-
-/** A vector of `Level38`s, which reads each item when it's asked for */
-using Level38Vector = ::tafla::TableVector<Level38>;
-
-/** A vector of `Level39`s, which reads each item when it's asked for */
-using Level39Vector = ::tafla::TableVector<Level39>;
-
-/** A vector of `Level40`s, which reads each item when it's asked for */
-using Level40Vector = ::tafla::TableVector<Level40>;
-
-/** A vector of `Level41`s, which reads each item when it's asked for */
-using Level41Vector = ::tafla::TableVector<Level41>;
-
-/** A vector of `Level42`s, which reads each item when it's asked for */
-using Level42Vector = ::tafla::TableVector<Level42>;
-
-/** A vector of `Level43`s, which reads each item when it's asked for */
-using Level43Vector = ::tafla::TableVector<Level43>;
-
-/** A vector of `Level44`s, which reads each item when it's asked for */
-using Level44Vector = ::tafla::TableVector<Level44>;
-
-/** A vector of `Level45`s, which reads each item when it's asked for */
-using Level45Vector = ::tafla::TableVector<Level45>;
-
-/** A vector of `Level46`s, which reads each item when it's asked for */
-using Level46Vector = ::tafla::TableVector<Level46>;
-
-/** A vector of `Level47`s, which reads each item when it's asked for */
-using Level47Vector = ::tafla::TableVector<Level47>;
-
-/** A vector of `Level48`s, which reads each item when it's asked for */
-using Level48Vector = ::tafla::TableVector<Level48>;
-
-/** A vector of `Level49`s, which reads each item when it's asked for */
-using Level49Vector = ::tafla::TableVector<Level49>;
-
-/** A vector of `Level50`s, which reads each item when it's asked for */
-using Level50Vector = ::tafla::TableVector<Level50>;
-
-/** A vector of `Level51`s, which reads each item when it's asked for */
-using Level51Vector = ::tafla::TableVector<Level51>;
-
-/** A vector of `Level52`s, which reads each item when it's asked for */
-using Level52Vector = ::tafla::TableVector<Level52>;
-
-/** A vector of `Level53`s, which reads each item when it's asked for */
-using Level53Vector = ::tafla::TableVector<Level53>;
-
-/** A vector of `Level54`s, which reads each item when it's asked for */
-using Level54Vector = ::tafla::TableVector<Level54>;
-
-/** A vector of `Level55`s, which reads each item when it's asked for */
-using Level55Vector = ::tafla::TableVector<Level55>;
-
-/** A vector of `Level56`s, which reads each item when it's asked for */
-using Level56Vector = ::tafla::TableVector<Level56>;
-
-/** A vector of `Level57`s, which reads each item when it's asked for */
-using Level57Vector = ::tafla::TableVector<Level57>;
-
-/** A vector of `Level58`s, which reads each item when it's asked for */
-using Level58Vector = ::tafla::TableVector<Level58>;
-
-/** A vector of `Level59`s, which reads each item when it's asked for */
-using Level59Vector = ::tafla::TableVector<Level59>;
-
-/** A vector of `Level60`s, which reads each item when it's asked for */
-using Level60Vector = ::tafla::TableVector<Level60>;
-
-/** A vector of `Level61`s, which reads each item when it's asked for */
-using Level61Vector = ::tafla::TableVector<Level61>;
-
-/** A vector of `Level62`s, which reads each item when it's asked for */
-using Level62Vector = ::tafla::TableVector<Level62>;
-
 /** A vector of `Leaf`s, which reads each item when it's asked for */
 using LeafVector = ::tafla::TableVector<Leaf>;
 
@@ -362,8 +202,13 @@ struct LeafFields {
     /** Adds a `Leaf` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Leaf` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Leaf` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Leaf` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 5;
@@ -375,20 +220,20 @@ struct LeafFields {
     void to_bytes(std::uint8_t* bytes_) const noexcept;
 };
 
-class Level62 {
+class Level30 {
 public:
     /**
      * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
      * start, which the positions of its decode errors count from.
      */
-    constexpr Level62(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+    constexpr Level30(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
         : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
 
     /**
      * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
      * before they're read
      */
-    constexpr Level62() noexcept = default;
+    constexpr Level30() noexcept = default;
 
     /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
     [[nodiscard]] TAFLA_ALWAYS_INLINE Leaf level() const;
@@ -411,29 +256,34 @@ private:
     std::span<const std::uint8_t> bytes_;
 };
 
-/** The fields of a `Level62`, to write */
-struct Level62Fields {
+/** The fields of a `Level30`, to write */
+struct Level30Fields {
     LeafFields level;
     std::span<const LeafFields> first{};
     std::span<const LeafFields> second{};
 
-    /** The alignment that a parent pads a `Level62` to: the largest alignment of its arrays and nested tables, or 1 */
+    /** The alignment that a parent pads a `Level30` to: the largest alignment of its arrays and nested tables, or 1 */
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
 
-    /** Adds a `Level62` to its parent's sizer, after the field or vector that holds it */
+    /** Adds a `Level30` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level62` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level30` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
 /**
- * The fields of a `Level62`, to write, as `Level62Fields` holds them, but whose `first` and `second` can be views of
+ * The fields of a `Level30`, to write, as `Level30Fields` holds them, but whose `first` and `second` can be views of
  * any items that convert into their items rather than spans of them
  */
 template <class T = std::span<const LeafFields>, class U = std::span<const LeafFields>>
-struct Level62Fields {
+struct Level30Fields {
     LeafFields level;
     /**
      * A view of `LeafFields`, or of any items that convert into them, such as `std::views::transform()` of the caller's
@@ -443,2662 +293,6 @@ struct Level62Fields {
     /**
      * A view of `LeafFields`, or of any items that convert into them, such as `std::views::transform()` of the caller's
      * own: a `std::span` of `LeafFields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level62` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level62` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level62` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level61 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level61(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level61() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level62 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level62Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level62Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level61`, to write */
-struct Level61Fields {
-    Level62Fields level;
-    std::span<const Level62Fields> first{};
-    std::span<const Level62Fields> second{};
-
-    /** The alignment that a parent pads a `Level61` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level61` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level61` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level61`, to write, as `Level61Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level62Fields>, class U = std::span<const ::nesting::Level62Fields>>
-struct Level61Fields {
-    ::nesting::Level62Fields level;
-    /**
-     * A view of `Level62Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level62Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level62Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level62Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level61` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level61` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level61` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level60 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level60(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level60() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level61 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level61Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level61Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level60`, to write */
-struct Level60Fields {
-    Level61Fields level;
-    std::span<const Level61Fields> first{};
-    std::span<const Level61Fields> second{};
-
-    /** The alignment that a parent pads a `Level60` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level60` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level60` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level60`, to write, as `Level60Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level61Fields>, class U = std::span<const ::nesting::Level61Fields>>
-struct Level60Fields {
-    ::nesting::Level61Fields level;
-    /**
-     * A view of `Level61Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level61Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level61Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level61Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level60` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level60` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level60` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level59 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level59(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level59() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level60 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level60Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level60Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level59`, to write */
-struct Level59Fields {
-    Level60Fields level;
-    std::span<const Level60Fields> first{};
-    std::span<const Level60Fields> second{};
-
-    /** The alignment that a parent pads a `Level59` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level59` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level59` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level59`, to write, as `Level59Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level60Fields>, class U = std::span<const ::nesting::Level60Fields>>
-struct Level59Fields {
-    ::nesting::Level60Fields level;
-    /**
-     * A view of `Level60Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level60Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level60Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level60Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level59` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level59` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level59` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level58 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level58(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level58() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level59 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level59Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level59Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level58`, to write */
-struct Level58Fields {
-    Level59Fields level;
-    std::span<const Level59Fields> first{};
-    std::span<const Level59Fields> second{};
-
-    /** The alignment that a parent pads a `Level58` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level58` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level58` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level58`, to write, as `Level58Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level59Fields>, class U = std::span<const ::nesting::Level59Fields>>
-struct Level58Fields {
-    ::nesting::Level59Fields level;
-    /**
-     * A view of `Level59Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level59Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level59Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level59Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level58` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level58` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level58` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level57 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level57(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level57() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level58 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level58Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level58Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level57`, to write */
-struct Level57Fields {
-    Level58Fields level;
-    std::span<const Level58Fields> first{};
-    std::span<const Level58Fields> second{};
-
-    /** The alignment that a parent pads a `Level57` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level57` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level57` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level57`, to write, as `Level57Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level58Fields>, class U = std::span<const ::nesting::Level58Fields>>
-struct Level57Fields {
-    ::nesting::Level58Fields level;
-    /**
-     * A view of `Level58Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level58Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level58Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level58Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level57` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level57` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level57` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level56 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level56(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level56() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level57 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level57Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level57Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level56`, to write */
-struct Level56Fields {
-    Level57Fields level;
-    std::span<const Level57Fields> first{};
-    std::span<const Level57Fields> second{};
-
-    /** The alignment that a parent pads a `Level56` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level56` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level56` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level56`, to write, as `Level56Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level57Fields>, class U = std::span<const ::nesting::Level57Fields>>
-struct Level56Fields {
-    ::nesting::Level57Fields level;
-    /**
-     * A view of `Level57Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level57Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level57Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level57Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level56` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level56` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level56` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level55 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level55(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level55() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level56 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level56Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level56Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level55`, to write */
-struct Level55Fields {
-    Level56Fields level;
-    std::span<const Level56Fields> first{};
-    std::span<const Level56Fields> second{};
-
-    /** The alignment that a parent pads a `Level55` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level55` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level55` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level55`, to write, as `Level55Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level56Fields>, class U = std::span<const ::nesting::Level56Fields>>
-struct Level55Fields {
-    ::nesting::Level56Fields level;
-    /**
-     * A view of `Level56Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level56Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level56Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level56Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level55` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level55` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level55` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level54 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level54(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level54() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level55 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level55Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level55Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level54`, to write */
-struct Level54Fields {
-    Level55Fields level;
-    std::span<const Level55Fields> first{};
-    std::span<const Level55Fields> second{};
-
-    /** The alignment that a parent pads a `Level54` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level54` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level54` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level54`, to write, as `Level54Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level55Fields>, class U = std::span<const ::nesting::Level55Fields>>
-struct Level54Fields {
-    ::nesting::Level55Fields level;
-    /**
-     * A view of `Level55Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level55Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level55Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level55Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level54` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level54` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level54` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level53 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level53(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level53() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level54 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level54Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level54Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level53`, to write */
-struct Level53Fields {
-    Level54Fields level;
-    std::span<const Level54Fields> first{};
-    std::span<const Level54Fields> second{};
-
-    /** The alignment that a parent pads a `Level53` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level53` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level53` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level53`, to write, as `Level53Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level54Fields>, class U = std::span<const ::nesting::Level54Fields>>
-struct Level53Fields {
-    ::nesting::Level54Fields level;
-    /**
-     * A view of `Level54Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level54Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level54Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level54Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level53` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level53` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level53` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level52 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level52(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level52() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level53 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level53Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level53Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level52`, to write */
-struct Level52Fields {
-    Level53Fields level;
-    std::span<const Level53Fields> first{};
-    std::span<const Level53Fields> second{};
-
-    /** The alignment that a parent pads a `Level52` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level52` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level52` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level52`, to write, as `Level52Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level53Fields>, class U = std::span<const ::nesting::Level53Fields>>
-struct Level52Fields {
-    ::nesting::Level53Fields level;
-    /**
-     * A view of `Level53Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level53Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level53Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level53Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level52` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level52` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level52` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level51 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level51(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level51() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level52 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level52Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level52Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level51`, to write */
-struct Level51Fields {
-    Level52Fields level;
-    std::span<const Level52Fields> first{};
-    std::span<const Level52Fields> second{};
-
-    /** The alignment that a parent pads a `Level51` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level51` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level51` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level51`, to write, as `Level51Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level52Fields>, class U = std::span<const ::nesting::Level52Fields>>
-struct Level51Fields {
-    ::nesting::Level52Fields level;
-    /**
-     * A view of `Level52Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level52Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level52Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level52Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level51` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level51` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level51` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level50 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level50(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level50() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level51 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level51Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level51Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level50`, to write */
-struct Level50Fields {
-    Level51Fields level;
-    std::span<const Level51Fields> first{};
-    std::span<const Level51Fields> second{};
-
-    /** The alignment that a parent pads a `Level50` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level50` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level50` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level50`, to write, as `Level50Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level51Fields>, class U = std::span<const ::nesting::Level51Fields>>
-struct Level50Fields {
-    ::nesting::Level51Fields level;
-    /**
-     * A view of `Level51Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level51Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level51Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level51Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level50` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level50` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level50` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level49 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level49(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level49() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level50 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level50Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level50Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level49`, to write */
-struct Level49Fields {
-    Level50Fields level;
-    std::span<const Level50Fields> first{};
-    std::span<const Level50Fields> second{};
-
-    /** The alignment that a parent pads a `Level49` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level49` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level49` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level49`, to write, as `Level49Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level50Fields>, class U = std::span<const ::nesting::Level50Fields>>
-struct Level49Fields {
-    ::nesting::Level50Fields level;
-    /**
-     * A view of `Level50Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level50Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level50Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level50Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level49` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level49` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level49` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level48 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level48(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level48() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level49 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level49Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level49Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level48`, to write */
-struct Level48Fields {
-    Level49Fields level;
-    std::span<const Level49Fields> first{};
-    std::span<const Level49Fields> second{};
-
-    /** The alignment that a parent pads a `Level48` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level48` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level48` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level48`, to write, as `Level48Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level49Fields>, class U = std::span<const ::nesting::Level49Fields>>
-struct Level48Fields {
-    ::nesting::Level49Fields level;
-    /**
-     * A view of `Level49Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level49Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level49Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level49Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level48` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level48` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level48` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level47 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level47(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level47() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level48 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level48Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level48Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level47`, to write */
-struct Level47Fields {
-    Level48Fields level;
-    std::span<const Level48Fields> first{};
-    std::span<const Level48Fields> second{};
-
-    /** The alignment that a parent pads a `Level47` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level47` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level47` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level47`, to write, as `Level47Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level48Fields>, class U = std::span<const ::nesting::Level48Fields>>
-struct Level47Fields {
-    ::nesting::Level48Fields level;
-    /**
-     * A view of `Level48Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level48Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level48Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level48Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level47` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level47` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level47` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level46 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level46(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level46() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level47 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level47Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level47Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level46`, to write */
-struct Level46Fields {
-    Level47Fields level;
-    std::span<const Level47Fields> first{};
-    std::span<const Level47Fields> second{};
-
-    /** The alignment that a parent pads a `Level46` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level46` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level46` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level46`, to write, as `Level46Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level47Fields>, class U = std::span<const ::nesting::Level47Fields>>
-struct Level46Fields {
-    ::nesting::Level47Fields level;
-    /**
-     * A view of `Level47Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level47Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level47Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level47Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level46` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level46` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level46` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level45 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level45(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level45() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level46 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level46Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level46Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level45`, to write */
-struct Level45Fields {
-    Level46Fields level;
-    std::span<const Level46Fields> first{};
-    std::span<const Level46Fields> second{};
-
-    /** The alignment that a parent pads a `Level45` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level45` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level45` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level45`, to write, as `Level45Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level46Fields>, class U = std::span<const ::nesting::Level46Fields>>
-struct Level45Fields {
-    ::nesting::Level46Fields level;
-    /**
-     * A view of `Level46Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level46Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level46Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level46Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level45` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level45` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level45` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level44 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level44(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level44() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level45 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level45Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level45Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level44`, to write */
-struct Level44Fields {
-    Level45Fields level;
-    std::span<const Level45Fields> first{};
-    std::span<const Level45Fields> second{};
-
-    /** The alignment that a parent pads a `Level44` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level44` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level44` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level44`, to write, as `Level44Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level45Fields>, class U = std::span<const ::nesting::Level45Fields>>
-struct Level44Fields {
-    ::nesting::Level45Fields level;
-    /**
-     * A view of `Level45Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level45Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level45Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level45Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level44` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level44` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level44` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level43 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level43(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level43() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level44 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level44Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level44Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level43`, to write */
-struct Level43Fields {
-    Level44Fields level;
-    std::span<const Level44Fields> first{};
-    std::span<const Level44Fields> second{};
-
-    /** The alignment that a parent pads a `Level43` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level43` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level43` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level43`, to write, as `Level43Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level44Fields>, class U = std::span<const ::nesting::Level44Fields>>
-struct Level43Fields {
-    ::nesting::Level44Fields level;
-    /**
-     * A view of `Level44Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level44Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level44Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level44Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level43` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level43` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level43` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level42 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level42(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level42() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level43 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level43Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level43Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level42`, to write */
-struct Level42Fields {
-    Level43Fields level;
-    std::span<const Level43Fields> first{};
-    std::span<const Level43Fields> second{};
-
-    /** The alignment that a parent pads a `Level42` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level42` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level42` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level42`, to write, as `Level42Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level43Fields>, class U = std::span<const ::nesting::Level43Fields>>
-struct Level42Fields {
-    ::nesting::Level43Fields level;
-    /**
-     * A view of `Level43Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level43Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level43Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level43Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level42` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level42` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level42` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level41 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level41(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level41() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level42 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level42Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level42Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level41`, to write */
-struct Level41Fields {
-    Level42Fields level;
-    std::span<const Level42Fields> first{};
-    std::span<const Level42Fields> second{};
-
-    /** The alignment that a parent pads a `Level41` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level41` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level41` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level41`, to write, as `Level41Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level42Fields>, class U = std::span<const ::nesting::Level42Fields>>
-struct Level41Fields {
-    ::nesting::Level42Fields level;
-    /**
-     * A view of `Level42Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level42Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level42Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level42Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level41` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level41` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level41` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level40 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level40(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level40() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level41 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level41Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level41Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level40`, to write */
-struct Level40Fields {
-    Level41Fields level;
-    std::span<const Level41Fields> first{};
-    std::span<const Level41Fields> second{};
-
-    /** The alignment that a parent pads a `Level40` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level40` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level40` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level40`, to write, as `Level40Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level41Fields>, class U = std::span<const ::nesting::Level41Fields>>
-struct Level40Fields {
-    ::nesting::Level41Fields level;
-    /**
-     * A view of `Level41Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level41Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level41Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level41Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level40` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level40` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level40` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level39 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level39(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level39() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level40 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level40Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level40Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level39`, to write */
-struct Level39Fields {
-    Level40Fields level;
-    std::span<const Level40Fields> first{};
-    std::span<const Level40Fields> second{};
-
-    /** The alignment that a parent pads a `Level39` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level39` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level39` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level39`, to write, as `Level39Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level40Fields>, class U = std::span<const ::nesting::Level40Fields>>
-struct Level39Fields {
-    ::nesting::Level40Fields level;
-    /**
-     * A view of `Level40Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level40Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level40Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level40Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level39` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level39` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level39` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level38 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level38(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level38() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level39 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level39Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level39Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level38`, to write */
-struct Level38Fields {
-    Level39Fields level;
-    std::span<const Level39Fields> first{};
-    std::span<const Level39Fields> second{};
-
-    /** The alignment that a parent pads a `Level38` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level38` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level38` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level38`, to write, as `Level38Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level39Fields>, class U = std::span<const ::nesting::Level39Fields>>
-struct Level38Fields {
-    ::nesting::Level39Fields level;
-    /**
-     * A view of `Level39Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level39Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level39Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level39Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level38` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level38` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level38` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level37 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level37(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level37() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level38 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level38Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level38Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level37`, to write */
-struct Level37Fields {
-    Level38Fields level;
-    std::span<const Level38Fields> first{};
-    std::span<const Level38Fields> second{};
-
-    /** The alignment that a parent pads a `Level37` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level37` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level37` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level37`, to write, as `Level37Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level38Fields>, class U = std::span<const ::nesting::Level38Fields>>
-struct Level37Fields {
-    ::nesting::Level38Fields level;
-    /**
-     * A view of `Level38Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level38Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level38Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level38Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level37` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level37` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level37` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level36 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level36(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level36() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level37 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level37Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level37Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level36`, to write */
-struct Level36Fields {
-    Level37Fields level;
-    std::span<const Level37Fields> first{};
-    std::span<const Level37Fields> second{};
-
-    /** The alignment that a parent pads a `Level36` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level36` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level36` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level36`, to write, as `Level36Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level37Fields>, class U = std::span<const ::nesting::Level37Fields>>
-struct Level36Fields {
-    ::nesting::Level37Fields level;
-    /**
-     * A view of `Level37Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level37Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level37Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level37Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level36` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level36` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level36` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level35 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level35(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level35() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level36 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level36Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level36Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level35`, to write */
-struct Level35Fields {
-    Level36Fields level;
-    std::span<const Level36Fields> first{};
-    std::span<const Level36Fields> second{};
-
-    /** The alignment that a parent pads a `Level35` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level35` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level35` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level35`, to write, as `Level35Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level36Fields>, class U = std::span<const ::nesting::Level36Fields>>
-struct Level35Fields {
-    ::nesting::Level36Fields level;
-    /**
-     * A view of `Level36Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level36Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level36Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level36Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level35` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level35` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level35` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level34 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level34(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level34() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level35 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level35Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level35Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level34`, to write */
-struct Level34Fields {
-    Level35Fields level;
-    std::span<const Level35Fields> first{};
-    std::span<const Level35Fields> second{};
-
-    /** The alignment that a parent pads a `Level34` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level34` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level34` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level34`, to write, as `Level34Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level35Fields>, class U = std::span<const ::nesting::Level35Fields>>
-struct Level34Fields {
-    ::nesting::Level35Fields level;
-    /**
-     * A view of `Level35Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level35Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level35Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level35Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level34` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level34` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level34` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level33 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level33(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level33() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level34 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level34Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level34Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level33`, to write */
-struct Level33Fields {
-    Level34Fields level;
-    std::span<const Level34Fields> first{};
-    std::span<const Level34Fields> second{};
-
-    /** The alignment that a parent pads a `Level33` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level33` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level33` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level33`, to write, as `Level33Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level34Fields>, class U = std::span<const ::nesting::Level34Fields>>
-struct Level33Fields {
-    ::nesting::Level34Fields level;
-    /**
-     * A view of `Level34Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level34Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level34Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level34Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level33` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level33` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level33` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level32 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level32(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level32() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level33 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level33Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level33Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level32`, to write */
-struct Level32Fields {
-    Level33Fields level;
-    std::span<const Level33Fields> first{};
-    std::span<const Level33Fields> second{};
-
-    /** The alignment that a parent pads a `Level32` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level32` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level32` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level32`, to write, as `Level32Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level33Fields>, class U = std::span<const ::nesting::Level33Fields>>
-struct Level32Fields {
-    ::nesting::Level33Fields level;
-    /**
-     * A view of `Level33Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level33Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level33Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level33Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level32` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level32` to its parent's sizer, after the field or vector that holds it */
-    void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level32` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level31 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level31(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level31() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level32 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level32Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level32Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level31`, to write */
-struct Level31Fields {
-    Level32Fields level;
-    std::span<const Level32Fields> first{};
-    std::span<const Level32Fields> second{};
-
-    /** The alignment that a parent pads a `Level31` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level31` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level31` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level31`, to write, as `Level31Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level32Fields>, class U = std::span<const ::nesting::Level32Fields>>
-struct Level31Fields {
-    ::nesting::Level32Fields level;
-    /**
-     * A view of `Level32Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level32Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level32Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level32Fields` unless `U` is another
-     */
-    U second{};
-
-    /** The alignment that a parent pads a `Level31` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level31` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level31` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-}  // namespace generic
-
-class Level30 {
-public:
-    /**
-     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
-     * start, which the positions of its decode errors count from.
-     */
-    constexpr Level30(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
-        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
-
-    /**
-     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
-     * before they're read
-     */
-    constexpr Level30() noexcept = default;
-
-    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level31 level() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level31Vector first() const;
-
-    /**
-     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
-     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
-     * the ends of its items, lie outside the bytes.
-     */
-    [[nodiscard]] TAFLA_ALWAYS_INLINE Level31Vector second() const;
-
-private:
-    std::span<const std::uint8_t> bytes_;
-};
-
-/** The fields of a `Level30`, to write */
-struct Level30Fields {
-    Level31Fields level;
-    std::span<const Level31Fields> first{};
-    std::span<const Level31Fields> second{};
-
-    /** The alignment that a parent pads a `Level30` to: the largest alignment of its arrays and nested tables, or 1 */
-    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
-
-    /** Adds a `Level30` to its parent's sizer, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
-
-    /** Writes a `Level30` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
-};
-
-namespace generic {
-/**
- * The fields of a `Level30`, to write, as `Level30Fields` holds them, but whose `first` and `second` can be views of
- * any items that convert into their items rather than spans of them
- */
-template <class T = std::span<const ::nesting::Level31Fields>, class U = std::span<const ::nesting::Level31Fields>>
-struct Level30Fields {
-    ::nesting::Level31Fields level;
-    /**
-     * A view of `Level31Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level31Fields` unless `T` is another
-     */
-    T first{};
-    /**
-     * A view of `Level31Fields`, or of any items that convert into them, such as `std::views::transform()` of the
-     * caller's own: a `std::span` of `Level31Fields` unless `U` is another
      */
     U second{};
 
@@ -3162,8 +356,13 @@ struct Level29Fields {
     /** Adds a `Level29` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level29` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level29` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3245,8 +444,13 @@ struct Level28Fields {
     /** Adds a `Level28` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level28` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level28` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3328,8 +532,13 @@ struct Level27Fields {
     /** Adds a `Level27` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level27` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level27` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3411,8 +620,13 @@ struct Level26Fields {
     /** Adds a `Level26` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level26` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level26` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3494,8 +708,13 @@ struct Level25Fields {
     /** Adds a `Level25` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level25` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level25` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3577,8 +796,13 @@ struct Level24Fields {
     /** Adds a `Level24` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level24` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level24` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3660,8 +884,13 @@ struct Level23Fields {
     /** Adds a `Level23` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level23` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level23` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3743,8 +972,13 @@ struct Level22Fields {
     /** Adds a `Level22` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level22` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level22` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3826,8 +1060,13 @@ struct Level21Fields {
     /** Adds a `Level21` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level21` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level21` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3909,8 +1148,13 @@ struct Level20Fields {
     /** Adds a `Level20` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level20` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level20` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3992,8 +1236,13 @@ struct Level19Fields {
     /** Adds a `Level19` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level19` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level19` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4075,8 +1324,13 @@ struct Level18Fields {
     /** Adds a `Level18` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level18` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level18` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4158,8 +1412,13 @@ struct Level17Fields {
     /** Adds a `Level17` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level17` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level17` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4241,8 +1500,13 @@ struct Level16Fields {
     /** Adds a `Level16` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level16` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level16` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4324,8 +1588,13 @@ struct Level15Fields {
     /** Adds a `Level15` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level15` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level15` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4407,8 +1676,13 @@ struct Level14Fields {
     /** Adds a `Level14` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level14` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level14` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4490,8 +1764,13 @@ struct Level13Fields {
     /** Adds a `Level13` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level13` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level13` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4573,8 +1852,13 @@ struct Level12Fields {
     /** Adds a `Level12` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level12` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level12` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4656,8 +1940,13 @@ struct Level11Fields {
     /** Adds a `Level11` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level11` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level11` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4739,8 +2028,13 @@ struct Level10Fields {
     /** Adds a `Level10` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level10` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level10` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4822,8 +2116,13 @@ struct Level9Fields {
     /** Adds a `Level9` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level9` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level9` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4905,8 +2204,13 @@ struct Level8Fields {
     /** Adds a `Level8` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level8` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level8` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4988,8 +2292,13 @@ struct Level7Fields {
     /** Adds a `Level7` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level7` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level7` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5071,8 +2380,13 @@ struct Level6Fields {
     /** Adds a `Level6` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level6` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level6` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5154,8 +2468,13 @@ struct Level5Fields {
     /** Adds a `Level5` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level5` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level5` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5237,8 +2556,13 @@ struct Level4Fields {
     /** Adds a `Level4` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level4` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level4` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5320,8 +2644,13 @@ struct Level3Fields {
     /** Adds a `Level3` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level3` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level3` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5403,8 +2732,13 @@ struct Level2Fields {
     /** Adds a `Level2` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level2` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level2` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5486,8 +2820,13 @@ struct Level1Fields {
     /** Adds a `Level1` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level1` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level1` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5617,7 +2956,8 @@ inline void LeafFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void LeafFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void LeafFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(1);
     writer_.set_uint8(0, value);
     writer_.end_table(parent_);
@@ -5628,3171 +2968,66 @@ inline void LeafFields::to_bytes(std::uint8_t* bytes_) const noexcept {
     ::tafla::store_le(bytes_ + 4, value);
 }
 
-inline Leaf Level62::level() const {
+inline Leaf Level30::level() const {
     const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
     const auto position = reader.field_offset(0, 0);
     return Leaf(reader.get_table(position), 0);
 }
 
-inline LeafVector Level62::first() const {
+inline LeafVector Level30::first() const {
     const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
     const auto position = reader.field_offset(0, 1);
     return LeafVector(reader.get_vector(position));
 }
 
-inline LeafVector Level62::second() const {
+inline LeafVector Level30::second() const {
     const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
     const auto position = reader.field_offset(0, 2);
     return LeafVector(reader.get_vector(position));
-}
-
-inline void Level62Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(LeafFields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level62Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, LeafFields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level62Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, LeafFields>);
-    static_assert(::tafla::ViewOf<U, LeafFields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(LeafFields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const LeafFields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const LeafFields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level62Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, LeafFields>);
-    static_assert(::tafla::ViewOf<U, LeafFields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, LeafFields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const LeafFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const LeafFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level62 Level61::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level62(reader.get_table(position), 0);
-}
-
-inline Level62Vector Level61::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level62Vector(reader.get_vector(position));
-}
-
-inline Level62Vector Level61::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level62Vector(reader.get_vector(position));
-}
-
-inline void Level61Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level62Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level61Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level62Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level61Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level62Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level62Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level62Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level62Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level62Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level61Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level62Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level62Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level62Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level62Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level62Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level61 Level60::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level61(reader.get_table(position), 0);
-}
-
-inline Level61Vector Level60::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level61Vector(reader.get_vector(position));
-}
-
-inline Level61Vector Level60::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level61Vector(reader.get_vector(position));
-}
-
-inline void Level60Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level61Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level60Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level61Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level60Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level61Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level61Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level61Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level61Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level61Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level60Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level61Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level61Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level61Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level61Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level61Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level60 Level59::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level60(reader.get_table(position), 0);
-}
-
-inline Level60Vector Level59::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level60Vector(reader.get_vector(position));
-}
-
-inline Level60Vector Level59::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level60Vector(reader.get_vector(position));
-}
-
-inline void Level59Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level60Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level59Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level60Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level59Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level60Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level60Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level60Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level60Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level60Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level59Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level60Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level60Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level60Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level60Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level60Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level59 Level58::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level59(reader.get_table(position), 0);
-}
-
-inline Level59Vector Level58::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level59Vector(reader.get_vector(position));
-}
-
-inline Level59Vector Level58::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level59Vector(reader.get_vector(position));
-}
-
-inline void Level58Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level59Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level58Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level59Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level58Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level59Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level59Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level59Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level59Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level59Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level58Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level59Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level59Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level59Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level59Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level59Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level58 Level57::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level58(reader.get_table(position), 0);
-}
-
-inline Level58Vector Level57::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level58Vector(reader.get_vector(position));
-}
-
-inline Level58Vector Level57::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level58Vector(reader.get_vector(position));
-}
-
-inline void Level57Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level58Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level57Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level58Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level57Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level58Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level58Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level58Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level58Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level58Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level57Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level58Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level58Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level58Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level58Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level58Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level57 Level56::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level57(reader.get_table(position), 0);
-}
-
-inline Level57Vector Level56::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level57Vector(reader.get_vector(position));
-}
-
-inline Level57Vector Level56::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level57Vector(reader.get_vector(position));
-}
-
-inline void Level56Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level57Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level56Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level57Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level56Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level57Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level57Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level57Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level57Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level57Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level56Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level57Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level57Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level57Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level57Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level57Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level56 Level55::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level56(reader.get_table(position), 0);
-}
-
-inline Level56Vector Level55::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level56Vector(reader.get_vector(position));
-}
-
-inline Level56Vector Level55::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level56Vector(reader.get_vector(position));
-}
-
-inline void Level55Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level56Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level55Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level56Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level55Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level56Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level56Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level56Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level56Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level56Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level55Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level56Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level56Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level56Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level56Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level56Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level55 Level54::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level55(reader.get_table(position), 0);
-}
-
-inline Level55Vector Level54::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level55Vector(reader.get_vector(position));
-}
-
-inline Level55Vector Level54::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level55Vector(reader.get_vector(position));
-}
-
-inline void Level54Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level55Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level54Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level55Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level54Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level55Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level55Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level55Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level55Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level55Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level54Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level55Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level55Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level55Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level55Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level55Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level54 Level53::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level54(reader.get_table(position), 0);
-}
-
-inline Level54Vector Level53::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level54Vector(reader.get_vector(position));
-}
-
-inline Level54Vector Level53::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level54Vector(reader.get_vector(position));
-}
-
-inline void Level53Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level54Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level53Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level54Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level53Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level54Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level54Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level54Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level54Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level54Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level53Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level54Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level54Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level54Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level54Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level54Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level53 Level52::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level53(reader.get_table(position), 0);
-}
-
-inline Level53Vector Level52::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level53Vector(reader.get_vector(position));
-}
-
-inline Level53Vector Level52::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level53Vector(reader.get_vector(position));
-}
-
-inline void Level52Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level53Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level52Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level53Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level52Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level53Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level53Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level53Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level53Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level53Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level52Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level53Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level53Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level53Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level53Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level53Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level52 Level51::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level52(reader.get_table(position), 0);
-}
-
-inline Level52Vector Level51::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level52Vector(reader.get_vector(position));
-}
-
-inline Level52Vector Level51::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level52Vector(reader.get_vector(position));
-}
-
-inline void Level51Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level52Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level51Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level52Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level51Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level52Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level52Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level52Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level52Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level52Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level51Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level52Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level52Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level52Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level52Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level52Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level51 Level50::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level51(reader.get_table(position), 0);
-}
-
-inline Level51Vector Level50::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level51Vector(reader.get_vector(position));
-}
-
-inline Level51Vector Level50::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level51Vector(reader.get_vector(position));
-}
-
-inline void Level50Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level51Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level50Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level51Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level50Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level51Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level51Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level51Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level51Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level51Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level50Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level51Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level51Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level51Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level51Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level51Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level50 Level49::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level50(reader.get_table(position), 0);
-}
-
-inline Level50Vector Level49::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level50Vector(reader.get_vector(position));
-}
-
-inline Level50Vector Level49::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level50Vector(reader.get_vector(position));
-}
-
-inline void Level49Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level50Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level49Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level50Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level49Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level50Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level50Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level50Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level50Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level50Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level49Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level50Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level50Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level50Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level50Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level50Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level49 Level48::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level49(reader.get_table(position), 0);
-}
-
-inline Level49Vector Level48::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level49Vector(reader.get_vector(position));
-}
-
-inline Level49Vector Level48::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level49Vector(reader.get_vector(position));
-}
-
-inline void Level48Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level49Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level48Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level49Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level48Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level49Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level49Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level49Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level49Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level49Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level48Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level49Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level49Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level49Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level49Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level49Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level48 Level47::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level48(reader.get_table(position), 0);
-}
-
-inline Level48Vector Level47::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level48Vector(reader.get_vector(position));
-}
-
-inline Level48Vector Level47::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level48Vector(reader.get_vector(position));
-}
-
-inline void Level47Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level48Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level47Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level48Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level47Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level48Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level48Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level48Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level48Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level48Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level47Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level48Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level48Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level48Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level48Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level48Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level47 Level46::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level47(reader.get_table(position), 0);
-}
-
-inline Level47Vector Level46::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level47Vector(reader.get_vector(position));
-}
-
-inline Level47Vector Level46::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level47Vector(reader.get_vector(position));
-}
-
-inline void Level46Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level47Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level46Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level47Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level46Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level47Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level47Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level47Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level47Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level47Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level46Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level47Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level47Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level47Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level47Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level47Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level46 Level45::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level46(reader.get_table(position), 0);
-}
-
-inline Level46Vector Level45::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level46Vector(reader.get_vector(position));
-}
-
-inline Level46Vector Level45::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level46Vector(reader.get_vector(position));
-}
-
-inline void Level45Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level46Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level45Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level46Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level45Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level46Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level46Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level46Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level46Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level46Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level45Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level46Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level46Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level46Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level46Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level46Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level45 Level44::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level45(reader.get_table(position), 0);
-}
-
-inline Level45Vector Level44::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level45Vector(reader.get_vector(position));
-}
-
-inline Level45Vector Level44::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level45Vector(reader.get_vector(position));
-}
-
-inline void Level44Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level45Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level44Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level45Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level44Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level45Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level45Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level45Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level45Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level45Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level44Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level45Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level45Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level45Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level45Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level45Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level44 Level43::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level44(reader.get_table(position), 0);
-}
-
-inline Level44Vector Level43::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level44Vector(reader.get_vector(position));
-}
-
-inline Level44Vector Level43::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level44Vector(reader.get_vector(position));
-}
-
-inline void Level43Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level44Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level43Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level44Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level43Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level44Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level44Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level44Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level44Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level44Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level43Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level44Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level44Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level44Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level44Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level44Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level43 Level42::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level43(reader.get_table(position), 0);
-}
-
-inline Level43Vector Level42::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level43Vector(reader.get_vector(position));
-}
-
-inline Level43Vector Level42::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level43Vector(reader.get_vector(position));
-}
-
-inline void Level42Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level43Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level42Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level43Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level42Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level43Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level43Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level43Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level43Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level43Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level42Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level43Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level43Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level43Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level43Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level43Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level42 Level41::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level42(reader.get_table(position), 0);
-}
-
-inline Level42Vector Level41::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level42Vector(reader.get_vector(position));
-}
-
-inline Level42Vector Level41::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level42Vector(reader.get_vector(position));
-}
-
-inline void Level41Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level42Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level41Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level42Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level41Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level42Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level42Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level42Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level42Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level42Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level41Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level42Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level42Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level42Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level42Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level42Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level41 Level40::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level41(reader.get_table(position), 0);
-}
-
-inline Level41Vector Level40::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level41Vector(reader.get_vector(position));
-}
-
-inline Level41Vector Level40::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level41Vector(reader.get_vector(position));
-}
-
-inline void Level40Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level41Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level40Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level41Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level40Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level41Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level41Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level41Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level41Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level41Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level40Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level41Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level41Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level41Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level41Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level41Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level40 Level39::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level40(reader.get_table(position), 0);
-}
-
-inline Level40Vector Level39::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level40Vector(reader.get_vector(position));
-}
-
-inline Level40Vector Level39::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level40Vector(reader.get_vector(position));
-}
-
-inline void Level39Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level40Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level39Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level40Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level39Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level40Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level40Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level40Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level40Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level40Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level39Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level40Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level40Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level40Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level40Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level40Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level39 Level38::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level39(reader.get_table(position), 0);
-}
-
-inline Level39Vector Level38::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level39Vector(reader.get_vector(position));
-}
-
-inline Level39Vector Level38::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level39Vector(reader.get_vector(position));
-}
-
-inline void Level38Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level39Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level38Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level39Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level38Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level39Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level39Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level39Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level39Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level39Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level38Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level39Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level39Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level39Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level39Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level39Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level38 Level37::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level38(reader.get_table(position), 0);
-}
-
-inline Level38Vector Level37::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level38Vector(reader.get_vector(position));
-}
-
-inline Level38Vector Level37::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level38Vector(reader.get_vector(position));
-}
-
-inline void Level37Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level38Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level37Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level38Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level37Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level38Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level38Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level38Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level38Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level38Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level37Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level38Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level38Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level38Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level38Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level38Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level37 Level36::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level37(reader.get_table(position), 0);
-}
-
-inline Level37Vector Level36::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level37Vector(reader.get_vector(position));
-}
-
-inline Level37Vector Level36::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level37Vector(reader.get_vector(position));
-}
-
-inline void Level36Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level37Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level36Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level37Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level36Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level37Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level37Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level37Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level37Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level37Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level36Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level37Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level37Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level37Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level37Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level37Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level36 Level35::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level36(reader.get_table(position), 0);
-}
-
-inline Level36Vector Level35::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level36Vector(reader.get_vector(position));
-}
-
-inline Level36Vector Level35::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level36Vector(reader.get_vector(position));
-}
-
-inline void Level35Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level36Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level35Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level36Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level35Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level36Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level36Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level36Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level36Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level36Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level35Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level36Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level36Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level36Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level36Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level36Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level35 Level34::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level35(reader.get_table(position), 0);
-}
-
-inline Level35Vector Level34::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level35Vector(reader.get_vector(position));
-}
-
-inline Level35Vector Level34::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level35Vector(reader.get_vector(position));
-}
-
-inline void Level34Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level35Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level34Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level35Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level34Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level35Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level35Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level35Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level35Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level35Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level34Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level35Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level35Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level35Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level35Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level35Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level34 Level33::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level34(reader.get_table(position), 0);
-}
-
-inline Level34Vector Level33::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level34Vector(reader.get_vector(position));
-}
-
-inline Level34Vector Level33::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level34Vector(reader.get_vector(position));
-}
-
-inline void Level33Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level34Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level33Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level34Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level33Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level34Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level34Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level34Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level34Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level34Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level33Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level34Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level34Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level34Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level34Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level34Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level33 Level32::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level33(reader.get_table(position), 0);
-}
-
-inline Level33Vector Level32::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level33Vector(reader.get_vector(position));
-}
-
-inline Level33Vector Level32::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level33Vector(reader.get_vector(position));
-}
-
-inline void Level32Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level33Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level32Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level33Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level32Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level33Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level33Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level33Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level33Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level33Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level32Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level33Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level33Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level33Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level33Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level33Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level32 Level31::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level32(reader.get_table(position), 0);
-}
-
-inline Level32Vector Level31::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level32Vector(reader.get_vector(position));
-}
-
-inline Level32Vector Level31::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level32Vector(reader.get_vector(position));
-}
-
-inline void Level31Fields::size(::tafla::TableSizer& sizer_) const {
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level32Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-inline void Level31Fields::write(::tafla::TableWriter& writer_) const {
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level32Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
-    writer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level31Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level32Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level32Fields>);
-
-    const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level32Fields::ALIGNMENT);
-    level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level32Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level32Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.end_table(parent_);
-}
-
-template <class T, class U>
-inline void generic::Level31Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level32Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level32Fields>);
-
-    const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level32Fields::ALIGNMENT);
-    level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level32Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level32Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
-    writer_.end_table(parent_);
-}
-
-inline Level31 Level30::level() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 0);
-    return Level31(reader.get_table(position), 0);
-}
-
-inline Level31Vector Level30::first() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 1);
-    return Level31Vector(reader.get_vector(position));
-}
-
-inline Level31Vector Level30::second() const {
-    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
-    const auto position = reader.field_offset(0, 2);
-    return Level31Vector(reader.get_vector(position));
 }
 
 inline void Level30Fields::size(::tafla::TableSizer& sizer_) const {
     const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(Level31Fields::ALIGNMENT);
+    sizer_.add_table(LeafFields::ALIGNMENT);
     level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(first.size(), LeafFields::SIZE);
+    sizer_.add_fixed_vector(second.size(), LeafFields::SIZE);
     sizer_.end_table(parent_);
 }
 
-inline void Level30Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level30Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, Level31Fields::ALIGNMENT);
+    writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
+    writer_.template set_fixed_vector<LeafFields>(1, first);
+    writer_.template set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 
 template <class T, class U>
 inline void generic::Level30Fields<T, U>::size(::tafla::TableSizer& sizer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level31Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level31Fields>);
+    static_assert(::tafla::ViewOf<T, LeafFields>);
+    static_assert(::tafla::ViewOf<U, LeafFields>);
 
     const auto parent_ = sizer_.start_table(3);
-    sizer_.add_table(::nesting::Level31Fields::ALIGNMENT);
+    sizer_.add_table(LeafFields::ALIGNMENT);
     level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const ::nesting::Level31Fields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const ::nesting::Level31Fields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(first), LeafFields::SIZE);
+    sizer_.add_fixed_vector(std::ranges::size(second), LeafFields::SIZE);
     sizer_.end_table(parent_);
 }
 
 template <class T, class U>
 inline void generic::Level30Fields<T, U>::write(::tafla::TableWriter& writer_) const {
-    static_assert(::tafla::ViewOf<T, ::nesting::Level31Fields>);
-    static_assert(::tafla::ViewOf<U, ::nesting::Level31Fields>);
+    static_assert(::tafla::ViewOf<T, LeafFields>);
+    static_assert(::tafla::ViewOf<U, LeafFields>);
 
     const auto parent_ = writer_.start_table(3);
-    writer_.set_table(0, ::nesting::Level31Fields::ALIGNMENT);
+    writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const ::nesting::Level31Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const ::nesting::Level31Fields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
+    writer_.template set_fixed_vector<LeafFields>(1, first);
+    writer_.template set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 
@@ -8829,7 +3064,8 @@ inline void Level29Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level29Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level29Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level30Fields::ALIGNMENT);
     level.write(writer_);
@@ -8925,7 +3161,8 @@ inline void Level28Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level28Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level28Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level29Fields::ALIGNMENT);
     level.write(writer_);
@@ -9021,7 +3258,8 @@ inline void Level27Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level27Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level27Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level28Fields::ALIGNMENT);
     level.write(writer_);
@@ -9117,7 +3355,8 @@ inline void Level26Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level26Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level26Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level27Fields::ALIGNMENT);
     level.write(writer_);
@@ -9213,7 +3452,8 @@ inline void Level25Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level25Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level25Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level26Fields::ALIGNMENT);
     level.write(writer_);
@@ -9309,7 +3549,8 @@ inline void Level24Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level24Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level24Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level25Fields::ALIGNMENT);
     level.write(writer_);
@@ -9405,7 +3646,8 @@ inline void Level23Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level23Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level23Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level24Fields::ALIGNMENT);
     level.write(writer_);
@@ -9501,7 +3743,8 @@ inline void Level22Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level22Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level22Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level23Fields::ALIGNMENT);
     level.write(writer_);
@@ -9597,7 +3840,8 @@ inline void Level21Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level21Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level21Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level22Fields::ALIGNMENT);
     level.write(writer_);
@@ -9693,7 +3937,8 @@ inline void Level20Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level20Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level20Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level21Fields::ALIGNMENT);
     level.write(writer_);
@@ -9789,7 +4034,8 @@ inline void Level19Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level19Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level19Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level20Fields::ALIGNMENT);
     level.write(writer_);
@@ -9885,7 +4131,8 @@ inline void Level18Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level18Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level18Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level19Fields::ALIGNMENT);
     level.write(writer_);
@@ -9981,7 +4228,8 @@ inline void Level17Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level17Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level17Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level18Fields::ALIGNMENT);
     level.write(writer_);
@@ -10077,7 +4325,8 @@ inline void Level16Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level16Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level16Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level17Fields::ALIGNMENT);
     level.write(writer_);
@@ -10173,7 +4422,8 @@ inline void Level15Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level15Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level15Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level16Fields::ALIGNMENT);
     level.write(writer_);
@@ -10269,7 +4519,8 @@ inline void Level14Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level14Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level14Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level15Fields::ALIGNMENT);
     level.write(writer_);
@@ -10365,7 +4616,8 @@ inline void Level13Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level13Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level13Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level14Fields::ALIGNMENT);
     level.write(writer_);
@@ -10461,7 +4713,8 @@ inline void Level12Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level12Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level12Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level13Fields::ALIGNMENT);
     level.write(writer_);
@@ -10557,7 +4810,8 @@ inline void Level11Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level11Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level11Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level12Fields::ALIGNMENT);
     level.write(writer_);
@@ -10653,7 +4907,8 @@ inline void Level10Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level10Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level10Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level11Fields::ALIGNMENT);
     level.write(writer_);
@@ -10749,7 +5004,8 @@ inline void Level9Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level9Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level9Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level10Fields::ALIGNMENT);
     level.write(writer_);
@@ -10845,7 +5101,8 @@ inline void Level8Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level8Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level8Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level9Fields::ALIGNMENT);
     level.write(writer_);
@@ -10941,7 +5198,8 @@ inline void Level7Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level7Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level7Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level8Fields::ALIGNMENT);
     level.write(writer_);
@@ -11037,7 +5295,8 @@ inline void Level6Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level6Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level6Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level7Fields::ALIGNMENT);
     level.write(writer_);
@@ -11133,7 +5392,8 @@ inline void Level5Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level5Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level5Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level6Fields::ALIGNMENT);
     level.write(writer_);
@@ -11229,7 +5489,8 @@ inline void Level4Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level4Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level4Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level5Fields::ALIGNMENT);
     level.write(writer_);
@@ -11325,7 +5586,8 @@ inline void Level3Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level3Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level3Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level4Fields::ALIGNMENT);
     level.write(writer_);
@@ -11421,7 +5683,8 @@ inline void Level2Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level2Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level2Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level3Fields::ALIGNMENT);
     level.write(writer_);
@@ -11517,7 +5780,8 @@ inline void Level1Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level1Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level1Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level2Fields::ALIGNMENT);
     level.write(writer_);
@@ -11611,7 +5875,7 @@ inline ::tafla::Bytes RootFields::serialize() const {
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_table(0, Level1Fields::ALIGNMENT);
     level.write(writer_);
     const auto vector1_ = writer_.set_vector(1, first.size());
@@ -11641,7 +5905,7 @@ inline std::size_t RootFields::serialize_into(std::span<std::uint8_t> bytes_) co
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_table(0, Level1Fields::ALIGNMENT);
     level.write(writer_);
     const auto vector1_ = writer_.set_vector(1, first.size());

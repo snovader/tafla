@@ -253,54 +253,12 @@ fn integer_type(name: &str) -> Option<Scalar> {
 /// no two share a name without their underscores, as
 /// [`check_field_names()`] checks fields
 fn check_value_names(declaration: &EnumDeclaration, errors: &mut Vec<Diagnostic>) {
-    let mut names = HashSet::new();
-    // Each camelCase name, with the value that takes it first
-    let mut camel_case_names = HashMap::new();
-
-    for value in &declaration.values {
-        let name = &value.name;
-        let snake_case = is_snake_case(&name.text);
-        if !snake_case {
-            errors.push(Diagnostic::new(
-                format!("`{}` should be snake_case", name.text),
-                name.span,
-            ));
-        }
-        if !names.insert(name.text.as_str()) {
-            errors.push(Diagnostic::new(
-                format!(
-                    "`{}` is declared twice in `{}`",
-                    name.text, declaration.name.text
-                ),
-                name.span,
-            ));
-            continue;
-        }
-
-        // A name that isn't snake_case has its error already
-        if !snake_case {
-            continue;
-        }
-        match camel_case_names.entry(camel_case(&name.text)) {
-            Entry::Vacant(entry) => {
-                entry.insert(name.text.as_str());
-            }
-            Entry::Occupied(entry) => errors.push(
-                Diagnostic::new(
-                    format!(
-                        "`{}` and `{}` are both `{}` in camelCase",
-                        name.text,
-                        entry.get(),
-                        entry.key()
-                    ),
-                    name.span,
-                )
-                .with_help(
-                    "TypeScript, JavaScript, Go, Swift and C# name values without underscores",
-                ),
-            ),
-        }
-    }
+    check_member_names(
+        declaration.values.iter().map(|value| &value.name),
+        &declaration.name.text,
+        "TypeScript, JavaScript, Go, Swift and C# name values without underscores",
+        errors,
+    );
 }
 
 /// Checks that each of an enum's values fits in its underlying type, when
@@ -458,12 +416,30 @@ fn check_declaration(
 /// that no two share a name in `camelCase`, which TypeScript, JavaScript,
 /// Java and Swift name them in
 fn check_field_names(declaration: &Declaration, errors: &mut Vec<Diagnostic>) {
-    let mut names = HashSet::new();
-    // Each camelCase name, with the field that takes it first
+    check_member_names(
+        declaration.fields.iter().map(|field| &field.name),
+        &declaration.name.text,
+        "TypeScript, JavaScript, Java and Swift name fields in camelCase",
+        errors,
+    );
+}
+
+/// Checks that the names of a declaration's fields or enum values are
+/// `snake_case` and declared once, and that no two valid names share a
+/// `camelCase` name, which `camel_case_help` explains. A name that isn't
+/// `snake_case`, or that's declared again, has its error, and isn't compared
+/// in `camelCase`, so that each collision is between valid names.
+fn check_member_names<'a>(
+    names: impl Iterator<Item = &'a Name>,
+    declaration: &str,
+    camel_case_help: &str,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut declared = HashSet::new();
+    // Each camelCase name, with the member that takes it first
     let mut camel_case_names = HashMap::new();
 
-    for field in &declaration.fields {
-        let name = &field.name;
+    for name in names {
         let snake_case = is_snake_case(&name.text);
         if !snake_case {
             errors.push(Diagnostic::new(
@@ -471,12 +447,9 @@ fn check_field_names(declaration: &Declaration, errors: &mut Vec<Diagnostic>) {
                 name.span,
             ));
         }
-        if !names.insert(name.text.as_str()) {
+        if !declared.insert(name.text.as_str()) {
             errors.push(Diagnostic::new(
-                format!(
-                    "`{}` is declared twice in `{}`",
-                    name.text, declaration.name.text
-                ),
+                format!("`{}` is declared twice in `{declaration}`", name.text),
                 name.span,
             ));
             continue;
@@ -500,7 +473,7 @@ fn check_field_names(declaration: &Declaration, errors: &mut Vec<Diagnostic>) {
                     ),
                     name.span,
                 )
-                .with_help("TypeScript, JavaScript, Java and Swift name fields in camelCase"),
+                .with_help(camel_case_help),
             ),
         }
     }

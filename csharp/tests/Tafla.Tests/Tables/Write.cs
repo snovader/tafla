@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 
 namespace Tafla.Tests.Tables;
@@ -30,6 +31,108 @@ public static class Write
 
         return writer.Bytes;
     }
+
+    /// <summary>
+    /// Sizes and writes the table into new bytes as the code that tafla-gen generates writes a message:
+    /// its own strings are encoded once, into the thread's <see cref="StringScratch"/>, which gives
+    /// the sizer their lengths, and copied into the table, those of adjacent fields at once. Strings
+    /// that may take more room than a scratch has are counted and encoded, as <see cref="Written"/>
+    /// writes them.
+    /// </summary>
+    public static byte[] WrittenWithEncodedStrings(this Table table)
+    {
+        var offsetType = table.Layout.OffsetType;
+        var room = table.Fields.OfType<StringField>().Sum(value => StringScratch.Room(value.Value, offsetType));
+        if (room > StringScratch.MaxRoom)
+        {
+            return table.Written();
+        }
+
+        // Where each field's strings end in the scratch: for a string, where it does
+        var strings = StringScratch.Rent(room);
+        var ends = new int[table.Fields.Count];
+        var end = 0;
+        for (var index = 0; index < ends.Length; index++)
+        {
+            if (table.Fields[index] is StringField value)
+            {
+                end = strings.Encode(end, value.Value, offsetType);
+            }
+
+            ends[index] = end;
+        }
+
+        var sizer = new TableSizer(table.Fields.Count, table.Layout.ToTableLayout(table.Version));
+        foreach (var (first, count) in StringRuns(table))
+        {
+            if (count == 0)
+            {
+                Add(ref sizer, table.Fields[first]);
+                continue;
+            }
+
+            sizer.AddEncodedStrings(ends[first + count - 1] - StartOf(ends, first));
+        }
+
+        var writer = sizer.CreateWriter();
+        foreach (var (first, count) in StringRuns(table))
+        {
+            if (count == 0)
+            {
+                Set(ref writer, first, table.Fields[first], index => index);
+                continue;
+            }
+
+            writer.SetEncodedStrings(first, count, strings.Encoded(StartOf(ends, first), ends[first + count - 1]));
+        }
+
+        strings.Return();
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes the table forward into the memory that <paramref name="bufferWriter"/> gives, without a
+    /// sizer, as the code that tafla-gen generates writes a message for its <c>SerializeTo()</c>, and
+    /// returns its length. The table is taken with <paramref name="room"/>, 64 KiB unless it's given,
+    /// so it mustn't take more.
+    /// </summary>
+    public static int WrittenInBufferWriter(this Table table, IBufferWriter<byte> bufferWriter, int room = 64 * 1024)
+    {
+        var layout = table.Layout.ToTableLayout(table.Version);
+        var target = BufferWriterTable.Get(bufferWriter, room);
+        var writer = target.CreateWriter(table.Fields.Count, layout);
+        SetFields(ref writer, table, index => index);
+
+        return target.Finish(in writer, table.Fields.Count, layout);
+    }
+
+    /// <summary>
+    /// The table's fields in order: each run of adjacent strings, from its first field's index, with
+    /// their number, and every other field with its index and 0.
+    /// </summary>
+    private static IEnumerable<(int First, int Count)> StringRuns(Table table)
+    {
+        var index = 0;
+        while (index < table.Fields.Count)
+        {
+            var first = index;
+            while (index < table.Fields.Count && table.Fields[index] is StringField)
+            {
+                index++;
+            }
+
+            if (index > first)
+            {
+                yield return (first, index - first);
+                continue;
+            }
+
+            yield return (index++, 0);
+        }
+    }
+
+    /// <summary>Where the strings of field <paramref name="index"/> start in the scratch: where those before it end</summary>
+    private static int StartOf(int[] ends, int index) => index == 0 ? 0 : ends[index - 1];
 
     /// <summary>
     /// Writes the table's fields, each with its index and each item end with its item passed through
