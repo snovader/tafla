@@ -4,8 +4,6 @@
 //! past that. The example schemas' tables stay within 16 fields, so these
 //! cover the others.
 
-#![cfg(feature = "go")]
-
 use std::fmt::Write as _;
 
 use tafla_gen::{Options, Target, compile};

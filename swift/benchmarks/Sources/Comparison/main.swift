@@ -1,7 +1,8 @@
 // Times tafla's codecs and the libraries that it's compared with on every
-// workload, interleaved, and prints each benchmark's fastest call, its ratio
-// to tafla's, the median call and what a call allocates. README.md describes
-// the method.
+// workload, interleaved, and then tafla's writes of nested tables, in place
+// and from separate builders, and prints each benchmark's fastest call, its
+// ratio to tafla's, or to the writes in place, the median call and what a
+// call allocates. README.md describes the method.
 //
 //     swift run -c release Comparison [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick] [--json path]
 
@@ -23,8 +24,10 @@ do {
     try benchmarks.addItemAccess(TaflaCodec(), name: "tafla")
     try benchmarks.addItemAccess(TaflaGenCodec(), name: "tafla-gen")
     try benchmarks.addItemAccess(TaflaGenCodec(), name: "tafla-gen A/A")
+
+    try benchmarks.addNestedWrites(TaflaCodec())
 } catch {
     fail(error)
 }
 
-try run(benchmarks.all, suite: "comparison", arguments: arguments, reference: "tafla")
+try run(benchmarks.all, suite: "comparison", arguments: arguments)

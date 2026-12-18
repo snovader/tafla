@@ -29,9 +29,8 @@ pub struct GoldenRoot {
     pub subdirectory: Option<&'static str>,
 }
 
-/// Every target's golden files, including those of targets that a build
-/// without their features doesn't generate. They lie in the test tree of the
-/// target's language, whose tests run them against its runtime and whose
+/// Every target's golden files. They lie in the test tree of the target's
+/// language, whose tests run them against its runtime and whose
 /// checks type-check, lint and format-check them; `tests/wasm/check.mjs`
 /// keeps the same table.
 pub const GOLDEN_ROOTS: [GoldenRoot; 9] = [
@@ -387,22 +386,11 @@ pub fn example_schemas() -> Vec<Schema> {
         .collect()
 }
 
-/// The targets that this build generates, with their full names
+/// The targets, with their full names
 pub fn targets() -> Vec<(&'static str, Target)> {
     Target::names()
         .map(|name| (name, Target::from_name(name).unwrap()))
         .collect()
-}
-
-/// Whether this build generates the target of the full name `name`, so that
-/// a test of several targets checks each that the build has. A name that no
-/// build has, such as a misspelled one, fails.
-pub fn generates(name: &str) -> bool {
-    assert!(
-        GOLDEN_ROOTS.iter().any(|root| root.target == name),
-        "tafla-gen has no target `{name}`"
-    );
-    Target::from_name(name).is_some()
 }
 
 /// The files with `extension` in `directory`, by name without the extension

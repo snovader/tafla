@@ -11,7 +11,7 @@ use std::fmt::Write;
 
 use common::{
     DIAGNOSTICS, assert_no_differences, compare_file, example_schemas, files_with_extension,
-    generates, targets, update,
+    targets, update,
 };
 use tafla_gen::{Diagnostic, Options, compile, parse};
 
@@ -194,9 +194,6 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
         ("java", "List"),
         ("rust", "Vector"),
     ] {
-        if !generates(target) {
-            continue;
-        }
         let names = &names_of_targets[target];
         assert!(names.contains(name), "{name} in {target}'s {names:?}");
     }

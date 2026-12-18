@@ -9,9 +9,14 @@ import unittest
 from collections.abc import Buffer
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 
-from tafla_benchmarks.check import RoundTripError, comparable, serialize_checked
+from tafla_benchmarks.check import (
+    RoundTripError,
+    comparable,
+    serialize_checked,
+    serialize_like,
+)
 from tafla_benchmarks.codecs import (
     CODECS,
     IMPLEMENTATION_VARIABLE,
@@ -25,7 +30,9 @@ from tafla_benchmarks.codecs import (
     Workload,
     samples,
 )
+from tafla_benchmarks.codecs.tafla import DOCUMENT_FROM_BUILDERS, LIST_FROM_BUILDERS
 from tafla_benchmarks.item_access import ACCESSES, ItemBytes, sum_item, write_items
+from tafla_benchmarks.suite import NESTED_WRITERS, Call, groups, selected_groups
 from tafla_benchmarks.workloads import (
     DOCUMENT_ROWS,
     LIST_ITEMS,
@@ -150,6 +157,53 @@ class TestRoundTrips(unittest.TestCase):
                     self.assertEqual(access.last_struct(data.structs), last)
                     self.assertEqual(access.every_struct(data.structs), every)
 
+    def test_appends_the_nested_writes_in_every_way(self) -> None:
+        names = [group.name for group in groups()]
+
+        self.assertEqual(
+            names[-3:],
+            [
+                "nested writes: document of 100 rows",
+                "nested writes: document of 100,000 rows",
+                "nested writes: vector of 100 nested tables",
+            ],
+        )
+        for group in groups()[-3:]:
+            with self.subTest(group.name):
+                codecs = tuple(variant.codec for variant in group.variants)
+                self.assertEqual(codecs, NESTED_WRITERS)
+
+    def test_writes_the_codecs_bytes_from_separate_builders(self) -> None:
+        cases: list[tuple[Workload[Any, Any], Workload[Any, Any], Any]] = [
+            *((DOCUMENT_FROM_BUILDERS, TAFLA.document, d) for d in self.documents),
+            (LIST_FROM_BUILDERS, TAFLA.list, list_input(LIST_ITEMS)),
+        ]
+
+        for workload, reference, input in cases:
+            with self.subTest(type(input).__name__):
+                self.assert_reads_back(workload, input)
+                self.assertEqual(
+                    bytes(workload.serialize(input)), bytes(reference.serialize(input))
+                )
+
+    def test_times_the_nested_writes_after_checking_their_bytes(self) -> None:
+        """Each variant checks its bytes as it's prepared, and then times a
+        write of the same bytes"""
+        for group in selected_groups(group="^nested writes"):
+            written = [_timed_bytes(variant.prepare()) for variant in group.variants]
+
+            with self.subTest(group.name):
+                self.assertEqual(written, [written[0]] * len(written))
+
+    def test_fails_the_check_of_builders_that_write_other_bytes(self) -> None:
+        vector = list_input(LIST_ITEMS)
+        padded = Workload(_serialize_list_padded, TAFLA.list.deserialize)
+
+        with self.assertRaisesRegex(
+            RoundTripError, "didn't write the reference's bytes"
+        ):
+            serialize_like(padded, TAFLA.list, vector)
+
     def test_fails_the_check_of_a_codec_that_loses_signed_zero(self) -> None:
         input = SampleInput(key=1, a=-0.0, b=1.0)
         lossy = Workload(_serialize_nothing, _deserialize_positive_zero)
@@ -193,6 +247,15 @@ class TestPureProtobuf(unittest.TestCase):
 def _items_by_tafla(input: ListInput) -> ItemBytes:
     """The list as the tafla codec writes it, by hand"""
     return ItemBytes(TAFLA.list.serialize(input), TAFLA.structs.serialize(input))
+
+
+def _timed_bytes(call: Call[Any]) -> bytes:
+    return bytes(cast("Buffer", call.operation(call.argument)))
+
+
+def _serialize_list_padded(input: ListInput) -> Buffer:
+    """The list's bytes and a byte more, which a reader reads as the list"""
+    return bytes(TAFLA.list.serialize(input)) + b"\0"
 
 
 def _serialize_nothing(sample: SampleInput) -> Buffer:

@@ -38,6 +38,14 @@ import (
 // A builder is used through the pointer that its constructor returns, and
 // isn't copied, since it holds the fields of a small table within itself.
 type TableBuilder struct {
+	tableFields
+}
+
+// tableFields are the fields of a table that a [TableBuilder] records, and
+// the setters that record them, which TableBuilder embeds, adding Bytes, and
+// [Item] embeds a pointer to, so that a function that fills a table in place
+// sets its fields but can't write the builder or nest it.
+type tableFields struct {
 	// The fields set so far, which a small table holds in the allocation of
 	// its builder. A table recorded in place is a field followed by its own
 	// fields, and a vector of them a field followed by each item's fields.
@@ -120,7 +128,7 @@ func allocateBuilder(fields int) *TableBuilder {
 		with.builder.values = with.values[:0]
 		return &with.builder
 	default:
-		return &TableBuilder{values: make([]field, 0, fields)}
+		return &TableBuilder{tableFields{values: make([]field, 0, fields)}}
 	}
 }
 
@@ -163,99 +171,99 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 // SetInt8 sets an int8 field. It fails with TooManyFields if the table
 // holds all its fields already, or with TooLong if the field would make it
 // too long for its offset type.
-func (b *TableBuilder) SetInt8(value int8) error { return b.setScalar(uint64(uint8(value)), 1) }
+func (b *tableFields) SetInt8(value int8) error { return b.setScalar(uint64(uint8(value)), 1) }
 
 // SetUint8 sets a uint8 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint8(value uint8) error { return b.setScalar(uint64(value), 1) }
+func (b *tableFields) SetUint8(value uint8) error { return b.setScalar(uint64(value), 1) }
 
 // SetInt16 sets an int16 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt16(value int16) error { return b.setScalar(uint64(uint16(value)), 2) }
+func (b *tableFields) SetInt16(value int16) error { return b.setScalar(uint64(uint16(value)), 2) }
 
 // SetUint16 sets a uint16 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint16(value uint16) error { return b.setScalar(uint64(value), 2) }
+func (b *tableFields) SetUint16(value uint16) error { return b.setScalar(uint64(value), 2) }
 
 // SetInt32 sets an int32 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt32(value int32) error { return b.setScalar(uint64(uint32(value)), 4) }
+func (b *tableFields) SetInt32(value int32) error { return b.setScalar(uint64(uint32(value)), 4) }
 
 // SetUint32 sets a uint32 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint32(value uint32) error { return b.setScalar(uint64(value), 4) }
+func (b *tableFields) SetUint32(value uint32) error { return b.setScalar(uint64(value), 4) }
 
 // SetInt64 sets an int64 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt64(value int64) error { return b.setScalar(uint64(value), 8) }
+func (b *tableFields) SetInt64(value int64) error { return b.setScalar(uint64(value), 8) }
 
 // SetUint64 sets a uint64 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint64(value uint64) error { return b.setScalar(value, 8) }
+func (b *tableFields) SetUint64(value uint64) error { return b.setScalar(value, 8) }
 
 // SetFloat16 sets a float16 field, of value rounded to the nearest float16,
 // as [Float16FromFloat32] rounds it. It fails as [TableBuilder.SetInt8]
 // does.
-func (b *TableBuilder) SetFloat16(value float32) error {
+func (b *tableFields) SetFloat16(value float32) error {
 	return b.setScalar(uint64(Float16FromFloat32(value)), 2)
 }
 
 // SetFloat32 sets a float32 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetFloat32(value float32) error {
+func (b *tableFields) SetFloat32(value float32) error {
 	return b.setScalar(uint64(math.Float32bits(value)), 4)
 }
 
 // SetFloat64 sets a float64 field. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetFloat64(value float64) error {
+func (b *tableFields) SetFloat64(value float64) error {
 	return b.setScalar(math.Float64bits(value), 8)
 }
 
 // SetInt8Array sets an array field of int8s, which the builder keeps until
 // the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt8Array(values []int8) error { return setArray(b, values) }
+func (b *tableFields) SetInt8Array(values []int8) error { return setArray(b, values) }
 
 // SetUint8Array sets an array field of uint8s, which the builder keeps until
 // the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint8Array(values []uint8) error { return setArray(b, values) }
+func (b *tableFields) SetUint8Array(values []uint8) error { return setArray(b, values) }
 
 // SetInt16Array sets an array field of int16s, which the builder keeps until
 // the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt16Array(values []int16) error { return setArray(b, values) }
+func (b *tableFields) SetInt16Array(values []int16) error { return setArray(b, values) }
 
 // SetUint16Array sets an array field of uint16s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint16Array(values []uint16) error { return setArray(b, values) }
+func (b *tableFields) SetUint16Array(values []uint16) error { return setArray(b, values) }
 
 // SetInt32Array sets an array field of int32s, which the builder keeps until
 // the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt32Array(values []int32) error { return setArray(b, values) }
+func (b *tableFields) SetInt32Array(values []int32) error { return setArray(b, values) }
 
 // SetUint32Array sets an array field of uint32s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint32Array(values []uint32) error { return setArray(b, values) }
+func (b *tableFields) SetUint32Array(values []uint32) error { return setArray(b, values) }
 
 // SetInt64Array sets an array field of int64s, which the builder keeps until
 // the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetInt64Array(values []int64) error { return setArray(b, values) }
+func (b *tableFields) SetInt64Array(values []int64) error { return setArray(b, values) }
 
 // SetUint64Array sets an array field of uint64s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetUint64Array(values []uint64) error { return setArray(b, values) }
+func (b *tableFields) SetUint64Array(values []uint64) error { return setArray(b, values) }
 
 // SetFloat16Array sets an array field of float16s, written as their bits,
 // unconverted, which the builder keeps until the table is written. It fails
 // as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetFloat16Array(values []Float16) error { return setArray(b, values) }
+func (b *tableFields) SetFloat16Array(values []Float16) error { return setArray(b, values) }
 
 // SetFloat32Array sets an array field of float32s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetFloat32Array(values []float32) error { return setArray(b, values) }
+func (b *tableFields) SetFloat32Array(values []float32) error { return setArray(b, values) }
 
 // SetFloat64Array sets an array field of float64s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetFloat64Array(values []float64) error { return setArray(b, values) }
+func (b *tableFields) SetFloat64Array(values []float64) error { return setArray(b, values) }
 
 // SetBoolArray sets an array field of bools, written as a uint8 array of 1
 // for each true value and 0 for each false one, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetBoolArray(values []bool) error { return setArray(b, boolBytes(values)) }
+func (b *tableFields) SetBoolArray(values []bool) error { return setArray(b, boolBytes(values)) }
 
 // SetString sets a string field, of its bytes, which are UTF-8 if it is. It
 // fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetString(value string) error {
+func (b *tableFields) SetString(value string) error {
 	return b.addField(field{
 		data:      unsafe.Pointer(unsafe.StringData(value)),
 		length:    len(value),
@@ -270,7 +278,7 @@ func (b *TableBuilder) SetString(value string) error {
 // table's offset and the string's count too. The builder keeps the slice
 // until the table is written, so neither it nor its strings must change in
 // between. It fails as [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetStringVector(values []string) error {
+func (b *tableFields) SetStringVector(values []string) error {
 	return b.addField(field{
 		data:      unsafe.Pointer(unsafe.SliceData(values)),
 		length:    len(values),
@@ -285,7 +293,7 @@ func (b *TableBuilder) SetStringVector(values []string) error {
 // with the nested table's position, before it reads the field, so only a
 // format whose readers make that check for the field can leave it out. It
 // fails with TooManyFields if the table holds all its fields already.
-func (b *TableBuilder) SetAbsent() error {
+func (b *tableFields) SetAbsent() error {
 	return b.addField(field{fieldType: fieldType{kind: absentField}})
 }
 
@@ -293,7 +301,7 @@ func (b *TableBuilder) SetAbsent() error {
 // one after another, which are written as they are, without padding. The
 // builder keeps the bytes until the table is written. It fails as
 // [TableBuilder.SetInt8] does.
-func (b *TableBuilder) SetStruct(bytes []byte) error {
+func (b *tableFields) SetStruct(bytes []byte) error {
 	return b.addField(field{data: bytesData(bytes), length: len(bytes), fieldType: fieldType{kind: structField}})
 }
 
@@ -304,7 +312,7 @@ func (b *TableBuilder) SetStruct(bytes []byte) error {
 // table is written. It fails with NotWholeStructs if size isn't positive or
 // the bytes aren't a whole number of structs, or as [TableBuilder.SetInt8]
 // does, and panics if alignment isn't 1, 2, 4 or 8.
-func (b *TableBuilder) SetStructArray(bytes []byte, size int, alignment Alignment) error {
+func (b *tableFields) SetStructArray(bytes []byte, size int, alignment Alignment) error {
 	alignment.mustBeValid()
 	if size <= 0 || len(bytes)%size != 0 {
 		return &BuildError{Kind: NotWholeStructs, Length: uint64(len(bytes)), Size: size}
@@ -356,7 +364,7 @@ func (TableBytes) nestedTable() {}
 //
 // It fails with Incomplete if the builder has fields left to set, or as
 // [TableBuilder.SetInt8] does, and panics if the table is nil.
-func (b *TableBuilder) SetTable(table NestedTable) error {
+func (b *tableFields) SetTable(table NestedTable) error {
 	alignment := Align4
 	if builder, ok := table.(*TableBuilder); ok && builder != nil {
 		alignment = builder.alignment
@@ -369,7 +377,7 @@ func (b *TableBuilder) SetTable(table NestedTable) error {
 // start at a multiple of alignment, such as [Align8] for a table of 64-bit
 // arrays given as bytes. It fails as SetTable does, and panics if the
 // alignment isn't 1, 2, 4 or 8.
-func (b *TableBuilder) SetTableAligned(table NestedTable, alignment Alignment) error {
+func (b *tableFields) SetTableAligned(table NestedTable, alignment Alignment) error {
 	alignment.mustBeValid()
 	return b.setTable(table, alignment)
 }
@@ -384,7 +392,7 @@ func (b *TableBuilder) SetTableAligned(table NestedTable, alignment Alignment) e
 //
 // It fails with Incomplete if a builder has fields left to set, or as
 // [TableBuilder.SetInt8] does, and panics if an item is nil.
-func (b *TableBuilder) SetVector(items ...NestedTable) error {
+func (b *tableFields) SetVector(items ...NestedTable) error {
 	for _, item := range items {
 		if err := checkNested(item); err != nil {
 			return err
@@ -421,7 +429,7 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 // leaving the builder as it was in each case. It panics if fields is
 // negative. If fill panics, the builder is left recording the nested table,
 // and mustn't be used again.
-func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) error {
+func (b *tableFields) SetTableFunc(fields int, fill func(table Item) error) error {
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
@@ -440,7 +448,7 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	start := len(b.values)
 	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
 	b.startInPlace(fields, header)
-	err := fill(Item{builder: b})
+	err := fill(Item{b})
 	if err == nil {
 		err = b.checkComplete()
 	}
@@ -480,7 +488,7 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 // returns, leaving the builder as it was in each case. It panics if count or
 // fields is negative. If fill panics, the builder is left recording the
 // item, and mustn't be used again.
-func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, item Item) error) error {
+func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item Item) error) error {
 	if count < 0 {
 		panic("tafla: a vector can't hold " + strconv.Itoa(count) + " items")
 	}
@@ -526,7 +534,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	// would be too large to inline.
 	if count > 0 {
 		b.startInPlace(fields, header)
-		err := fill(0, Item{builder: b})
+		err := fill(0, Item{b})
 		if err == nil {
 			err = b.checkComplete()
 		}
@@ -544,7 +552,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	}
 	for index := 1; index < count; index++ {
 		b.startInPlace(fields, header)
-		err := fill(index, Item{builder: b})
+		err := fill(index, Item{b})
 		if err == nil {
 			err = b.checkComplete()
 		}
@@ -569,7 +577,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	return nil
 }
 
-func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
+func (b *tableFields) setTable(table NestedTable, alignment Alignment) error {
 	if err := checkNested(table); err != nil {
 		return err
 	}
@@ -602,7 +610,7 @@ func checkNested(table NestedTable) error {
 	}
 }
 
-func setArray[T Element](b *TableBuilder, values []T) error {
+func setArray[T Element](b *tableFields, values []T) error {
 	elements := elementBytes(values)
 	return b.addField(field{
 		data:      bytesData(elements),
@@ -616,7 +624,7 @@ func setArray[T Element](b *TableBuilder, values []T) error {
 // for the layout from its own setter and leaves the builder as it was. Every
 // offset, count, length and item end is at most the table's length, so
 // that's the one value to check.
-func (b *TableBuilder) addField(f field) error {
+func (b *tableFields) addField(f field) error {
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
@@ -638,7 +646,7 @@ func (b *TableBuilder) addField(f field) error {
 // start, so its length is its size, without a call to byteLength, and it's
 // recorded from its bits and size, which its setters pass in two registers,
 // rather than from a field that addField stores to pass byteLength.
-func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
+func (b *tableFields) setScalar(bits uint64, size uint8) error {
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
@@ -655,13 +663,13 @@ func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
 }
 
 // set returns the number of the table's fields that are set
-func (b *TableBuilder) set() int {
+func (b *tableFields) set() int {
 	return len(b.values) - b.end + int(b.fields)
 }
 
 // checkLength checks that the table's length with field index fits in its
 // offset type, and in an int
-func (b *TableBuilder) checkLength(index int, length uint64) error {
+func (b *tableFields) checkLength(index int, length uint64) error {
 	if length > uint64(b.maxLength) {
 		return b.tooLong(index, length)
 	}
@@ -669,11 +677,11 @@ func (b *TableBuilder) checkLength(index int, length uint64) error {
 	return nil
 }
 
-func (b *TableBuilder) tooManyFields() error {
+func (b *tableFields) tooManyFields() error {
 	return &BuildError{Kind: TooManyFields, Fields: int(b.fields)}
 }
 
-func (b *TableBuilder) tooLong(index int, length uint64) error {
+func (b *tableFields) tooLong(index int, length uint64) error {
 	return &BuildError{Kind: TooLong, Index: index, Length: length, OffsetType: b.layout.offsetType}
 }
 
@@ -686,11 +694,11 @@ type counters struct {
 	alignment Alignment
 }
 
-func (b *TableBuilder) counters() counters {
+func (b *tableFields) counters() counters {
 	return counters{end: b.end, fields: b.fields, length: b.length, alignment: b.alignment}
 }
 
-func (b *TableBuilder) restore(counters counters) {
+func (b *tableFields) restore(counters counters) {
 	b.end = counters.end
 	b.fields = counters.fields
 	b.length = counters.length
@@ -704,7 +712,7 @@ func (b *TableBuilder) restore(counters counters) {
 // when they don't fit, rather than headerLength for every table, whose call
 // took a third of the instructions that recording a table of 2 float32s
 // added to SetTableFunc's.
-func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
+func (b *tableFields) nestedHeader(fields int) (uint32, bool) {
 	if uint64(fields) > (TableLayout{offsetType: b.layout.offsetType}).maxFields() {
 		return 0, false
 	}
@@ -714,7 +722,7 @@ func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
 
 // nestedHeaderError returns the error of a nested table's offsets that don't
 // fit, as headerLength does, which panics if fields is negative
-func (b *TableBuilder) nestedHeaderError(fields int) error {
+func (b *tableFields) nestedHeaderError(fields int) error {
 	_, err := TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
 	return err
 }
@@ -722,7 +730,7 @@ func (b *TableBuilder) nestedHeaderError(fields int) error {
 // startInPlace starts counting the fields of a table of fields fields that
 // the builder records in place, after its offsets, of header bytes, rather
 // than this table's
-func (b *TableBuilder) startInPlace(fields int, header uint32) {
+func (b *tableFields) startInPlace(fields int, header uint32) {
 	b.end = len(b.values) + fields
 	b.fields = uint32(fields)
 	b.length = header
@@ -732,7 +740,7 @@ func (b *TableBuilder) startInPlace(fields int, header uint32) {
 // inPlace finishes recording the table or vector of tables in place whose
 // field is at start, once the builder counts this table's fields again: it
 // counts as one of them, and its tables' fields follow it
-func (b *TableBuilder) inPlace(start int, length uint64, alignment Alignment) {
+func (b *tableFields) inPlace(start int, length uint64, alignment Alignment) {
 	b.end += len(b.values) - start - 1
 	b.length = uint32(length)
 	b.alignment = max(b.alignment, alignment)
@@ -740,7 +748,7 @@ func (b *TableBuilder) inPlace(start int, length uint64, alignment Alignment) {
 
 // rollBack removes what was recorded from start, and counts the fields of
 // the table of counters again, leaving the builder as it was
-func (b *TableBuilder) rollBack(counters counters, start int) {
+func (b *tableFields) rollBack(counters counters, start int) {
 	b.truncate(start)
 	b.restore(counters)
 }
@@ -751,7 +759,7 @@ func (b *TableBuilder) rollBack(counters counters, start int) {
 // item did before its items were checked against the limit.
 //
 //go:noinline
-func (b *TableBuilder) truncate(start int) {
+func (b *tableFields) truncate(start int) {
 	// Cleared, so that the builder doesn't keep their values
 	clear(b.values[start:])
 	b.values = b.values[:start]
@@ -759,19 +767,19 @@ func (b *TableBuilder) truncate(start int) {
 
 // setAt returns the number of the table's fields that were set when it had
 // start values
-func (b *TableBuilder) setAt(start int) int {
+func (b *tableFields) setAt(start int) int {
 	return start - b.end + int(b.fields)
 }
 
 // reserve makes room for values more values, after a table of length bytes
 // so far. Each value takes an offset after that length, so it never reserves
 // more than a table that fits in its offset type records.
-func (b *TableBuilder) reserve(values, length uint64) {
+func (b *tableFields) reserve(values, length uint64) {
 	room := (uint64(b.maxLength) - length) / uint64(b.width)
 	b.values = slices.Grow(b.values, int(min(values, room)))
 }
 
-func (b *TableBuilder) checkComplete() error {
+func (b *tableFields) checkComplete() error {
 	if len(b.values) != b.end {
 		return &BuildError{Kind: Incomplete, Set: b.set(), Fields: int(b.fields)}
 	}
@@ -782,13 +790,13 @@ func (b *TableBuilder) checkComplete() error {
 // valuePerField returns whether each field is one of the values, which they
 // are unless tables were recorded in place, or only tables of no fields were,
 // which field.write writes too
-func (b *TableBuilder) valuePerField() bool {
+func (b *tableFields) valuePerField() bool {
 	return len(b.values) == int(b.fields)
 }
 
 // writeRecorded writes the fields of a table that recorded tables in place
 // into the table that writer is writing
-func (b *TableBuilder) writeRecorded(writer *TableWriter) {
+func (b *tableFields) writeRecorded(writer *TableWriter) {
 	writeFields(writer, b.values, 0, int(b.fields), b.layout.offsetType)
 }
 
@@ -869,7 +877,7 @@ func (f *field) writeInPlace(writer *TableWriter, index int, values []field, nex
 // nesting of depth 100 12%. The loop reads the values and the offset type
 // once, before it: read from the builder, the compiler reloads them after
 // each call, which a string field took 3 instructions more for.
-func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
+func (b *tableFields) writeNested(writer *TableWriter, offsetType OffsetType) {
 	if b.layout.offsetType == offsetType && !b.layout.sized && !b.layout.versioned {
 		parent := writer.StartTable(int(b.fields))
 		if b.valuePerField() {

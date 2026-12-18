@@ -102,6 +102,50 @@ public class RoundTripTest {
     }
 
     @Provide
+    Arbitrary<String> nestedWriteStrategies() {
+        return Arbitraries.of(List.copyOf(TaflaCodec.nestedDocumentWrites().keySet()));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_the_bytes_of_documents_in_place_by_each_strategy(
+        @ForAll("nestedWriteStrategies") String strategy,
+        @ForAll("documentRows") int rows
+    ) {
+        var writes = TaflaCodec.nestedDocumentWrites();
+        var workload = Objects.requireNonNull(writes.get(strategy));
+        var input = Workloads.documentInput(rows);
+        var bytes = workload.serialize(input);
+
+        assertEquals(TaflaCodec.IN_PLACE, writes.firstEntry().getKey());
+        assertArrayEquals(TaflaCodec.create().document().serialize(input), bytes);
+        assertReadBack(workload, input);
+        // The check that the nested writes run before timing
+        assertArrayEquals(bytes, Codecs.serializeAsChecked(workload, writes.firstEntry().getValue(), input));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_the_bytes_of_the_vector_in_place_by_each_strategy(@ForAll("nestedWriteStrategies") String strategy) {
+        var writes = TaflaCodec.nestedListWrites();
+        var workload = Objects.requireNonNull(writes.get(strategy));
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var bytes = workload.serialize(input);
+
+        assertEquals(List.copyOf(TaflaCodec.nestedDocumentWrites().keySet()), List.copyOf(writes.keySet()));
+        assertArrayEquals(TaflaCodec.create().list().serialize(input), bytes);
+        assertReadBack(workload, input);
+        assertArrayEquals(bytes, Codecs.serializeAsChecked(workload, writes.firstEntry().getValue(), input));
+    }
+
+    @Example
+    void should_fail_the_check_of_a_write_of_other_bytes_that_read_back() {
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var structs = TaflaCodec.create().structs();
+        var tables = TaflaCodec.create().list();
+
+        assertThrows(IllegalStateException.class, () -> Codecs.serializeAsChecked(structs, tables, input));
+    }
+
+    @Provide
     Arbitrary<String> listCodecs() {
         return Arbitraries.of(List.copyOf(StringListCodecs.all().keySet()));
     }

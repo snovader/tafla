@@ -64,6 +64,29 @@ collecting items of its own, and `itemaccess/` holds them:
 - **tafla-gen A/A** reads with the generated getters again, an A/A pair that
   shows the harness's noise.
 
+Three groups, the **nested writes**, come after all the others and time only
+tafla's writes of the documents of 100 and 100,000 rows and of the vector of
+100 nested tables, in two ways that write the same bytes, which the tafla
+codec in `codecs/tafla.go` holds:
+
+- **in place** is the codec's `SerializeDocument()` or `SerializeList()`,
+  which records each nested table among its parent's fields with
+  `SetTableFunc()` or `SetVectorFunc()`. Each ratio compares with it.
+- **separate builders**, `SerializeDocumentFromBuilders()` or
+  `SerializeListFromBuilders()`, creates a `TableBuilder` for each nested
+  table in each call, the document's columns or each item and its pair, and
+  nests it in its parent with `SetTable()`, or nests the items, from a fresh
+  `[]tafla.NestedTable`, with `SetVector()`.
+
+They time a nested table with a builder of its own: one for the small
+document, one beside the copies of the large document's columns, and 200 for
+the vector, whose 100 items each hold a pair, with the slice of the items and
+the copy of it that `SetVector()` keeps among each call's allocations. Before
+timing, the comparison checks that the separate builders write the bytes
+that are written in place, and that the tafla codec reads the inputs back
+from them, with floats compared by their bits. No results of them are
+published yet.
+
 `go run ./cmd/encoding` prints each library's encoded sizes and what it does
 with a truncated document, as the other comparisons do. The comparison prints
 what each benchmark's call allocates too.
@@ -175,7 +198,8 @@ their codecs return as an error, since every workload has it.
 ## Method
 
 `cmd/comparison` times each benchmark's variants, one per library, and an
-A/A copy of the first, tafla's, interleaved, in `harness/`: every round runs
+A/A copy of the first, tafla's, or for the nested writes in place,
+interleaved, in `harness/`: every round runs
 each variant once, in an order that rotates, so that each variant takes each
 position, and follows each other variant, equally often, as benk orders the
 TypeScript suite's. Load from other processes then slows every variant
@@ -204,8 +228,8 @@ benchmark runs whole rotations of at least 30 rounds.
 - Before timing, every benchmark checks that its codec reads back exactly
   what it wrote, with floats compared by their bits, and that it sums column
   `a` to the same bits. `go test ./...` runs `codecs/round_trip_test.go`,
-  which checks every codec on every workload, and the workloads' and the
-  item reads' tests.
+  which checks every codec on every workload, and the nested writes' bytes,
+  and the workloads' and the item reads' tests.
 
 `go test -bench` would run one benchmark after another, so a burst of load
 could slow one library's benchmark and not another's.
@@ -248,6 +272,16 @@ runs, which `yarn bench:report` reports again from the files:
 ```sh
 yarn bench:report --processes 3 --out runs -- /tmp/tafla-comparison -run 'document of 100,000 rows'
 yarn bench:report runs/*.json
+```
+
+The nested writes run alone with `-run '^nested writes'`, after checking the
+load, in 5 processes, since a ratio varies more between processes than
+within one:
+
+```sh
+uptime
+go -C ../go/benchmarks build -o /tmp/tafla-comparison ./cmd/comparison
+yarn bench:report -- /tmp/tafla-comparison -run '^nested writes'
 ```
 
 `-run` takes a regular expression of the benchmarks to run, `-rounds`,

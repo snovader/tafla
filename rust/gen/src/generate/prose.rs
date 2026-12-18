@@ -2,7 +2,6 @@
 
 /// A declaration's name in code, after its indefinite article: "a `Point`" or
 /// "an `Item`". Rust's documentation links the name instead.
-#[cfg(any(feature = "typescript", feature = "python", feature = "java"))]
 pub fn article(name: &str) -> String {
     format!("{} `{name}`", indefinite_article(name))
 }
@@ -122,7 +121,6 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "typescript", feature = "python", feature = "java"))]
     #[test]
     fn test_article() {
         assert_eq!(article("Point"), "a `Point`");

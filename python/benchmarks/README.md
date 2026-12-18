@@ -51,6 +51,33 @@ of its own, and `item_access.py` holds them:
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
 
+Three more groups, last, time only tafla's writes of the documents and of
+the vector of nested tables, in two ways that write the same bytes, so that
+they show what nesting a builder of each table costs:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  documents' arrays, with their table of columns nested in the document.
+- **nested writes: vector of 100 nested tables**: the vector, whose 100 items
+  each nest a table of two float32s, 201 tables with the root.
+
+Their variants are named after their way of writing, as every language's
+comparison names them:
+
+- **in place** is tafla's codec, which records nested tables in place with
+  `set_table_in_place()` and `set_vector_in_place()`. Its ratios compare
+  with it.
+- **separate builders** creates a builder of each table in each call, the
+  root's included, and nests them with `set_table()`, and the vector's items,
+  in a list of their own, with `set_vector()`, as `codecs/tafla.py`'s
+  `serialize_document_from_builders()` and `serialize_list_from_builders()`
+  do.
+- **in place A/A** is tafla's codec again, an A/A pair that shows the
+  harness's noise.
+
+Before timing, separate builders check that they write the bytes of tafla's
+codec, and that tafla's reader reads them back as the input's values, with
+floats compared by their bits.
+
 `python -m tafla_benchmarks.encoding` prints each library's encoded sizes and
 what it does with a truncated document, as the TypeScript comparison does, and
 `python -m tafla_benchmarks.allocation` prints the memory that each
@@ -222,10 +249,12 @@ two sets of 4 differed by 0.7%.
 - `tafla` uses its native classes where they're installed, as they are in
   the development environment, so the tafla and tafla-gen codecs time them.
   Each run invokes the suite a third time with `TAFLA_PUREPYTHON=1`, for
-  those two codecs alone, which `--inherit-environ TAFLA_PUREPYTHON` passes
-  on to the workers. Their names don't say which classes they used, so those
-  values go to a file of their own, `results-pure.json`, with a report of
-  its own.
+  those two codecs and the nested writes alone, which `--inherit-environ
+  TAFLA_PUREPYTHON` passes on to the workers. Their names don't say which
+  classes they used, so those values go to a file of their own,
+  `results-pure.json`, with a report of its own. Each worker records the
+  classes that it imported in its run's metadata, as `tafla_implementation`,
+  which the report prints.
 - Every deserialization creates the same dataclasses from the values it read,
   from positional arguments, which took 65 ns for the fixed-size record,
   against 190 ns from keywords.
@@ -253,17 +282,24 @@ uptime
 for order in "" --reverse; do
     uv run --python 3.14+gil python -m tafla_benchmarks --processes 5 --append results.json $order
     PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run --python 3.14+gil python -m tafla_benchmarks --codec protobuf --processes 5 --append results.json $order
-    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks --codec '^tafla' --inherit-environ TAFLA_PUREPYTHON --processes 5 --append results-pure.json $order
+    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks --codec '^(tafla|in place|separate builders)' --inherit-environ TAFLA_PUREPYTHON --processes 5 --append results-pure.json $order
 done
 uv run --python 3.14+gil python -m tafla_benchmarks.report results.json
 uv run --python 3.14+gil python -m tafla_benchmarks.report results-pure.json
 uv run --python 3.14+gil python -m tafla_benchmarks.allocation
 PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec protobuf
-TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec '^tafla'
+TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec '^(tafla|in place|separate builders)'
 ```
 
-The full run takes about 28 minutes, and the allocation reports about half a
-minute, of which CI runs the first two. `--append` adds to an existing file,
+The pure-Python classes' invocations select the nested writes' variants by
+name, with tafla's codecs, so that every run times each of them once with
+each implementation. The report prints the nested writes in a table of their
+own, with their ratios to in place's, and none for results without in
+place's values, such as those of `--codec separate`.
+
+The full run took about 28 minutes before the nested writes added 18
+benchmarks to its 170, and the allocation reports take about half a minute,
+of which CI runs the first two. `--append` adds to an existing file,
 so remove the last run's `results.json` and `results-pure.json` first.
 `--filter <regex>` runs only the groups whose name matches, and `--reverse`
 runs each group's codecs in reverse order. pyperf's own options apply too, and
@@ -271,7 +307,7 @@ its commands read the results: `python -m pyperf stats results.json`
 describes each benchmark's values, for example.
 
 A quick run of one worker per benchmark, which calls each operation once,
-checks that every benchmark works in about 21 seconds, most of which its 110
+checks that every benchmark works in about 21 seconds, most of which its 119
 workers spend starting and importing numpy. CI runs it after the round-trip
 test, on Python 3.14. Its numbers mean little.
 
@@ -285,6 +321,14 @@ in `tafla_benchmarks.allocation`. Pure protobuf's quick run, which CI runs too:
 
 ```sh
 PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run python -m tafla_benchmarks --codec protobuf --debug-single-value --quiet
+```
+
+The nested writes alone, quickly, with the native classes and with the
+pure-Python ones:
+
+```sh
+uv run python -m tafla_benchmarks --filter '^nested writes' --debug-single-value --quiet
+TAFLA_PUREPYTHON=1 uv run python -m tafla_benchmarks --filter '^nested writes' --inherit-environ TAFLA_PUREPYTHON --debug-single-value --quiet
 ```
 
 ## Generated code
@@ -451,6 +495,8 @@ classes:
 
 Every deserialization includes creating the workload's dataclasses, which the
 codecs share.
+
+The nested writes were added after this run, and have no results here yet.
 
 tafla's and tafla-gen's codecs with each implementation of tafla's classes, in
 the same run: fastest value in µs per call. tafla-gen's ratio is to tafla's

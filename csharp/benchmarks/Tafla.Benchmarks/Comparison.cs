@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Tafla.Benchmarks.Codecs;
 
 namespace Tafla.Benchmarks;
@@ -13,8 +14,8 @@ namespace Tafla.Benchmarks;
 internal sealed record Benchmark(string Group, string Name, IReadOnlyList<Variant> Variants, string? Batch = null);
 
 /// <summary>
-/// The benchmarks: every codec's operations on every workload, and tafla's and tafla-gen's reads of
-/// only some fields.
+/// The benchmarks: every codec's operations on every workload, tafla's and tafla-gen's reads of
+/// only some fields, and tafla's ways of writing the nested tables of the documents and the vector.
 /// tafla's variant comes first in each, and again as an A/A pair, which shows the harness's noise:
 /// the copy's loop is its own, but it calls the same compiled codec method.
 /// </summary>
@@ -25,6 +26,9 @@ internal static class Comparison
 
     /// <summary>The report's table of tafla's reads of only some fields</summary>
     public const string Reads = "reads";
+
+    /// <summary>The report's table of tafla's ways of writing nested tables</summary>
+    public const string Writes = "nested writes";
 
     /// <summary>The rows of the document that's also written into reused bytes: the large one.</summary>
     private const int ReusedRows = 100_000;
@@ -55,6 +59,13 @@ internal static class Comparison
 
         all.AddRange(ListItems(list));
         all.AddRange(StructItems(list));
+
+        foreach (var document in documents)
+        {
+            all.Add(DocumentWrites(document));
+        }
+
+        all.Add(ListWrites(list));
 
         return all;
     }
@@ -343,6 +354,46 @@ internal static class Comparison
                 ]
             ),
         ];
+    }
+
+    /// <summary>
+    /// Writes the document with its columns recorded in place, the reference, and from a builder of
+    /// their own, each into new bytes, which must be the same.
+    /// </summary>
+    private static Benchmark DocumentWrites(Document document)
+    {
+        var expected = default(TaflaCodec).SerializeDocument(document);
+
+        Variant[] variants =
+        [
+            .. Loops.WithCopy(new WriteDocument<NestedWrites.DocumentInPlace>(document, expected)),
+            Loops.Of<WriteDocument<NestedWrites.DocumentFromBuilders>, Original>(new(document, expected)),
+        ];
+
+        // The group's name in every language, in the invariant culture, which the program runs in, and
+        // the tests too
+        var name = string.Create(CultureInfo.InvariantCulture, $"{Writes}: document of {document.A.Length:N0} rows");
+
+        return new(Writes, name, variants);
+    }
+
+    /// <summary>
+    /// Writes the vector with its items and their pairs recorded in place, the reference, from a
+    /// builder of each, and in place with the lambdas' state, each into new bytes, which must be the
+    /// same: 201 tables, with the root.
+    /// </summary>
+    private static Benchmark ListWrites(ItemList list)
+    {
+        var expected = default(TaflaCodec).SerializeList(list);
+
+        Variant[] variants =
+        [
+            .. Loops.WithCopy(new WriteList<NestedWrites.ListInPlace>(list, expected)),
+            Loops.Of<WriteList<NestedWrites.ListFromBuilders>, Original>(new(list, expected)),
+            Loops.Of<WriteList<NestedWrites.ListWithState>, Original>(new(list, expected)),
+        ];
+
+        return new(Writes, $"{Writes}: vector of {list.Items.Length} nested tables", variants);
     }
 
     /// <summary>Returns bytes of <c>0xff</c>, which a write into them overwrites.</summary>

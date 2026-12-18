@@ -67,7 +67,6 @@ pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
 /// is, through tables and vectors, so that its parent sizes and writes it for
 /// each item. A table that is also nested once, outside any vector, is sized
 /// per item all the same.
-#[cfg(feature = "swift")]
 pub fn sized_per_item(schema: &Schema) -> Vec<bool> {
     let mut reached = vec![false; schema.definitions.len()];
     let mut stack: Vec<usize> = (0..schema.definitions.len())

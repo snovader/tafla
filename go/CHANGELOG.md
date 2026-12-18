@@ -212,6 +212,14 @@ first commits, for code built from its source before the release.
   tables serializes in about 4.0 µs rather than 4.3, and in the nesting
   suite a chain of 200 tables recorded in place takes about 13.3 µs rather
   than 14.7, as long as from builders.
+- `Item`'s setters are `TableBuilder`'s own, promoted from the unexported
+  type of the fields that both embed, rather than methods of `Item` that
+  call the builder's, so each setter is written once. `Item` has the same
+  methods as before, and still has no `Bytes()` and isn't a `NestedTable`.
+  The setters inline as before, and the benchmarks build the same tables in
+  the same time: code that sets fields on a `*TableBuilder` checks it for
+  nil once more, and the functions that fill tables in place no longer copy
+  an `Item`'s builder.
 
 ### Fixed
 

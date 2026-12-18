@@ -145,6 +145,43 @@ struct Benchmarks {
         }
     }
 
+    /// Adds the groups that time `codec` writing the tables nested in the
+    /// documents and the vector: `in place`, as its other benchmarks time it,
+    /// and with `separate builders`, a builder of each nested table that its
+    /// parent nests, which write the same bytes
+    mutating func addNestedWrites(_ codec: TaflaCodec) throws {
+        try checkNestedWrites(codec)
+
+        for rows in documentRows {
+            let document = Document(rows: rows)
+            let benchmark = "nested writes: document of \(thousands(rows)) rows"
+
+            add(benchmark, "in place") { calls in
+                for _ in 0..<calls {
+                    keep(try codec.serializeDocument(document))
+                }
+            }
+            add(benchmark, "separate builders") { calls in
+                for _ in 0..<calls {
+                    keep(try codec.serializeDocumentWithSeparateBuilders(document))
+                }
+            }
+        }
+
+        let list = List(items: listItems)
+        let benchmark = "nested writes: vector of \(listItems) nested tables"
+        add(benchmark, "in place") { calls in
+            for _ in 0..<calls {
+                keep(try codec.serializeList(list))
+            }
+        }
+        add(benchmark, "separate builders") { calls in
+            for _ in 0..<calls {
+                keep(try codec.serializeListWithSeparateBuilders(list))
+            }
+        }
+    }
+
     /// Adds a variant to the benchmark of that name, which the first variant
     /// of the name appends
     private mutating func add(_ benchmark: String, _ variant: String, _ loop: @escaping (Int) throws -> Void) {

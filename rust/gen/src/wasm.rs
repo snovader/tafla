@@ -129,7 +129,7 @@ fn handle(reader: &mut Reader) -> Result<Vec<GeneratedFile>, String> {
     let target = Target::from_name(target_name).ok_or_else(|| {
         let targets: Vec<_> = Target::names().collect();
         format!(
-            "unknown target `{target_name}`: this build generates {}\n",
+            "unknown target `{target_name}`: the targets are {}\n",
             targets.join(", ")
         )
     })?;

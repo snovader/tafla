@@ -585,7 +585,7 @@ for (const [last, top] of [
 const unknown = call(instance, ['cobol', 'point.tafla', '', '', '']);
 if (
     unknown.status !== 1 ||
-    !unknown.errors.startsWith('unknown target `cobol`: this build generates')
+    !unknown.errors.startsWith('unknown target `cobol`: the targets are')
 ) {
     fail(`an unknown target: ${JSON.stringify(unknown)}`);
 }
