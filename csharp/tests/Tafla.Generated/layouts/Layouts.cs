@@ -95,14 +95,10 @@ public readonly record struct Uint8OffsetsVersionedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -154,16 +150,28 @@ public readonly record struct Uint8OffsetsVersionedFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsVersioned.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Uint8OffsetsVersioned"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddString(Name);
         sizer.AddUInt16Array(Values.Length);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Uint8OffsetsVersioned"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         writer.SetString(1, Name);
         writer.SetUInt16Array(2, Values.Span);
-
-        return writer.Bytes;
     }
 }
 
@@ -237,14 +245,10 @@ public readonly record struct Uint16OffsetsSizedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSized.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -296,16 +300,28 @@ public readonly record struct Uint16OffsetsSizedFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSized.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Uint16OffsetsSized"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddString(Name);
         sizer.AddUInt16Array(Values.Length);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Uint16OffsetsSized"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         writer.SetString(1, Name);
         writer.SetUInt16Array(2, Values.Span);
-
-        return writer.Bytes;
     }
 }
 
@@ -397,14 +413,10 @@ public readonly record struct Uint16OffsetsVersionedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -456,16 +468,28 @@ public readonly record struct Uint16OffsetsVersionedFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsVersioned.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Uint16OffsetsVersioned"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddString(Name);
         sizer.AddUInt16Array(Values.Length);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Uint16OffsetsVersioned"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         writer.SetString(1, Name);
         writer.SetUInt16Array(2, Values.Span);
-
-        return writer.Bytes;
     }
 }
 
@@ -539,14 +563,10 @@ public readonly record struct Uint32OffsetsSizedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSized.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -598,15 +618,27 @@ public readonly record struct Uint32OffsetsSizedFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSized.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Uint32OffsetsSized"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddString(Name);
         sizer.AddUInt16Array(Values.Length);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Uint32OffsetsSized"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         writer.SetString(1, Name);
         writer.SetUInt16Array(2, Values.Span);
-
-        return writer.Bytes;
     }
 }

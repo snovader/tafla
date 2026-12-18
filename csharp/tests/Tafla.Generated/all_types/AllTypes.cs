@@ -623,26 +623,10 @@ public readonly record struct NestedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Nested.TableLayout);
-        sizer.AddString(Label);
-        sizer.AddTable(alignment: 8);
-        Outer.AddTo(ref sizer);
-        sizer.AddVector(Trees.Length);
-        foreach (ref readonly var item in Trees.Span)
-        {
-            item.AddTo(ref sizer);
-        }
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetString(0, Label);
-        writer.SetTable(1, alignment: 8);
-        Outer.WriteTo(ref writer);
-        var items2 = Trees.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
-        for (var item = 0; item < items2.Length; item++)
-        {
-            items2[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector2, item);
-        }
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -710,6 +694,17 @@ public readonly record struct NestedFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Nested.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Nested"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddString(Label);
         sizer.AddTable(alignment: 8);
         Outer.AddTo(ref sizer);
@@ -718,8 +713,11 @@ public readonly record struct NestedFields
         {
             item.AddTo(ref sizer);
         }
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Nested"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetString(0, Label);
         writer.SetTable(1, alignment: 8);
         Outer.WriteTo(ref writer);
@@ -730,8 +728,6 @@ public readonly record struct NestedFields
             items2[item].WriteTo(ref writer);
             writer.SetItemEnd(vector2, item);
         }
-
-        return writer.Bytes;
     }
 }
 

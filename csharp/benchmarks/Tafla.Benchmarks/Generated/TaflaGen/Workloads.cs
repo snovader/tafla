@@ -265,18 +265,10 @@ public readonly record struct DocumentFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
-        sizer.AddFloat64();
-        sizer.AddFloat64();
-        sizer.AddString(Name);
-        sizer.AddTable(alignment: 4);
-        Columns.AddTo(ref sizer);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
-        writer.SetString(2, Name);
-        writer.SetTable(3, alignment: 4);
-        Columns.WriteTo(ref writer);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -333,20 +325,32 @@ public readonly record struct DocumentFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Document"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddFloat64();
         sizer.AddFloat64();
         sizer.AddString(Name);
         sizer.AddTable(alignment: 4);
         Columns.AddTo(ref sizer);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Document"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetFloat64(0, X);
         writer.SetFloat64(1, Y);
         writer.SetString(2, Name);
         writer.SetTable(3, alignment: 4);
         Columns.WriteTo(ref writer);
-
-        return writer.Bytes;
     }
 }
 

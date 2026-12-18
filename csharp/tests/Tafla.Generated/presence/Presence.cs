@@ -394,108 +394,10 @@ public readonly record struct RecordFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(9, Record.TableLayout);
-        sizer.AddUInt32();
-        if (Name is not null)
-        {
-            sizer.AddString(Name);
-        }
-        if (Values is not null)
-        {
-            sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
-        }
-        if (Origin is not null)
-        {
-            sizer.AddTable(alignment: 1);
-            Origin.GetValueOrDefault().AddTo(ref sizer);
-        }
-        if (Flag is not null)
-        {
-            sizer.AddUInt8();
-        }
-        if (Entries is not null)
-        {
-            sizer.AddVector(Entries.GetValueOrDefault().Length);
-            foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
-            {
-                item.AddTo(ref sizer);
-            }
-        }
-        if (Total is not null)
-        {
-            sizer.AddInt64();
-        }
-        sizer.AddString(Label);
-        if (Extent is not null)
-        {
-            sizer.AddStruct(size: 8);
-        }
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        if (Name is null)
-        {
-            writer.SetAbsent(1);
-        }
-        else
-        {
-            writer.SetString(1, Name);
-        }
-        if (Values is null)
-        {
-            writer.SetAbsent(2);
-        }
-        else
-        {
-            writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
-        }
-        if (Origin is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetTable(3, alignment: 1);
-            Origin.GetValueOrDefault().WriteTo(ref writer);
-        }
-        if (Flag is null)
-        {
-            writer.SetAbsent(4);
-        }
-        else
-        {
-            writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
-        }
-        if (Entries is null)
-        {
-            writer.SetAbsent(5);
-        }
-        else
-        {
-            var items5 = Entries.GetValueOrDefault().Span;
-            var vector5 = writer.SetVector(5, items5.Length);
-            for (var item = 0; item < items5.Length; item++)
-            {
-                items5[item].WriteTo(ref writer);
-                writer.SetItemEnd(vector5, item);
-            }
-        }
-        if (Total is null)
-        {
-            writer.SetAbsent(6);
-        }
-        else
-        {
-            writer.SetInt64(6, Total.GetValueOrDefault());
-        }
-        writer.SetString(7, Label);
-        if (Extent is null)
-        {
-            writer.SetAbsent(8);
-        }
-        else
-        {
-            Extent.GetValueOrDefault().Write(writer.ReserveStruct(8, size: 8));
-        }
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -623,6 +525,17 @@ public readonly record struct RecordFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(9, Record.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Record"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         if (Name is not null)
         {
@@ -658,8 +571,11 @@ public readonly record struct RecordFields
         {
             sizer.AddStruct(size: 8);
         }
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Record"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         if (Name is null)
         {
@@ -725,8 +641,6 @@ public readonly record struct RecordFields
         {
             Extent.GetValueOrDefault().Write(writer.ReserveStruct(8, size: 8));
         }
-
-        return writer.Bytes;
     }
 }
 
@@ -1018,94 +932,10 @@ public readonly record struct RecordV1Fields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(7, RecordV1.TableLayout);
-        sizer.AddUInt32();
-        if (Name is not null)
-        {
-            sizer.AddString(Name);
-        }
-        if (Values is not null)
-        {
-            sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
-        }
-        if (Origin is not null)
-        {
-            sizer.AddTable(alignment: 1);
-            sizer.AddTableBytes(1, size: 24);
-        }
-        if (Flag is not null)
-        {
-            sizer.AddUInt8();
-        }
-        if (Entries is not null)
-        {
-            sizer.AddVector(Entries.GetValueOrDefault().Length);
-            foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
-            {
-                item.AddTo(ref sizer);
-            }
-        }
-        if (Total is not null)
-        {
-            sizer.AddInt64();
-        }
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        if (Name is null)
-        {
-            writer.SetAbsent(1);
-        }
-        else
-        {
-            writer.SetString(1, Name);
-        }
-        if (Values is null)
-        {
-            writer.SetAbsent(2);
-        }
-        else
-        {
-            writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
-        }
-        if (Origin is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetTable(3, alignment: 1);
-            Origin.GetValueOrDefault().PutTo(writer.ReserveTableBytes(24));
-        }
-        if (Flag is null)
-        {
-            writer.SetAbsent(4);
-        }
-        else
-        {
-            writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
-        }
-        if (Entries is null)
-        {
-            writer.SetAbsent(5);
-        }
-        else
-        {
-            var items5 = Entries.GetValueOrDefault().Span;
-            var vector5 = writer.SetVector(5, items5.Length);
-            for (var item = 0; item < items5.Length; item++)
-            {
-                items5[item].WriteTo(ref writer);
-                writer.SetItemEnd(vector5, item);
-            }
-        }
-        if (Total is null)
-        {
-            writer.SetAbsent(6);
-        }
-        else
-        {
-            writer.SetInt64(6, Total.GetValueOrDefault());
-        }
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -1222,6 +1052,17 @@ public readonly record struct RecordV1Fields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(7, RecordV1.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="RecordV1"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         if (Name is not null)
         {
@@ -1252,8 +1093,11 @@ public readonly record struct RecordV1Fields
         {
             sizer.AddInt64();
         }
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="RecordV1"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         if (Name is null)
         {
@@ -1310,8 +1154,6 @@ public readonly record struct RecordV1Fields
         {
             writer.SetInt64(6, Total.GetValueOrDefault());
         }
-
-        return writer.Bytes;
     }
 }
 
@@ -3459,14 +3301,10 @@ public readonly record struct WideFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Label);
-        sizer.AddUInt32();
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Label);
-        writer.SetUInt32(2, Count);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -3518,16 +3356,28 @@ public readonly record struct WideFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Wide"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddString(Label);
         sizer.AddUInt32();
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Wide"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         writer.SetString(1, Label);
         writer.SetUInt32(2, Count);
-
-        return writer.Bytes;
     }
 }
 

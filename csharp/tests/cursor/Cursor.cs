@@ -212,66 +212,10 @@ public readonly record struct PageFields
     {
         var strings = default(global::Tafla.StringCursor);
         var sizer = new global::Tafla.TableSizer(7, Page.TableLayout);
-        sizer.AddString(Title);
-        if (Subtitle is not null)
-        {
-            sizer.AddString(Subtitle);
-        }
-        sizer.AddStringVector(Tags.Span);
-        if (Notes is not null)
-        {
-            sizer.AddStringVector(Notes.GetValueOrDefault().Span);
-        }
-        sizer.AddTable(alignment: 1);
-        Body.AddTo(ref sizer, ref strings);
-        sizer.AddVector(Shelves.Length);
-        foreach (ref readonly var item in Shelves.Span)
-        {
-            item.AddTo(ref sizer, ref strings);
-        }
-        if (Tree is not null)
-        {
-            sizer.AddTable(alignment: 1);
-            Tree.GetValueOrDefault().AddTo(ref sizer, ref strings);
-        }
+        AddTo(ref sizer, ref strings);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetString(0, Title);
-        if (Subtitle is null)
-        {
-            writer.SetAbsent(1);
-        }
-        else
-        {
-            writer.SetString(1, Subtitle);
-        }
-        writer.SetStringVector(2, Tags.Span);
-        if (Notes is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetStringVector(3, Notes.GetValueOrDefault().Span);
-        }
-        writer.SetTable(4, alignment: 1);
-        Body.WriteTo(ref writer, ref strings);
-        var items5 = Shelves.Span;
-        var vector5 = writer.SetVector(5, items5.Length);
-        for (var item = 0; item < items5.Length; item++)
-        {
-            items5[item].WriteTo(ref writer, ref strings);
-            writer.SetItemEnd(vector5, item);
-        }
-        if (Tree is null)
-        {
-            writer.SetAbsent(6);
-        }
-        else
-        {
-            writer.SetTable(6, alignment: 1);
-            Tree.GetValueOrDefault().WriteTo(ref writer, ref strings);
-        }
+        WriteTo(ref writer, ref strings);
 
         return writer.ByteLength;
     }
@@ -371,6 +315,17 @@ public readonly record struct PageFields
     {
         var strings = default(global::Tafla.StringCursor);
         var sizer = new global::Tafla.TableSizer(7, Page.TableLayout);
+        AddTo(ref sizer, ref strings);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer, ref strings);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Page"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
+    {
         sizer.AddString(Title);
         if (Subtitle is not null)
         {
@@ -393,8 +348,11 @@ public readonly record struct PageFields
             sizer.AddTable(alignment: 1);
             Tree.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Page"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer, ref global::Tafla.StringCursor strings)
+    {
         writer.SetString(0, Title);
         if (Subtitle is null)
         {
@@ -431,8 +389,6 @@ public readonly record struct PageFields
             writer.SetTable(6, alignment: 1);
             Tree.GetValueOrDefault().WriteTo(ref writer, ref strings);
         }
-
-        return writer.Bytes;
     }
 }
 
@@ -908,12 +864,10 @@ public readonly record struct TinyFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Tiny.TableLayout);
-        sizer.AddString(Name);
-        sizer.AddStringVector(Tags.Span);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetString(0, Name);
-        writer.SetStringVector(1, Tags.Span);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -967,14 +921,26 @@ public readonly record struct TinyFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(2, Tiny.TableLayout);
-        sizer.AddString(Name);
-        sizer.AddStringVector(Tags.Span);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter();
-        writer.SetString(0, Name);
-        writer.SetStringVector(1, Tags.Span);
+        WriteTo(ref writer);
 
         return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Tiny"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        sizer.AddString(Name);
+        sizer.AddStringVector(Tags.Span);
+    }
+
+    /// <summary>Writes the fields of a <see cref="Tiny"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        writer.SetString(0, Name);
+        writer.SetStringVector(1, Tags.Span);
     }
 }
 
