@@ -293,8 +293,9 @@ jobs:
           working-directory: python
 
       # Shared runners are too noisy for the numbers to mean much; these runs
-      # check that every codec in the comparison reads back what it wrote, and
-      # that the benchmarks work
+      # check that every codec in the comparison reads back what it wrote,
+      # that the nested writes write the codec's bytes, and that the
+      # benchmarks work
       - name: Run round-trip test
         run: uv run --locked python -m unittest discover -s benchmarks/tests -t benchmarks -p test_round_trips.py
 
@@ -303,9 +304,6 @@ jobs:
 
       - name: Run the lists suite briefly
         run: uv run --locked python -m tafla_benchmarks.lists --debug-single-value --quiet
-
-      - name: Run the builders suite briefly
-        run: uv run --locked python -m tafla_benchmarks.builders --debug-single-value --quiet
 
       # protobuf's implementation is chosen when a process first imports it, so
       # its pure-Python implementation runs in a process of its own. The
