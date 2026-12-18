@@ -455,7 +455,7 @@ func TestSizesTheLongestHeaderOfUint32OffsetsWithoutOverflowingAnInt(t *testing.
 			t.Errorf("sized %d bytes", sized)
 		}
 	} else {
-		expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: length, OffsetType: tafla.Uint32}
+		expected := &tafla.BuildError{Kind: tafla.TooLong, Index: fields - 1, Length: length, OffsetType: tafla.Uint32}
 		expectError(t, second(sizer.ByteLength()), expected)
 	}
 }
@@ -742,7 +742,7 @@ func TestReportsATableTooLongAsItsLastFieldWithTheLengthOfAllItsFields(t *testin
 	// After 3 offsets, the first 2 fields' 300 bytes make the table too long,
 	// and the third makes it 304 bytes
 	sizer := must(tafla.NewTableSizer(3, layout))
-	sizer.AddFields(300)
+	sizer.AddFields(2, 300)
 	sizer.AddUint8()
 	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 304, OffsetType: tafla.Uint8}
 	expectError(t, second(sizer.ByteLength()), expected)

@@ -775,9 +775,9 @@ first commits, for code built from its source before the release.
   definition's tables into a vector to search them. The code that it
   generates is the same.
 - Go: a message's sizes add nothing for an absent optional field, rather
-  than calling `TableSizer.AddAbsent()`, which the runtime no longer has,
-  and `TableSizer.AddFields()` takes only the byte length of the fields that
-  the code lays out, since the sizer no longer counts the root's fields.
+  than calling `TableSizer.AddAbsent()`, which the runtime deprecates, since
+  the sizer no longer counts the root's fields. The code builds with the
+  runtime before and after this change, as the code generated before does.
   The Go, Rust and Swift runtimes' sizers check a table's length once, so a
   message too long for its offset type fails naming its last field, with
   the length of all its fields, as Java's and C#'s did. C++'s still name

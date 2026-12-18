@@ -1762,7 +1762,11 @@ impl<'a> Generator<'a> {
     fn sizes(&self, writer: &mut CodeWriter, definition: &Definition, sizer: &str) {
         let plan = self.plan(definition);
         if let Some(prefix) = plan.prefix.as_ref().filter(|_| plan.fixed() > 0) {
-            writer.line(format!("sizer.AddFields({})", prefix.bytes()));
+            writer.line(format!(
+                "sizer.AddFields({}, {})",
+                prefix.positions().len(),
+                prefix.bytes()
+            ));
         }
 
         for field in &definition.fields[plan.fixed()..] {

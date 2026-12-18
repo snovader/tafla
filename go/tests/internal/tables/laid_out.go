@@ -28,7 +28,7 @@ func (t Table) WriteLaidOut(dst []byte) ([]byte, error) {
 		return nil, err
 	}
 	fixed := fixedLength(t.Fields[:first], width)
-	sizer.AddFields(fixed)
+	sizer.AddFields(first, fixed)
 	for _, field := range rest {
 		addLaidOut(&sizer, field, width)
 	}
@@ -99,7 +99,7 @@ func (t Table) addNestedLaidOut(sizer *tafla.TableSizer, width int) {
 	}
 
 	parent := sizer.StartTable(len(t.Fields))
-	sizer.AddFields(fixedLength(t.Fields[:first], width))
+	sizer.AddFields(first, fixedLength(t.Fields[:first], width))
 	for _, field := range t.Fields[first:] {
 		addLaidOut(sizer, field, width)
 	}

@@ -1137,6 +1137,6 @@ message OptionalAdded (version: 2, since: 1) { a: uint32; b: uint16 (since: 2); 
         assert!(go.contains(whole), "{go}");
     }
     // Go lays out the fields before an optional one together
-    assert_eq!(go.matches("sizer.AddFields(3)").count(), 2, "{go}");
-    assert!(go.contains("sizer.AddFields(6)"), "{go}");
+    assert_eq!(go.matches("sizer.AddFields(2, 3)").count(), 2, "{go}");
+    assert!(go.contains("sizer.AddFields(2, 6)"), "{go}");
 }

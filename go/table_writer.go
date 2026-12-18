@@ -307,6 +307,14 @@ func (s *TableSizer) AddTable(alignment Alignment) {
 	s.position = min(s.position+alignment.padding(s.position-s.table), past)
 }
 
+// AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
+// adds nothing, since the field takes no bytes but its offset, which the
+// table's offsets count.
+//
+// Deprecated: Leave an absent field out of the sizer. AddAbsent remains so
+// that code generated before still builds.
+func (s *TableSizer) AddAbsent() {}
+
 // AddVector adds a vector of count tables, whose fields then follow, each
 // between [TableSizer.StartTable] and [TableSizer.EndTable].
 func (s *TableSizer) AddVector(count int) {
@@ -321,10 +329,14 @@ func (s *TableSizer) AddVector(count int) {
 // [TableSizer.StartTable], in place of those fields' adders, and the table's
 // other fields follow with theirs.
 //
+// count, the number of those fields, is unused, since the sizer checks the
+// table's length once, rather than between the root's fields: it remains so
+// that code generated before still builds.
+//
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
 // generator.
-func (s *TableSizer) AddFields(byteLength int) {
+func (s *TableSizer) AddFields(count, byteLength int) {
 	s.position = min(s.position+min(uint64(byteLength), past), past)
 }
 

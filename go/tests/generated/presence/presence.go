@@ -737,7 +737,7 @@ type PointFields struct {
 // holds it
 func (f *PointFields) size(sizer *tafla.TableSizer) {
 	parent := sizer.StartTable(4)
-	sizer.AddFields(24)
+	sizer.AddFields(3, 24)
 	if value, ok := f.Label.Get(); ok {
 		sizer.AddString(value)
 	}

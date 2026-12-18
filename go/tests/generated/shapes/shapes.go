@@ -427,7 +427,7 @@ func (f DocumentFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddFields(16)
+	sizer.AddFields(2, 16)
 	sizer.AddString(f.Name)
 	sizer.AddTable(tafla.Align4)
 	f.Columns.size(&sizer)

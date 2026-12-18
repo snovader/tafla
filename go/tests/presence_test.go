@@ -164,6 +164,26 @@ func TestAnAbsentFieldCountsAsAFieldOfItsTable(t *testing.T) {
 	}
 }
 
+// The deprecated AddAbsent, which code generated before calls for an absent
+// field, adds nothing to the table that the sizer sizes
+func TestTheSizerAddsNothingForAnAbsentField(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
+	sizer := must(tafla.NewTableSizer(2, layout))
+	sizer.AddUint8()
+	//lint:ignore SA1019 the test checks what the deprecated method does
+	sizer.AddAbsent()
+	writer := must(sizer.Writer())
+	writer.SetUint8(0, 7)
+	writer.SetAbsent(1)
+
+	builder := must(tafla.NewTableBuilder(2, layout))
+	check(t, builder.SetUint8(7))
+	check(t, builder.SetAbsent())
+	if written, built := must(writer.Bytes()), must(builder.Bytes()); !bytes.Equal(written, built) {
+		t.Errorf("wrote % x rather than % x", written, built)
+	}
+}
+
 // A writer into bytes that held others writes 0 over the offset of an
 // absent field, as SPEC.md's Writers asks
 func TestWritesTheOffsetOfAnAbsentFieldOverReusedBytes(t *testing.T) {
