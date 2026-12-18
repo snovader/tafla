@@ -1,8 +1,8 @@
 // Names that compilers', C's, glibc's and Windows' macros take, which the
-// C++ that tafla-gen generates renames, of fields and of an enum's values.
-// macros_test.cpp defines them before it includes the generated code, which
-// lies in the namespace of a package whose names are macros and reserved
-// names too.
+// C++ that tafla-gen generates renames, of fields, of an enum's values and of
+// types. C's headers define `EOF`, `NULL` and `SIGINT`, and macros_test.cpp
+// defines the others before it includes the generated code, which lies in
+// the namespace of a package whose names are macros and reserved names too.
 // rust/gen/tests/cpp_schemas.rs keeps macros/macros.hpp the generated code.
 
 message Macros {
@@ -19,6 +19,8 @@ message Macros {
     far: uint8;
     small: uint8;
     interface: Interface;
+    eof: EOF;
+    nulls: [NULL];
 }
 
 table Interface {
@@ -26,10 +28,19 @@ table Interface {
     max: [float32];
 }
 
+table EOF {
+    x: uint8;
+}
+
+struct NULL {
+    x: float64;
+}
+
 /// A message of only fields of fixed size, which the generated code writes
 /// whole
 message Platform {
     host: Host;
+    signal: SIGINT;
 }
 
 enum Host: uint8 {
@@ -41,4 +52,9 @@ enum Host: uint8 {
     near = 5;
     small = 6;
     interface = 7;
+}
+
+enum SIGINT: uint8 {
+    interrupt = 2;
+    abort = 6;
 }
