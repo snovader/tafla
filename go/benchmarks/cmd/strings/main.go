@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"time"
 
 	"github.com/snovader/tafla/go/benchmarks/harness"
 	"github.com/snovader/tafla/go/benchmarks/stringtables"
@@ -34,7 +33,6 @@ type benchmark struct {
 
 func main() {
 	command := harness.ParseFlags()
-	options, selected := command.Options, command.Selected
 
 	codecs := stringtables.Codecs()
 	if err := check(codecs); err != nil {
@@ -42,26 +40,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("%s on %s/%s, %d CPUs\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Printf("Start: %s\n", harness.Uptime())
-	started := time.Now()
-
-	run := harness.NewRun("strings", options)
+	run := command.Start("strings")
 	for _, shape := range stringtables.Shapes {
 		for _, benchmark := range benchmarks(codecs, shape) {
-			if !selected.MatchString(benchmark.name) {
-				continue
-			}
-
-			measurements := harness.Measure(benchmark.variants, options)
-			run.Add(harness.Result{Name: benchmark.name, Measurements: measurements})
+			run.Measure(benchmark.name, benchmark.variants)
 		}
 	}
 
-	fmt.Printf("End: %s\n", harness.Uptime())
-	fmt.Printf("Took %s, at least %d rounds of %s after %d warm-up rounds\n\n",
-		time.Since(started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
-	if err := run.Finish(command.JSON); err != nil {
+	if err := run.Finish(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -10,14 +10,6 @@ import (
 	"time"
 )
 
-// Result is a benchmark's measurements: a workload's operation, and each
-// variant's measurement of it, the first the one that the others are
-// compared with, and the last the first's A/A copy.
-type Result struct {
-	Name         string
-	Measurements []Measurement
-}
-
 // Run is a process's run of a suite's benchmarks, as -json writes it for the
 // shared reporter of typescript/benchmarks/report, which describes its
 // fields. Its groups are benk's RecordedGroups, with the mallocs of a call
@@ -32,6 +24,11 @@ type Run struct {
 	// Load is uptime's line before the first benchmark and after the last.
 	Load   [2]string  `json:"load"`
 	Groups []runGroup `json:"groups"`
+
+	// command is the flags that select and time the benchmarks, and
+	// started the time of the first.
+	command Command
+	started time.Time
 }
 
 // The schema of Run, which the reporter checks
@@ -67,9 +64,10 @@ type runVariant struct {
 	Allocations float64   `json:"allocations"`
 }
 
-// NewRun starts a run of a suite, with the machine's load now.
-func NewRun(suite string, options Options) *Run {
-	return &Run{
+// Start prints the Go version, the machine and its load, and starts the
+// command's run of a suite.
+func (command Command) Start(suite string) *Run {
+	run := &Run{
 		Schema:   runSchema,
 		Revision: os.Getenv("TAFLA_REVISION"),
 		Build:    os.Getenv("TAFLA_BUILD"),
@@ -82,19 +80,32 @@ func NewRun(suite string, options Options) *Run {
 			CPUs:     runtime.NumCPU(),
 		},
 		Options: runOptions{
-			Rounds:       options.Rounds,
-			WarmupRounds: options.WarmupRounds,
-			SampleTime:   float64(options.SampleTime) / float64(time.Millisecond),
+			Rounds:       command.Options.Rounds,
+			WarmupRounds: command.Options.WarmupRounds,
+			SampleTime:   float64(command.Options.SampleTime) / float64(time.Millisecond),
 		},
-		Load: [2]string{Uptime()},
+		Load:    [2]string{Uptime()},
+		command: command,
 	}
+
+	fmt.Printf("%s on %s/%s, %d CPUs\n", run.Runtime.Version, run.Runtime.Platform, run.Runtime.Arch, run.Runtime.CPUs)
+	fmt.Printf("Start: %s\n", run.Load[0])
+	run.started = time.Now()
+
+	return run
 }
 
-// Add records a benchmark's measurements, and prints each variant's fastest
-// round on stderr, to follow the run.
-func (run *Run) Add(result Result) {
-	group := runGroup{Name: result.Name, Variants: make([]runVariant, len(result.Measurements))}
-	for index, measurement := range result.Measurements {
+// Measure times a benchmark's variants, if -run selects its name, records
+// their measurements, and prints each variant's fastest round on stderr, to
+// follow the run.
+func (run *Run) Measure(name string, variants []Variant) {
+	if !run.command.Selected.MatchString(name) {
+		return
+	}
+
+	measurements := Measure(variants, run.command.Options)
+	group := runGroup{Name: name, Variants: make([]runVariant, len(measurements))}
+	for index, measurement := range measurements {
 		group.Variants[index] = runVariant{
 			Name:        measurement.Name,
 			AA:          measurement.AA,
@@ -107,14 +118,19 @@ func (run *Run) Add(result Result) {
 	}
 
 	run.Groups = append(run.Groups, group)
-	fmt.Fprintf(os.Stderr, "%s: %s\n", result.Name, summary(result.Measurements))
+	fmt.Fprintf(os.Stderr, "%s: %s\n", name, summary(measurements))
 }
 
-// Finish records the machine's load at the end, and writes the run as JSON
-// to path, unless it's empty.
-func (run *Run) Finish(path string) error {
+// Finish prints the machine's load at the end and the run's time, and
+// writes the run as JSON to -json's path, unless it's empty.
+func (run *Run) Finish() error {
+	options := run.command.Options
 	run.Load[1] = Uptime()
-	if path == "" {
+	fmt.Printf("End: %s\n", run.Load[1])
+	fmt.Printf("Took %s, at least %d rounds of %s after %d warm-up rounds\n\n",
+		time.Since(run.started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
+
+	if run.command.JSON == "" {
 		return nil
 	}
 
@@ -123,7 +139,7 @@ func (run *Run) Finish(path string) error {
 		return err
 	}
 
-	return os.WriteFile(path, encoded, 0o644)
+	return os.WriteFile(run.command.JSON, encoded, 0o644)
 }
 
 // summary returns each variant's fastest round, on one line.
