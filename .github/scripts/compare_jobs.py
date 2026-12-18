@@ -7,7 +7,8 @@ was cancelled, has left that result a success. This comparison reads every
 job of the run from the API instead, and checks each against the plan of the
 workflow's `Changes` job:
 
-- the plan succeeded,
+- the plan succeeded, and set each output that selects a job to 'true' or
+  'false',
 - each job, and each entry of a matrix, that the plan selected succeeded,
   in the run's latest attempt, or in an earlier one that a partial rerun
   carried over, and
@@ -20,7 +21,7 @@ The workflow describes its jobs in `EXPECTED_JOBS`, as JSON:
 
     {
       "planner": "Changes",
-      "ignore": ["Go checks"],
+      "required": "Go checks",
       "jobs": [
         {"name": "Test ({os}, Go {go})",
          "matrix": {"os": ["ubuntu-latest"], "go": ["stable", "1.23"]},
@@ -28,9 +29,12 @@ The workflow describes its jobs in `EXPECTED_JOBS`, as JSON:
       ]
     }
 
-A job runs when any flag of `when` is true, or has no `when`, and no flag of
-`unless` is. The flags are the plan's outputs, in `PLAN`, and the workflow's
-inputs, in `INPUTS`: 'true' and true are true. A matrix's entries are the
+A job runs when any of the plan's outputs that `when` names is 'true', or it
+has no `when`, and none of the workflow's inputs that `unless` names is true.
+The outputs, in `PLAN`, must each be 'true' or 'false': a missing or empty
+output, as when an output is renamed or the step that sets it is skipped,
+would otherwise read as a plan that selected nothing. The inputs, in
+`INPUTS`, are optional, since only a call sets them. A matrix's entries are the
 product of its values, named by the job's name with `{key}` replaced by the
 entry's value. Skipped as a whole, a matrix job is listed under its name
 unexpanded, with `${{ matrix.key }}`.
@@ -39,6 +43,10 @@ In a reusable workflow, GitHub names each job `<caller> / <job>`. The
 comparison finds its own job by `CHECK_RUN_ID`, takes the prefix from its
 name, and compares only the jobs under it, so that a release run's other jobs
 don't count. Its own name contains no ` / ` of its own.
+
+It runs after the required check, and reports that check's result, from
+`REQUIRED_RESULT`, beside its own: a result other than success, failure,
+cancelled or skipped, including none, is reported as missing.
 
 It reads the jobs a few times, a while apart, while a selected job is missing
 or unfinished, since the API can lag behind the jobs that the comparison
@@ -67,8 +75,9 @@ READ_DELAY_SECONDS = 10
 # The text of each problem, for the summary and the annotations' titles
 PROBLEMS = {
     "planner": "The plan did not succeed",
+    "outputs": "The plan's outputs are missing or invalid",
     "missing": "Selected, but not listed in the run",
-    "unassigned": "Selected, but never got a runner",
+    "unassigned": "Selected, but cancelled before it got a runner",
     "cancelled": "Selected, but cancelled",
     "failed": "Selected, but failed",
     "skipped": "Selected, but skipped",
@@ -118,19 +127,53 @@ class Report:
     pending: bool = False
 
 
-def is_true(value: object) -> bool:
-    return value is True or value == "true"
+# The results that a job's needs report for it
+RESULTS = ("success", "failure", "cancelled", "skipped")
 
 
-def expected_jobs(description: dict[str, Any], flags: dict[str, Any]) -> list[Expected]:
-    """Expands the description into the jobs and matrix entries that it names."""
+def invalid_flags(
+    description: dict[str, Any], outputs: object, inputs: object
+) -> list[str]:
+    """Describes each output that `when` names and that isn't 'true' or 'false',
+    and each input that `unless` names and that is set to something other than
+    a boolean.
+    """
+    if not isinstance(outputs, dict):
+        return [f"the outputs are {json.dumps(outputs)}, not an object"]
+    if not isinstance(inputs, dict):
+        return [f"the inputs are {json.dumps(inputs)}, not an object"]
+
+    invalid = []
+
+    names = {flag for job in description["jobs"] for flag in job.get("when", [])}
+    for name in sorted(names):
+        if name not in outputs:
+            invalid.append(f"{name} is missing")
+        elif outputs[name] not in ("true", "false"):
+            invalid.append(f"{name} is {json.dumps(outputs[name])}")
+
+    names = {flag for job in description["jobs"] for flag in job.get("unless", [])}
+    for name in sorted(names):
+        if inputs.get(name) not in (None, True, False):
+            invalid.append(f"the input {name} is {json.dumps(inputs[name])}")
+
+    return invalid
+
+
+def expected_jobs(
+    description: dict[str, Any], outputs: dict[str, Any], inputs: dict[str, Any]
+) -> list[Expected]:
+    """Expands the description into the jobs and matrix entries that it names.
+
+    The outputs and inputs are those that invalid_flags() accepts.
+    """
     jobs = []
 
     for job in description["jobs"]:
         when = job.get("when")
         selected = (
-            when is None or any(is_true(flags.get(flag)) for flag in when)
-        ) and not any(is_true(flags.get(flag)) for flag in job.get("unless", []))
+            when is None or any(outputs[flag] == "true" for flag in when)
+        ) and not any(inputs.get(flag) is True for flag in job.get("unless", []))
 
         matrix = job.get("matrix")
         if not matrix:
@@ -195,8 +238,9 @@ def classify(job: Job) -> str | None:
     if conclusion == "success":
         return None
     if conclusion == "cancelled":
-        # GitHub cancels a job that it couldn't give a runner, which then has
-        # no runner and no steps
+        # A job that GitHub couldn't give a runner, and a queued job of a run
+        # that a newer one superseded, end so, with no runner and no steps.
+        # Only the run's annotations tell them apart.
         return (
             "unassigned"
             if not job.get("runner_id") and not job.get("steps")
@@ -212,7 +256,8 @@ def classify(job: Job) -> str | None:
 def compare(
     description: dict[str, Any],
     plan_result: str,
-    flags: dict[str, Any],
+    outputs: object,
+    inputs: object,
     jobs: list[Job],
     *,
     run_attempt: int,
@@ -258,10 +303,17 @@ def compare(
         )
         return report
 
-    known = {own["name"], planner_name}
-    known.update(prefix + name for name in description.get("ignore", []))
+    invalid = invalid_flags(description, outputs, inputs)
+    if invalid:
+        report.findings.append(
+            Finding("outputs", planner_name, "; ".join(invalid), url_of(planner))
+        )
+        return report
 
-    for expected in expected_jobs(description, flags):
+    assert isinstance(outputs, dict) and isinstance(inputs, dict)
+    known = {own["name"], planner_name, prefix + description["required"]}
+
+    for expected in expected_jobs(description, outputs, inputs):
         name = prefix + expected.name
         known.add(name)
 
@@ -423,18 +475,30 @@ def annotations(report: Report) -> list[str]:
     ]
 
 
-def summary(report: Report, required_result: str) -> str:
-    """The step summary: the verdict beside the required check's, then each job."""
+def observed(required_result: str | None) -> str:
+    """The required check's result as its needs report it, or missing."""
+    return required_result if required_result in RESULTS else "missing"
+
+
+def summary(report: Report, required: str, required_result: str | None) -> str:
+    """The step summary: the verdict beside the required check's, then each job.
+
+    The required check's result is the one that this job's needs observed.
+    """
     verdict = "success" if not report.findings else "failure"
+    required_result = observed(required_result)
     lines = [
         "### The plan compared with the jobs' results",
         "",
-        f"Comparison: **{verdict}**, with {len(report.findings)} discrepancies. The required check: **{required_result}**.",
+        (
+            f"Comparison: **{verdict}**, with {len(report.findings)} discrepancies. "
+            f"{required}, as this job observed it: **{required_result}**."
+        ),
         "",
     ]
 
-    if verdict != required_result:
-        lines += ["The comparison and the required check disagree.", ""]
+    if (verdict == "success") != (required_result == "success"):
+        lines += [f"The comparison and {required} disagree.", ""]
 
     if report.findings:
         lines += ["| Problem | Job | Detail |", "| --- | --- | --- |"]
@@ -460,8 +524,9 @@ def summary(report: Report, required_result: str) -> str:
     return "\n".join(lines)
 
 
-def to_json(report: Report) -> dict[str, Any]:
+def to_json(report: Report, required_result: str | None) -> dict[str, Any]:
     return {
+        "required_result": observed(required_result),
         "findings": [vars(finding) for finding in report.findings],
         "entries": [vars(entry) for entry in report.entries],
     }
@@ -474,10 +539,10 @@ def main() -> int:
     run_url = f"{environment['GITHUB_SERVER_URL']}/{repository}/actions/runs/{run_id}"
 
     description = json.loads(environment["EXPECTED_JOBS"])
-    flags = {
-        **(json.loads(environment.get("INPUTS") or "null") or {}),
-        **json.loads(environment["PLAN"]),
-    }
+    outputs = json.loads(environment.get("PLAN") or "null")
+    # Null outside a call, or with each input null
+    inputs = json.loads(environment.get("INPUTS") or "null") or {}
+    required_result = environment.get("REQUIRED_RESULT")
 
     def read() -> list[Job]:
         return read_jobs(
@@ -487,8 +552,9 @@ def main() -> int:
     def run(jobs: list[Job]) -> Report:
         return compare(
             description,
-            environment["PLAN_RESULT"],
-            flags,
+            environment.get("PLAN_RESULT", ""),
+            outputs,
+            inputs,
             jobs,
             run_attempt=int(environment["GITHUB_RUN_ATTEMPT"]),
             check_run_id=int(environment["CHECK_RUN_ID"]),
@@ -503,9 +569,9 @@ def main() -> int:
     summary_path = environment.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as file:
-            file.write(summary(report, environment.get("REQUIRED_RESULT", "unknown")))
+            file.write(summary(report, description["required"], required_result))
 
-    print(json.dumps(to_json(report), indent=2))
+    print(json.dumps(to_json(report, required_result), indent=2))
     return 1 if report.findings else 0
 
 

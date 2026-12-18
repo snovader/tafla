@@ -11,6 +11,7 @@ with the comparison's own job added, since those runs predate it.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import copy
 import http.server
@@ -21,6 +22,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -34,14 +36,21 @@ OWN_NAME = "Compare the jobs with the plan"
 OWN_ID = 1
 RUN_URL = "https://github.com/snovader/tafla/actions/runs/1"
 
-GO_PLAN = {"go": "true", "reporter": "false"}
-EMPTY_PLAN = {"go": "false", "reporter": "false"}
-RELEASE_PLAN = {
-    "go": "true",
-    "reporter": "true",
-    "all_paths": True,
-    "skip_benchmarks": True,
-}
+
+@dataclass
+class Plan:
+    """The planner's outputs, and the workflow's inputs."""
+
+    outputs: Any
+    inputs: Any = field(default_factory=dict)
+
+
+GO_PLAN = Plan({"go": "true", "reporter": "false"})
+EMPTY_PLAN = Plan({"go": "false", "reporter": "false"})
+# A call from the release workflow, which sets every output
+RELEASE_PLAN = Plan(
+    {"go": "true", "reporter": "true"}, {"all_paths": True, "skip_benchmarks": True}
+)
 
 
 def read_description() -> dict[str, Any]:
@@ -87,9 +96,7 @@ def own_job(attempt: int = 1, prefix: str = "") -> Job:
 class Listing:
     """A run's jobs as the API lists them, in which every job ran as planned."""
 
-    def __init__(
-        self, flags: dict[str, Any], *, prefix: str = "", attempt: int = 1
-    ) -> None:
+    def __init__(self, plan: Plan, *, prefix: str = "", attempt: int = 1) -> None:
         self.prefix = prefix
         self.attempt = attempt
         self.jobs: list[Job] = [own_job(attempt, prefix)]
@@ -97,7 +104,7 @@ class Listing:
         self.add("Go checks", "success")
 
         skeletons = set()
-        for expected in expected_jobs(DESCRIPTION, flags):
+        for expected in expected_jobs(DESCRIPTION, plan.outputs, plan.inputs):
             if expected.selected:
                 self.add(expected.name, "success")
             elif expected.skeleton is None:
@@ -140,7 +147,7 @@ class Listing:
 
 def run(
     jobs: list[Job],
-    flags: dict[str, Any],
+    plan: Plan,
     *,
     plan_result: str = "success",
     run_attempt: int = 1,
@@ -148,7 +155,8 @@ def run(
     return compare(
         DESCRIPTION,
         plan_result,
-        flags,
+        plan.outputs,
+        plan.inputs,
         jobs,
         run_attempt=run_attempt,
         check_run_id=OWN_ID,
@@ -248,8 +256,8 @@ class Plans(unittest.TestCase):
         self.assertEqual(len(selected), 15)
 
     def test_reporter_plan_selects_the_benchmark_alone(self) -> None:
-        flags = {"go": "false", "reporter": "true"}
-        report = run(Listing(flags).jobs, flags)
+        plan = Plan({"go": "false", "reporter": "true"})
+        report = run(Listing(plan).jobs, plan)
 
         self.assertEqual(report.findings, [])
         self.assertEqual(
@@ -267,13 +275,60 @@ class Plans(unittest.TestCase):
 
         self.assertEqual(run(listing.jobs, EMPTY_PLAN).findings, [])
 
+    def test_missing_empty_or_malformed_outputs_are_reported(self) -> None:
+        # A push without Go changes, whose plan, read wrong, would select nothing
+        jobs = [*load_run(50308503822), own_job()]
+        cases = {
+            "every output missing": ({}, "go is missing; reporter is missing"),
+            "an output missing": ({"reporter": "false"}, "go is missing"),
+            "an empty output": ({"go": "", "reporter": "false"}, 'go is ""'),
+            "a malformed output": ({"go": "yes", "reporter": "false"}, 'go is "yes"'),
+            "a boolean output": ({"go": False, "reporter": "false"}, "go is false"),
+            "no outputs": (None, "the outputs are null, not an object"),
+            "a list of outputs": (["go"], 'the outputs are ["go"], not an object'),
+        }
+
+        for case, (outputs, detail) in cases.items():
+            with self.subTest(case=case):
+                report = run(jobs, Plan(outputs))
+                self.assertEqual(problems(report), [("outputs", "Changes")])
+                self.assertEqual(report.findings[0].detail, detail)
+                self.assertEqual(
+                    report.findings[0].url,
+                    "https://github.com/snovader/tafla/actions/runs/50308503822/job/155180400257",
+                )
+                self.assertEqual(report.entries, [])
+
+    def test_valid_empty_selection_beside_extra_outputs(self) -> None:
+        plan = Plan({"go": "false", "reporter": "false", "other": ""})
+        self.assertEqual(run([*load_run(50308503822), own_job()], plan).findings, [])
+
+    def test_inputs_are_optional_and_boolean(self) -> None:
+        for inputs in (
+            {},
+            {"all_paths": None, "skip_benchmarks": None},
+            {"skip_benchmarks": False},
+        ):
+            with self.subTest(inputs=inputs):
+                plan = Plan(GO_PLAN.outputs, inputs)
+                self.assertEqual(run(Listing(plan).jobs, plan).findings, [])
+
+        for inputs, detail in (
+            ({"skip_benchmarks": "true"}, 'the input skip_benchmarks is "true"'),
+            ("null", 'the inputs are "null", not an object'),
+        ):
+            with self.subTest(inputs=inputs):
+                report = run(Listing(GO_PLAN).jobs, Plan(GO_PLAN.outputs, inputs))
+                self.assertEqual(problems(report), [("outputs", "Changes")])
+                self.assertEqual(report.findings[0].detail, detail)
+
     def test_failed_filter_reports_the_plan(self) -> None:
         listing = Listing(EMPTY_PLAN)
         listing.find("Changes")["conclusion"] = "failure"
 
         for result in ("failure", "cancelled", "skipped", ""):
             with self.subTest(result=result):
-                report = run(listing.jobs, {}, plan_result=result)
+                report = run(listing.jobs, Plan({}), plan_result=result)
                 self.assertEqual(problems(report), [("planner", "Changes")])
                 self.assertEqual(
                     report.findings[0].url, listing.find("Changes")["html_url"]
@@ -281,7 +336,7 @@ class Plans(unittest.TestCase):
 
     def test_release_call_reports_its_failed_plan(self) -> None:
         listing = Listing(RELEASE_PLAN, prefix="Checks (Go) / ")
-        report = run(listing.jobs, {}, plan_result="failure")
+        report = run(listing.jobs, Plan({}), plan_result="failure")
 
         self.assertEqual(problems(report), [("planner", "Checks (Go) / Changes")])
 
@@ -625,22 +680,57 @@ class Reads(unittest.TestCase):
 class Output(unittest.TestCase):
     def test_summary_shows_the_disagreement_and_links(self) -> None:
         report = run([*load_run(50322254522), own_job()], GO_PLAN)
-        text = compare_jobs.summary(report, "success")
+        text = compare_jobs.summary(report, "Go checks", "success")
 
         self.assertIn(
-            "Comparison: **failure**, with 1 discrepancies. The required check: **success**.",
+            "Comparison: **failure**, with 1 discrepancies. "
+            "Go checks, as this job observed it: **success**.",
             text,
         )
-        self.assertIn("The comparison and the required check disagree.", text)
+        self.assertIn("The comparison and Go checks disagree.", text)
         self.assertIn(
             "[Test (macos-latest, Go 1.23)](https://github.com/snovader/tafla/actions/runs/50322254522/job/155228212485)",
             text,
         )
 
     def test_summary_of_agreement(self) -> None:
-        text = compare_jobs.summary(run(Listing(GO_PLAN).jobs, GO_PLAN), "success")
+        text = compare_jobs.summary(
+            run(Listing(GO_PLAN).jobs, GO_PLAN), "Go checks", "success"
+        )
 
         self.assertNotIn("disagree", text)
+
+    def test_failing_comparison_agrees_with_any_result_but_success(self) -> None:
+        failing = run([*load_run(50322254522), own_job()], GO_PLAN)
+
+        for result in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(result=result):
+                self.assertNotIn(
+                    "disagree", compare_jobs.summary(failing, "Go checks", result)
+                )
+
+    def test_required_result_other_than_success_is_never_shown_as_success(self) -> None:
+        passing = run(Listing(GO_PLAN).jobs, GO_PLAN)
+        cases = {
+            None: "missing",
+            "": "missing",
+            "in_progress": "missing",
+            "Success": "missing",
+            "failure": "failure",
+            "cancelled": "cancelled",
+            "skipped": "skipped",
+        }
+
+        for result, shown in cases.items():
+            with self.subTest(result=result):
+                text = compare_jobs.summary(passing, "Go checks", result)
+
+                self.assertIn(f"Go checks, as this job observed it: **{shown}**.", text)
+                self.assertNotIn("observed it: **success**", text)
+                self.assertIn("The comparison and Go checks disagree.", text)
+                self.assertEqual(
+                    compare_jobs.to_json(passing, result)["required_result"], shown
+                )
 
     def test_annotations_escape_their_messages(self) -> None:
         report = Report(
@@ -725,15 +815,17 @@ class Main(unittest.TestCase):
             [*load_run(50322254522), own_job()],
             {"PLAN": json.dumps({"go": "true", "reporter": "false"}), "INPUTS": "null"},
         )
+        report = json.loads(output[output.index("{") :])
 
         self.assertEqual(code, 1)
         self.assertIn(
-            "::error title=Selected, but never got a runner::Test (macos-latest, Go 1.23): "
+            "::error title=Selected, but cancelled before it got a runner::Test (macos-latest, Go 1.23): "
             "completed, cancelled, in attempt 1, "
             "https://github.com/snovader/tafla/actions/runs/50322254522/job/155228212485",
             output,
         )
-        self.assertIn("The comparison and the required check disagree.", summary)
+        self.assertIn("The comparison and Go checks disagree.", summary)
+        self.assertEqual(report["required_result"], "success")
 
     def test_release_call(self) -> None:
         code, output, _ = self.run_main(
@@ -759,10 +851,39 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Comparison: **success**, with 0 discrepancies.", summary)
 
+    def test_required_result_not_given(self) -> None:
+        code, output, summary = self.run_main(
+            Listing(GO_PLAN).jobs,
+            {
+                "PLAN": json.dumps(GO_PLAN.outputs),
+                "INPUTS": "{}",
+                "REQUIRED_RESULT": "",
+            },
+        )
+
+        self.assertEqual(code, 0)
+        self.assertIn("Go checks, as this job observed it: **missing**.", summary)
+        self.assertEqual(
+            json.loads(output[output.index("{") :])["required_result"], "missing"
+        )
+
+    def test_outputs_missing_on_a_push(self) -> None:
+        code, output, _ = self.run_main(
+            [*load_run(50308503822), own_job()],
+            {"PLAN": "{}", "INPUTS": "null"},
+        )
+
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "::error title=The plan's outputs are missing or invalid::Changes: "
+            "go is missing; reporter is missing",
+            output,
+        )
+
     def test_forbidden_read_fails_closed(self) -> None:
         code, output, summary = self.run_main(
             Listing(GO_PLAN).jobs,
-            {"PLAN": json.dumps(GO_PLAN), "INPUTS": "{}"},
+            {"PLAN": json.dumps(GO_PLAN.outputs), "INPUTS": "{}"},
             status=403,
         )
 
@@ -783,8 +904,8 @@ class Description(unittest.TestCase):
 
     def setUp(self) -> None:
         assert yaml is not None
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.jobs = workflow["jobs"]
+        self.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.jobs = self.workflow["jobs"]
         self.described = {job["name"]: job for job in DESCRIPTION["jobs"]}
         self.compared = [
             job
@@ -800,7 +921,7 @@ class Description(unittest.TestCase):
 
         self.assertEqual(names, set(self.described))
         self.assertEqual(DESCRIPTION["planner"], self.jobs["changes"]["name"])
-        self.assertEqual(DESCRIPTION["ignore"], [self.jobs["checks"]["name"]])
+        self.assertEqual(DESCRIPTION["required"], self.jobs["checks"]["name"])
         self.assertEqual(self.jobs["compare"]["name"], OWN_NAME)
 
     def test_matrices_name_the_same_entries(self) -> None:
@@ -809,7 +930,11 @@ class Description(unittest.TestCase):
                 template = re.sub(r"\$\{\{ matrix\.(\w+) \}\}", r"{\1}", job["name"])
                 entries = [
                     entry.name
-                    for entry in expected_jobs({"jobs": [self.described[template]]}, {})
+                    for entry in expected_jobs(
+                        {"jobs": [self.described[template]]},
+                        collections.defaultdict(lambda: "true"),
+                        {},
+                    )
                 ]
                 self.assertEqual(sorted(entries), sorted(self.entries(job)))
 
@@ -829,8 +954,28 @@ class Description(unittest.TestCase):
                     set(described.get("unless", [])),
                 )
 
-    def test_compares_after_the_same_jobs_as_the_required_check(self) -> None:
-        self.assertEqual(self.jobs["compare"]["needs"], self.jobs["checks"]["needs"])
+    def test_flags_are_the_planners_outputs_and_the_calls_inputs(self) -> None:
+        outputs = set(self.jobs["changes"]["outputs"])
+        inputs = set(self.workflow[True]["workflow_call"]["inputs"])
+
+        for job in DESCRIPTION["jobs"]:
+            with self.subTest(job=job["name"]):
+                self.assertLessEqual(set(job["when"]), outputs)
+                self.assertLessEqual(set(job.get("unless", [])), inputs)
+
+    def test_compares_after_the_work_and_the_required_check(self) -> None:
+        compare = self.jobs["compare"]
+        checks = self.jobs["checks"]
+
+        # It reads the required check's result, which never waits for it
+        self.assertEqual(compare["needs"], [*checks["needs"], "checks"])
+        self.assertNotIn("compare", checks["needs"])
+        self.assertEqual(
+            compare["steps"][-1]["env"]["REQUIRED_RESULT"], "${{ needs.checks.result }}"
+        )
+        self.assertEqual(
+            (compare["if"], compare["continue-on-error"]), ("always()", True)
+        )
         self.assertEqual(
             set(self.jobs["checks"]["needs"]),
             {

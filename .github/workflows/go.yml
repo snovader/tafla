@@ -384,11 +384,12 @@ jobs:
   # each job that the plan selected, and each entry of its matrix, with its
   # result in the run, which the check above sees only reduced to one result
   # per job. An entry that never got a runner left that result a success.
-  # This job reports a discrepancy without failing the run, while its
-  # results are compared with the required check's.
+  # This job reports a discrepancy without failing the run, beside the
+  # required check's result, which it waits for. The required check doesn't
+  # wait for this job.
   compare:
     name: Compare the jobs with the plan
-    needs: [changes, formatting, lint, test, architectures, fuzz, benchmark]
+    needs: [changes, formatting, lint, test, architectures, fuzz, benchmark, checks]
     if: always()
     continue-on-error: true
     runs-on: ubuntu-latest
@@ -413,11 +414,11 @@ jobs:
           PLAN_RESULT: ${{ needs.changes.result }}
           PLAN: ${{ toJSON(needs.changes.outputs) }}
           INPUTS: ${{ toJSON(inputs) }}
-          REQUIRED_RESULT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || 'success' }}
+          REQUIRED_RESULT: ${{ needs.checks.result }}
           EXPECTED_JOBS: |
             {
               "planner": "Changes",
-              "ignore": ["Go checks"],
+              "required": "Go checks",
               "jobs": [
                 {"name": "Formatting", "when": ["go"]},
                 {"name": "Lint", "when": ["go"]},
