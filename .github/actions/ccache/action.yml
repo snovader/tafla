@@ -32,12 +32,30 @@ runs:
         } >> "$GITHUB_ENV"
 
     - name: Restore the compiler cache
+      id: restore
       if: inputs.save != 'true'
       uses: actions/cache/restore@v6
       with:
         path: .ccache
         key: ccache-${{ inputs.name }}-${{ github.sha }}
         restore-keys: ccache-${{ inputs.name }}-
+
+    # The restore key is a prefix, which another build's key also starts with
+    # where that build's name starts with this one's and a hyphen, as
+    # fuzz-ssse3's once did fuzz's. Its files would only miss, so the build
+    # starts empty instead, with a warning.
+    - name: Discard another build's compiler cache
+      if: inputs.save != 'true' && steps.restore.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        KEY: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        commit=${KEY#"ccache-$NAME-"}
+        if [[ "$commit" == "$KEY" || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::warning::Discarding $KEY, which isn't $NAME's compiler cache"
+          rm -rf .ccache
+        fi
 
     # So that the statistics after the build are the build's own
     - name: Zero the statistics
