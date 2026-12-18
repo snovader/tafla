@@ -13,7 +13,9 @@ workflows:
   csharp.yml: C# checks
   cpp.yml: C++ checks
   swift.yml: Swift checks
-  go.yml: Go checks
+  # The pilot's comparison, which observes the jobs beside the required
+  # result, without deciding it
+  go.yml: {result: Go checks, observers: [compare]}
   workflows.yml: Workflow checks
 
 cases:
