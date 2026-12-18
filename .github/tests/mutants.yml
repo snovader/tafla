@@ -92,21 +92,39 @@
   check: action-scripts
 
 - name: a step's script with a syntax error
-  file: .github/workflows/caches.yml
-  replace: "          done\n\n          # The closed"
-  with: "          don\n\n          # The closed"
+  file: .github/workflows/release.yml
+  replace: "          done\n\n          changed=$(git diff"
+  with: "          don\n\n          changed=$(git diff"
   check: actionlint
 
-- name: the cache cleanup deleting an open pull request's caches
+- name: the cache cleanup reporting only, whatever the input
   file: .github/workflows/caches.yml
-  replace: '!= OPEN ]]'
-  with: '!= CLOSED ]]'
+  replace: '[[ "$REPORT_ONLY" == true ]]'
+  with: '[[ -n "$REPORT_ONLY" ]]'
+  check: cache-cleanup
+
+- name: the cache cleanup never forwarding --report-only
+  file: .github/workflows/caches.yml
+  replace: "arguments+=(--report-only)"
+  with: "arguments+=()"
+  check: cache-cleanup
+
+- name: the cache cleanup deleting the caches of unknown pull requests
+  file: .github/scripts/prune_caches.py
+  replace: 'if state in ("CLOSED", "MERGED"):'
+  with: 'if state != "OPEN":'
+  check: cache-cleanup
+
+- name: the cache cleanup deleting an open pull request's caches
+  file: .github/scripts/prune_caches.py
+  replace: 'if state in ("CLOSED", "MERGED"):'
+  with: 'if state != "CLOSED":'
   check: cache-cleanup
 
 - name: the cache cleanup keeping every cache of main
-  file: .github/workflows/caches.yml
-  replace: '| map(sort_by(.createdAt) | .[:-1][])'
-  with: '| map(sort_by(.createdAt) | .[:0][])'
+  file: .github/scripts/prune_caches.py
+  replace: "group_caches[:-1]"
+  with: "group_caches[:0]"
   check: cache-cleanup
 
 - name: a fuzz seed directory misspelt

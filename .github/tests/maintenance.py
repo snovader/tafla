@@ -5,11 +5,12 @@ the weekly fuzzing's commands, and Dependabot's auto-merge."""
 from __future__ import annotations
 
 import glob
-import json
 import os
 import re
 import shlex
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from checks import check
@@ -26,52 +27,90 @@ from harness import (
 
 @check("cache-cleanup")
 def cache_cleanup(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
-    """The Caches workflow's prune script, with gh stubbed to list each
-    fixture's caches and pull requests, deletes exactly the caches that the
-    fixture expects, and passes when a deletion fails."""
+    """The Caches workflow runs .github/scripts/prune_caches.py, with
+    --report-only only when a manual run asks for a report, and the script's
+    plan of each fixture's caches deletes exactly the caches that it
+    expects. The script's own tests, which script-tests runs, cover its
+    requests, retries and outcomes."""
+    fixture = fixtures["cache-cleanup"]
     job = repository.workflow("caches.yml")["jobs"]["prune"]
     step = next(step for step in job["steps"] if "run" in step)
     failures = []
-    for case in fixtures["cache-cleanup"]["cases"]:
+    for case in fixture["wrapper"]:
         with temporary_directory("caches") as temp:
-            failures += _check_cleanup_case(step, case, temp)
+            failures += _check_wrapper_case(step, case, temp)
+
+    prune_caches = _load_script(repository, ".github/scripts/prune_caches.py")
+    for case in fixture["cases"]:
+        failures += _check_plan_case(prune_caches, case)
     return failures
 
 
-def _check_cleanup_case(
+def _check_wrapper_case(
     step: dict[str, Any], case: dict[str, Any], temp: Path
 ) -> list[str]:
-    rules: list[dict[str, Any]] = [
-        {"args": ["cache", "list"], "stdout": json.dumps(case["caches"])}
-    ]
-    rules += [
-        {"args": ["pr", "view", str(number)], "stdout": f"{state}\n"}
-        for number, state in case["pulls"].items()
-    ]
-    rules += [
-        {"args": ["cache", "delete", str(id)], "exit": 1}
-        for id in case.get("delete_fails", [])
-    ]
     stubs_dir = temp / "stubs"
     stubs_dir.mkdir()
-    stubs = Stubs(stubs_dir, {"gh": rules})
-
-    result = run_step(
-        step,
-        contexts={"github": {"token": "fixture", "repository": "owner/repo"}},
-        cwd=temp,
-        temp=temp,
-        env=stubs.env(),
-    )
+    stubs = Stubs(stubs_dir, {"python3": []})
+    contexts = {
+        "inputs": case.get("inputs", {}),
+        "github": {"token": "fixture", "repository": "owner/repo"},
+    }
+    result = run_step(step, contexts=contexts, cwd=temp, temp=temp, env=stubs.env())
     where = f"cache cleanup, {case['name']}"
     if result.exit_code != 0:
         return [f"{where}: exited {result.exit_code}: {result.output.strip()}"]
-    deleted = sorted(
-        int(call[2]) for call in stubs.calls("gh") if call[:2] == ["cache", "delete"]
-    )
-    if deleted != sorted(case["deletes"]):
-        return [f"{where}: deletes {deleted}, rather than {sorted(case['deletes'])}"]
+    if stubs.calls("python3") != [case["runs"]]:
+        return [
+            f"{where}: runs python3 with {stubs.calls('python3')}, rather than {[case['runs']]}"
+        ]
     return []
+
+
+def _load_script(repository: Repository, path: str) -> ModuleType:
+    """Loads a script as the repository holds it, a mutant's change
+    included."""
+    name = Path(path).stem
+    module = ModuleType(name)
+    module.__file__ = str(repository.root / path)
+    # dataclasses look their module up by its name as they're defined
+    sys.modules[name] = module
+    code = compile(repository.read(path), module.__file__, "exec")
+    try:
+        # The repository's own script, which a mutant may have changed
+        exec(code, module.__dict__)  # noqa: S102
+    finally:
+        del sys.modules[name]
+    return module
+
+
+def _check_plan_case(prune_caches: ModuleType, case: dict[str, Any]) -> list[str]:
+    caches = [
+        prune_caches.Cache(
+            id=entry["id"],
+            key=entry["key"],
+            ref=entry["ref"],
+            version=entry.get("version", "fixture"),
+            size=entry.get("size", 0),
+            created_at=prune_caches.parse_time(entry["createdAt"]),
+        )
+        for entry in case["caches"]
+    ]
+    states = {int(number): state for number, state in case["pulls"].items()}
+    decided = prune_caches.plan(caches, states)
+    deleted = sorted(deletion.cache.id for deletion in decided.deletions)
+    unknown = sorted(decided.unknown)
+    where = f"cache cleanup, {case['name']}"
+    failures = []
+    if deleted != sorted(case["deletes"]):
+        failures.append(
+            f"{where}: deletes {deleted}, rather than {sorted(case['deletes'])}"
+        )
+    if unknown != sorted(case.get("unknown", [])):
+        failures.append(
+            f"{where}: reports {unknown} as unknown, rather than {sorted(case.get('unknown', []))}"
+        )
+    return failures
 
 
 @check("fuzz-commands")

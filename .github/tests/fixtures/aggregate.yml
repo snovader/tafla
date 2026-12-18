@@ -1,7 +1,10 @@
 # The result of each language workflow that the main branch's ruleset
 # requires, and the Workflows workflow's, and the results of the workflow's
-# other jobs with which it must pass or fail. `default` is every job's result, `changes` the planner's, and `each`
-# one other job's at a time, the others keeping the default.
+# other jobs with which it must pass or fail. A workflow given as
+# `{result: <name>, observers: [<job>]}` has jobs that observe the result's
+# jobs beside it: an observer never fails the run, and the result doesn't
+# wait on it. `default` is every job's result, `changes` the planner's, and
+# `each` one other job's at a time, the others keeping the default.
 workflows:
   typescript.yml: TypeScript checks
   python.yml: Python checks
