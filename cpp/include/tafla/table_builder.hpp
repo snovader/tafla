@@ -461,19 +461,18 @@ public:
     /// The builder takes memory in proportion to the fields that the items
     /// record, rather than to `count` times the first item's, so a first
     /// item far longer than the others, such as one that nests tables, costs
-    /// no more for the vector's count. It stops keeping their fields once
-    /// they make the table too long, so however long such a vector is, it
-    /// holds no more at once than the longest table that fits would, and the
-    /// item that makes it too long, whose fields and owned values it keeps
-    /// until `fill` has set it. Each item still allocates the values that
-    /// it moves into the builder, which are freed with its fields.
+    /// no more for the vector's count. It stops at the item that makes the
+    /// table too long, without calling `fill` for the items after it, so
+    /// however long such a vector is, it holds no more at once than the
+    /// longest table that fits would, and that item's fields and owned
+    /// values.
     ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its
     /// items' ends make it, if `fill` leaves an item's fields unset, or as
     /// the setters do, and passes on what `fill` throws, leaving the builder
     /// as it was either way. Items that make the table too long throw once
-    /// `fill` has set every one, with the length that they make it.
+    /// `fill` has set the item that does, with the length up to that item.
     template <std::invocable<std::size_t, TableFields&> Fill>
     void set_vector(std::size_t count, std::size_t fields, Fill&& fill);
 
@@ -924,15 +923,6 @@ private:
     void truncate(std::size_t values, std::size_t owned) noexcept {
         values_.truncate(values);
         owned_.erase(owned_.begin() + static_cast<std::ptrdiff_t>(owned), owned_.end());
-    }
-
-    /// Removes what an item of a vector recorded once the vector makes the
-    /// table too long, as `truncate()` does, but out of line, which keeps the
-    /// first item of `set_vector()` small enough for clang to peel off its
-    /// loop: with `truncate()` inline, it didn't, and the deep tree of the
-    /// benchmarks took 4% longer
-    TAFLA_COLD void drop_item(std::size_t values, std::size_t owned) noexcept {
-        truncate(values, owned);
     }
 
     /// The offset size, the width of offsets, counts and lengths: 2 to the
@@ -1475,31 +1465,27 @@ void detail::TableFields::set_vector(std::size_t count, std::size_t fields, Fill
             std::invoke(fill, index, *this);
             check_complete();
 
-            // The first item reserves room for the others, unless it makes
-            // the vector too long, as each after it may. Such a vector throws
-            // once every item is counted, so it keeps none of their fields.
-            // Clang peels the first item off the loop, which leaves the others
-            // one comparison. With a threshold that only the first item passed
-            // in the loop, it didn't, and the deep tree of the benchmarks, of
-            // vectors of 2 items, took 3% longer. GCC 15 doesn't peel it, and
-            // compares each item's index too, but peeling it by hand made
-            // GCC's trees 3-7% slower, by inlining `fill` twice, and its
-            // vectors no faster.
+            // The item that makes the vector too long throws, and the catch
+            // below removes what the items recorded. The first item that fits
+            // reserves room for the others. Clang peels the first item off the
+            // loop, which leaves the others one comparison. With a threshold
+            // that only the first item passed in the loop, it didn't, and the
+            // deep tree that `tafla_builders` timed, of vectors of 2 items,
+            // took 3% longer. GCC 15 doesn't peel it, and compares each
+            // item's index too, but peeling it by hand made GCC's trees 3-7%
+            // slower, by inlining `fill` twice, and its vectors no faster.
             bytes = detail::saturating_sum(bytes, length_);
             restore(parent);
+            if (bytes > limit) [[unlikely]] {
+                throw_too_long(set_, detail::saturating_sum(length_, bytes), offset_type_);
+            }
             if (index == 0) {
-                if (bytes > limit) {
-                    drop_item(values + 1, owned);
-                } else {
-                    reserve_items_like(values_.size() - values - 1, count, least, header, limit - bytes);
-                }
-            } else if (bytes > limit) [[unlikely]] {
-                drop_item(values + 1, owned);
+                reserve_items_like(values_.size() - values - 1, count, least, header, limit - bytes);
             }
         }
 
-        const auto length = check_field(bytes);
-        set(length, Alignment::one);
+        // Within the limit, which the count and each item checked
+        set(static_cast<std::uint32_t>(length_ + bytes), Alignment::one);
     } catch (...) {
         restore(parent);
         truncate(values, owned);

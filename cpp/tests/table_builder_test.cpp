@@ -295,11 +295,12 @@ bool same_built(const Built& left, const Built& right) {
     return same_error(*left.error, details.kind, details.offset_type, details.first, details.second);
 }
 
-/// Whether a table recorded in place failed for a vector whose count and
-/// items' ends alone make its table too long, which fails before its items
-/// are recorded: with that length, where its builders failed for the vector
-/// with its items too, which is longer, or for an item of it first
-bool fails_before_its_items(const Built& in_place, const Built& from_builders) {
+/// Whether a table recorded in place failed for a vector that makes its
+/// table too long before all its items are recorded: with the length of its
+/// count and items' ends alone, or up to the item that makes it too long,
+/// where its builders failed for the vector with all its items, which is
+/// longer, or for an item of it first
+bool fails_as_too_long_earlier(const Built& in_place, const Built& from_builders) {
     if (!in_place.error || !from_builders.error) {
         return false;
     }
@@ -319,14 +320,15 @@ bool fails_before_its_items(const Built& in_place, const Built& from_builders) {
 /// offset type. The strategy's tables fit in their offset types, so the
 /// property seldom sees a table recorded in place fail for its length, which
 /// the property after it does. A vector whose count and items' ends alone make
-/// its table too long fails before its items, where its builders fail for
-/// them or count them too.
+/// its table too long fails before its items, and one whose items do fails at
+/// the item that makes it so, where its builders fail for them or count them
+/// all.
 RC_GTEST_PROP(TableBuilder, TablesRecordedInPlaceWriteWhatTheirBuildersWrite, ()) {
     const auto table = nested_in_place(*rc::gen::oneOf(strategy::table(), tables_of_short_offsets()));
 
     const auto in_place = built_by([&] { return to_bytes_in_place(table); });
     const auto from_builders = built_by([&] { return to_bytes(table); });
-    RC_ASSERT(same_built(in_place, from_builders) || fails_before_its_items(in_place, from_builders));
+    RC_ASSERT(same_built(in_place, from_builders) || fails_as_too_long_earlier(in_place, from_builders));
 }
 
 /// A table to record in place in a table of `offset_type` offsets: `array`,
@@ -339,8 +341,9 @@ Table table_of_bytes_after(const Field& array, std::size_t bytes, OffsetType off
 /// After any of the fields of a table of uint8 or uint16 offsets, a table
 /// recorded in place, or a vector of them, whose tables each fit in the
 /// offset type but make their parent too long for it, is rejected as their
-/// builders are, with the length that it would make the parent. Its fields
-/// are of any alignment, and it leaves the builder as it was: of the same
+/// builders are, with the length that it would make the parent, or for a
+/// vector, up to the item that makes it too long. Its fields are of any
+/// alignment, and it leaves the builder as it was: of the same
 /// length and alignment, and once the other fields are set, writing what a
 /// builder that never recorded it writes, alone and nested after a byte.
 RC_GTEST_PROP(TableBuilder, TablesRecordedInPlaceThatMakeTheirParentTooLongLeaveTheBuilderAsItWas, ()) {
@@ -379,7 +382,7 @@ RC_GTEST_PROP(TableBuilder, TablesRecordedInPlaceThatMakeTheirParentTooLongLeave
     RC_ASSERT(in_place.error->index() == at);
     RC_ASSERT(in_place.error->length() > max);
     RC_ASSERT(in_place.error->offset_type() == offset_type);
-    RC_ASSERT(same_built(in_place, from_builders) || fails_before_its_items(in_place, from_builders));
+    RC_ASSERT(same_built(in_place, from_builders) || fails_as_too_long_earlier(in_place, from_builders));
 
     RC_ASSERT(builder.byte_length() == length);
     RC_ASSERT(builder.alignment() == alignment);
