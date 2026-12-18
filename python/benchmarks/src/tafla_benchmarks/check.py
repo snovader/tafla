@@ -44,6 +44,28 @@ def serialize_checked[I, O](workload: Workload[I, O], input: I) -> Buffer:
     return data
 
 
+def serialize_like[I, O](
+    workload: Workload[I, O], reference: Workload[I, O], input: I
+) -> Buffer:
+    """Returns the input's bytes after checking that they're the bytes that
+    ``reference`` writes, and that the workload reads them back as the input's
+    values, as ``serialize_checked()`` does.
+
+    Raises ``RoundTripError`` if they aren't, or it doesn't.
+    """
+    data = serialize_checked(workload, input)
+    written = bytes(data)
+    expected = bytes(reference.serialize(input))
+    if written != expected:
+        raise RoundTripError(
+            f"{workload.serialize.__module__} didn't write the reference's bytes "
+            f"of the {type(input).__name__}: {len(written)} bytes, against "
+            f"{len(expected)}"
+        )
+
+    return data
+
+
 def check_sum(read: Callable[[Buffer], float], data: Buffer, expected: float) -> None:
     """Checks that a read of the list's items sums their float32s as expected,
     by the bits of the sum.
