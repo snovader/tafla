@@ -15,10 +15,10 @@ const SCHEMAS = new URL('../../../schemas/', import.meta.url);
 /** The only file that a schema generates in `target` */
 function generate(name: string, target: Target): string {
     const source = readFileSync(new URL(name, SCHEMAS), 'utf8');
-    const [file, ...others] = compile(`schemas/${name}`, source, target);
+    const files = compile(`schemas/${name}`, source, target);
 
-    expect(others).toStrictEqual([]);
-    return file?.contents ?? '';
+    expect(files).toHaveLength(1);
+    return files[0].contents;
 }
 
 /**
