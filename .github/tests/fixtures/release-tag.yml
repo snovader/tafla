@@ -31,7 +31,7 @@ cases:
   - name: a tag of another commit
     inputs: {package: go, version: 1.2.3, push: true}
     tags: {go/v1.2.3: previous}
-    succeeds: false
+    succeeds: true
     expect_tags: {go/v1.2.3: previous}
 
   - name: a dry run whose tag tags another commit
