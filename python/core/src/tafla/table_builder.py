@@ -435,11 +435,13 @@ class TableBuilder:
 
         A builder that would make more than ``MAX_IN_PLACE_DEPTH`` tables one
         within another, its own and this table's levels counted, is written
-        into its bytes here rather than by ``finalize()``, so its buffers are
-        read now, and raise from here what they raise as it's written.
+        into its bytes here rather than by ``finalize()``, once the field is
+        known to fit, so its buffers are read now, and raise from here what
+        they raise as it's written.
 
         Raises ``BuildError`` if the builder has fields left to set.
         """
+        deep = None
         if isinstance(table, TableBuilder):
             byte_length = TableBuilder.__length_of(table)
             default_alignment = table.__alignment
@@ -450,7 +452,7 @@ class TableBuilder:
             if depth <= self.__depth or table.__written is not None:
                 depth = 0
             elif depth > _MAX_DEPTH:
-                table.bytes()
+                deep = table
                 depth = 0
         else:
             byte_length = byte_view(table).nbytes
@@ -461,6 +463,11 @@ class TableBuilder:
             alignment = default_alignment
 
         padding = padding_to(self.__offset, alignment)
+        if deep is not None:
+            # Written once it's known to fit, so that a setter that fails
+            # leaves the builder unwritten
+            self.__check_room(padding + byte_length)
+            deep.bytes()
         self.__add_field(_SET_TABLE, table, byte_length, padding, alignment)
         self.__align_to(alignment)
         if depth:
@@ -474,7 +481,8 @@ class TableBuilder:
         those finalized already and those whose layout has a header or another
         ``offset_type``, which are finalized and copied. Items aren't padded.
         A builder that would make the tables nest too deep is written into
-        its bytes here, as ``set_table()`` writes one.
+        its bytes here, as ``set_table()`` writes one, once every item is
+        checked and the vector is known to fit.
 
         Raises ``BuildError`` if a builder has fields left to set.
         """
@@ -487,6 +495,7 @@ class TableBuilder:
         byte_length = self.__size * (1 + len(items))
         level = self.__level
         depth = self.__depth
+        deep: list[TableBuilder] | None = None
         for item in items:
             if type(item) is bytes:
                 byte_length += len(item)
@@ -497,13 +506,20 @@ class TableBuilder:
                 # As set_table() nests a builder
                 item_depth = level + item.__depth
                 if item_depth > depth and item.__written is None:
-                    if item_depth > _MAX_DEPTH:
-                        item.bytes()
-                    else:
+                    if item_depth <= _MAX_DEPTH:
                         depth = item_depth
+                    elif deep is None:
+                        deep = [item]
+                    else:
+                        deep.append(item)
             else:
                 byte_length += byte_view(item).nbytes
 
+        if deep is not None:
+            # As set_table() writes one, once every item is checked
+            self.__check_room(byte_length)
+            for item in deep:
+                item.bytes()
         self.__add_field(_SET_VECTOR, items, byte_length)
         self.__depth = depth
 
@@ -636,18 +652,19 @@ class TableBuilder:
         ``set_table_in_place()`` describes.
 
         Raises ``BuildError`` if the vector's count makes the table too long,
-        or if its items would nest too deep, whatever their count, before any
-        item is recorded, or if ``fill`` leaves an item's fields unset,
-        ``ValueError`` if it wrote the builder or if iterating ``values`` gives
-        more or fewer than their ``len()``, or as the setters do, and passes
-        on what ``fill`` raises, leaving the builder as it was either way.
+        or if it has items and they would nest too deep (an empty vector
+        nests no table), before any item is recorded, or if ``fill`` leaves
+        an item's fields unset, ``ValueError`` if it wrote the builder or if
+        iterating ``values`` gives more or fewer than their ``len()``, or as
+        the setters do, and passes on what ``fill`` raises, leaving the
+        builder as it was either way.
         """
         count = len(values)
         byte_length = self.__size * (1 + count)
         index = self.__check_room(byte_length)
 
         level = self.__level
-        if level == _MAX_DEPTH:
+        if level == _MAX_DEPTH and count:
             raise _too_deep_error(index)
 
         # Builders that fill nests may deepen the table: a failure restores

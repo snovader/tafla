@@ -1179,7 +1179,7 @@ class TestDeepNesting(unittest.TestCase):
             elif nest:
                 builder.set_table_in_place(fill, fields=1)
             else:
-                builder.set_vector_in_place([], fill, fields=1)
+                builder.set_vector_in_place([0], fill, fields=1)
 
         for nest in (True, False):
             with self.subTest(nest=nest):
@@ -1197,6 +1197,82 @@ class TestDeepNesting(unittest.TestCase):
                 expected.set_table_in_place(fill, fields=1)
                 self.assertEqual(builder.bytes(), expected.bytes())
                 filled.clear()
+
+    def test_records_an_empty_vector_in_place_at_the_limit(self) -> None:
+        """An empty vector nests no table, so the deepest table recorded in
+        place holds one recorded in place, as one of builders"""
+
+        def fill(builder: TableBuilder, value: int) -> None:
+            builder.set_uint16(value)
+
+        def record(builder: TableBuilder, level: int, in_place: bool) -> None:
+            builder.set_uint16(level)
+            if level + 1 < MAX_DEPTH:
+                builder.set_table_in_place(record, level + 1, in_place, fields=2)
+            elif in_place:
+                builder.set_vector_in_place([], fill, fields=1)
+            else:
+                builder.set_vector([])
+
+        tables = []
+        for in_place in (True, False):
+            builder = TableBuilder(2)
+            record(builder, 0, in_place)
+            tables.append(bytes(builder.bytes()))
+
+        self.assertEqual(tables[0], tables[1])
+
+    def test_a_rejected_setter_leaves_a_deep_builder_unwritten(self) -> None:
+        """A builder that a table or vector would write when it's set, as it
+        nests ``MAX_IN_PLACE_DEPTH`` tables deep, isn't written by a setter
+        that rejects the field: as too long, as one field too many, or for a
+        later item with fields left to set. So it's written with an array
+        that changed after the setter failed."""
+        layout = TableLayout(offset_type="uint16")
+
+        def deep_builder(values: Buffer) -> TableBuilder:
+            table = TableBuilder(1, layout)
+            table.set_uint8_array(values)
+            for _ in range(MAX_DEPTH - 1):
+                parent = TableBuilder(1, layout)
+                parent.set_table(table, 1)
+                table = parent
+            return table
+
+        def too_long() -> TableBuilder:
+            builder = TableBuilder(2, layout)
+            builder.set_uint8_array(bytes(65_400))
+            return builder
+
+        def full() -> TableBuilder:
+            builder = TableBuilder(1, layout)
+            builder.set_uint16(0)
+            return builder
+
+        def empty() -> TableBuilder:
+            return TableBuilder(1, layout)
+
+        def nest_with_unset_item(parent: TableBuilder, table: TableBuilder) -> None:
+            parent.set_vector([table, TableBuilder(1, layout)])
+
+        cases = [
+            (too_long, nest_table),
+            (full, nest_table),
+            (too_long, nest_vector),
+            (full, nest_vector),
+            (empty, nest_with_unset_item),
+        ]
+        for parent, nest in cases:
+            with self.subTest(parent=parent.__name__, nest=nest.__name__):
+                values = bytearray(b"\x01")
+                table = deep_builder(values)
+                with self.assertRaises(ValueError):
+                    nest(parent(), table)
+
+                values[0] = 2
+                self.assertEqual(
+                    bytes(table.bytes()), bytes(deep_builder(b"\x02").bytes())
+                )
 
     def test_writes_builders_nested_in_the_deepest_table_recorded_in_place(
         self,
