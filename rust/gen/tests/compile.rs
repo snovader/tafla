@@ -609,6 +609,20 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
 }
 
 #[test]
+fn go_writes_each_line_of_a_doc_comment_as_a_line_comment() {
+    // As the schema holds it, blank and indented lines too, without the
+    // reformatting of gofmt, which the README describes
+    let source = "/// A point, in two lines\n/// of prose.\n///\n///     an indented line\n\
+                  /// - an item\nmessage Point { x: uint8; }\n";
+
+    let files = generate("point.tafla", source, "go", &Options::default());
+
+    let comment = "\n// A point, in two lines\n// of prose.\n//\n//     an indented line\n\
+                   // - an item\ntype Point struct {\n";
+    assert!(files[0].contents.contains(comment), "{}", files[0].contents);
+}
+
+#[test]
 fn tables_nested_in_many_fields_of_each_other_generate() {
     // Each table nests the next in three fields, so a generator that walks
     // every path through them would take 3^40 steps
