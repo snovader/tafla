@@ -219,15 +219,17 @@ jobs:
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
       # A new version of the runtime or the generator must reach both
-      # workspaces' lock files
+      # workspaces' lock files. Each package is set on its own, so that the
+      # one's entries can't stand in for the other's.
       - name: Check that setting a version keeps the lock files
         working-directory: .
         run: |
-          scripts/version.sh rust 98.0.0
-          scripts/version.sh tafla-gen 98.0.0
-          cargo metadata --locked --format-version 1 --manifest-path rust/Cargo.toml > /dev/null
-          cargo metadata --locked --format-version 1 --manifest-path rust/fuzz/Cargo.toml > /dev/null
-          git checkout -- .
+          for package in rust tafla-gen; do
+              scripts/version.sh "$package" 98.0.0
+              cargo metadata --locked --format-version 1 --manifest-path rust/Cargo.toml > /dev/null
+              cargo metadata --locked --format-version 1 --manifest-path rust/fuzz/Cargo.toml > /dev/null
+              git checkout -- .
+          done
 
   test:
     name: Test (${{ matrix.toolchain }})
