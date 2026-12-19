@@ -138,8 +138,13 @@ lookup:
 # inputs, two of the newest and one of the older, and a failure one file
 # of it. `restored` is what the restore reports, `inputs` how many it
 # restores, `tried` the downloads that it tries, and `saves` whether the save
-# uploads the corpus, each input included.
+# uploads the corpus, each input included. Each download is to be given the
+# run's `token`, which reads another run's artifacts, and the save is to keep
+# the artifact for `retention_days`, four weekly campaigns, so that one that
+# fails or doesn't run leaves the corpus for the next.
 restore:
+  token: fixture-token
+  retention_days: 28
   corpora:
     - rust/fuzz/corpus/table_reader
     - "{home}/.cache/go-build/fuzz/github.com/snovader/tafla/go/tests/FuzzConformance"

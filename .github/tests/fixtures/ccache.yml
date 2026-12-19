@@ -1,6 +1,8 @@
-# The ccache action, for a build named `build` at commit `sha`. A restore
-# finds the cache that a run of `restored` saved, the key that matched, or
-# none, and `keeps` it or discards it, and `warns` that it did. A save after
+# The ccache action, for a build named `build` at commit `sha`. A restore,
+# which is to ask for the build's key under the commit, and else for its
+# newest by the prefix `ccache-<build>-`, finds the cache that a run of
+# `restored` saved, the key that matched, or none, and `keeps` it or
+# discards it, and `warns` that it did. A save after
 # the build reads `ccache --print-stats`, its output and exit code, and
 # `saves` the cache under the commit, having evicted what the build didn't
 # use, only on main unless every compile hit; a run of a pull request
