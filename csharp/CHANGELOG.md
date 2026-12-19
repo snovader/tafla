@@ -167,8 +167,10 @@ commits, for code built from its source before the release.
 - `FixedVectorTests` runs the code generated from
   `rust/gen/tests/fixed_vectors.tafla`, which C# shares with Go and Rust,
   in `tests/fixed_vectors`, in place of `tests/vectors.tafla`, and checks
-  items of 32 and 33 bytes too. The runtime and the generated code are
-  unchanged.
+  items of 32 and 33 bytes too. Its optional vectors hold other items than
+  the required ones, and its `Pair` keeps the case of 264 bytes of items,
+  just past the 256 from which the serializers share loops. The runtime and
+  the generated code are unchanged.
 
 - `TableReader` checks the end of a scalar against the length of the
   span in one comparison, including for a negative position.

@@ -219,6 +219,106 @@ func (f BatchFields) AppendBinary(bytes []byte) ([]byte, error) {
 	return writer.Bytes()
 }
 
+type Pair struct {
+	bytes []byte
+}
+
+// NewPair reads a [Pair] from bytes, which it keeps rather than copying them.
+func NewPair(bytes []byte) Pair {
+	return Pair{bytes: bytes}
+}
+
+// layout returns the layout of a [Pair], which its getters read it in
+func (Pair) layout() tafla.TableLayout {
+	return tafla.TableLayout{}
+}
+
+// Optional views the vector's items, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its items, lie outside the bytes. An item fails with one when it's read if
+// its own bytes are corrupt.
+func (t Pair) Optional() (At128Vector, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return At128Vector{}, false, err
+	}
+	if position == 0 {
+		return At128Vector{}, false, nil
+	}
+
+	vector, err := reader.GetVector(position)
+	if err != nil {
+		return At128Vector{}, false, err
+	}
+	return At128Vector{vector: vector}, true, nil
+}
+
+// Required views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t Pair) Required() (At128Vector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return At128Vector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return At128Vector{vector: vector}, err
+}
+
+// PairFields are the fields of a [Pair], to write.
+type PairFields struct {
+	Optional tafla.Optional[[]At128Fields]
+	Required []At128Fields
+}
+
+// MarshalBinary writes a [Pair] with every field but the absent optional ones,
+// whose offsets are 0. It fails with a [*tafla.BuildError] if it's longer than
+// its offset type, uint32, addresses.
+func (f PairFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Pair] with every field to bytes, as
+// [PairFields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f PairFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(2, Pair{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	if value, ok := f.Optional.Get(); ok {
+		sizer.AddVector(len(value))
+		sizer.AddTableBytes(len(value), 128)
+	}
+	sizer.AddVector(len(f.Required))
+	sizer.AddTableBytes(len(f.Required), 128)
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	if value, ok := f.Optional.Get(); ok {
+		vector := writer.SetVector(0, len(value))
+		for item := range value {
+			value[item].put(writer.ReserveTableBytes(128))
+			writer.SetItemEnd(vector, item)
+		}
+	} else {
+		writer.SetAbsent(0)
+	}
+	vector := writer.SetVector(1, len(f.Required))
+	for item := range f.Required {
+		f.Required[item].put(writer.ReserveTableBytes(128))
+		writer.SetItemEnd(vector, item)
+	}
+
+	return writer.Bytes()
+}
+
 type At32 struct {
 	bytes    []byte
 	position int

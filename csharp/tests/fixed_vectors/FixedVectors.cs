@@ -332,6 +332,176 @@ public readonly record struct BatchFields
     }
 }
 
+public readonly ref struct Pair
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = global::Tafla.TableLayout.Default;
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="Pair"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public Pair(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes);
+    }
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasOptional"/> tells.
+    /// </para>
+    /// <para>
+    /// Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
+    /// </para>
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public At128Vector Optional
+    {
+        get
+        {
+            var offset = _reader.RootOffset(0);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return new(_reader.GetVector(offset));
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Optional"/>.</summary>
+    public bool HasOptional => _reader.RootOffset(0) != 0;
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public At128Vector Required => new(_reader.GetVector(_reader.RootOffset(1)));
+}
+
+/// <summary>The fields of a <see cref="Pair"/>, to write.</summary>
+public readonly record struct PairFields
+{
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<At128Fields>? Optional { get; init; }
+
+    public required global::System.ReadOnlyMemory<At128Fields> Required { get; init; }
+
+    /// <summary>Writes a <see cref="Pair"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
+        if (Optional is not null)
+        {
+            sizer.AddVector(Optional.GetValueOrDefault().Length);
+            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+        }
+        sizer.AddVector(Required.Length);
+        sizer.AddTableBytes(Required.Length, size: 128);
+
+        var writer = sizer.CreateWriter();
+        if (Optional is null)
+        {
+            writer.SetAbsent(0);
+        }
+        else
+        {
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+        }
+        WriteTo(ref writer, 1, Required.Span);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Pair"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
+        if (Optional is not null)
+        {
+            sizer.AddVector(Optional.GetValueOrDefault().Length);
+            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+        }
+        sizer.AddVector(Required.Length);
+        sizer.AddTableBytes(Required.Length, size: 128);
+
+        var writer = sizer.CreateWriter(bytes);
+        if (Optional is null)
+        {
+            writer.SetAbsent(0);
+        }
+        else
+        {
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+        }
+        WriteTo(ref writer, 1, Required.Span);
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Pair"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 16L + (Optional is null ? 0 : 132L * Optional.GetValueOrDefault().Length) + 132L * Required.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(2, Pair.TableLayout);
+        if (Optional is null)
+        {
+            writer.SetAbsent(0);
+        }
+        else
+        {
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+        }
+        WriteTo(ref writer, 1, Required.Span);
+
+        return table.Finish(in writer, 2, Pair.TableLayout);
+    }
+
+    private static void WriteTo(ref global::Tafla.TableWriter writer, int index, global::System.ReadOnlySpan<At128Fields> items)
+    {
+        var tables = writer.ReserveFixedVector(index, items.Length, 128, out var ends);
+        var end = (uint)(ends.Length + 4);
+        for (var item = 0; item < items.Length; item++)
+        {
+            items[item].PutTo(tables[..128]);
+            end += 128;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends, end);
+            ends = ends[4..];
+            tables = tables[128..];
+        }
+    }
+}
+
 public readonly ref struct At32
 {
     private readonly global::Tafla.TableReader _reader;

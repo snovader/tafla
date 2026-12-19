@@ -866,7 +866,9 @@ formatting, which plain `dotnet format` skips. `tests/names` holds the code
 of `tests/names.tafla`, `tests/cursor` that of `tests/cursor.tafla` and
 `tests/fixed_vectors` that of `rust/gen/tests/fixed_vectors.tafla`, which
 C# shares with Go and Rust, whose items of 32, 33, 128 and 129 bytes
-`FixedVectorTests` checks with all three serializers. The generator tests
+`FixedVectorTests` checks with all three serializers, as it checks `Pair`,
+whose two vectors of 128-byte items take 264 bytes, just past the 256 from
+which the serializers share one loop per item type. The generator tests
 `rust/gen/tests/csharp_schemas.rs` and `rust/gen/tests/fixed_vectors.rs`
 keep these files up to date.
 

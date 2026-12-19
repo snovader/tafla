@@ -4,6 +4,9 @@
 // At32 takes exactly 32 bytes, Past32 33, At128 128 and Past128 129.
 // An optional vector beside a required one of each item at a limit can be
 // present but empty, with a count, where an absent one has none.
+// C#'s serializers share one loop per item type from 256 bytes of items of
+// up to 128 bytes and their offsets, which Batch's 373 pass by far. Pair's
+// two vectors take 264, just past it.
 message Batch {
     optional32: [At32]?;
     at32: [At32];
@@ -11,6 +14,11 @@ message Batch {
     optional128: [At128]?;
     at128: [At128];
     past128: [Past128];
+}
+
+message Pair {
+    optional: [At128]?;
+    required: [At128];
 }
 
 table At32 {

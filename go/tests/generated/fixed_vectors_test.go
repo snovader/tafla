@@ -13,35 +13,28 @@ import (
 // The 32-, 33-, 128- and 129-byte tables of rust/gen/tests/fixed_vectors.tafla,
 // on either side of Go's size limit and of C#'s and Rust's, which each take
 // their fields from the start of the same rows. An optional vector can be
-// absent, empty, or populated.
+// absent, empty, or populated, and holds the rows in the other order than the
+// required ones, so that a writer of one vector's items in another's place
+// fails.
 func TestFixedVectorsWriteTheBuildersBytes(t *testing.T) {
 	rows := make([][125]byte, 2)
 	for i := range rows[1] {
 		rows[1][i] = byte(255 - i)
 	}
-	var at32 []fixedvectors.At32Fields
-	var past32 []fixedvectors.Past32Fields
-	var at128 []fixedvectors.At128Fields
-	var past128 []fixedvectors.Past128Fields
-	for _, row := range rows {
-		x, y := binary.LittleEndian.Uint64(row[:]), binary.LittleEndian.Uint64(row[8:])
-		at32 = append(at32, fixedvectors.At32Fields{X: x, Y: y, Z: binary.LittleEndian.Uint32(row[16:])})
-		past32 = append(past32, fixedvectors.Past32Fields{X: x, Y: y, Z: must(fixedvectors.ReadTagged(row[16:]))})
-		at128 = append(at128, fixedvectors.At128Fields{Value: must(fixedvectors.ReadBlock(row[:]))})
-		past128 = append(past128, fixedvectors.Past128Fields{Value: must(fixedvectors.ReadTaggedBlock(row[:]))})
-	}
+	reversed := [][125]byte{rows[1], rows[0]}
+	optional, required := itemsOf(rows), itemsOf(reversed)
 
 	// The number of items of each optional vector, or -1 where it's absent
 	for _, counts := range []struct{ optional32, optional128 int }{{-1, 0}, {0, 2}, {2, -1}} {
 		fields := fixedvectors.BatchFields{
-			Optional32:  prefix(at32, counts.optional32),
-			At32:        at32,
-			Past32:      past32,
-			Optional128: prefix(at128, counts.optional128),
-			At128:       at128,
-			Past128:     past128,
+			Optional32:  prefix(optional.at32, counts.optional32),
+			At32:        required.at32,
+			Past32:      required.past32,
+			Optional128: prefix(optional.at128, counts.optional128),
+			At128:       required.at128,
+			Past128:     required.past128,
 		}
-		want := must(describeBatch(rows, counts.optional32, counts.optional128).Bytes())
+		want := must(describeBatch(rows, reversed, counts.optional32, counts.optional128).Bytes())
 		if got := must(fields.MarshalBinary()); !bytes.Equal(got, want) {
 			t.Fatalf("wrote % x, want % x", got, want)
 		}
@@ -56,17 +49,39 @@ func TestFixedVectorsWriteTheBuildersBytes(t *testing.T) {
 		if err != nil || present32 != (counts.optional32 >= 0) {
 			t.Fatalf("read optional32 as present %t, %v, want %t", present32, err, counts.optional32 >= 0)
 		}
-		checkItems(t, "optional32", optional32, at32[:max(counts.optional32, 0)])
-		checkItems(t, "at32", must(batch.At32()), at32)
-		checkItems(t, "past32", must(batch.Past32()), past32)
+		checkItems(t, "optional32", optional32, optional.at32[:max(counts.optional32, 0)])
+		checkItems(t, "at32", must(batch.At32()), required.at32)
+		checkItems(t, "past32", must(batch.Past32()), required.past32)
 		optional128, present128, err := batch.Optional128()
 		if err != nil || present128 != (counts.optional128 >= 0) {
 			t.Fatalf("read optional128 as present %t, %v, want %t", present128, err, counts.optional128 >= 0)
 		}
-		checkItems(t, "optional128", optional128, at128[:max(counts.optional128, 0)])
-		checkItems(t, "at128", must(batch.At128()), at128)
-		checkItems(t, "past128", must(batch.Past128()), past128)
+		checkItems(t, "optional128", optional128, optional.at128[:max(counts.optional128, 0)])
+		checkItems(t, "at128", must(batch.At128()), required.at128)
+		checkItems(t, "past128", must(batch.Past128()), required.past128)
 	}
+}
+
+// rowItems are the fields of each item type that rows convert to
+type rowItems struct {
+	at32    []fixedvectors.At32Fields
+	past32  []fixedvectors.Past32Fields
+	at128   []fixedvectors.At128Fields
+	past128 []fixedvectors.Past128Fields
+}
+
+// itemsOf converts each row to the fields of each item type
+func itemsOf(rows [][125]byte) rowItems {
+	var items rowItems
+	for _, row := range rows {
+		x, y := binary.LittleEndian.Uint64(row[:]), binary.LittleEndian.Uint64(row[8:])
+		items.at32 = append(items.at32, fixedvectors.At32Fields{X: x, Y: y, Z: binary.LittleEndian.Uint32(row[16:])})
+		items.past32 = append(items.past32, fixedvectors.Past32Fields{X: x, Y: y, Z: must(fixedvectors.ReadTagged(row[16:]))})
+		items.at128 = append(items.at128, fixedvectors.At128Fields{Value: must(fixedvectors.ReadBlock(row[:]))})
+		items.past128 = append(items.past128, fixedvectors.Past128Fields{Value: must(fixedvectors.ReadTaggedBlock(row[:]))})
+	}
+
+	return items
 }
 
 // prefix returns the first count items, or an absent vector where count is -1
@@ -78,11 +93,11 @@ func prefix[T any](items []T, count int) tafla.Optional[[]T] {
 	return tafla.Some(items[:count])
 }
 
-// describeBatch describes the Batch whose vectors hold a table of each row,
-// with the first optional32 and optional128 rows in its optional vectors, or
-// none where either is -1
-func describeBatch(rows [][125]byte, optional32, optional128 int) tables.Table {
-	describe := func(count int, item func(row []byte) tables.Nested) tables.Field {
+// describeBatch describes the Batch whose required vectors hold a table of
+// each of required, and whose optional vectors hold the first optional32 and
+// optional128 of optional, or none where either is -1
+func describeBatch(optional, required [][125]byte, optional32, optional128 int) tables.Table {
+	describe := func(rows [][125]byte, count int, item func(row []byte) tables.Nested) tables.Field {
 		if count < 0 {
 			return absent
 		}
@@ -106,12 +121,12 @@ func describeBatch(rows [][125]byte, optional32, optional128 int) tables.Table {
 	return tables.Table{
 		Layout: tables.Headerless(tafla.Uint32),
 		Fields: []tables.Field{
-			describe(optional32, at32),
-			describe(len(rows), at32),
-			describe(len(rows), past32),
-			describe(optional128, at128),
-			describe(len(rows), at128),
-			describe(len(rows), past128),
+			describe(optional, optional32, at32),
+			describe(required, len(required), at32),
+			describe(required, len(required), past32),
+			describe(optional, optional128, at128),
+			describe(required, len(required), at128),
+			describe(required, len(required), past128),
 		},
 	}
 }

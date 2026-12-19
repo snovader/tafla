@@ -18,7 +18,7 @@ use generated::{
     At32Fields, At128Fields, Batch, BatchFields, Block, Past32Fields, Past128Fields, Tagged,
     TaggedBlock,
 };
-use proptest::{collection::vec, prelude::*};
+use proptest::{collection::vec, option, prelude::*};
 use tafla::{BuildError, DecodeError, InPlaceTable, TableBuilder, TableLayout};
 use tafla_gen::{Options, Target, compile};
 
@@ -161,14 +161,16 @@ proptest! {
     #[test]
     fn every_vector_writes_the_same_bytes_as_the_builder(
         rows in vec(any::<Row>(), 0..=4),
-        optional32 in any::<bool>(),
-        optional128 in any::<bool>(),
+        optional32 in option::of(vec(any::<Row>(), 0..=4)),
+        optional128 in option::of(vec(any::<Row>(), 0..=4)),
     ) {
+        // The optional vectors hold rows of their own, so that a writer that
+        // wrote a required vector's items in their place fails
         let fields = BatchFields {
-            optional32: optional32.then_some(rows.as_slice()),
+            optional32: optional32.as_deref(),
             at32: &rows,
             past32: &rows,
-            optional128: optional128.then_some(rows.as_slice()),
+            optional128: optional128.as_deref(),
             at128: &rows,
             past128: &rows,
         };
@@ -190,17 +192,17 @@ proptest! {
         let value129 = |item: &generated::Past128| item.value();
 
         let optional = batch.optional32()?;
-        prop_assert_eq!(optional.is_some(), optional32);
-        if let Some(items) = optional {
-            check_items(items.iter(), &rows, at32, row32)?;
+        prop_assert_eq!(optional.is_some(), optional32.is_some());
+        if let (Some(items), Some(rows)) = (optional, &optional32) {
+            check_items(items.iter(), rows, at32, row32)?;
         }
         check_items(batch.at32()?.iter(), &rows, at32, row32)?;
         check_items(batch.past32()?.iter(), &rows, past32, row33)?;
 
         let optional = batch.optional128()?;
-        prop_assert_eq!(optional.is_some(), optional128);
-        if let Some(items) = optional {
-            check_items(items.iter(), &rows, value128, |row| Block::read(row).unwrap())?;
+        prop_assert_eq!(optional.is_some(), optional128.is_some());
+        if let (Some(items), Some(rows)) = (optional, &optional128) {
+            check_items(items.iter(), rows, value128, |row| Block::read(row).unwrap())?;
         }
         check_items(batch.at128()?.iter(), &rows, value128, |row| Block::read(row).unwrap())?;
         check_items(batch.past128()?.iter(), &rows, value129, |row| TaggedBlock::read(row).unwrap())?;

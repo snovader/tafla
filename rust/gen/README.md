@@ -1587,8 +1587,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   vector of fixed-size tables in one call: the Rust beside it, the Go in
   `go/tests/fixedvectors` and the C# in `csharp/tests/fixed_vectors`, whose
   tests run it. Its items of 32, 33, 128 and 129 bytes lie on either side
-  of Go's limit and of C#'s and Rust's. It runs the Rust, whose conversions
-  from borrowed rows write every vector.
+  of Go's limit and of C#'s and Rust's, and its `Pair` of two vectors of
+  128-byte items, 264 bytes, lies just past the 256 from which C#'s
+  serializers share one loop per item type. It runs the Rust, whose
+  conversions from borrowed rows write every vector of `Batch`.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

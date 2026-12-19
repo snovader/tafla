@@ -202,6 +202,96 @@ where
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct Pair<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Pair<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT;
+
+    /// Reads a [`Pair`] from `bytes`
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn optional(&self) -> Result<Option<At128Vector<'a>>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        if position == 0 {
+            return Ok(None);
+        }
+
+        Ok(Some(At128Vector {
+            vector: reader.get_vector(position)?,
+        }))
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn required(&self) -> Result<At128Vector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(1)?;
+        Ok(At128Vector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+}
+
+/// The fields of a [`Pair`], to write
+#[derive(Clone, Debug)]
+pub struct PairFields<'a, T = At128Fields, U = At128Fields> {
+    /// [`At128Fields`], or items of any type `T` whose reference converts into them
+    pub optional: Option<&'a [T]>,
+    /// [`At128Fields`], or items of any type `U` whose reference converts into them
+    pub required: &'a [U],
+}
+
+impl<'a, T, U> PairFields<'a, T, U>
+where
+    &'a T: Into<At128Fields>,
+    &'a U: Into<At128Fields>,
+{
+    /// Writes a [`Pair`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(2, Pair::LAYOUT)?;
+        if let Some(value) = self.optional {
+            sizer.add_vector(value.len());
+            sizer.add_table_bytes(value.len(), At128Fields::SIZE);
+        }
+        sizer.add_vector(self.required.len());
+        sizer.add_table_bytes(self.required.len(), At128Fields::SIZE);
+
+        let mut writer = sizer.writer()?;
+        if let Some(value) = self.optional {
+            writer.set_fixed_vector(0, value, |item| At128Fields::to_bytes(&item.into()));
+        } else {
+            writer.set_absent(0);
+        }
+        writer.set_fixed_vector(1, self.required, |item| At128Fields::to_bytes(&item.into()));
+
+        writer.into_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct At32<'a> {
     bytes: &'a [u8],
     position: usize,

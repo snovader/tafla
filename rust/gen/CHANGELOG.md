@@ -259,7 +259,9 @@ first commits, for code built from its source before the release.
 
 - The tests generate the Go, C# and Rust of one schema of fixed-size
   vector items, `tests/fixed_vectors.tafla`, with items of 32, 33, 128 and
-  129 bytes on either side of each target's limit, and check them in
+  129 bytes on either side of each target's limit, and a `Pair` of 264
+  bytes of items, just past the 256 from which C#'s serializers share
+  loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
