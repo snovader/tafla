@@ -8,6 +8,7 @@ message Groups {
 table Group {
     label: string;
     entries: [Entry];
+    extra: [Entry]?;
 }
 
 table Entry {

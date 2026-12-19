@@ -131,6 +131,25 @@ public struct Group: ~Escapable {
             return try EntryVector(_reader.vector(at: field))
         }
     }
+
+    /// A view of the items, which reads each `Entry` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var extra: EntryVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.fieldOffset(2, inTableAt: _position)
+            guard field != _position else {
+                return nil
+            }
+
+            return try EntryVector(_reader.vector(at: field))
+        }
+    }
 }
 
 /// The fields of a `Group`, to write
@@ -141,10 +160,12 @@ public struct GroupFields: Hashable, Sendable {
 
     public var label: String
     public var entries: [EntryFields]
+    public var extra: [EntryFields]?
 
-    public init(label: String, entries: [EntryFields]) {
+    public init(label: String, entries: [EntryFields], extra: [EntryFields]? = nil) {
         self.label = label
         self.entries = entries
+        self.extra = extra
     }
 
     /// Adds a `Group` to its parent's sizer, after the field or vector that holds it
@@ -154,9 +175,12 @@ public struct GroupFields: Hashable, Sendable {
         @inline(__always)
     #endif
     public func add(to sizer: inout TableSizer) {
-        let parent = sizer.startTable(fields: 2)
+        let parent = sizer.startTable(fields: 3)
         sizer.addString(self.label)
         sizer.addVector(count: self.entries.count, tableSize: 6)
+        if let value = self.extra {
+            sizer.addVector(count: value.count, tableSize: 6)
+        }
         sizer.endTable(parent)
     }
 
@@ -167,12 +191,21 @@ public struct GroupFields: Hashable, Sendable {
         @inline(__always)
     #endif
     public func write(to writer: inout TableWriter) {
-        let parent = writer.startTable(fields: 2)
+        let parent = writer.startTable(fields: 3)
         writer.setString(0, self.label)
         let vector1 = writer.setVector(1, count: self.entries.count)
         for (index, item) in self.entries.enumerated() {
             item.write(to: writer.writeStruct(size: 6), at: 0)
             writer.setItemEnd(vector1, item: index)
+        }
+        if let value = self.extra {
+            let vector2 = writer.setVector(2, count: value.count)
+            for (index, item) in value.enumerated() {
+                item.write(to: writer.writeStruct(size: 6), at: 0)
+                writer.setItemEnd(vector2, item: index)
+            }
+        } else {
+            writer.setAbsent(2)
         }
         writer.endTable(parent)
     }
