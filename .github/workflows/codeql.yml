@@ -39,7 +39,8 @@ concurrency:
 
 jobs:
   # Chooses the analyses. If this job fails, the analyses below run every
-  # language, from the list in their matrix.
+  # language, from the list in their matrix. The Workflows workflow runs the
+  # planner's tests on every change to .github.
   plan:
     name: Plan
     runs-on: ubuntu-latest
@@ -53,13 +54,8 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
         with:
-          # The planner, and this workflow, which its tests read
-          sparse-checkout: .github
+          sparse-checkout: .github/scripts
           persist-credentials: false
-
-      - name: Test the planner
-        working-directory: .github/scripts
-        run: python3 -m unittest test_plan_codeql
 
       # A pull request's files, as the API lists them, with a rename's
       # earlier path; any other event analyzes every language
