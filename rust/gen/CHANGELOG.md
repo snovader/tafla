@@ -492,6 +492,10 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- Swift writes a fixed-size vector item directly into its reserved
+  bytes, using the offsets known from the schema. The item writer is
+  `@usableFromInline` so that Swift 6.3 and later can compile an inlined
+  table writer that calls it.
 - Swift sizes a vector of fixed-size tables in one call, with the
   runtime's new `TableSizer.addVector(count:tableSize:)`.
 - Swift structs write their standalone bytes with the same stores as

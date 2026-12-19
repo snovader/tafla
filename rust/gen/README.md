@@ -858,7 +858,9 @@ in a function that takes the view as a parameter. The views and structs are `@fr
 with library evolution too, as a binary framework's does.
 A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`. For a vector
-of fixed-size tables, the sizer counts all items in one call. A nested table's
+of fixed-size tables, the sizer counts all items in one call. Each item's
+`write(to:at:)` writes its fields at the offsets known from the schema.
+It's `@usableFromInline` so an inlinable parent can call it. A nested table's
 `write(to:)` is forced inline into its parent's, with `@inline(always)` from
 Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
 6.2, so that the message's layout is a constant in the writes of the tables
@@ -1576,6 +1578,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
+- `tests/swift_inlining.rs` checks the inlining limit and the output of
+  `swift/Tests/inlining.tafla`. The Swift tests compile and run its nested
+  vector writer in a separate module.
 - `tests/generated/`: the golden Rust of every example schema, compiled
   against `tafla` so that clippy and rustfmt check it. `messages.rs` lists
   every message in one table, and `structs.rs` every struct, and each checks

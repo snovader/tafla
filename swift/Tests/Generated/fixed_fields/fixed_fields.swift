@@ -281,6 +281,15 @@ public struct RangeFields: Hashable, Sendable {
         writer.setUInt32(1, self.end)
         writer.endTable(parent)
     }
+
+    /// Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt32(8), at: offset)
+        bytes.store(UInt32(12), at: offset + 4)
+        bytes.store(self.start, at: offset + 8)
+        bytes.store(self.end, at: offset + 12)
+    }
 }
 
 /// A vector of `Range`s, which reads each item when it's asked for
@@ -1210,7 +1219,7 @@ public struct SpanFields: Hashable, Sendable {
             self.frame.write(to: &writer)
             let vector3 = writer.setVector(3, count: self.ranges.count)
             for (index, item) in self.ranges.enumerated() {
-                item.write(to: &writer)
+                item.write(to: writer.writeStruct(size: 16), at: 0)
                 writer.setItemEnd(vector3, item: index)
             }
         }

@@ -64,7 +64,9 @@
 //! `nil`, the views of its bytes too, since `Optional` holds a nonescapable
 //! view and keeps its lifetime, or as a scalar's default, with `has<Field>`.
 //! For a vector of tables of fixed size, the sizer counts all the items
-//! at once. Other tables go through the sizer field by field.
+//! at once. The writer reserves each item's bytes as for a struct, and
+//! stores its offsets and fields where the schema fixes them. Other tables
+//! go through the sizer and the writer field by field.
 
 use super::fixed::FixedSizes;
 use super::inlining::{in_vector_items, inlined_tables};
@@ -172,6 +174,7 @@ pub fn generate(
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS),
         sized_per_item: in_vector_items(schema, |index| fixed.table(index).is_none()),
+        fixed_items: in_vector_items(schema, |index| fixed.table(index).is_some()),
         fixed,
     };
 
@@ -235,6 +238,9 @@ struct Generator<'a> {
     /// Whether each table's parent sizes it for each item of a vector, so that
     /// its `add(to:)` is forced inline too if its `write(to:)` is
     sized_per_item: Vec<bool>,
+    /// Tables that need a writer at fixed offsets, including those nested
+    /// in an item, even if they aren't themselves items
+    fixed_items: Vec<bool>,
     /// Table sizes that fit a Swift `Int` even on 32-bit hosts
     fixed: FixedSizes,
 }
@@ -795,6 +801,58 @@ impl Generator<'_> {
         self.writes(writer, definition);
         writer.line("writer.endTable(parent)");
         writer.close("}");
+
+        if self.fixed_items[index] {
+            writer.blank();
+            self.fixed_table_writer(writer, definition);
+        }
+    }
+
+    /// The offsets and fields of a vector item, or a table within it.
+    /// Only messages with uint32 offsets can hold nested tables.
+    fn fixed_table_writer(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a fixed table");
+        swift_doc(
+            writer,
+            &[
+                "Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian",
+            ],
+        );
+        // A table's public @inline(always) writer can call this method
+        // from the vector loop. Such a caller is @inlinable in Swift 6.3.
+        writer.line("@usableFromInline");
+        writer.open("func write(to bytes: StructWriter, at offset: Int) {");
+        for (index, position) in prefix.positions().iter().enumerate() {
+            let slot = fixed_offset(prefix.slot(index));
+            writer.line(format!("bytes.store(UInt32({position}), at: {slot})"));
+        }
+        for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
+            Self::store_fixed(writer, field, &fixed_offset(position));
+        }
+        writer.close("}");
+    }
+
+    /// One field of a struct or a fixed-size table
+    fn store_fixed(writer: &mut CodeWriter, field: &Field, at: &str) {
+        let field_name = identifier(&field.name);
+        writer.line(match field.field_type {
+            FieldType::Scalar(Scalar::Bool) => {
+                format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
+            }
+            FieldType::Scalar(Scalar::Float16) => {
+                format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
+            }
+            FieldType::Scalar(_) => {
+                format!("bytes.store({}, at: {at})", scalar_integer(field))
+            }
+            FieldType::Struct(_) | FieldType::Table(_) => {
+                format!("self.{field_name}.write(to: bytes, at: {at})")
+            }
+            _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
+        });
     }
 
     /// Adds each field to `sizer`, with what decides its length. An optional
@@ -948,14 +1006,20 @@ impl Generator<'_> {
                 ));
                 writer.line(format!("{value}.write(to: &writer)"));
             }
-            FieldType::Vector(_) => {
+            FieldType::Vector(table) => {
                 // Named after the field's index, since a table may hold
                 // several vectors
                 writer.line(format!(
                     "let vector{index} = writer.setVector({index}, count: {value}.count)"
                 ));
                 writer.open(format!("for (index, item) in {value}.enumerated() {{"));
-                writer.line("item.write(to: &writer)");
+                if let Some(size) = self.fixed.table(table) {
+                    writer.line(format!(
+                        "item.write(to: writer.writeStruct(size: {size}), at: 0)"
+                    ));
+                } else {
+                    writer.line("item.write(to: &writer)");
+                }
                 writer.line(format!("writer.setItemEnd(vector{index}, item: index)"));
                 writer.close("}");
             }
@@ -1085,20 +1149,7 @@ impl Generator<'_> {
         );
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
         for (field, at) in self.struct_offsets(definition) {
-            let field_name = identifier(&field.name);
-            writer.line(match field.field_type {
-                FieldType::Scalar(Scalar::Bool) => {
-                    format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
-                }
-                FieldType::Scalar(Scalar::Float16) => {
-                    format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
-                }
-                FieldType::Scalar(_) => {
-                    format!("bytes.store({}, at: {at})", scalar_integer(field))
-                }
-                FieldType::Struct(_) => format!("self.{field_name}.write(to: bytes, at: {at})"),
-                _ => unreachable!("structs hold scalars and structs only"),
-            });
+            Self::store_fixed(writer, field, &at);
         }
         writer.close("}");
         writer.close("}");
@@ -1111,12 +1162,7 @@ impl Generator<'_> {
         let mut offset = 0;
         let mut fields = Vec::with_capacity(definition.fields.len());
         for field in &definition.fields {
-            let at = if offset == 0 {
-                "offset".to_owned()
-            } else {
-                format!("offset + {offset}")
-            };
-            fields.push((field, at));
+            fields.push((field, fixed_offset(offset)));
 
             offset += match field.field_type {
                 FieldType::Scalar(scalar) => usize::from(scalar.size()),
@@ -1171,6 +1217,15 @@ impl Generator<'_> {
             ),
             None => integer,
         }
+    }
+}
+
+/// A position relative to the start of a struct or a fixed-size table
+fn fixed_offset(position: usize) -> String {
+    if position == 0 {
+        "offset".to_owned()
+    } else {
+        format!("offset + {position}")
     }
 }
 

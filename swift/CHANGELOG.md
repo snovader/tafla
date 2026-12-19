@@ -257,4 +257,9 @@ The first release.
   other tables in the same time. The record took 1.03 times as long, with
   the same machine code at another address.
 
+### Changed
+
+- Documented how to use `TableWriter.writeStruct(size:)` to write the
+  offsets and fields of a fixed-size vector item together.
+
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
