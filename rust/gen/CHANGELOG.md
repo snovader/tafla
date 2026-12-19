@@ -571,6 +571,9 @@ first commits, for code built from its source before the release.
 - Rust uses `TableWriter::set_fixed_vector()` for vectors of tables
   whose size is fixed and at most 128 bytes. Code generated for these
   vectors needs the Rust runtime with this method.
+- In Rust, a fixed-size nested table's `to_bytes()` writes each field
+  offset as a four-byte array. This can save a call to `memcpy` per
+  offset in builds without link-time optimization.
 - Generated Rust writes a nested table whose fields' sizes the schema fixes
   whole, from the array that its `to_bytes()` returns, and sizes a vector of
   them in one call, as Go and C++ do. A message of such fields, with or

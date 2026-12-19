@@ -803,8 +803,8 @@ impl PointV1Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 24] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&8_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 8_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 16_u32.to_le_bytes();
         bytes[8..16].copy_from_slice(&self.x.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.y.to_le_bytes());
 
@@ -2133,7 +2133,7 @@ impl DetailV1Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 5] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&4_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 4_u32.to_le_bytes();
         bytes[4..5].copy_from_slice(&self.count.to_le_bytes());
 
         bytes

@@ -368,9 +368,9 @@ impl At32Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 32] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&12_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
-        bytes[8..12].copy_from_slice(&28_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 20_u32.to_le_bytes();
+        *bytes[8..12].first_chunk_mut().expect("fixed offset") = 28_u32.to_le_bytes();
         bytes[12..20].copy_from_slice(&self.x.to_le_bytes());
         bytes[20..28].copy_from_slice(&self.y.to_le_bytes());
         bytes[28..32].copy_from_slice(&self.z.to_le_bytes());
@@ -500,9 +500,9 @@ impl Past32Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 33] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&12_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
-        bytes[8..12].copy_from_slice(&28_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 20_u32.to_le_bytes();
+        *bytes[8..12].first_chunk_mut().expect("fixed offset") = 28_u32.to_le_bytes();
         bytes[12..20].copy_from_slice(&self.x.to_le_bytes());
         bytes[20..28].copy_from_slice(&self.y.to_le_bytes());
         bytes[28..33].copy_from_slice(&self.z.to_bytes());
@@ -610,7 +610,7 @@ impl At128Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 128] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&4_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 4_u32.to_le_bytes();
         bytes[4..128].copy_from_slice(&self.value.to_bytes());
 
         bytes
@@ -716,7 +716,7 @@ impl Past128Fields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 129] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&4_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 4_u32.to_le_bytes();
         bytes[4..129].copy_from_slice(&self.value.to_bytes());
 
         bytes

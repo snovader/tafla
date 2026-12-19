@@ -313,8 +313,8 @@ impl RangeFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&8_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 8_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
         bytes[8..12].copy_from_slice(&self.start.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.end.to_le_bytes());
 
@@ -445,9 +445,9 @@ impl FrameFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 38] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&12_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
-        bytes[8..12].copy_from_slice(&36_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 20_u32.to_le_bytes();
+        *bytes[8..12].first_chunk_mut().expect("fixed offset") = 36_u32.to_le_bytes();
         bytes[12..20].copy_from_slice(&self.origin.to_bytes());
         bytes[20..36].copy_from_slice(&self.range.to_bytes());
         bytes[36..38].copy_from_slice(&self.flags.to_le_bytes());

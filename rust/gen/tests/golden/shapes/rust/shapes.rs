@@ -461,8 +461,8 @@ impl ItemFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 28] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&8_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 8_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
         bytes[8..12].copy_from_slice(&self.value.to_le_bytes());
         bytes[12..28].copy_from_slice(&self.pair.to_bytes());
 
@@ -579,8 +579,8 @@ impl PairFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&8_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
+        *bytes[0..4].first_chunk_mut().expect("fixed offset") = 8_u32.to_le_bytes();
+        *bytes[4..8].first_chunk_mut().expect("fixed offset") = 12_u32.to_le_bytes();
         bytes[8..12].copy_from_slice(&self.first.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.second.to_le_bytes());
 

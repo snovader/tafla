@@ -974,10 +974,13 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
+        // Each offset fills exactly four bytes. Without LTO, copy_from_slice
+        // can leave a call to memcpy for each one. Keep the slice copies for
+        // the field values, where array assignments slowed the full-LTO build.
         for (index, &position) in prefix.positions().iter().enumerate() {
             let slot = prefix.slot(index);
             writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{}_u32.to_le_bytes());",
+                "*bytes[{}..{}].first_chunk_mut().expect(\"fixed offset\") = {}_u32.to_le_bytes();",
                 integer(&slot),
                 integer(&(slot + prefix.width())),
                 integer(&position)
