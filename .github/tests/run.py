@@ -26,6 +26,7 @@ from typing import Any
 # The modules register their checks as they're imported
 import lint  # noqa: F401
 import maintenance  # noqa: F401
+import persistence  # noqa: F401
 import planning  # noqa: F401
 import release  # noqa: F401
 import suites  # noqa: F401

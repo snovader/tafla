@@ -1,0 +1,199 @@
+# The fuzz corpus action's lookup of the artifact to restore, run with Node
+# against an API that answers from each case: the artifacts that a listing of
+# `artifact` returns, whose `id` is also their age in days, and the runs that
+# made them, of the Fuzz workflow on `branch` (main unless a case says), by its
+# schedule, completed and in this repository, unless a run's entry says
+# otherwise (`fork` for a run of a fork's commit). A run that a case doesn't
+# list fails to read. `newest` and `older` are the artifacts that it finds,
+# and `warns` whether it warns.
+lookup:
+  name: rust-gen
+  artifact: fuzz-corpus-v1-rust-gen
+  cases:
+    - name: no artifact at all
+      artifacts: []
+      status: none
+      warns: true
+
+    - name: one from a scheduled run on main
+      artifacts: [{id: 1, run: 10}]
+      runs: {10: {}}
+      status: found
+      newest: 1
+      warns: false
+
+    - name: the newest and the one before, whatever the listing's order
+      artifacts: [{id: 5, run: 5}, {id: 2, run: 2}, {id: 9, run: 9}]
+      runs: {5: {}, 2: {}, 9: {}}
+      status: found
+      newest: 2
+      older: 5
+      warns: false
+
+    - name: a run by hand on main
+      artifacts: [{id: 1, run: 11}]
+      runs: {11: {event: workflow_dispatch}}
+      status: found
+      newest: 1
+      warns: false
+
+    - name: a fork's pull request whose branch is named main
+      artifacts: [{id: 1, run: 12}, {id: 3, run: 10}]
+      runs: {12: {event: pull_request, fork: true}, 10: {}}
+      status: found
+      newest: 3
+      warns: false
+
+    - name: a fork's run, otherwise trusted
+      artifacts: [{id: 1, run: 13}]
+      runs: {13: {fork: true}}
+      status: none
+      warns: true
+
+    - name: a push to main
+      artifacts: [{id: 1, run: 14}]
+      runs: {14: {event: push}}
+      status: none
+      warns: true
+
+    - name: another workflow's artifact of the same name
+      artifacts: [{id: 1, run: 15}]
+      runs: {15: {path: .github/workflows/rust.yml}}
+      status: none
+      warns: true
+
+    - name: a run on another branch, from main
+      artifacts: [{id: 1, run: 16}, {id: 4, run: 10}]
+      runs: {16: {head_branch: topic}, 10: {}}
+      status: found
+      newest: 4
+      warns: false
+
+    - name: a run by hand on a branch restores that branch's
+      branch: topic
+      artifacts: [{id: 1, run: 10}, {id: 2, run: 16}]
+      runs: {10: {head_branch: main}, 16: {event: workflow_dispatch}}
+      status: found
+      newest: 2
+      warns: false
+
+    - name: an expired artifact
+      artifacts: [{id: 1, run: 10, expired: true}]
+      runs: {10: {}}
+      status: none
+      warns: true
+
+    - name: a run that hasn't finished
+      artifacts: [{id: 1, run: 17}, {id: 2, run: 10}]
+      runs: {17: {status: in_progress}, 10: {}}
+      status: found
+      newest: 2
+      warns: false
+
+    - name: the older one past an untrusted run's
+      artifacts: [{id: 1, run: 10}, {id: 2, run: 19}, {id: 3, run: 20}]
+      runs: {10: {}, 19: {event: push}, 20: {}}
+      status: found
+      newest: 1
+      older: 3
+      warns: false
+
+    - name: the newest over the bound, and an older one within it
+      artifacts: [{id: 1, run: 10, size: 41943040}, {id: 2, run: 18}]
+      runs: {10: {}, 18: {}}
+      status: found
+      newest: 2
+      warns: true
+
+    - name: one at the bound
+      artifacts: [{id: 1, run: 10, size: 33554432}]
+      runs: {10: {}}
+      status: found
+      newest: 1
+      warns: false
+
+    - name: every one over the bound
+      artifacts: [{id: 1, run: 10, size: 41943040}]
+      runs: {10: {}}
+      status: none
+      warns: true
+
+    - name: the listing fails
+      artifacts: []
+      list_error: "HTTP 403: Resource not accessible by integration"
+      status: error
+      warns: true
+
+    - name: reading a run fails
+      artifacts: [{id: 1, run: 21}]
+      runs: {}
+      status: error
+      warns: true
+
+# The action's restore and save, around a target's run that adds one input,
+# for each corpus: Rust's in the checkout, Go's at an absolute path, in its
+# build cache under {home}, and Swift's under the hidden .build. `find` is
+# what the lookup found, of artifact IDs whose runs are 100 more, and
+# `downloads` how each download ends: a success extracts the artifact's
+# inputs, two of the newest and one of the older, and a failure one file
+# of it. `restored` is what the restore reports, `inputs` how many it
+# restores, `tried` the downloads that it tries, and `saves` whether the save
+# uploads the corpus, each input included. Each download is to be given the
+# run's `token`, which reads another run's artifacts, and the save is to keep
+# the artifact for `retention_days`, four weekly campaigns, so that one that
+# fails or doesn't run leaves the corpus for the next.
+restore:
+  token: fixture-token
+  retention_days: 28
+  corpora:
+    - rust/fuzz/corpus/table_reader
+    - "{home}/.cache/go-build/fuzz/github.com/snovader/tafla/go/tests/FuzzConformance"
+    - swift/Fuzz/.build/corpus/FuzzConformance
+  scenarios:
+    - name: the newest downloads
+      find: {status: found, newest: 2, older: 5}
+      downloads: {newest: success, older: success}
+      restored: newest
+      inputs: 2
+      tried: [newest]
+      saves: true
+
+    - name: the newest fails after extracting a file, and the older downloads
+      find: {status: found, newest: 2, older: 5}
+      downloads: {newest: failure, older: success}
+      restored: older
+      inputs: 1
+      tried: [newest, older]
+      saves: true
+
+    - name: the newest fails after extracting a file, with no older
+      find: {status: found, newest: 2}
+      downloads: {newest: failure}
+      restored: error
+      inputs: 0
+      tried: [newest]
+      saves: false
+
+    - name: both fail after extracting a file
+      find: {status: found, newest: 2, older: 5}
+      downloads: {newest: failure, older: failure}
+      restored: error
+      inputs: 0
+      tried: [newest, older]
+      saves: false
+
+    - name: a first run, with none to find
+      find: {status: none}
+      downloads: {}
+      restored: none
+      inputs: 0
+      tried: []
+      saves: true
+
+    - name: the lookup fails
+      find: {status: error}
+      downloads: {}
+      restored: error
+      inputs: 0
+      tried: []
+      saves: false
