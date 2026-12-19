@@ -240,6 +240,7 @@ public class DecodeExceptionTests
 
         Assert.Equal(-1, Assert.Throws<DecodeException>(() => new TableReader(bytes).GetUInt8(-1)).Position);
         Assert.Equal(int.MinValue, Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat64(int.MinValue)).Position);
+        Assert.Equal(int.MaxValue, Assert.Throws<DecodeException>(() => new TableReader(bytes).GetUInt32(int.MaxValue)).Position);
         Assert.Equal(-4, Assert.Throws<DecodeException>(() => new TableReader(bytes).FieldOffset(-4, 1)).Position);
     }
 
