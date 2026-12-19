@@ -117,6 +117,38 @@ proptest! {
         prop_assert_eq!(write_whole(&table), built);
     }
 
+    /// The inner vector starts unaligned. The fields after it check
+    /// where the writer resumes in the nested table and in its parent.
+    #[test]
+    fn fixed_vectors_in_a_nested_table_match_the_builder(
+        values in vec(any::<u32>(), 0..=100),
+    ) {
+        let table = |fields| Table {
+            layout: Layout::headerless(OffsetType::Uint32),
+            version: None,
+            fields,
+            missing: None,
+        };
+        let nested = |fields| Nested {
+            from: Source::Builder,
+            table: table(fields),
+        };
+        let items = values
+            .into_iter()
+            .map(|value| nested(vec![Field::U32(value)]))
+            .collect();
+
+        let root = table(vec![
+            Field::Table {
+                nested: nested(vec![Field::U8(1), Field::Vector(items), Field::U16(2)]),
+                alignment: None,
+            },
+            Field::U32(3),
+        ]);
+
+        prop_assert_eq!(root.write()?, root.to_bytes()?);
+    }
+
     /// The bytes of a table that its caller writes itself, of the length
     /// that the sizer counts, hold the header that `TableBuilder` writes, or
     /// fail as the sizer fails for its header
@@ -935,6 +967,33 @@ fn fixed_vectors_match_the_separate_writes_of_ends_and_bodies() {
             compare_fixed_vector::<28>(OffsetType::Uint16, n);
         }
     }
+}
+
+#[test]
+fn fixed_vector_ends_in_a_nested_table_are_relative_to_the_vector() {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+    let mut sizer = TableSizer::new(2, layout).unwrap();
+    sizer.add_table(Alignment::One);
+    let parent = sizer.start_table(2);
+    sizer.add_vector(2);
+    sizer.add_table_bytes(2, 2);
+    sizer.add_u8();
+    sizer.end_table(parent);
+    sizer.add_u8();
+
+    let mut writer = sizer.writer().unwrap();
+    writer.set_table(0, Alignment::One);
+    let parent = writer.start_table(2);
+    writer.set_fixed_vector(0, &[7, 9], |&value| [1, value]);
+    writer.set_u8(1, 0xab);
+    writer.end_table(parent);
+    writer.set_u8(1, 0xcd);
+
+    // Root offsets 2 and 12, nested offsets 2 and 9, vector ends 5 and 7.
+    assert_eq!(
+        writer.into_bytes().unwrap(),
+        [2, 12, 2, 9, 2, 5, 7, 1, 7, 1, 9, 0xab, 0xcd],
+    );
 }
 
 #[test]
