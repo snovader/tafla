@@ -42,6 +42,9 @@ runs:
       run: |
         if [[ -n "$NPM_TOKEN" ]]; then
           export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+          # npm expands the variable as it reads the file, so that the token
+          # itself isn't written to disk
+          # shellcheck disable=SC2016
           echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
         fi
 

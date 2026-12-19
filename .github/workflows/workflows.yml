@@ -1,0 +1,127 @@
+name: Workflows
+
+# Tests the CI itself: the workflows, the composite actions, Dependabot's
+# configuration and the harness in .github/tests, which runs their scripts
+# with local fixtures and stubs in place of anything that writes to GitHub or a
+# registry. A change to the release's publish actions, the cache cleanup or
+# the weekly fuzzing otherwise meets its first test when a privileged or
+# scheduled run uses it. .github/tests/README.md describes the checks.
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+# Read-only, unless a job asks for more
+permissions:
+  contents: read
+
+concurrency:
+  group: Workflows-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Every push and pull request runs this workflow, so that its result always
+  # reports, and the test runs only when the change touches what it reads
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      # A pull request lists its files through the API, and a push compares
+      # its commits, which needs the repository
+      - name: Checkout GitHub repo
+        if: github.event_name == 'push'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Filter the changed paths
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            ci:
+              - ".github/**"
+              # The release's plan, which the harness runs
+              - "scripts/version.sh"
+              # The files in which the weekly fuzzing's targets are defined
+              - "rust/fuzz/Cargo.toml"
+              - "go/tests/fuzz_test.go"
+              - "go/tests/builder_failures_test.go"
+              - "cpp/fuzz/CMakeLists.txt"
+              - "swift/Fuzz/Package.swift"
+              - "csharp/fuzz/**"
+
+  test:
+    name: Test
+    needs: changes
+    if: needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The versions that the harness's checks are written against, rather
+      # than the runner's, whose ShellCheck finds different things
+      - name: Install actionlint and ShellCheck
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHELLCHECK_VERSION: 0.12.0
+          SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          cd "$RUNNER_TEMP"
+
+          curl --fail --silent --show-error --location --retry 5 --output actionlint.tar.gz \
+              "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  actionlint.tar.gz" | sha256sum --check --quiet -
+          tar --extract --file actionlint.tar.gz --directory "$tools" actionlint
+
+          curl --fail --silent --show-error --location --retry 5 --output shellcheck.tar.xz \
+              "https://github.com/koalaman/shellcheck/releases/download/v$SHELLCHECK_VERSION/shellcheck-v$SHELLCHECK_VERSION.linux.x86_64.tar.xz"
+          echo "$SHELLCHECK_SHA256  shellcheck.tar.xz" | sha256sum --check --quiet -
+          tar --extract --file shellcheck.tar.xz --directory "$tools" --strip-components 1 \
+              "shellcheck-v$SHELLCHECK_VERSION/shellcheck"
+
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      # On the oldest Python that the harness declares, so that it can't come
+      # to need a newer one unnoticed
+      - name: Run the checks
+        run: uv run --python 3.12 --script .github/tests/run.py
+
+  # The check for the main branch's ruleset to require, if it's made one. It
+  # passes when every job passed, or was skipped because the change doesn't
+  # touch the CI.
+  checks:
+    name: Workflow checks
+    needs: [changes, test]
+    # Runs after a failure too, since GitHub counts a skipped required check as
+    # passed
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

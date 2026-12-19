@@ -1,0 +1,12 @@
+# The files by which each ecosystem's directories in .github/dependabot.yml
+# show that they hold what Dependabot updates. A directory without one, or an
+# ecosystem missing here, fails.
+manifests:
+  github-actions: ["action.yml", "*.yml"]
+  npm: ["package.json"]
+  uv: ["uv.lock"]
+  gradle: ["settings.gradle.kts", "build.gradle.kts", "gradle/libs.versions.toml"]
+  cargo: ["Cargo.toml"]
+  gomod: ["go.mod"]
+  swift: ["Package.swift"]
+  nuget: ["*.csproj", "*.sln", "*.slnx", "Directory.Packages.props"]

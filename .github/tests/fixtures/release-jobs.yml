@@ -1,0 +1,166 @@
+# Runs of the release, and the jobs that each must run, every other job being
+# skipped. A pull request's plan step gives the outputs in `plan`, which the
+# release-plan check derives from changes. A manual run's plan step is run
+# with the run's `inputs` and `ref`, main by default, whose version `own` is
+# the package's own, and an input that it leaves out the workflow's
+# default. The plan job exports either step's outputs as the
+# workflow maps them, and `publishes` is whether it publishes. Each
+# job that runs succeeds, but those that `fails` names. No job that can
+# publish or push may run unless the plan publishes.
+scenarios:
+  - name: a pull request that releases nothing
+    event: pull_request
+    plan: {packages: []}
+    publishes: false
+    runs:
+      - plan
+
+  - name: a pull request that changes Python's version
+    event: pull_request
+    plan: {packages: [python]}
+    publishes: false
+    runs:
+      - plan
+      - checks-python
+      - pypi-build
+      - pypi-wheels
+
+  - name: a pull request that changes tafla-gen's version
+    event: pull_request
+    plan: {packages: [tafla-gen]}
+    publishes: false
+    runs:
+      - plan
+      - checks-typescript
+      - checks-java
+      - checks-rust
+      - checks-csharp
+      - gen-wasm
+      - npm-gen-build
+      - pypi-gen-build
+      - pypi-gen-wheels
+      - crates-build
+      - maven-gen-build
+      - nuget-gen-commands
+      - nuget-gen-build
+      - nuget-gen-test
+
+  - name: a dry run of the Python package
+    event: workflow_dispatch
+    inputs: {package: python, version: own, dry_run: true}
+    publishes: false
+    runs:
+      - plan
+      - checks-python
+      - pypi-build
+      - pypi-wheels
+
+  - name: a dry run of the Go module
+    event: workflow_dispatch
+    inputs: {package: go, version: own, dry_run: true}
+    publishes: false
+    runs:
+      - plan
+      - checks-go
+      - go-build
+
+  # The default that a manual run takes when it doesn't say, as the workflow
+  # declares it
+  - name: a manual run of the Go module that leaves dry_run out
+    event: workflow_dispatch
+    inputs: {package: go, version: 1.0.0}
+    publishes: false
+    runs:
+      - plan
+      - checks-go
+      - go-build
+
+  - name: a release of the TypeScript package
+    event: workflow_dispatch
+    inputs: {package: typescript, version: own, dry_run: false}
+    publishes: true
+    runs:
+      - plan
+      - checks-typescript
+      - npm-build
+      - npm-publish
+      - tag
+
+  - name: a release of tafla-gen
+    event: workflow_dispatch
+    inputs: {package: tafla-gen, version: own, dry_run: false}
+    publishes: true
+    runs:
+      - plan
+      - checks-typescript
+      - checks-java
+      - checks-rust
+      - checks-csharp
+      - gen-wasm
+      - npm-gen-build
+      - npm-gen-publish
+      - pypi-gen-build
+      - pypi-gen-wheels
+      - pypi-gen-publish
+      - crates-build
+      - crates-publish
+      - maven-gen-build
+      - maven-gen-publish
+      - nuget-gen-commands
+      - nuget-gen-build
+      - nuget-gen-test
+      - nuget-gen-publish
+      - tag
+
+  - name: a release of tafla-gen whose NuGet publish fails
+    event: workflow_dispatch
+    inputs: {package: tafla-gen, version: own, dry_run: false}
+    publishes: true
+    fails: [nuget-gen-publish]
+    runs:
+      - plan
+      - checks-typescript
+      - checks-java
+      - checks-rust
+      - checks-csharp
+      - gen-wasm
+      - npm-gen-build
+      - npm-gen-publish
+      - pypi-gen-build
+      - pypi-gen-wheels
+      - pypi-gen-publish
+      - crates-build
+      - crates-publish
+      - maven-gen-build
+      - maven-gen-publish
+      - nuget-gen-commands
+      - nuget-gen-build
+      - nuget-gen-test
+      - nuget-gen-publish
+
+  - name: a release of the Swift package
+    event: workflow_dispatch
+    inputs: {package: swift, version: own, dry_run: false}
+    publishes: true
+    runs:
+      - plan
+      - checks-swift
+      - swift-build
+      - swift-publish
+
+  - name: a manual run of the Python package on another branch
+    event: workflow_dispatch
+    ref: refs/heads/test-branch
+    inputs: {package: python, version: own, dry_run: false}
+    publishes: false
+    runs:
+      - plan
+      - checks-python
+      - pypi-build
+      - pypi-wheels
+
+  - name: a manual run whose version isn't the package's
+    event: workflow_dispatch
+    inputs: {package: python, version: 98.0.0, dry_run: false}
+    runs:
+      - plan

@@ -1,0 +1,49 @@
+# The result of each language workflow that the main branch's ruleset
+# requires, and the Workflows workflow's, and the results of the workflow's
+# other jobs with which it must pass or fail. A workflow given as
+# `{result: <name>, observers: [<job>]}` has jobs that observe the result's
+# jobs beside it: an observer never fails the run, and the result doesn't
+# wait on it. `default` is every job's result, `changes` the planner's, and
+# `each` one other job's at a time, the others keeping the default.
+workflows:
+  typescript.yml: TypeScript checks
+  python.yml: Python checks
+  java.yml: Java checks
+  rust.yml: Rust checks
+  csharp.yml: C# checks
+  cpp.yml: C++ checks
+  swift.yml: Swift checks
+  # The pilot's comparison, which observes the jobs beside the required
+  # result, without deciding it
+  go.yml: {result: Go checks, observers: [compare]}
+  workflows.yml: Workflow checks
+
+cases:
+  - name: every job passed
+    default: success
+    passes: true
+
+  - name: the change touched none of the workflow's paths
+    default: skipped
+    changes: success
+    passes: true
+
+  - name: a job failed
+    default: success
+    each: failure
+    passes: false
+
+  - name: a job was cancelled
+    default: success
+    each: cancelled
+    passes: false
+
+  - name: the planner failed
+    default: skipped
+    changes: failure
+    passes: false
+
+  - name: the planner was cancelled
+    default: skipped
+    changes: cancelled
+    passes: false

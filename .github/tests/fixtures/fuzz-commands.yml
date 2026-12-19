@@ -1,0 +1,19 @@
+# Where each job of the weekly Fuzz workflow finds its matrix's targets: a
+# glob of files, and a pattern that one of them must match, in which {target}
+# stands for the target's name.
+targets:
+  fuzz:
+    files: rust/fuzz/Cargo.toml
+    pattern: '(?m)^name = "{target}"$'
+  fuzz-go:
+    files: go/tests/*_test.go
+    pattern: 'func {target}\(f \*testing\.F\)'
+  fuzz-cpp:
+    files: cpp/fuzz/CMakeLists.txt
+    pattern: 'foreach\(target(?: \w+)* {target}(?: \w+)*\)'
+  fuzz-swift:
+    files: swift/Fuzz/Package.swift
+    pattern: 'executableTarget\(\s*name: "{target}"'
+  fuzz-csharp:
+    files: csharp/fuzz/Tafla.Fuzz/Program.cs
+    pattern: '"{target}" => '

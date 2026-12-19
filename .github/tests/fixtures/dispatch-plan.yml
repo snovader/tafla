@@ -1,0 +1,21 @@
+# The release's plan of a manual run, its own step run for each package and
+# case: the CI audit's 70 cases of 2026-12-18, and 8 that leave dry_run out. `own` is the package's version,
+# as its manifests record it, and 1.0.0 for the Go module and the Swift
+# package, which record none. A case that `except` names doesn't apply to a
+# package: those two take any version. `publish` and `dry-run` cases pass and
+# give the package, the version and whether to publish; `reject` cases fail.
+packages: [typescript, python, java, rust, tafla-gen, go, swift, csharp]
+
+cases:
+  - {version: own, dry_run: false, ref: refs/heads/main, expect: publish}
+  - {version: own, dry_run: true, ref: refs/heads/main, expect: dry-run}
+  # dry_run left out, as the workflow's default resolves it
+  - {version: own, ref: refs/heads/main, expect: dry-run}
+  - {version: own, dry_run: false, ref: refs/heads/test-branch, expect: dry-run}
+  - {version: own, dry_run: false, ref: refs/tags/0.0.0, expect: dry-run}
+  - {version: 01.1.0, dry_run: false, ref: refs/heads/main, expect: reject}
+  - {version: "1.2", dry_run: false, ref: refs/heads/main, expect: reject}
+  - {version: 1.2.3-beta, dry_run: false, ref: refs/heads/main, expect: reject}
+  - {version: v1.0.0, dry_run: false, ref: refs/heads/main, expect: reject}
+  # Another version than the manifests'
+  - {version: 98.0.0, dry_run: false, ref: refs/heads/main, expect: reject, except: [go, swift]}

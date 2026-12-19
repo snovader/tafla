@@ -1,0 +1,206 @@
+# Each path, alone in a change, and the outputs of each workflow's changes
+# job that it sets to 'true'. A workflow left out sets none. The paths need
+# not exist: a dotfile under go/ checks that the filters match dotfiles, as
+# paths-filter does.
+#
+# The first 54 are the CI audit's one-file probes of 2026-12-18, whose
+# results for the language workflows this harness reproduces. Add a path when
+# a filter changes, and change a path's outputs only when the change means to.
+paths:
+  README.md: {}
+  benchmarks/schemas/lists.tafla:
+    "C++": [cpp]
+    "C#": [csharp]
+    Go: [go]
+    Java: [benchmark, java]
+    Python: [python]
+    Rust: [benchmark, rust]
+    Swift: [swift]
+    TypeScript: [typescript]
+  benchmarks/schemas/strings.tafla:
+    "C++": [cpp]
+    "C#": [csharp]
+    Go: [go]
+    Java: [benchmark, java]
+    Rust: [benchmark, rust]
+    Swift: [swift]
+    TypeScript: [typescript]
+  benchmarks/schemas/workloads.tafla:
+    "C++": [cpp]
+    "C#": [csharp]
+    Go: [go]
+    Java: [benchmark, java]
+    Python: [python]
+    Rust: [benchmark, rust]
+    Swift: [swift]
+    TypeScript: [typescript]
+  SPEC.md: {}
+  LICENSE: {}
+  RELEASING.md: {}
+  scripts/version.sh:
+    "C#": [csharp]
+    Python: [python]
+    Rust: [rust]
+    Workflows: [ci]
+  Package.swift:
+    Swift: [swift]
+  schemas/shapes.tafla:
+    Java: [java]
+    Rust: [rust]
+    TypeScript: [generator]
+  conformance/cases.json:
+    "C++": [cpp]
+    "C#": [csharp]
+    Go: [go]
+    Java: [java]
+    Python: [python]
+    Rust: [runtime, rust]
+    Swift: [swift]
+    TypeScript: [typescript]
+  cpp/README.md:
+    "C++": [cpp]
+  go/tests/conformance_test.go:
+    Go: [go]
+  go/go.mod:
+    Go: [go]
+  swift/Package.swift:
+    Swift: [swift]
+  csharp/tests/gen-package/labels.tafla:
+    "C#": [csharp]
+  typescript/benchmarks/report/main.ts:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/yarn.lock:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/.yarn/releases/yarn-4.18.1.cjs:
+    TypeScript: [generator, typescript]
+  typescript/core/package.json:
+    TypeScript: [generator, typescript]
+  rust/gen/src/main.rs:
+    "C#": [gen]
+    Java: [java]
+    Rust: [rust]
+    TypeScript: [generator]
+  rust/rust-toolchain.toml:
+    Java: [java]
+    Rust: [benchmark, runtime, rust]
+    TypeScript: [generator]
+  rust/Cargo.lock:
+    "C#": [gen]
+    Java: [java]
+    Rust: [benchmark, runtime, rust]
+    TypeScript: [generator]
+  rust/core/src/lib.rs:
+    Python: [python]
+    Rust: [benchmark, runtime, rust]
+  rust/core/tests/round_trip.rs:
+    Python: [python]
+    Rust: [benchmark, runtime, rust]
+  rust/gen/tests/compile.rs:
+    Java: [java]
+    Rust: [rust]
+    TypeScript: [generator]
+  python/gen/pyproject.toml:
+    Python: [python]
+    Rust: [rust]
+  python/scripts/test-gen-wheels.sh:
+    Python: [python]
+    Rust: [rust]
+  python/scripts/test-wheels.sh:
+    Python: [python]
+  python/core/tests/generated/shapes/shapes.py:
+    Python: [python]
+    Rust: [rust]
+    TypeScript: [generator]
+  typescript/benchmarks/presence/presence.tafla:
+    Rust: [rust]
+    TypeScript: [generator, typescript]
+  cpp/tests/nesting.tafla:
+    "C++": [cpp]
+    Rust: [rust]
+  .github/dependabot.yml:
+    Workflows: [ci]
+  .github/workflows/typescript.yml:
+    TypeScript: [generator, typescript]
+    Workflows: [ci]
+  .github/workflows/release.yml:
+    Workflows: [ci]
+  .github/workflows/caches.yml:
+    Workflows: [ci]
+  .github/workflows/csharp.yml:
+    "C#": [csharp]
+    Workflows: [ci]
+  .github/workflows/go.yml:
+    Go: [go]
+    Workflows: [ci]
+  .github/workflows/swift.yml:
+    Swift: [swift]
+    Workflows: [ci]
+  .github/workflows/rust.yml:
+    Rust: [benchmark, runtime, rust]
+    Workflows: [ci]
+  .github/workflows/java.yml:
+    Java: [benchmark, java]
+    Workflows: [ci]
+  .github/workflows/fuzz.yml:
+    Workflows: [ci]
+  .github/workflows/python.yml:
+    Python: [python]
+    Workflows: [ci]
+  .github/workflows/dependabot.yml:
+    Workflows: [ci]
+  .github/workflows/cpp.yml:
+    "C++": [cpp]
+    Workflows: [ci]
+  .github/actions/ccache/action.yml:
+    "C++": [cpp]
+    Workflows: [ci]
+  .github/actions/publish-pypi/action.yml:
+    Workflows: [ci]
+  .github/actions/fetchcontent/action.yml:
+    "C++": [cpp]
+    Workflows: [ci]
+  .github/actions/publish-maven/action.yml:
+    Workflows: [ci]
+  .github/actions/prepare-node-dependencies/action.yml:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+    Workflows: [ci]
+  .github/actions/publish-nuget/action.yml:
+    Workflows: [ci]
+  .github/actions/publish-npm/action.yml:
+    Workflows: [ci]
+  .github/actions/release-tag/action.yml:
+    Workflows: [ci]
+  .github/actions/prepare-node-environment/action.yml:
+    Go: [reporter]
+    Rust: [rust]
+    TypeScript: [generator, typescript]
+    Workflows: [ci]
+  # Beyond the audit's probes
+  rust/fuzz/Cargo.lock:
+    Rust: [rust]
+  rust/fuzz/fuzz_targets/gen.rs:
+    Rust: [rust]
+  go/.golangci.yml:
+    Go: [go]
+  cpp/tests/generated/shapes/shapes.hpp:
+    "C++": [cpp]
+    Rust: [rust]
+  typescript/core/test/generated/shapes/shapes.ts:
+    Rust: [rust]
+    TypeScript: [generator, typescript]
+  csharp/tests/names/Names.cs:
+    "C#": [csharp]
+    Rust: [rust]
+  .github/tests/run.py:
+    Workflows: [ci]
+  .github/workflows/workflows.yml:
+    Workflows: [ci]
+  csharp/fuzz/fuzz.sh:
+    "C#": [csharp]
+    Workflows: [ci]
+  go/tests/fuzz_test.go:
+    Go: [go]
+    Workflows: [ci]

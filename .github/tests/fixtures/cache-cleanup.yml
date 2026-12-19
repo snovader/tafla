@@ -1,0 +1,58 @@
+# How the Caches workflow runs the cleanup's script: `inputs` are a run's, a
+# manual run's report-only a boolean, and `runs` the script's command line.
+# Then the caches that the script lists, the states that it reads of the pull
+# requests, and the caches that its plan must delete: those of closed and
+# merged pull requests, and of main's caches saved anew under a commit's or a
+# file's hash, all but the newest of each. A pull request whose state the API
+# doesn't report keeps its caches, and `unknown` lists it.
+wrapper:
+  - name: a scheduled run
+    runs: [.github/scripts/prune_caches.py]
+  - name: a manual run that deletes
+    inputs: {report-only: false}
+    runs: [.github/scripts/prune_caches.py]
+  - name: a manual run that reports
+    inputs: {report-only: true}
+    runs: [.github/scripts/prune_caches.py, --report-only]
+
+cases:
+  - name: closed pull requests and main's superseded caches
+    caches: &caches
+      - {id: 1, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 2, key: ccache-cpp-linux-89abcdef0123456789abcdef0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-02T00:00:00Z"}
+      - {id: 3, key: ccache-cpp-macos-0123456789abcdef0123456789abcdef01234567, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 4, key: fetchcontent-Linux-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 5, key: fetchcontent-Linux-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210, ref: refs/heads/main, createdAt: "2026-12-03T00:00:00Z"}
+      - {id: 6, key: codeql-trap-1-2.20.0-cpp-0123456789abcdef0123456789abcdef01234567, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 7, key: v0-rust-test-Linux-x64-0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 8, key: v0-rust-test-Linux-x64-fedcba9876543210, ref: refs/heads/main, createdAt: "2026-12-02T00:00:00Z"}
+      - {id: 9, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/heads/feature, createdAt: "2026-11-01T00:00:00Z"}
+      - {id: 10, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/pull/10/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 11, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/pull/11/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 12, key: setup-go-Linux-x64-0123456789abcdef, ref: refs/pull/11/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 13, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/pull/12/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 14, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567, ref: refs/pull/101/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 15, key: codeql-dependencies-cpp-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 16, key: codeql-dependencies-cpp-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210, ref: refs/heads/main, createdAt: "2026-12-02T00:00:00Z"}
+    pulls: &pulls
+      10: OPEN
+      11: CLOSED
+      12: MERGED
+      # A number that shares 10's prefix
+      101: OPEN
+    deletes: [1, 4, 11, 12, 13, 15]
+
+  - name: pull requests whose state the API didn't report
+    caches: *caches
+    pulls:
+      10: OPEN
+      11: unknown (HTTP 502)
+      12: unknown (no such pull request, HTTP 404)
+      101: OPEN
+    deletes: [1, 4, 15]
+    unknown: [11, 12]
+
+  - name: no caches
+    caches: []
+    pulls: {}
+    deletes: []
