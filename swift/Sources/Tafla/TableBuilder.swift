@@ -555,6 +555,7 @@ public struct TableBuilder: Sendable {
     /// Records a table, or vector of tables, recorded in place, in the field
     /// at `start` that it held while its fields were recorded after it, as
     /// ``add(_:)`` records a field
+    @inline(__always)
     mutating func add(_ field: consuming Field, at start: Int) throws(BuildError) {
         let length = try length(after: field)
 
