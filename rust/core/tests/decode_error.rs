@@ -348,6 +348,25 @@ impl Reads {
 // as a usize.
 
 #[test]
+fn a_scalar_can_end_at_the_last_byte_but_cannot_wrap() {
+    let mut bytes = [0; 9];
+    bytes[8] = 128;
+    let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
+    assert_eq!(reader.get_f64(1).unwrap().to_bits(), (-0.0_f64).to_bits());
+
+    for position in [2, usize::MAX - 7, usize::MAX] {
+        assert_eq!(
+            reader.get_u64(position),
+            Err(DecodeError::OutOfRange {
+                position,
+                byte_length: 8,
+                available: bytes.len(),
+            })
+        );
+    }
+}
+
+#[test]
 fn test_describe_out_of_range() {
     let reader = TableReader::new(&[0; 8], TableLayout::DEFAULT);
 

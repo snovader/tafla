@@ -335,8 +335,10 @@ impl<'a, const VERSIONED: bool> TableReader<'a, VERSIONED> {
 
     #[inline]
     fn get<T: Element>(&self, position: usize) -> Result<T, DecodeError> {
+        // Check the scalar's exact range. If the end wraps, the range is
+        // reversed and the slice's `get` rejects it.
         self.bytes
-            .get(position..)
+            .get(position..position.wrapping_add(size_of::<T>()))
             .and_then(|bytes| T::chunks(bytes).first())
             .map(|&bytes| T::from_le(bytes))
             .ok_or_else(|| {
