@@ -47,7 +47,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       include: ${{ steps.plan.outputs.include }}
     steps:
@@ -57,22 +56,27 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      # A pull request's files, as the API lists them, with a rename's
-      # earlier path; any other event analyzes every language
+      # A pull request's files between the event's base and head commits,
+      # with a rename's earlier path, which a rerun of the event compares
+      # again. The pull request's own list would be its latest commit's,
+      # after a push or on a rerun. Any other event analyzes every language.
       - name: Plan the analyses
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           set -o pipefail
-          if [[ -z "$NUMBER" ]]; then
+          if [[ -z "$HEAD_SHA" ]]; then
             python3 .github/scripts/plan_codeql.py
           else
-            gh api --paginate "repos/$REPOSITORY/pulls/$NUMBER/files?per_page=100" \
-              --jq '.[] | [.filename, .previous_filename // ""] | @tsv' \
+            # The three-dot comparison, from the merge base, lists at most
+            # 300 files, all on its first page
+            gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA?per_page=1" \
+              --jq '(.files // [])[] | [.filename, .previous_filename // ""] | @tsv' \
               | python3 .github/scripts/plan_codeql.py --changed-files "$CHANGED_FILES"
           fi
 

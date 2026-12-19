@@ -1,0 +1,45 @@
+# The CodeQL workflow's plan of a pull request event, with gh stubbed. It
+# lists the files between the event's base and head commits, which a rerun
+# of the event compares again, rather than the pull request's own list of
+# files, which is its latest commit's: the first case is a rerun after the
+# pull request moved on to a commit that changes one file of Go's alone, the
+# same count of files as the event's.
+repository: owner/repo
+base: 1111111111111111111111111111111111111111
+
+# What `gh api` lists, as the step's --jq prints it, by its endpoint, below
+# the repository. The pull request's own list is that of its latest commit.
+responses:
+  compare/1111111111111111111111111111111111111111...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?per_page=1: "rust/gen/src/main.rs\t\n"
+  compare/1111111111111111111111111111111111111111...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?per_page=1: "go/README.md\t\n"
+  compare/1111111111111111111111111111111111111111...cccccccccccccccccccccccccccccccccccccccc?per_page=1: "go/README.md\tswift/Package.swift\n"
+  pulls/7/files?per_page=100: "go/README.md\t\n"
+
+cases:
+  - name: a rerun of a generator change, after the pull request moved on
+    head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    changed_files: 1
+    skipped: []
+
+  - name: a change to Go's README alone
+    head: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    changed_files: 1
+    skipped: [rust, swift]
+
+  - name: fewer files than the event counts
+    head: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    changed_files: 2
+    skipped: []
+
+  - name: a rename from Swift's package
+    head: cccccccccccccccccccccccccccccccccccccccc
+    changed_files: 1
+    skipped: [rust]
+
+  - name: a commit that the comparison doesn't find
+    head: dddddddddddddddddddddddddddddddddddddddd
+    changed_files: 1
+    skipped: []
+
+  - name: a manual run
+    skipped: []

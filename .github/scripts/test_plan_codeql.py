@@ -44,7 +44,9 @@ class Selection(unittest.TestCase):
         self.assertEqual(runs(paths), {"swift": False, "rust": False})
 
     def test_root_markdown_skips_both(self) -> None:
-        self.assertEqual(runs(["README.md", "SPEC.md"]), {"swift": False, "rust": False})
+        self.assertEqual(
+            runs(["README.md", "SPEC.md"]), {"swift": False, "rust": False}
+        )
 
     def test_rust_runs_swift_skips(self) -> None:
         # #454: Rust's benchmarks and runtime
@@ -53,16 +55,25 @@ class Selection(unittest.TestCase):
 
     def test_native_python_runs_rust(self) -> None:
         # #443: PyO3's sources are Rust
-        self.assertEqual(runs(["python/core/native/src/writer.rs"]), {"swift": False, "rust": True})
+        self.assertEqual(
+            runs(["python/core/native/src/writer.rs"]), {"swift": False, "rust": True}
+        )
 
     def test_pure_python_keeps_rust(self) -> None:
         # #101: python/ is outside Rust's allowed trees, but for benchmarks
-        self.assertEqual(runs(["python/core/src/tafla/__init__.py"]), {"swift": False, "rust": True})
-        self.assertEqual(runs(["python/benchmarks/README.md"]), {"swift": False, "rust": False})
+        self.assertEqual(
+            runs(["python/core/src/tafla/__init__.py"]), {"swift": False, "rust": True}
+        )
+        self.assertEqual(
+            runs(["python/benchmarks/README.md"]), {"swift": False, "rust": False}
+        )
 
     def test_python_lock_keeps_rust(self) -> None:
         # Dependabot's uv bumps
-        self.assertEqual(runs(["python/pyproject.toml", "python/uv.lock"]), {"swift": False, "rust": True})
+        self.assertEqual(
+            runs(["python/pyproject.toml", "python/uv.lock"]),
+            {"swift": False, "rust": True},
+        )
 
     def test_swift_runs_rust_skips(self) -> None:
         # #497: Swift's README alone
@@ -77,13 +88,20 @@ class Selection(unittest.TestCase):
     def test_generated_code_in_another_tree_keeps_rust(self) -> None:
         # #457: generated C++, whatever the directory's case
         self.assertEqual(
-            runs(["cpp/tests/generated/generated_presence_test.cpp"]), {"swift": False, "rust": True}
+            runs(["cpp/tests/generated/generated_presence_test.cpp"]),
+            {"swift": False, "rust": True},
         )
-        self.assertTrue(runs(["csharp/benchmarks/Tafla.Benchmarks/Generated/Lists/Lists.cs"])["rust"])
+        self.assertTrue(
+            runs(["csharp/benchmarks/Tafla.Benchmarks/Generated/Lists/Lists.cs"])[
+                "rust"
+            ]
+        )
 
     def test_schemas_keep_both(self) -> None:
         # #677: a benchmark schema, outside every allowed tree
-        self.assertEqual(runs(["benchmarks/schemas/lists.tafla"]), {"swift": True, "rust": True})
+        self.assertEqual(
+            runs(["benchmarks/schemas/lists.tafla"]), {"swift": True, "rust": True}
+        )
         self.assertTrue(runs(["cpp/tests/nesting.tafla"])["rust"])
         self.assertFalse(runs(["cpp/tests/nesting.tafla"])["swift"])
 
@@ -91,25 +109,40 @@ class Selection(unittest.TestCase):
         # #627: tafla-gen, whose output reaches Swift too
         self.assertEqual(runs(["rust/gen/src/check.rs"]), {"swift": True, "rust": True})
         # #596: a generator package
-        self.assertEqual(runs(["typescript/gen/package.json"]), {"swift": True, "rust": True})
+        self.assertEqual(
+            runs(["typescript/gen/package.json"]), {"swift": True, "rust": True}
+        )
 
     def test_workflows_and_actions_keep_both(self) -> None:
         # #672, #558
-        self.assertEqual(runs([".github/workflows/java.yml"]), {"swift": True, "rust": True})
-        self.assertEqual(runs([".github/actions/publish-maven/action.yml"]), {"swift": True, "rust": True})
+        self.assertEqual(
+            runs([".github/workflows/java.yml"]), {"swift": True, "rust": True}
+        )
+        self.assertEqual(
+            runs([".github/actions/publish-maven/action.yml"]),
+            {"swift": True, "rust": True},
+        )
 
     def test_unknown_paths_keep_both(self) -> None:
-        for path in ("conformance/cases.json", "scripts/version.sh", ".gitattributes", "new/file.txt"):
+        for path in (
+            "conformance/cases.json",
+            "scripts/version.sh",
+            ".gitattributes",
+            "new/file.txt",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(runs([path]), {"swift": True, "rust": True})
 
     def test_one_broad_path_keeps_an_otherwise_skipped_analysis(self) -> None:
         self.assertEqual(
-            runs(["go/table_builder.go", "conformance/cases.json"]), {"swift": True, "rust": True}
+            runs(["go/table_builder.go", "conformance/cases.json"]),
+            {"swift": True, "rust": True},
         )
 
     def test_reason_names_the_first_input(self) -> None:
-        reasons = {d.language: d.reason for d in decide(["swift/b.swift", "swift/a.swift"])}
+        reasons = {
+            d.language: d.reason for d in decide(["swift/b.swift", "swift/a.swift"])
+        }
         self.assertEqual(reasons["swift"], "input: swift/a.swift (+1)")
         self.assertEqual(reasons["rust"], "no input changed")
 
@@ -129,7 +162,7 @@ class Uncertainty(unittest.TestCase):
         self.assertEqual(languages(plan(paths)[0]), languages(ANALYSES))
         self.assertIn("1 of 2", source)
 
-    def test_the_api_limit_runs_everything(self) -> None:
+    def test_the_comparison_limit_runs_everything(self) -> None:
         lines = [f"go/{index}.go\t\n" for index in range(plan_codeql.FILES_LIMIT)]
         paths, _ = read_paths(lines, plan_codeql.FILES_LIMIT)
         self.assertEqual(languages(plan(paths)[0]), languages(ANALYSES))
@@ -146,7 +179,15 @@ class Matrix(unittest.TestCase):
         include, _ = plan(["go/table_builder.go"])
         self.assertEqual(
             languages(include),
-            ["actions", "c-cpp", "csharp", "go", "java-kotlin", "javascript-typescript", "python"],
+            [
+                "actions",
+                "c-cpp",
+                "csharp",
+                "go",
+                "java-kotlin",
+                "javascript-typescript",
+                "python",
+            ],
         )
 
     def test_workflow_falls_back_to_every_analysis(self) -> None:
@@ -160,7 +201,10 @@ class Matrix(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory, "output")
             step_summary = Path(directory, "summary")
-            environment = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(step_summary)}
+            environment = {
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(step_summary),
+            }
             with (
                 mock.patch.dict(os.environ, environment),
                 mock.patch("sys.stdin", StringIO("go/a.go\t\nREADME.md\t\n")),
@@ -171,7 +215,9 @@ class Matrix(unittest.TestCase):
             key, value = output.read_text(encoding="utf-8").strip().split("=", 1)
             self.assertEqual(key, "include")
             self.assertNotIn("swift", languages(json.loads(value)))
-            self.assertIn("| swift | **skipped** |", step_summary.read_text(encoding="utf-8"))
+            self.assertIn(
+                "| swift | **skipped** |", step_summary.read_text(encoding="utf-8")
+            )
 
 
 if __name__ == "__main__":

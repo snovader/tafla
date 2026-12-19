@@ -21,9 +21,12 @@ counts both of its paths. Workflows, actions, conformance, schemas, scripts,
 root configuration and any path not named here keep every analysis. The
 other seven analyses, Actions among them, always run.
 
-When the list of files is uncertain, every analysis runs: when the event's
-count of changed files is missing or differs from the files that the API
-listed, which lists at most 3,000, or when there are none.
+The files are those between the event's base and head commits, which a
+rerun of the event compares again, rather than the pull request's own list,
+which is its latest commit's. When the list is uncertain, every analysis
+runs: when the event's count of changed files is missing or differs from the
+files that the comparison listed, which lists at most 300, or when there are
+none.
 
 CI-15 replayed these rules over the 380 pull request scans of 4 to 18
 December 2026: they would have skipped Swift on 161 and Rust on 125, none of
@@ -31,8 +34,8 @@ which changed one of the analyzer's inputs or reported a result.
 
 Run in a workflow:
 
-    gh api --paginate "repos/$REPOSITORY/pulls/$NUMBER/files?per_page=100" \\
-        --jq '.[] | [.filename, .previous_filename // ""] | @tsv' \\
+    gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA?per_page=1" \\
+        --jq '(.files // [])[] | [.filename, .previous_filename // ""] | @tsv' \\
       | python3 .github/scripts/plan_codeql.py --changed-files "$COUNT"
 
 It writes `include`, the matrix's entries as JSON, to `$GITHUB_OUTPUT`, and
@@ -53,7 +56,12 @@ from dataclasses import dataclass
 # The entries of default setup's matrix, as its workflow of 19 December 2026
 # listed them, in its order
 ANALYSES: list[dict[str, str]] = [
-    {"language": language, "category": f"/language:{language}", "build-mode": mode, "runner": runner}
+    {
+        "language": language,
+        "category": f"/language:{language}",
+        "build-mode": mode,
+        "runner": runner,
+    }
     for language, mode, runner in (
         ("actions", "none", "ubuntu-latest"),
         ("c-cpp", "none", "ubuntu-latest"),
@@ -67,13 +75,15 @@ ANALYSES: list[dict[str, str]] = [
     )
 ]
 
-# The API lists at most this many files of a pull request
-FILES_LIMIT = 3000
+# The comparison of two commits lists at most this many files
+FILES_LIMIT = 300
 
 # tafla-gen and its packages, whose output reaches every language
 GENERATOR_PACKAGES = ("rust/gen/", "typescript/gen/", "java/gen/", "python/gen/")
 
-XCODE = re.compile(r"\.(xcodeproj|xcworkspace|xcconfig|xcscheme|pbxproj|xctestplan)(/|$)")
+XCODE = re.compile(
+    r"\.(xcodeproj|xcworkspace|xcconfig|xcscheme|pbxproj|xctestplan)(/|$)"
+)
 
 
 def _root_markdown(path: str) -> bool:
@@ -86,7 +96,8 @@ def swift_input(path: str) -> bool:
     return (
         path.startswith("swift/")
         or path.endswith(".swift")
-        or name in {"Package.swift", "Package.resolved", ".swift-version", ".swift-format"}
+        or name
+        in {"Package.swift", "Package.resolved", ".swift-version", ".swift-format"}
         or XCODE.search(path) is not None
     )
 
@@ -120,7 +131,15 @@ def rust_allows(path: str) -> bool:
     if path.startswith(GENERATOR_PACKAGES):
         return False
     return _root_markdown(path) or path.startswith(
-        ("go/", "typescript/", "cpp/", "java/", "csharp/", "swift/", "python/benchmarks/")
+        (
+            "go/",
+            "typescript/",
+            "cpp/",
+            "java/",
+            "csharp/",
+            "swift/",
+            "python/benchmarks/",
+        )
     )
 
 
@@ -130,7 +149,10 @@ class Rule:
     allows: Callable[[str], bool]
 
 
-RULES = {"swift": Rule(swift_input, swift_allows), "rust": Rule(rust_input, rust_allows)}
+RULES = {
+    "swift": Rule(swift_input, swift_allows),
+    "rust": Rule(rust_input, rust_allows),
+}
 
 
 @dataclass
@@ -165,8 +187,10 @@ def decide(paths: list[str] | None) -> list[Decision]:
     return decisions
 
 
-def read_paths(lines: Iterable[str], changed_files: int | None) -> tuple[list[str] | None, str]:
-    """Reads the API's files, one per line, with a rename's earlier path after
+def read_paths(
+    lines: Iterable[str], changed_files: int | None
+) -> tuple[list[str] | None, str]:
+    """Reads the comparison's files, one per line, with a rename's earlier path after
     a tab. Returns None, to run everything, when the list is uncertain."""
     if changed_files is None:
         return None, "full scan"
@@ -181,7 +205,10 @@ def read_paths(lines: Iterable[str], changed_files: int | None) -> tuple[list[st
         paths.update(path for path in line.split("\t") if path)
 
     if files == 0 or files >= FILES_LIMIT or files != changed_files:
-        return None, f"uncertain: the API listed {files} of {changed_files} files"
+        return (
+            None,
+            f"uncertain: the comparison listed {files} of {changed_files} files",
+        )
     return sorted(paths), f"{files} changed files"
 
 
@@ -193,7 +220,11 @@ def plan(paths: list[str] | None) -> tuple[list[dict[str, str]], list[Decision]]
 
 
 def summary(source: str, decisions: list[Decision]) -> str:
-    lines = [f"### CodeQL plan\n\n{source}\n", "| Analysis | Runs | Why |", "|---|---|---|"]
+    lines = [
+        f"### CodeQL plan\n\n{source}\n",
+        "| Analysis | Runs | Why |",
+        "|---|---|---|",
+    ]
     for decision in decisions:
         runs = "yes" if decision.run else "**skipped**"
         lines.append(f"| {decision.language} | {runs} | `{decision.reason}` |")
@@ -203,7 +234,9 @@ def summary(source: str, decisions: list[Decision]) -> str:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--changed-files", type=int, help="the pull request's count of changed files")
+    parser.add_argument(
+        "--changed-files", type=int, help="the pull request's count of changed files"
+    )
     arguments = parser.parse_args(argv)
 
     lines = sys.stdin if arguments.changed_files is not None else []
@@ -213,7 +246,9 @@ def main(argv: list[str]) -> int:
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"include={json.dumps(include, separators=(',', ':'))}\n")
     report = summary(source, decisions)
-    with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as step_summary:
+    with open(
+        os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8"
+    ) as step_summary:
         step_summary.write(report)
     print(report)
     return 0
