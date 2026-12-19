@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import subprocess
 import tempfile
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -238,11 +239,12 @@ def changes_outputs_for(
 @check("job-selection")
 def job_selection(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
     """The jobs that each fixture's change runs in a pull request: its paths
-    through the paths filter, the changes job's outputs and each job's if."""
+    through the paths filter, the changes job's outputs and each job's if,
+    with the jobs that the fixture's `fails` names failing if they run."""
     failures = []
     for case in fixtures["job-selection"]["cases"]:
         workflow = repository.workflow(case["workflow"])
-        ran = selected_jobs(workflow, case["paths"])
+        ran = selected_jobs(workflow, case["paths"], case.get("fails", ()))
         wanted = set(case["runs"])
         where = f"{case['workflow']}, {case['name']}"
         failures += [
@@ -256,9 +258,12 @@ def job_selection(repository: Repository, fixtures: dict[str, Any]) -> list[str]
     return failures
 
 
-def selected_jobs(workflow: dict[str, Any], paths: list[str]) -> set[str]:
-    """The work jobs that a pull request of the paths runs: neither the
-    planner nor the jobs that run always to report on the others."""
+def selected_jobs(
+    workflow: dict[str, Any], paths: list[str], fails: Collection[str] = ()
+) -> set[str]:
+    """The work jobs that a pull request of the paths runs, those that `fails`
+    names failing: neither the planner nor the jobs that run always to report
+    on the others."""
     filters = path_filters(workflow) or {}
     values = {
         name: str(any(name in planned_outputs(filters, path) for path in paths)).lower()
@@ -273,6 +278,7 @@ def selected_jobs(workflow: dict[str, Any], paths: list[str]) -> set[str]:
         inputs={},
         outputs={"changes": outputs},
         results={"changes": "success"},
+        fails=fails,
     )
     return {
         job_id

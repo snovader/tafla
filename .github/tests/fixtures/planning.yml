@@ -40,7 +40,7 @@ paths:
     Java: [java]
   RELEASING.md: {}
   scripts/version.sh:
-    "C#": [csharp]
+    "C#": [csharp, locks]
     Python: [python]
     Rust: [rust]
     Workflows: [ci]
@@ -138,7 +138,7 @@ paths:
   .github/workflows/caches.yml:
     Workflows: [ci]
   .github/workflows/csharp.yml:
-    "C#": [csharp]
+    "C#": [csharp, locks]
     Workflows: [ci]
   .github/workflows/go.yml:
     Go: [go]
@@ -203,6 +203,13 @@ paths:
   csharp/tests/names/Names.cs:
     "C#": [csharp]
     Rust: [rust]
+  csharp/Directory.Packages.props:
+    "C#": [csharp, locks]
+  csharp/benchmarks/Tafla.Benchmarks.Tests/packages.lock.json:
+    "C#": [csharp, locks]
+  csharp/fuzz/Tafla.Fuzz/Tafla.Fuzz.csproj:
+    "C#": [csharp, locks]
+    Workflows: [ci]
   .github/tests/run.py:
     Workflows: [ci]
   .github/workflows/workflows.yml:
