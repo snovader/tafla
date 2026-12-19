@@ -14,6 +14,8 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.WrittenBytes()` returns a read-only span over the finished
+  table without the copy that `ToArray()` makes.
 - `TableBuilder(int fields, TableLayout layout, int payloadCapacity)`
   reserves an initial number of bytes for the fields, up to the layout's
   limit, and can grow if the fields need more.

@@ -111,7 +111,10 @@ and of tables that a later revision of their format reads.
   times. Setters take spans, such as a `ReadOnlySpan<int>` of an array, a
   slice of one or a collection expression. `ToArray()` copies the finished
   table, at its exact length, out of the builder's bytes, which grow as
-  fields are set.
+  fields are set. For immediate use, `WrittenBytes()` returns a
+  `ReadOnlySpan<byte>` over the same completed table without copying it.
+  The span keeps the whole backing array alive, including spare capacity.
+  Both methods require every field to have been set.
 - **An initial capacity can save copies.** If the inputs give a good
   estimate of the size, `new TableBuilder(fields, layout, payloadCapacity)`
   reserves that many bytes after the header and offsets, up to the layout's
@@ -224,7 +227,7 @@ never moved.
 
 `TableBuilder.Item` is a `ref struct`, valid only while `fill` runs, which
 keeps a lambda from capturing it. The builder is used only through it
-meanwhile: `ToArray()` and nesting the builder throw
+meanwhile. `WrittenBytes()`, `ToArray()` and nesting the builder throw
 `InvalidOperationException` until `fill` returns. Whatever `fill` throws is
 passed on, and the builder is left as it was, as it is when the errors below
 are thrown.
@@ -492,8 +495,8 @@ the values, and leaves the builder as it was:
   of it. `SetStructArray()` throws `NotWholeStructs` for bytes that aren't a
   whole number of structs, or a struct size of 0, which no bytes are a whole
   number of.
-- `ToArray()`, and nesting a builder, throw `Incomplete` while fields are left
-  to set.
+- `WrittenBytes()`, `ToArray()` and nesting a builder throw `Incomplete`
+  while fields are left to set.
 - `SetTable(fields, fill)` and `SetVector(count, fields, fill)` throw
   `TooManyFields` as the other setters do, and `HeaderTooLong` when the
   nested table's offsets alone are too long for the offset type, before
@@ -531,7 +534,7 @@ throw the argument exceptions of .NET's own APIs:
 | `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields or payload capacity |
 | `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a negative struct size |
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
-| `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `ToArray()` and nesting the builder throw `InvalidOperationException` |
+| `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `WrittenBytes()`, `ToArray()` and nesting the builder throw `InvalidOperationException` |
 | `new TableSizer()`                              | `ArgumentOutOfRangeException` for a negative number of fields |
 | `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |

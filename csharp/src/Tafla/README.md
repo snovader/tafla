@@ -43,6 +43,10 @@ If you can estimate the payload size from trusted inputs,
 bytes after the header and offsets, up to the layout's limit. The
 buffer can grow as usual.
 
+Use `builder.WrittenBytes()` to read or send the finished table immediately
+as a `ReadOnlySpan<byte>` over the builder's storage. `builder.ToArray()`
+returns an independent copy of the exact length.
+
 `TableBuilder.SetTable(fields, fill)` and `SetVector(count, fields, fill)`
 record a nested table, or each item of a vector, in place among its
 parent's fields, rather than from a builder of its own that's then copied.

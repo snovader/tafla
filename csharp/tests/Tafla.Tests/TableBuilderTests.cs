@@ -634,6 +634,37 @@ public class TableBuilderTests
         Assert.Equal(expected.ToArray(), builder.ToArray());
     }
 
+    [Fact]
+    public void TheCompletedSpanMatchesTheTableAndIsIndependentOfCopies() =>
+        Strategy.Tables.Check(table =>
+        {
+            var builder = table.Built();
+            var bytes = builder.WrittenBytes();
+            var copy = builder.ToArray();
+            Assert.True(bytes.SequenceEqual(copy));
+
+            if (copy.Length > 0)
+            {
+                copy[0] ^= 0xff;
+                Assert.NotEqual(copy[0], bytes[0]);
+            }
+
+            Assert.Equal(table, Read.Table(bytes, table));
+        });
+
+    [Fact]
+    public void TheSpanIsOnlyAvailableForACompletedTable()
+    {
+        var builder = new TableBuilder(1, new TableLayout { Sized = true });
+        Assert.Equal(BuildErrorKind.Incomplete, Assert.Throws<BuildException>(() => builder.WrittenBytes()).Kind);
+        Assert.Throws<InvalidOperationException>(() => builder.SetTable(0, _ => builder.WrittenBytes()));
+
+        builder.SetInt32(42);
+        var reader = new TableReader(builder.WrittenBytes(), builder.Layout);
+        Assert.Equal(42, reader.GetInt32(reader.RootOffset(0)));
+        Assert.Equal(12u, reader.GetSize());
+    }
+
     /// <summary>
     /// While a table is recorded in place, the builder's bytes hold it unfinished, so copying them,
     /// by ToArray() or by nesting the builder, throws InvalidOperationException, which the fill
