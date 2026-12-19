@@ -452,3 +452,4 @@ go test -run '^$' -fuzz FuzzTableBuilder -fuzztime 5m
 ```
 
 The generator's fuzz target, `gen` in `rust/fuzz`, generates Go too.
+
