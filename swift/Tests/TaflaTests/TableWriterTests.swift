@@ -350,6 +350,48 @@ struct TableWriterTests {
         }
     }
 
+    @Test func writesStandaloneStructsInOrderAndZerosUnwrittenBytes() {
+        let words: [UInt32] = [1, 0x80000000, 0, 0x7FC00042, 2]
+        let bytes = StructWriter.bytes(of: words[1..<4], size: 7) { bits, writer in
+            if bits != 0 {
+                writer.store(Float(bitPattern: bits), at: 1)
+            }
+        }
+
+        #expect(
+            bytes == [
+                0, 0, 0, 0, 128, 0, 0,
+                0, 0, 0, 0, 0, 0, 0,
+                0, 66, 0, 192, 127, 0, 0,
+            ]
+        )
+        #expect(StructWriter.bytes(of: words, size: 0) { _, _ in }.isEmpty)
+        #expect(StructWriter.bytes(of: words[3..<3], size: 7) { _, _ in }.isEmpty)
+    }
+
+    @Test func writesStandaloneStructsFromAFilteredCollection() {
+        let words = [UInt16(0x1234), 0, 0xABCD].lazy.filter { $0 != 0 }
+        let bytes = StructWriter.bytes(of: words, size: 2) { word, writer in
+            writer.store(word, at: 0)
+        }
+
+        #expect(bytes == [0x34, 0x12, 0xCD, 0xAB])
+    }
+
+    @Test func rejectsInvalidStandaloneStructSizesAndStores() async {
+        await #expect(processExitsWith: .failure) {
+            _ = StructWriter.bytes(of: [Int](), size: -1) { _, _ in }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = StructWriter.bytes(of: [1, 2], size: Int.max) { _, _ in }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = StructWriter.bytes(of: [1, 2], size: 4) { _, writer in
+                writer.store(UInt16(1), at: 3)
+            }
+        }
+    }
+
     @Test func writesTheExampleOfItsDocumentation() throws {
         var sizer = try TableSizer(fields: 2)
         sizer.addFloat64()

@@ -360,15 +360,7 @@ public struct TableWriter: ~Copyable {
     @inline(__always)
     @_lifetime(&self)
     public mutating func writeStruct(size: Int) -> StructWriter {
-        // The bytes are zeroed before they're returned, since one that no
-        // scalar was stored into would otherwise be uninitialized memory in
-        // the bytes that TableSizer.bytes(_:) returns. Where the caller
-        // stores a scalar over each, at constant offsets, as generated code
-        // does, the compiler drops the zeros' stores.
-        let start = output.position
-        output.writeZeros(size)
-
-        return StructWriter(base: output.base, start: start, size: size)
+        StructWriter(reserving: size, in: &output)
     }
 
     /// Writes the offset of nested table field `index`, padded to start at a
@@ -456,31 +448,59 @@ public struct TableWriter: ~Copyable {
     }
 }
 
-/// The bytes of a struct that `TableWriter.writeStruct(size:)` reserved, which
-/// the struct's scalars are stored into, each at its offset from the struct's
-/// start, as the code that tafla-gen generates stores them.
+/// The bytes reserved for one struct. Store each scalar at its offset
+/// from the struct's start, as the code that tafla-gen generates does.
 ///
 /// Each store checks that its scalar lies within the struct's bytes, which
 /// folds away where the offset and the size are constants, as in generated
-/// code, so that a struct takes one check of the table's length and a store
-/// for each scalar. A store outside them stops the program.
+/// code. A store outside them stops the program.
 public struct StructWriter: ~Escapable {
-    /// The start of the table's memory, which is `nil` only for memory of
-    /// no bytes, where a struct has no bytes to store into
+    /// Writes one `size`-byte struct for each item in order, and returns their
+    /// bytes one after another. Bytes that `write` leaves unwritten are zero.
+    ///
+    /// Reserves the output using `items.count` before iterating. For a
+    /// collection without random access, counting can take a separate pass.
+    /// `size` must be nonnegative and `items.count * size` must fit in an `Int`.
+    @inlinable
+    public static func bytes<Items: Collection>(
+        of items: Items,
+        size: Int,
+        _ write: (Items.Element, StructWriter) -> Void
+    ) -> [UInt8] {
+        precondition(size >= 0)
+        var result = [UInt8](unwrittenCount: items.count * size)
+        result.withUnsafeMutableBytes { raw in
+            var output = ByteWriter(bytes: raw)
+            for item in items {
+                write(item, StructWriter(reserving: size, in: &output))
+            }
+            // Even a collection yielding fewer items than it reported must
+            // never leave uninitialized bytes in the result.
+            precondition(output.position == raw.count)
+        }
+        return result
+    }
+
+    /// The start of the output, which is `nil` only for memory of no bytes
     @usableFromInline
     let base: UnsafeMutableRawPointer?
-    /// The position of the struct in the table's memory
+    /// The position of the struct in the output
     @usableFromInline
     let start: Int
     /// The struct's byte length
     public let size: Int
 
     @inlinable
-    @_lifetime(immortal)
-    init(base: UnsafeMutableRawPointer?, start: Int, size: Int) {
-        self.base = base
-        self.start = start
+    @inline(__always)
+    @_lifetime(&output)
+    init(reserving size: Int, in output: inout ByteWriter) {
+        // Initialize every byte even if the caller omits a scalar. Where
+        // generated code writes every byte at a constant offset, the
+        // compiler can drop the stores of the zeros.
+        self.base = output.base
+        self.start = output.position
         self.size = size
+        output.writeZeros(size)
     }
 
     /// Stores `value` little-endian at `offset` from the struct's start,
