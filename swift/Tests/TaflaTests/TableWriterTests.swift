@@ -126,9 +126,17 @@ struct TableWriterTests {
             try tooLong.byteLength
         }
 
+        // Four items make 2^64 bytes on a 64-bit host. A wrapping
+        // multiply would count only the field offset, count and four ends.
+        let size = Int.max / 2 + 1
+        #if _pointerBitWidth(_64)
+            let length = UInt64.max
+        #else
+            let length = 24 + 4 * UInt64(size)
+        #endif
         var huge = try TableSizer(fields: 1)
-        huge.addVector(count: 3, tableSize: .max)
-        #expect(throws: BuildError.self) {
+        huge.addVector(count: 4, tableSize: size)
+        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint32)) {
             try huge.byteLength
         }
     }
@@ -150,7 +158,11 @@ struct TableWriterTests {
     // an Int is 32 bits they're 4 + (2^31 - 1) * 4 bytes after the offset,
     // too long for the table's offsets without saturating.
     @Test func rejectsAVectorOfIntMaxTablesAsTableBuilderDoes() throws {
-        let length: UInt64 = Int.bitWidth < 64 ? 4 + 4 + 4 * UInt64(Int.max) : .max
+        #if _pointerBitWidth(_64)
+            let length = UInt64.max
+        #else
+            let length = 4 + 4 + 4 * UInt64(Int.max)
+        #endif
         let tooLong = BuildError.tooLong(index: 0, length: length, offsetType: .uint32)
 
         var sizer = try TableSizer(fields: 1)
