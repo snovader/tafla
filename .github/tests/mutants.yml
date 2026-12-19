@@ -288,3 +288,117 @@
   replace: "(needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true') && needs.locks.result != 'failure'"
   with: "needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' || needs.changes.outputs.package == 'true'"
   check: job-selection
+
+- name: the fuzz corpus's lookup trusting a push
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "&& (run.event === 'schedule' || run.event === 'workflow_dispatch')"
+  with: ""
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus's lookup trusting a fork's run
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "&& run.head_repository?.id === run.repository.id && run.status === 'completed'"
+  with: "&& run.status === 'completed'"
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus's lookup restoring a corpus over the bound
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "if (artifact.size_in_bytes > maxBytes) {"
+  with: "if (artifact.size_in_bytes > 2 * maxBytes) {"
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus's lookup finding no older corpus
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "found = await findCorpora(2);"
+  with: "found = await findCorpora(1);"
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus's lookup restoring the oldest first
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: ".sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));"
+  with: ".sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));"
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus's lookup taking an API error for a first run
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "core.setOutput('status', 'error');"
+  with: "core.setOutput('status', 'none');"
+  check: fuzz-corpus-lookup
+
+- name: the fuzz corpus restoring a newest download that failed
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: 'if [[ "$NEWEST" == success ]]; then'
+  with: 'if [[ -n "$NEWEST" ]]; then'
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus restoring an older download that failed
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: 'elif [[ "$OLDER" == success ]]; then'
+  with: 'elif [[ -n "$OLDER" ]]; then'
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus downloading the older corpus beside a newest that downloaded
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "inputs.save != 'true' && steps.newest.outcome == 'failure'"
+  with: "inputs.save != 'true' && steps.find.outputs.status == 'found'"
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus leaving its downloads in the workspace
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "        rm -rf \"$FUZZ_CORPUS_STAGING\"\n"
+  with: ""
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus restoring into the workspace from an absolute path
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "        mkdir -p \"$CORPUS\"\n        if [[ -n \"$source\" ]]; then\n          cp -R \"$source/.\" \"$CORPUS/\""
+  with: "        mkdir -p \"./$CORPUS\"\n        if [[ -n \"$source\" ]]; then\n          cp -R \"$source/.\" \"./$CORPUS/\""
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus saving after it failed to restore one
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: 'if [[ "${FUZZ_CORPUS_RESTORED:-}" == error ]]; then'
+  with: 'if [[ "${FUZZ_CORPUS_RESTORED:-}" == failed ]]; then'
+  check: fuzz-corpus-restore
+
+- name: the fuzz corpus's upload leaving out a hidden directory's inputs
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "        include-hidden-files: true\n"
+  with: ""
+  check: fuzz-corpus-restore
+
+- name: ccache keeping another build's cache
+  file: .github/actions/ccache/action.yml
+  replace: '! "$commit" =~ ^[0-9a-f]{40}$'
+  with: '! "$commit" =~ ^[0-9a-z-]+$'
+  check: ccache
+
+- name: ccache saving a build that hit for every compile
+  file: .github/actions/ccache/action.yml
+  replace: 'if [[ "$misses" == 0 ]]; then'
+  with: 'if [[ "$misses" == none ]]; then'
+  check: ccache
+
+- name: ccache skipping a build that missed
+  file: .github/actions/ccache/action.yml
+  replace: '          echo "missed=true" >> "$GITHUB_OUTPUT"'
+  with: '          echo "missed=false" >> "$GITHUB_OUTPUT"'
+  check: ccache
+
+- name: ccache skipping a build whose misses it can't read
+  file: .github/actions/ccache/action.yml
+  replace: 'if [[ "$misses" == 0 ]]; then'
+  with: 'if [[ "${misses:-0}" == 0 ]]; then'
+  check: ccache
+
+- name: ccache failing when ccache fails to print its statistics
+  file: .github/actions/ccache/action.yml
+  replace: "| awk -F '\\t' '$1 == \"cache_miss\" { print $2 }') || misses="
+  with: "| awk -F '\\t' '$1 == \"cache_miss\" { print $2 }')"
+  check: ccache
+
+- name: ccache saving a pull request's build
+  file: .github/actions/ccache/action.yml
+  replace: "if: inputs.save == 'true' && github.ref == 'refs/heads/main'"
+  with: "if: inputs.save == 'true'"
+  check: ccache
