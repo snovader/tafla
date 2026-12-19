@@ -31,6 +31,7 @@ too. CI runs it on Python 3.12, the oldest that it supports.
 | `actionlint` | actionlint, with ShellCheck, of every workflow | |
 | `action-inputs` | each local action's inputs, as its callers give them and as it reads them | |
 | `action-scripts` | ShellCheck of the composite actions' scripts, which actionlint doesn't read | |
+| `apt-install` | the apt-install action's updates, waits and install, with `sudo` and `sleep` stubbed, as sources fail and recover | `apt-install.yml` |
 | `dependency-config` | each of `dependabot.yml`'s directories holds its ecosystem's manifests | `dependabot-config.yml` |
 | `cache-cleanup` | the Caches workflow's wrapper, which forwards `--report-only` only for `true`, with `python3` stubbed, and `prune_caches.plan()` of each fixture's caches | `cache-cleanup.yml` |
 | `fuzz-commands` | the weekly fuzzing's commands, rendered for each matrix entry | `fuzz-commands.yml` |

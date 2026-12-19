@@ -21,8 +21,12 @@ runs:
     # An update fails when any of the image's sources fails, as
     # packages.microsoft.com did with a 403 on 2026-12-14 while other jobs of
     # the run read it seconds before and after. apt fetches each file once on
-    # a 403, so the update is retried here, 15 and then 30 seconds later. The
-    # install isn't: a package that no source has stays missing.
+    # a 403, and exits 0 when a source can't be reached, leaving its list
+    # out, unless given --error-on=any. So a strict update is retried here,
+    # 15 and then 30 seconds later. After a third failure the packages are
+    # installed from the lists that did update, since the source that failed
+    # may be one that they don't need. The install isn't retried: a package
+    # that no source has stays missing.
     - name: Install the packages
       shell: bash
       env:
@@ -39,14 +43,18 @@ runs:
         fi
 
         for attempt in 1 2 3; do
-          if sudo apt-get update; then
+          if sudo apt-get --error-on=any update; then
             break
           elif (( attempt == 3 )); then
-            echo "::error::The package lists failed to update three times"
-            exit 1
+            echo "::warning::A source of the package lists failed three times; installing from the lists that updated"
+            break
           fi
           delay=$((attempt * 15))
-          echo "::warning::The package lists failed to update; trying again in $delay seconds"
+          echo "::warning::A source of the package lists failed; trying again in $delay seconds"
           sleep "$delay"
         done
-        sudo apt-get install --yes --no-install-recommends "${names[@]}"
+
+        if ! sudo apt-get install --yes --no-install-recommends "${names[@]}"; then
+          echo "::error::Installing ${names[*]} failed"
+          exit 1
+        fi

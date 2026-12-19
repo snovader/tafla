@@ -1,0 +1,57 @@
+# The apt-install action's calls, with sudo, sleep and clang++ stubbed. A
+# `failures` count is how many strict updates fail before one succeeds. apt
+# exits 0 when a source can't be reached and 100 with --error-on=any, as
+# Ubuntu 24.04's and 26.04's do, so the stub answers a plain update with 0.
+cases:
+  - name: every source answers
+    packages: qemu-user
+    succeeds: true
+    updates: 1
+    sleeps: []
+    install: [qemu-user]
+
+  - name: a source that recovers at the first sleep
+    packages: qemu-user
+    failures: 1
+    succeeds: true
+    updates: 2
+    sleeps: ["15"]
+    install: [qemu-user]
+
+  - name: a source that never answers, which the packages don't need
+    packages: ninja-build ccache
+    failures: 3
+    succeeds: true
+    updates: 3
+    sleeps: ["15", "30"]
+    install: [ninja-build, ccache]
+
+  - name: a source that never answers, which the packages need
+    packages: qemu-user
+    failures: 3
+    install_fails: true
+    succeeds: false
+    updates: 3
+    sleeps: ["15", "30"]
+    install: [qemu-user]
+
+  - name: a package that no source has
+    packages: tafla-no-such-package
+    install_fails: true
+    succeeds: false
+    updates: 1
+    sleeps: []
+    install: [tafla-no-such-package]
+
+  - name: the runtime of Clang's sanitizers
+    packages: ninja-build
+    clang-runtime: true
+    succeeds: true
+    updates: 1
+    sleeps: []
+    install: [ninja-build, libclang-rt-21-dev]
+
+  - name: no package
+    succeeds: false
+    updates: 0
+    sleeps: []

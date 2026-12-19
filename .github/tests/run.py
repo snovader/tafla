@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 # The modules register their checks as they're imported
+import actions  # noqa: F401
 import lint  # noqa: F401
 import maintenance  # noqa: F401
 import planning  # noqa: F401

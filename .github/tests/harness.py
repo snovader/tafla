@@ -117,7 +117,8 @@ class Stubs:
     first on PATH, in place of commands such as gh and npm.
 
     A rule is a dict of `args`, a prefix of the arguments in which `*`
-    matches any one, and the `stdout` and `exit` code to answer with."""
+    matches any one, and the `stdout` and `exit` code to answer with, and
+    optionally the number of `times` that it answers, as stub.py says."""
 
     def __init__(
         self, directory: Path, commands: Mapping[str, list[dict[str, Any]]]

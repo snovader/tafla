@@ -4,8 +4,10 @@
 
 Appends {"command", "args"} to the file that STUB_LOG names, then prints the
 stdout of the first rule whose `args` prefix the arguments match, `*`
-matching any one, and exits with its `exit`, 0 by default. Without a matching
-rule it prints nothing and exits 0.
+matching any one, and exits with its `exit`, 0 by default. A rule with
+`times` answers only that many of the calls that it matches, the first ones,
+so that a command can fail and then succeed. Without a matching rule it
+prints nothing and exits 0.
 """
 
 import json
@@ -22,15 +24,27 @@ def matches(prefix: list[str], arguments: list[str]) -> bool:
     )
 
 
+def answers(rule: dict, arguments: list[str], earlier: list[list[str]]) -> bool:
+    prefix = rule.get("args", [])
+    if not matches(prefix, arguments):
+        return False
+    if "times" not in rule:
+        return True
+    return sum(matches(prefix, call) for call in earlier) < rule["times"]
+
+
 def main() -> int:
     command, rules_path, *arguments = sys.argv[1:]
+    with open(os.environ["STUB_LOG"]) as log:
+        logged = [json.loads(line) for line in log]
+    earlier = [call["args"] for call in logged if call["command"] == command]
     with open(os.environ["STUB_LOG"], "a") as log:
         log.write(json.dumps({"command": command, "args": arguments}) + "\n")
 
     with open(rules_path) as file:
         rules = json.load(file)
     for rule in rules:
-        if matches(rule.get("args", []), arguments):
+        if answers(rule, arguments, earlier):
             sys.stdout.write(rule.get("stdout", ""))
             sys.stderr.write(rule.get("stderr", ""))
             return int(rule.get("exit", 0))
