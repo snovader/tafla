@@ -412,7 +412,7 @@ public struct ItemListFields: Hashable, Sendable {
         return try sizer.bytes { writer in
             let vector0 = writer.setVector(0, count: self.items.count)
             for (index, item) in self.items.enumerated() {
-                item.write(to: &writer)
+                item.write(to: writer.writeStruct(size: 28), at: 0)
                 writer.setItemEnd(vector0, item: index)
             }
         }
@@ -496,6 +496,13 @@ public struct ItemFields: Hashable, Sendable {
         writer.setTable(1, alignment: PairFields.alignment)
         self.pair.write(to: &writer)
         writer.endTable(parent)
+    }
+
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt32(8), at: offset)
+        bytes.store(UInt32(12), at: offset + 4)
+        bytes.store(self.value, at: offset + 8)
+        self.pair.write(to: bytes, at: offset + 12)
     }
 }
 
@@ -608,6 +615,13 @@ public struct PairFields: Hashable, Sendable {
         writer.setFloat32(0, self.first)
         writer.setFloat32(1, self.second)
         writer.endTable(parent)
+    }
+
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt32(8), at: offset)
+        bytes.store(UInt32(12), at: offset + 4)
+        bytes.store(self.first, at: offset + 8)
+        bytes.store(self.second, at: offset + 12)
     }
 }
 

@@ -11,7 +11,8 @@
 /// table follows its parent's ``setTable(_:alignment:)``, between
 /// ``startTable(fields:)`` and ``endTable(_:)``; the items of a vector follow
 /// its ``setVector(_:count:)`` the same way, each followed by
-/// ``setItemEnd(_:item:)``, which writes where it ends. Arrays and nested
+/// ``setItemEnd(_:item:)``, which writes where it ends. An item of fixed
+/// size can also be written whole with ``writeStruct(size:)``. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
 /// start, as the sizer counts them. A struct follows its ``setStruct(_:)``,
 /// and an array's structs its ``setStructArray(_:count:alignment:)``, each
@@ -343,6 +344,10 @@ public struct TableWriter: ~Copyable {
     /// ``setStructArray(_:count:alignment:)`` of its array and the structs
     /// before it, and returns them, for the caller to store each of the
     /// struct's scalars into, at its offset from the struct's start.
+    ///
+    /// Generated code also uses this to reserve a whole vector item of fixed
+    /// size. It stores the item's offsets and scalars in the reserved bytes,
+    /// then calls ``setItemEnd(_:item:)`` as for any other item.
     ///
     /// The table's length is checked once for the whole struct, rather than
     /// for each scalar, and the returned bytes keep the writer from being
