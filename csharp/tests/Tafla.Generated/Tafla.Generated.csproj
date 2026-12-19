@@ -13,9 +13,10 @@
 
     <ItemGroup>
         <!-- The code of the tests' own schemas, of names that would clash in C#, and of vectors of
-             strings that a message's StringCursor encodes -->
+             strings that a message's StringCursor encodes, and of fixed-size vector items -->
         <Compile Include="../names/*.cs" Link="names/%(Filename)%(Extension)" />
         <Compile Include="../cursor/*.cs" Link="cursor/%(Filename)%(Extension)" />
+        <Compile Include="../vectors/*.cs" Link="vectors/%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>

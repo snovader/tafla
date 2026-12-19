@@ -1,9 +1,7 @@
-//! The C# generated from each of the C# tests' own schemas matches the file
-//! that they compile and run, in a directory of the schema's name beside it:
-//! `csharp/tests/names.tafla`, of names that would clash in C#, in a
-//! namespace of keywords, and `csharp/tests/cursor.tafla`, of the vectors
-//! of strings that a message's `StringCursor` encodes. `TAFLA_GEN_UPDATE=1`
-//! rewrites them.
+//! The C# tests compile and run one file per schema in `csharp/tests/`.
+//! `names.tafla` covers names that would clash, `cursor.tafla` covers
+//! vectors of strings and `vectors.tafla` covers 128- and 129-byte items.
+//! `TAFLA_GEN_UPDATE=1` rewrites each file beside its schema.
 
 mod common;
 
@@ -14,7 +12,11 @@ use common::{REPOSITORY, assert_no_differences, compare_tree};
 use tafla_gen::{Options, Target, compile};
 
 /// Each schema's name, and the package of its namespace
-const SCHEMAS: [(&str, &str); 2] = [("names", "Names.event.global"), ("cursor", "Cursor")];
+const SCHEMAS: [(&str, &str); 3] = [
+    ("names", "Names.event.global"),
+    ("cursor", "Cursor"),
+    ("vectors", "FixedVectors"),
+];
 
 #[test]
 fn generated_code_of_the_csharp_tests_schemas_matches_their_files() {

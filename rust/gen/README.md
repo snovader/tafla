@@ -480,8 +480,10 @@ length in UTF-8 is known, and a nested table of only
 those fields with its fields' `PutTo()`, at constant positions in the bytes
 that the runtime's `TableWriter.ReserveTableBytes()` reserves for it, whose
 length its parent's sizer adds with `TableSizer.AddTableBytes()`, for every
-item of a vector of them at once. Its `SerializeInto()` writes field by
-field. A C# message's `Serialize()` encodes the message's own strings once,
+item of a vector of them at once. For items of up to 128 bytes,
+`ReserveFixedVector()` reserves the ends and the tables together.
+Larger items keep their per-item reservations.
+A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
 table has an `ALIGNMENT`, which its parent pads it to: the largest alignment
@@ -1590,10 +1592,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
-  the vectors of strings that a message's `StringCursor` encodes, matches the
-  files that the C# build compiles and its tests run.
+- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
+  `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
+  that would clash, `cursor.tafla` for vectors of strings and
+  `vectors.tafla` for vectors of 128- and 129-byte tables.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
