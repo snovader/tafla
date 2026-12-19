@@ -122,5 +122,10 @@ cases:
 
   - workflow: swift.yml
     name: a change to the benchmarks' reporter alone
-    paths: [typescript/yarn.lock]
+    paths: [typescript/benchmarks/report/main.ts]
     runs: [benchmark]
+
+  - workflow: swift.yml
+    name: a change to the lock file that installs the reporter
+    paths: [typescript/yarn.lock]
+    runs: []

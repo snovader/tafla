@@ -229,8 +229,8 @@
   with: "if: needs.changes.outputs.cpp == 'true'"
   check: job-selection
 
-- name: the reporter's filter without the release of Yarn
-  file: .github/workflows/swift.yml
+- name: Go's reporter filter without the release of Yarn
+  file: .github/workflows/go.yml
   replace: "              - \"typescript/.yarn/releases/**\"\n"
   with: ""
   check: planning
@@ -258,3 +258,9 @@
   replace: "              - \"csharp/tests/names.tafla\"\n"
   with: ""
   check: filter-coverage
+
+- name: Swift's benchmark running for the lock file that installs the reporter
+  file: .github/workflows/swift.yml
+  replace: "              - \"typescript/benchmarks/report/**\"\n"
+  with: "              - \"typescript/benchmarks/report/**\"\n              - \"typescript/yarn.lock\"\n"
+  check: job-selection

@@ -71,21 +71,12 @@ jobs:
               # resolves the package, and which the formatting check lints
               - "Package.swift"
             # The reporter that every language's suites share, which the
-            # benchmark job runs on the comparison's runs, with the script
-            # that runs it and what Yarn's install reads: its release, its
-            # configuration, the lock file and the workspaces' manifests
+            # benchmark job runs on the comparison's runs. What Yarn installs
+            # for it is left out: TypeScript's workflow tests the reporter
+            # when that changes, and this job runs only for the reporter's
+            # own code.
             reporter:
-              - ".github/actions/prepare-node-dependencies/action.yml"
-              - ".github/actions/prepare-node-environment/action.yml"
-              - "typescript/.yarn/releases/**"
-              - "typescript/.yarnrc.yml"
-              - "typescript/benchmarks/package.json"
               - "typescript/benchmarks/report/**"
-              - "typescript/core/package.json"
-              - "typescript/gen/package.json"
-              - "typescript/package.json"
-              - "typescript/stubs/**"
-              - "typescript/yarn.lock"
 
   formatting:
     name: Formatting

@@ -77,22 +77,13 @@ paths:
     Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/yarn.lock:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/.yarn/releases/yarn-4.18.1.cjs:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/core/package.json:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   rust/gen/src/main.rs:
     "C#": [gen]
@@ -182,10 +173,7 @@ paths:
   .github/actions/publish-maven/action.yml:
     Workflows: [ci]
   .github/actions/prepare-node-dependencies/action.yml:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
     Workflows: [ci]
   .github/actions/publish-nuget/action.yml:
@@ -195,11 +183,8 @@ paths:
   .github/actions/release-tag/action.yml:
     Workflows: [ci]
   .github/actions/prepare-node-environment/action.yml:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
     Rust: [rust]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
     Workflows: [ci]
   # Beyond the audit's probes
@@ -228,37 +213,24 @@ paths:
   go/tests/fuzz_test.go:
     Go: [go]
     Workflows: [ci]
-  # The reporter's other inputs: what Yarn's install reads. A change to the
-  # TypeScript runtime alone doesn't select it.
+  # The reporter's other inputs: what Yarn's install reads. Go's benchmark,
+  # the shortest, also runs for these; C++'s, C#'s and Swift's only for the
+  # reporter's own code. A change to the TypeScript runtime alone selects
+  # none of them.
   typescript/.yarnrc.yml:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/package.json:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/benchmarks/package.json:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/gen/package.json:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/stubs/msgpackr-extract/README.md:
-    "C++": [reporter]
-    "C#": [reporter]
     Go: [reporter]
-    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/core/source/elements.ts:
     TypeScript: [generator, typescript]
