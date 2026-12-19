@@ -16,6 +16,7 @@
 mod common;
 
 use std::mem::discriminant;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::{
     description::{Field, Layout, Nested, ScalarType, Source, Table},
@@ -911,6 +912,45 @@ fn test_sizes_and_writes_a_struct_of_0_bytes_at_the_next_fields_offset() {
     let expected = vec![8, 0, 0, 0, 8, 0, 0, 0, 7];
     assert_eq!(writer.into_bytes(), Ok(expected.clone()));
     assert_eq!(builder.to_bytes(), Ok(expected));
+}
+
+#[test]
+fn rejects_a_struct_array_whose_byte_length_would_wrap() {
+    // All the input elements fit in zero bytes, but their output does not fit.
+    let items = [(); usize::MAX / 4 + 1];
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_struct_array(0, 4, Alignment::Four);
+    let mut writer = sizer.writer().unwrap();
+    writer.set_structs(0, &items, |()| [0; 4], Alignment::Four);
+    assert!(matches!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized { .. })
+    ));
+}
+
+#[test]
+fn a_panicking_conversion_cannot_publish_partial_structs() {
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_struct_array(3, 4, Alignment::Four);
+    let mut writer = sizer.writer().unwrap();
+
+    let conversion = catch_unwind(AssertUnwindSafe(|| {
+        writer.set_structs(
+            0,
+            &[1_u32, 2, 3],
+            |value| {
+                assert_ne!(*value, 2, "interrupted conversion");
+                value.to_le_bytes()
+            },
+            Alignment::Four,
+        );
+    }));
+
+    assert!(conversion.is_err());
+    assert!(matches!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized { .. })
+    ));
 }
 
 #[test]
