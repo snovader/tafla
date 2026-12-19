@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -456,3 +456,104 @@ def simulate_workflow(
         else:
             final[job_id] = "skipped"
     return final
+
+
+@dataclass
+class ActionStep:
+    """A composite action's step as a run took it: whether it ran, its outcome,
+    and its conclusion, which `continue-on-error` makes a success, with a
+    script's result, or the `with` that a step that uses an action was given."""
+
+    name: str
+    id: str | None
+    ran: bool
+    outcome: str | None = None
+    conclusion: str | None = None
+    result: StepResult | None = None
+    given: dict[str, str] = field(default_factory=dict)
+
+
+# A step that uses an action is answered by the test: given the step and its
+# rendered `with`, its outcome and outputs
+UsesHandler = Callable[[Mapping[str, Any], dict[str, str]], tuple[str, dict[str, str]]]
+
+
+def run_composite(
+    action: Mapping[str, Any],
+    *,
+    inputs: Mapping[str, str],
+    github: Mapping[str, Any],
+    workspace: Path,
+    temp: Path,
+    uses: UsesHandler,
+    env: dict[str, str],
+    path: Mapping[str, str] | None = None,
+) -> list[ActionStep]:
+    """Runs a composite action's steps in order, as a runner does: each step's
+    `if:` with the action's inputs, its defaults included, the outputs and
+    outcomes of the steps before it, and the job's `env`, which a script
+    adds to through GITHUB_ENV. A script runs in the workspace; a step that
+    uses an action is answered by `uses`. `env` holds the job's environment
+    when the action starts, and holds it when the action ends, as a later
+    step of the job would see it. `path` adds to every script's environment,
+    as stubs' PATH does."""
+    declared = action.get("inputs") or {}
+    given_inputs = {
+        name: str(inputs.get(name, (spec or {}).get("default", "")))
+        for name, spec in declared.items()
+    }
+    steps: dict[str, dict[str, Any]] = {}
+    taken: list[ActionStep] = []
+    env_file = temp / "github_env"
+    failed = False
+    for step in action["runs"]["steps"]:
+        contexts = {
+            "inputs": given_inputs,
+            "github": github,
+            "env": dict(env),
+            "steps": steps,
+        }
+        status = {"success": not failed, "failure": failed, "cancelled": False}
+        record = ActionStep(step.get("name", ""), step.get("id"), ran=False)
+        taken.append(record)
+        if not evaluate_condition(step.get("if"), contexts, status):
+            continue
+
+        record.ran = True
+        outputs: dict[str, str]
+        if "run" in step:
+            env_file.write_text("")
+            script_env = {
+                **env,
+                **render_env(step.get("env"), contexts=contexts),
+                **(path or {}),
+                "GITHUB_ENV": str(env_file),
+                "GITHUB_WORKSPACE": str(workspace),
+            }
+            script = interpolate(step["run"], contexts)
+            record.result = run_script(
+                script,
+                shell=step.get("shell"),
+                cwd=workspace,
+                env=script_env,
+                temp=temp,
+            )
+            env.update(parse_outputs(env_file.read_text()))
+            outputs = record.result.outputs
+            record.outcome = "success" if record.result.exit_code == 0 else "failure"
+        else:
+            # Rendered as an env is, a boolean as true or false
+            record.given = render_env(step.get("with"), contexts=contexts)
+            record.outcome, outputs = uses(step, record.given)
+
+        record.conclusion = (
+            "success" if step.get("continue-on-error") is True else record.outcome
+        )
+        failed = failed or record.conclusion == "failure"
+        if record.id is not None:
+            steps[record.id] = {
+                "outputs": outputs,
+                "outcome": record.outcome,
+                "conclusion": record.conclusion,
+            }
+    return taken
