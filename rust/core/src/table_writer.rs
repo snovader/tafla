@@ -720,18 +720,7 @@ impl TableWriter {
         }
 
         self.start_array(index, structs.len(), alignment);
-
-        // Appended from an iterator of known length, which copies them into
-        // the reserved bytes in one loop: the generated code wrote an array
-        // of 100 structs of 12 bytes in 73 ns, rather than 149 ns to collect
-        // their bytes first and copy them
-        let fits = structs.len().checked_mul(N);
-        if fits.is_some_and(|length| length <= self.room()) {
-            let bytes = structs.iter().flat_map(to_bytes);
-            self.bytes.extend(bytes);
-        } else {
-            self.fail();
-        }
+        self.push_fixed(structs, to_bytes);
     }
 
     /// Writes field `index` as absent: an offset of 0 and no value, which a
@@ -947,6 +936,41 @@ impl TableWriter {
     #[inline]
     const fn room(&self) -> usize {
         self.bytes.capacity() - self.bytes.len()
+    }
+
+    /// Appends fixed-size items with one space check. Indexing the two
+    /// arrays of the same size lets the compiler combine byte stores.
+    /// Extending the bytes from a `flat_map` can leave a call per byte
+    /// when the conversion is compiled separately.
+    #[inline]
+    fn push_fixed<'s, T, const N: usize>(
+        &mut self,
+        items: &'s [T],
+        mut to_bytes: impl FnMut(&'s T) -> [u8; N],
+    ) {
+        let Some(length) = items.len().checked_mul(N) else {
+            self.fail();
+            return;
+        };
+
+        let start = self.bytes.len();
+        let Some(output) = self.bytes.spare_capacity_mut().get_mut(..length) else {
+            self.fail();
+            return;
+        };
+
+        let bodies = output.as_chunks_mut::<N>().0;
+        items.iter().zip(bodies).for_each(|(item, body)| {
+            let bytes = to_bytes(item);
+            for i in 0..N {
+                body[i].write(bytes[i]);
+            }
+        });
+
+        // SAFETY: N is nonzero. The checked slice holds one complete
+        // N-byte body per item. All were initialized before this point.
+        // A panic in to_bytes leaves them outside the vector's length.
+        unsafe { self.bytes.set_len(start + length) };
     }
 
     /// Appends `bytes` if the table has room for them
