@@ -265,6 +265,78 @@ public class TableWriterTests
             Assert.Equal(3 + 1, TableSizer.Utf8Length("\ud800a"));
         });
 
+    [Theory]
+    [InlineData(OffsetType.UInt8)]
+    [InlineData(OffsetType.UInt16)]
+    [InlineData(OffsetType.UInt32)]
+    public void AFixedVectorReservesItsEndsAndTablesInTheLayoutsOffsetType(OffsetType offsetType)
+    {
+        var layout = new TableLayout { OffsetType = offsetType };
+        var width = layout.OffsetSize;
+        var size = width + 1;
+        var builder = new TableBuilder(1, layout);
+        builder.SetVector(2, 1, static (item, index) => item.SetUInt8((byte)(index + 1)));
+
+        var sizer = new TableSizer(1, layout);
+        sizer.AddVector(2);
+        sizer.AddTableBytes(2, size);
+        var bytes = Enumerable.Repeat((byte)0xff, sizer.GetByteLength() + 1).ToArray();
+        var writer = sizer.CreateWriter(bytes);
+        var tables = writer.ReserveFixedVector(0, 2, size, out var ends);
+
+        // These offsets and ends all fit in the low byte.
+        ends.Clear();
+        tables.Clear();
+        for (var index = 0; index < 2; index++)
+        {
+            tables[index * size] = (byte)width;
+            tables[index * size + width] = (byte)(index + 1);
+            ends[index * width] = (byte)(3 * width + (index + 1) * size);
+        }
+
+        Assert.True(bytes.AsSpan(..^1).SequenceEqual(builder.ToArray()));
+        Assert.Equal(0xff, bytes[^1]);
+    }
+
+    [Fact]
+    public void AVectorOfEmptyTablesHasAnEndForEachItem()
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var sizer = new TableSizer(1, layout);
+        sizer.AddVector(2);
+        sizer.AddTableBytes(2, 0);
+
+        var writer = sizer.CreateWriter();
+        var tables = writer.ReserveFixedVector(0, 2, 0, out var ends);
+        ends.Fill(3);
+
+        Assert.True(tables.IsEmpty);
+        Assert.Equal(new byte[] { 1, 2, 3, 3 }, writer.Bytes);
+    }
+
+    [Fact]
+    public void AnOversizedFixedVectorDoesNotFitInTheRoomForAnEmptyVector()
+    {
+        var sizer = new TableSizer(1);
+        sizer.AddVector(0);
+        var writer = sizer.CreateWriter();
+
+        var error = Assert.Throws<BuildException>(() => writer.ReserveFixedVector(0, int.MaxValue, int.MaxValue, out _));
+        Assert.Equal(BuildErrorKind.NotAsSized, error.Kind);
+    }
+
+    [Fact]
+    public void AnEmptyVectorReservesNoEndsOrTablesEvenForTheLargestItemSize()
+    {
+        var sizer = new TableSizer(1);
+        sizer.AddVector(0);
+        var writer = sizer.CreateWriter();
+        var tables = writer.ReserveFixedVector(0, 0, int.MaxValue, out var ends);
+        Assert.True(ends.IsEmpty);
+        Assert.True(tables.IsEmpty);
+        Assert.Equal(new byte[] { 4, 0, 0, 0, 0, 0, 0, 0 }, writer.Bytes);
+    }
+
     [Fact]
     public void ATableReservedPastTheTableThrowsNotAsSized()
     {
@@ -532,6 +604,8 @@ public class TableWriterTests
         {
             () => writer.StartTable(-1),
             () => writer.SetVector(0, -1),
+            () => writer.ReserveFixedVector(0, -1, 0, out _),
+            () => writer.ReserveFixedVector(0, 0, -1, out _),
             () => writer.ReserveStruct(0, -1),
             () => writer.ReserveTableBytes(-1),
             () => writer.ReserveStructArray(0, -1, 4, 4),

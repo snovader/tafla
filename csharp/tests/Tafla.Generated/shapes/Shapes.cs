@@ -469,11 +469,15 @@ public readonly record struct ItemListFields
 
         var writer = sizer.CreateWriter();
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return writer.Bytes;
@@ -496,11 +500,15 @@ public readonly record struct ItemListFields
 
         var writer = sizer.CreateWriter(bytes);
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return writer.ByteLength;
@@ -537,11 +545,15 @@ public readonly record struct ItemListFields
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(1, ItemList.TableLayout);
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return table.Finish(in writer, 1, ItemList.TableLayout);
