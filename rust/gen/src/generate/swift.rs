@@ -1033,10 +1033,11 @@ impl Generator<'_> {
             )],
         );
         writer.open("public func serialize() -> [UInt8] {");
-        writer.line("var bytes: [UInt8] = []");
-        writer.line("bytes.reserveCapacity(Self.size)");
-        writer.line("self.append(to: &bytes)");
-        writer.line("return bytes");
+        writer.open(
+            "StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in",
+        );
+        writer.line("item.write(to: bytes, at: 0)");
+        writer.close("}");
         writer.close("}");
         writer.blank();
 
@@ -1047,41 +1048,9 @@ impl Generator<'_> {
             )],
         );
         writer.open("public static func serializeArray(_ items: [Self]) -> [UInt8] {");
-        writer.line("var bytes: [UInt8] = []");
-        writer.line("bytes.reserveCapacity(items.count * Self.size)");
-        writer.open("for item in items {");
-        writer.line("item.append(to: &bytes)");
+        writer.open("StructWriter.bytes(of: items, size: Self.size) { item, bytes in");
+        writer.line("item.write(to: bytes, at: 0)");
         writer.close("}");
-        writer.line("return bytes");
-        writer.close("}");
-        writer.blank();
-
-        swift_doc(writer, &["Appends the scalars to `bytes`, little-endian"]);
-        writer.open("func append(to bytes: inout [UInt8]) {");
-        for field in &definition.fields {
-            let field_name = identifier(&field.name);
-            let integer = scalar_integer(field);
-            writer.line(match field.field_type {
-                FieldType::Scalar(Scalar::Bool) => {
-                    format!("bytes.append(self.{field_name} ? 1 : 0)")
-                }
-                FieldType::Scalar(Scalar::Uint8) => format!("bytes.append({integer})"),
-                FieldType::Scalar(Scalar::Int8) => {
-                    format!("bytes.append(UInt8(bitPattern: {integer}))")
-                }
-                FieldType::Scalar(Scalar::Float16) => format!(
-                    "withUnsafeBytes(of: Float16Bits(self.{field_name}).bitPattern.littleEndian) {{ bytes.append(contentsOf: $0) }}"
-                ),
-                FieldType::Scalar(Scalar::Float32 | Scalar::Float64) => format!(
-                    "withUnsafeBytes(of: self.{field_name}.bitPattern.littleEndian) {{ bytes.append(contentsOf: $0) }}"
-                ),
-                FieldType::Scalar(_) => format!(
-                    "withUnsafeBytes(of: {integer}.littleEndian) {{ bytes.append(contentsOf: $0) }}"
-                ),
-                FieldType::Struct(_) => format!("self.{field_name}.append(to: &bytes)"),
-                _ => unreachable!("structs hold scalars and structs only"),
-            });
-        }
         writer.close("}");
         writer.blank();
 
@@ -1778,7 +1747,7 @@ mod tests {
             "writer.setFloat16(0, self.value)\n",
             "writer.setFloat16Array(1, self.values)\n",
             "self.value = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 1))\n",
-            "withUnsafeBytes(of: Float16Bits(self.value).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }\n",
+            "StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in\n",
             "bytes.store(Float16Bits(self.value), at: offset + 1)\n",
             "public static let alignment: Alignment = .two\n",
         ];

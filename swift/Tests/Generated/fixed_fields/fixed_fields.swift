@@ -35,26 +35,16 @@ public struct Vec2: Hashable, Sendable {
 
     /// The bytes of a `Vec2`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Vec2`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.x.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.y.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -121,32 +111,16 @@ public struct Quad: Hashable, Sendable {
 
     /// The bytes of a `Quad`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Quad`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.a.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.b.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.c.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.d.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.e.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.f.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.g.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.h.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -207,28 +181,16 @@ public struct Block: Hashable, Sendable {
 
     /// The bytes of a `Block`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Block`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        self.first.append(to: &bytes)
-        self.second.append(to: &bytes)
-        self.third.append(to: &bytes)
-        self.fourth.append(to: &bytes)
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
