@@ -272,7 +272,7 @@ pub fn generate(
     let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     let generator = Generator {
         schema,
-        inlined: inlined_tables(schema, INLINE_FIELDS),
+        inlined: inlined_tables(schema, INLINE_FIELDS, |_| true),
         wholes: whole_messages(schema, &fixed),
         fixed,
         generic: generic_fields(schema, &namespace),
