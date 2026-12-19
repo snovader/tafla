@@ -6,7 +6,25 @@
 //! compile for minutes. Their `add(to:)` is forced inline too where their
 //! parent sizes them for each item of a vector.
 
+mod common;
+
+use std::path::Path;
+
+use common::{REPOSITORY, assert_no_differences, compare_tree};
 use tafla_gen::{Options, Target, compile};
+
+/// Swift also compiles and runs this schema. In Swift 6.3 and later a
+/// public `@inline(always)` writer must be able to call the item writer
+/// from outside its module.
+#[test]
+fn the_swift_tests_compile_the_generated_nested_vector_writer() {
+    let path = "swift/Tests/inlining.tafla";
+    let root = Path::new(REPOSITORY);
+    let source = std::fs::read_to_string(root.join(path)).unwrap();
+    let files = compile(path, &source, Target::Swift, &Options::default()).unwrap();
+
+    assert_no_differences(&compare_tree(&root.join("swift/Tests/inlining"), &files));
+}
 
 /// What `always_inline()` writes before a method that's forced inline
 const FORCED_INLINE: &str = "\

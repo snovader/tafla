@@ -503,6 +503,9 @@ The tests are:
   as it fails, reads back what it writes at any byte offset, rejects the
   versions that it doesn't read, and reads corrupted and arbitrary bytes as
   values or decode errors, through its getters and views.
+  `InliningTests.swift` also compiles and runs the code of
+  `Tests/inlining.tafla`, where an inlined table writes a vector of
+  fixed-size tables.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

@@ -815,6 +815,9 @@ impl Generator<'_> {
             .fixed
             .prefix(self.schema, definition)
             .expect("a fixed table");
+        // A table's public @inline(always) writer can call this method
+        // from the vector loop. Such a caller is @inlinable in Swift 6.3.
+        writer.line("@usableFromInline");
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
         for (index, position) in prefix.positions().iter().enumerate() {
             let slot = fixed_offset(prefix.slot(index));

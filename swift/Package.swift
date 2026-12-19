@@ -38,10 +38,17 @@ let package = Package(
     ],
     targets: [
         .target(name: "Tafla", swiftSettings: [lifetimes]),
+        .target(
+            name: "GeneratedInlining",
+            dependencies: ["Tafla"],
+            path: "Tests/inlining",
+            swiftSettings: [lifetimes]
+        ),
         .testTarget(
             name: "TaflaTests",
             dependencies: [
                 "Tafla",
+                "GeneratedInlining",
                 .product(name: "PropertyBased", package: "swift-property-based"),
             ] + generated.map { .target(name: $0.module) },
             swiftSettings: [lifetimes]

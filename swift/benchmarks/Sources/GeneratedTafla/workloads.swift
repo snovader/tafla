@@ -449,6 +449,7 @@ public struct ItemFields: Hashable, Sendable {
         writer.endTable(parent)
     }
 
+    @usableFromInline
     func write(to bytes: StructWriter, at offset: Int) {
         bytes.store(UInt32(8), at: offset)
         bytes.store(UInt32(12), at: offset + 4)
@@ -567,6 +568,7 @@ public struct PairFields: Hashable, Sendable {
         writer.endTable(parent)
     }
 
+    @usableFromInline
     func write(to bytes: StructWriter, at offset: Int) {
         bytes.store(UInt32(8), at: offset)
         bytes.store(UInt32(12), at: offset + 4)

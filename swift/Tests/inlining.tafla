@@ -1,0 +1,15 @@
+// An inlined table writer calls the fixed-size writer of each vector item.
+// Swift 6.3 and later check that the latter is visible to an inlinable caller.
+message Groups {
+    groups: [Group];
+    one: Group;
+}
+
+table Group {
+    label: string;
+    entries: [Entry];
+}
+
+table Entry {
+    value: uint16;
+}

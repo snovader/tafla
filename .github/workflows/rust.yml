@@ -85,6 +85,8 @@ jobs:
               - "java/core/src/test/java/io/github/snovader/tafla/test/generated/*/**"
               - "python/core/tests/generated/*/**"
               - "swift/Tests/Generated/*/**"
+              - "swift/Tests/inlining.tafla"
+              - "swift/Tests/inlining/**"
               - "typescript/core/test/generated/*/**"
               # The C# tests' own schemas and their generated code, which
               # tests/csharp_schemas.rs checks
