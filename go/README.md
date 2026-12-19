@@ -377,9 +377,11 @@ The tests in `tests/` are:
   through every getter and view, and the cases of `conformance/generated`.
   They're the generator's golden files, which `rust/gen/README.md` describes:
   rewrite them with the generator rather than by hand.
-  `fixed_vectors_test.go` also runs the package in `tests/vectors`, from
-  `tests/vectors.tafla`. It checks 32- and 33-byte items and the difference
-  between an absent vector and an empty one.
+  `fixed_vectors_test.go` also runs the package in `tests/fixedvectors`,
+  from `rust/gen/tests/fixed_vectors.tafla`, which Go shares with C# and
+  Rust. It checks items of 32 and 33 bytes, on either side of
+  `TableWriter.ReserveFixedVector()`'s limit, and of 128 and 129, and the
+  difference between an absent vector and an empty one.
 
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the

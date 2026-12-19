@@ -1,19 +1,44 @@
-// Including the four-byte field offset, Small takes exactly 128 bytes
-// and Large takes 129.
+// Vectors of tables of fixed size on either side of the limits of the
+// writers that reserve a whole vector in one call: 32 bytes per item in Go,
+// and 128 in C# and Rust. Including the four-byte offsets of their fields,
+// At32 takes exactly 32 bytes, Past32 33, At128 128 and Past128 129.
+// An optional vector beside a required one of each item at a limit can be
+// present but empty, with a count, where an absent one has none.
 message Batch {
-    small: [Small]?;
-    large: [Large];
+    optional32: [At32]?;
+    at32: [At32];
+    past32: [Past32];
+    optional128: [At128]?;
+    at128: [At128];
+    past128: [Past128];
 }
 
-table Small {
+table At32 {
+    x: uint64;
+    y: uint64;
+    z: uint32;
+}
+
+table Past32 {
+    x: uint64;
+    y: uint64;
+    z: Tagged;
+}
+
+table At128 {
     value: Block;
 }
 
-table Large {
-    value: Tagged;
+table Past128 {
+    value: TaggedBlock;
 }
 
 struct Tagged {
+    value: uint32;
+    tag: uint8;
+}
+
+struct TaggedBlock {
     block: Block;
     tag: uint8;
 }
