@@ -190,7 +190,7 @@ that takes a function. Python's `set_vector_in_place()` takes the values to
 write, and calls the function with the builder and each value, where the others
 take a count and call it with each index.
 
-## Reserving a C# builder's bytes
+## Reserving and borrowing a C# builder's bytes
 
 C#'s `TableBuilder` writes into a growing array. For example,
 `new TableBuilder(100, payloadCapacity: 4096)` reserves 4,096 bytes for
@@ -198,6 +198,11 @@ the values of 100 fields. A custom layout goes between the field count
 and `payloadCapacity`. The builder allocates the estimated space after
 the header and field offsets, up to the layout's limit. Use a trusted
 estimate because the allocation is immediate.
+
+Once every field is set, `WrittenBytes()` returns a `ReadOnlySpan<byte>` of
+the finished table. Further setters throw, so its bytes stay unchanged.
+The span keeps the entire array alive, including spare capacity. `ToArray()`
+returns an independent copy of the exact length.
 
 ## Writing for generated code
 
