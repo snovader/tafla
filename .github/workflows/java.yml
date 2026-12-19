@@ -73,6 +73,8 @@ jobs:
               - "rust/rust-toolchain.toml"
               - "rust/gen/**"
               - "schemas/**"
+              # The license that the runtime's and the generator's jars pack
+              - "LICENSE"
             # The benchmarks and the runtime that they build, which the
             # benchmark job runs for. They don't use the generator, whose
             # output in java/benchmarks is checked by the Rust workflow.

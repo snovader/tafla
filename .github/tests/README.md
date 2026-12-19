@@ -36,6 +36,7 @@ too. CI runs it on Python 3.12, the oldest that it supports.
 | `fuzz-commands` | the weekly fuzzing's commands, rendered for each matrix entry | `fuzz-commands.yml` |
 | `dependabot-merge` | who the auto-merge runs for, and its `gh` commands | `dependabot-merge.yml` |
 | `planning` | each workflow's paths filter, on one path at a time | `planning.yml` |
+| `filter-coverage` | each tracked file of a rule, by path or header, such as the conformance suite and every file that tafla-gen generated, selects the outputs that the rule lists | `filter-coverage.yml` |
 | `changes-outputs` | each changes job's outputs, with each filter set alone, and with a call's `all_paths` | |
 | `job-selection` | which jobs a change runs, through the filter, the outputs and each job's `if` | `job-selection.yml` |
 | `aggregate` | each required result, found by name, with its jobs' results set, and any observer beside it | `aggregate.yml` |

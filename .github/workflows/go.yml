@@ -69,14 +69,19 @@ jobs:
               - "benchmarks/schemas/**"
             # The reporter that every language's suites share, which the
             # benchmark job runs on the comparison's runs, with the script
-            # that runs it and the dependencies that Yarn installs for it
+            # that runs it and what Yarn's install reads: its release, its
+            # configuration, the lock file and the workspaces' manifests
             reporter:
               - ".github/actions/prepare-node-dependencies/action.yml"
               - ".github/actions/prepare-node-environment/action.yml"
+              - "typescript/.yarn/releases/**"
               - "typescript/.yarnrc.yml"
               - "typescript/benchmarks/package.json"
               - "typescript/benchmarks/report/**"
+              - "typescript/core/package.json"
+              - "typescript/gen/package.json"
               - "typescript/package.json"
+              - "typescript/stubs/**"
               - "typescript/yarn.lock"
 
   formatting:

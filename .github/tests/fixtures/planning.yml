@@ -35,7 +35,9 @@ paths:
     Swift: [swift]
     TypeScript: [typescript]
   SPEC.md: {}
-  LICENSE: {}
+  LICENSE:
+    "C#": [package]
+    Java: [java]
   RELEASING.md: {}
   scripts/version.sh:
     "C#": [csharp]
@@ -45,6 +47,7 @@ paths:
   Package.swift:
     Swift: [swift]
   schemas/shapes.tafla:
+    "C#": [gen]
     Java: [java]
     Rust: [rust]
     TypeScript: [generator]
@@ -68,14 +71,19 @@ paths:
   csharp/tests/gen-package/labels.tafla:
     "C#": [csharp]
   typescript/benchmarks/report/main.ts:
+    "C++": [reporter]
+    "C#": [reporter]
     Go: [reporter]
+    Swift: [reporter]
     TypeScript: [generator, typescript]
   typescript/yarn.lock:
     Go: [reporter]
     TypeScript: [generator, typescript]
   typescript/.yarn/releases/yarn-4.18.1.cjs:
+    Go: [reporter]
     TypeScript: [generator, typescript]
   typescript/core/package.json:
+    Go: [reporter]
     TypeScript: [generator, typescript]
   rust/gen/src/main.rs:
     "C#": [gen]
@@ -83,6 +91,7 @@ paths:
     Rust: [rust]
     TypeScript: [generator]
   rust/rust-toolchain.toml:
+    "C#": [gen]
     Java: [java]
     Rust: [benchmark, runtime, rust]
     TypeScript: [generator]
@@ -204,3 +213,29 @@ paths:
   go/tests/fuzz_test.go:
     Go: [go]
     Workflows: [ci]
+  # The reporter's other inputs: what Yarn's install reads. Go's benchmark,
+  # the shortest, also runs for these; C++'s, C#'s and Swift's only for the
+  # reporter's own code. A change to the TypeScript runtime alone selects
+  # none of them.
+  typescript/.yarnrc.yml:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/package.json:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/benchmarks/package.json:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/gen/package.json:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/stubs/msgpackr-extract/README.md:
+    Go: [reporter]
+    TypeScript: [generator, typescript]
+  typescript/core/source/elements.ts:
+    TypeScript: [generator, typescript]
+  # Tafla.Gen's test project generates its code from shapes.tafla alone
+  schemas/all_types.tafla:
+    Java: [java]
+    Rust: [rust]
+    TypeScript: [generator]

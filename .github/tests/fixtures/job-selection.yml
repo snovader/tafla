@@ -16,6 +16,21 @@ cases:
     runs: [gen-package]
 
   - workflow: csharp.yml
+    name: a change to the license that both packages pack
+    paths: [LICENSE]
+    runs: [package, gen-package]
+
+  - workflow: csharp.yml
+    name: a change to the schema of Tafla.Gen's test project
+    paths: [schemas/shapes.tafla]
+    runs: [gen-package]
+
+  - workflow: csharp.yml
+    name: a change to the benchmarks' reporter alone
+    paths: [typescript/benchmarks/report/main.ts]
+    runs: [benchmark]
+
+  - workflow: csharp.yml
     name: a change to the tests' generated C#
     paths: [csharp/tests/names/Names.cs]
     runs: [formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
@@ -28,6 +43,11 @@ cases:
   - workflow: go.yml
     name: a change to the benchmarks' reporter alone
     paths: [typescript/benchmarks/report/main.ts]
+    runs: [benchmark]
+
+  - workflow: go.yml
+    name: a change to the release of Yarn that installs the reporter
+    paths: [typescript/.yarn/releases/yarn-4.18.1.cjs]
     runs: [benchmark]
 
   - workflow: go.yml
@@ -79,3 +99,33 @@ cases:
     name: a change to the Rust runtime, which the native classes build
     paths: [rust/core/src/lib.rs]
     runs: [verify, msrv, test, package, benchmark]
+
+  - workflow: java.yml
+    name: a change to the license that the jars pack
+    paths: [LICENSE]
+    runs: [build]
+
+  - workflow: cpp.yml
+    name: a runtime change
+    paths: [cpp/include/tafla/table_reader.hpp]
+    runs: [formatting, test, big-endian, fuzz, benchmark]
+
+  - workflow: cpp.yml
+    name: a change to the benchmarks' reporter alone
+    paths: [typescript/benchmarks/report/main.ts]
+    runs: [benchmark]
+
+  - workflow: swift.yml
+    name: a runtime change
+    paths: [swift/Sources/Tafla/TableReader.swift]
+    runs: [formatting, linux, sanitizers, fuzz, macos, benchmark]
+
+  - workflow: swift.yml
+    name: a change to the benchmarks' reporter alone
+    paths: [typescript/benchmarks/report/main.ts]
+    runs: [benchmark]
+
+  - workflow: swift.yml
+    name: a change to the lock file that installs the reporter
+    paths: [typescript/yarn.lock]
+    runs: []

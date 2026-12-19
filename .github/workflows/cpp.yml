@@ -30,6 +30,7 @@ jobs:
       pull-requests: read
     outputs:
       cpp: ${{ steps.filter.outputs.cpp }}
+      reporter: ${{ steps.filter.outputs.reporter }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -51,6 +52,13 @@ jobs:
               # The benchmarks' shared schemas, of the workloads, strings
               # and lists, from which the suite's code is generated
               - "benchmarks/schemas/**"
+            # The reporter that every language's suites share, which the
+            # benchmark job runs on the comparison's runs. What Yarn installs
+            # for it is left out: TypeScript's workflow tests the reporter
+            # when that changes, and this job runs only for the reporter's
+            # own code.
+            reporter:
+              - "typescript/benchmarks/report/**"
 
   formatting:
     name: Formatting
@@ -322,7 +330,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.cpp == 'true'
+    if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.reporter == 'true'
     # On Linux, whose runners GitHub has more of than macOS's, and with Clang,
     # as on macOS
     runs-on: ubuntu-latest

@@ -56,6 +56,8 @@ jobs:
     outputs:
       csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}
       gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}
+      package: ${{ inputs.all_paths && 'true' || steps.filter.outputs.package }}
+      reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -78,12 +80,27 @@ jobs:
               - "benchmarks/schemas/**"
               # Sets the runtime's version, in its lock files too
               - "scripts/version.sh"
-            # tafla-gen, which the package Tafla.Gen packs
+            # tafla-gen, which the package Tafla.Gen packs, the toolchain
+            # that scripts/build-gen.sh builds it with, and the schema that
+            # the package's test project generates its code from
             gen:
               - "rust/Cargo.lock"
               - "rust/Cargo.toml"
               - "rust/gen/Cargo.toml"
               - "rust/gen/src/**"
+              - "rust/rust-toolchain.toml"
+              - "schemas/shapes.tafla"
+            # What both packages pack from outside csharp/, which the jobs
+            # that pack and test them run for
+            package:
+              - "LICENSE"
+            # The reporter that every language's suites share, which the
+            # benchmark job runs on the comparison's runs. What Yarn installs
+            # for it is left out: TypeScript's workflow tests the reporter
+            # when that changes, and this job runs only for the reporter's
+            # own code.
+            reporter:
+              - "typescript/benchmarks/report/**"
 
   formatting:
     name: Formatting
@@ -200,7 +217,7 @@ jobs:
   package:
     name: Package
     needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -247,7 +264,7 @@ jobs:
   gen-package:
     name: Tafla.Gen on ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.gen == 'true'
+    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.gen == 'true' || needs.changes.outputs.package == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -299,7 +316,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.csharp == 'true' && !inputs.skip_benchmarks
+    if: (needs.changes.outputs.csharp == 'true' || needs.changes.outputs.reporter == 'true') && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
