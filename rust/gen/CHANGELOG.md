@@ -492,6 +492,16 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- Swift writes a fixed-size vector item directly into its reserved
+  bytes, using the offsets known from the schema. The item writer is
+  `@usableFromInline` so that Swift 6.3 and later can compile an inlined
+  table writer that calls it. The vector counts as a single field towards
+  the parent's limit of eight fields for inlining.
+- Swift sizes a vector of fixed-size tables in one call, with the
+  runtime's new `TableSizer.addVector(count:tableSize:)`.
+- Swift structs write their standalone bytes with the same stores as
+  structs in a table. This requires a runtime with
+  `StructWriter.bytes(of:size:_:)`.
 - The Swift that tafla-gen generates writes a struct with one
   `writeStruct(size:)`, which checks the table's length once, and stores its
   scalars into the `StructWriter` that it returns at constant offsets, whose

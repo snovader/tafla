@@ -315,8 +315,11 @@ let bytes = try sizer.bytes { writer in
 A nested table's fields follow its `addTable(alignment:)` and
 `setTable(_:alignment:)`, between `startTable(fields:)` and `endTable(_:)`,
 and so do each vector item's, after the vector's `addVector(count:)` and
-`setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`. A
-struct's scalars follow its `setStruct(_:)`, and an array's structs its
+`setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`.
+For a vector of tables of fixed size, `addVector(count:tableSize:)` counts
+the entire vector in one call, including all its tables.
+
+A struct's scalars follow its `setStruct(_:)`, and an array's structs its
 `setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
 struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
 stores each scalar at its offset in them, so that the generated code writes
@@ -325,6 +328,11 @@ length once rather than each scalar's. An absent field isn't added to the sizer,
 the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
+
+Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
+collection of structs in one array. Its closure takes each item and a
+`StructWriter` for just that item's bytes. Unwritten bytes are zero.
+Generated structs use it for both `serialize()` and `serializeArray(_:)`.
 
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
@@ -495,6 +503,9 @@ The tests are:
   as it fails, reads back what it writes at any byte offset, rejects the
   versions that it doesn't read, and reads corrupted and arbitrary bytes as
   values or decode errors, through its getters and views.
+  `InliningTests.swift` also compiles and runs the code of
+  `Tests/inlining.tafla`, where an inlined table writes a vector of
+  fixed-size tables.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

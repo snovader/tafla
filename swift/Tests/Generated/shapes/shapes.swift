@@ -407,15 +407,12 @@ public struct ItemListFields: Hashable, Sendable {
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
         var sizer = try TableSizer(fields: 1, layout: ItemList.layout)
-        sizer.addVector(count: self.items.count)
-        for item in self.items {
-            item.add(to: &sizer)
-        }
+        sizer.addVector(count: self.items.count, tableSize: 28)
 
         return try sizer.bytes { writer in
             let vector0 = writer.setVector(0, count: self.items.count)
             for (index, item) in self.items.enumerated() {
-                item.write(to: &writer)
+                item.write(to: writer.writeStruct(size: 28), at: 0)
                 writer.setItemEnd(vector0, item: index)
             }
         }
@@ -479,11 +476,6 @@ public struct ItemFields: Hashable, Sendable {
     }
 
     /// Adds an `Item` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
@@ -504,6 +496,14 @@ public struct ItemFields: Hashable, Sendable {
         writer.setTable(1, alignment: PairFields.alignment)
         self.pair.write(to: &writer)
         writer.endTable(parent)
+    }
+
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt32(8), at: offset)
+        bytes.store(UInt32(12), at: offset + 4)
+        bytes.store(self.value, at: offset + 8)
+        self.pair.write(to: bytes, at: offset + 12)
     }
 }
 
@@ -598,11 +598,6 @@ public struct PairFields: Hashable, Sendable {
     }
 
     /// Adds a `Pair` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
@@ -621,6 +616,14 @@ public struct PairFields: Hashable, Sendable {
         writer.setFloat32(0, self.first)
         writer.setFloat32(1, self.second)
         writer.endTable(parent)
+    }
+
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt32(8), at: offset)
+        bytes.store(UInt32(12), at: offset + 4)
+        bytes.store(self.first, at: offset + 8)
+        bytes.store(self.second, at: offset + 12)
     }
 }
 
@@ -660,27 +663,16 @@ public struct Sample: Hashable, Sendable {
 
     /// The bytes of a `Sample`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Sample`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.key.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.a.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.b.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -828,27 +820,16 @@ public struct Step: Hashable, Sendable {
 
     /// The bytes of a `Step`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Step`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.state.rawValue.littleEndian) { bytes.append(contentsOf: $0) }
-        bytes.append(UInt8(bitPattern: self.priority.rawValue))
-        withUnsafeBytes(of: self.seconds.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the

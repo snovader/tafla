@@ -14,6 +14,10 @@ The first release.
 
 ### Added
 
+- `TableSizer.addVector(count:tableSize:)` counts a whole vector of
+  fixed-size tables, including each table's offsets.
+- `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size
+  structs into a single byte array, with zeroes for any unwritten bytes.
 - The runtime, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,
@@ -252,5 +256,13 @@ The first release.
   0.95 and the vector of 100 nested tables in 0.97, and the comparison's
   other tables in the same time. The record took 1.03 times as long, with
   the same machine code at another address.
+
+### Changed
+
+- `TableBuilder` inlines the final update of a table or vector recorded
+  in place, so the compiler can specialize the padding and length
+  calculations for each kind of field.
+- Documented how to use `TableWriter.writeStruct(size:)` to write the
+  offsets and fields of a fixed-size vector item together.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

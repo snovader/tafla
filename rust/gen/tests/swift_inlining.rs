@@ -6,7 +6,25 @@
 //! compile for minutes. Their `add(to:)` is forced inline too where their
 //! parent sizes them for each item of a vector.
 
+mod common;
+
+use std::path::Path;
+
+use common::{REPOSITORY, assert_no_differences, compare_tree};
 use tafla_gen::{Options, Target, compile};
+
+/// Swift also compiles and runs this schema. In Swift 6.3 and later a
+/// public `@inline(always)` writer must be able to call the item writer
+/// from outside its module.
+#[test]
+fn the_swift_tests_compile_the_generated_nested_vector_writer() {
+    let path = "swift/Tests/inlining.tafla";
+    let root = Path::new(REPOSITORY);
+    let source = std::fs::read_to_string(root.join(path)).unwrap();
+    let files = compile(path, &source, Target::Swift, &Options::default()).unwrap();
+
+    assert_no_differences(&compare_tree(&root.join("swift/Tests/inlining"), &files));
+}
 
 /// What `always_inline()` writes before a method that's forced inline
 const FORCED_INLINE: &str = "\
@@ -94,26 +112,42 @@ fn forces_a_table_of_8_fields_inline_and_leaves_one_of_9_to_the_optimizer() {
 }
 
 /// A nested table that's inlined counts as its fields and the field that
-/// holds it, whether that's a table or a vector of them
+/// holds it, whether that's a table or a vector of variable-size tables
 #[test]
 fn counts_the_fields_of_the_tables_inlined_into_a_table() {
     let schema = [
         "message Root {\n    within: Within;\n    vector: WithinVector;\n    past: Past;\n    vector_past: PastVector;\n}\n"
             .to_owned(),
         table("Four", 4, &[]),
+        table("Variable", 3, &["string"]),
         table("Within", 3, &["Four"]),
-        table("WithinVector", 3, &["[Four]"]),
+        table("WithinVector", 3, &["[Variable]"]),
         table("Past", 4, &["Four"]),
-        table("PastVector", 4, &["[Four]"]),
+        table("PastVector", 4, &["[Variable]"]),
     ]
     .concat();
 
     assert_forced(
         &schema,
-        &["Four", "Within", "WithinVector"],
+        &["Four", "Variable", "Within", "WithinVector"],
         &["Past", "PastVector"],
-        &["Four"],
+        &["Variable"],
     );
+}
+
+/// A fixed-size vector calls a separate item writer. Its fields count
+/// only where the same table is written as a single nested table.
+#[test]
+fn counts_a_vector_of_fixed_tables_as_one_field() {
+    let schema = [
+        "message Root { groups: [Group]; one: Single; }\n".to_owned(),
+        table("Group", 7, &["[Entry]"]),
+        table("Single", 7, &["Entry"]),
+        table("Entry", 1, &[]),
+    ]
+    .concat();
+
+    assert_forced(&schema, &["Group", "Entry"], &["Single"], &["Group"]);
 }
 
 /// A table past the limit is called, so its parent counts it as one field
@@ -129,21 +163,26 @@ fn counts_a_table_that_is_called_as_one_field() {
     assert_forced(&schema, &["Holder"], &["Nine"], &[]);
 }
 
-/// A table's parent sizes it for each item where a vector holds it, or holds
-/// a table that nests it, and once where only tables nest it, where forcing
-/// its `add(to:)` inline made the parent slower. The rule is the table's, so
-/// a vector's item that is nested once too is still forced.
+/// A variable-size item and the tables it contains are sized for each item,
+/// even if they're also used outside a vector. The vector of fixed-size
+/// tables within the item is sized in one call.
 #[test]
 fn forces_sizing_inline_only_for_tables_sized_for_each_item() {
     let schema = [
         "message Root {\n    once: Once;\n    items: [Item];\n    item: Item;\n}\n".to_owned(),
         table("Once", 2, &[]),
-        table("Item", 1, &["Pair"]),
+        table("Item", 1, &["Pair", "[Fixed]"]),
         table("Pair", 2, &[]),
+        table("Fixed", 1, &[]),
     ]
     .concat();
 
-    assert_forced(&schema, &["Once", "Item", "Pair"], &[], &["Item", "Pair"]);
+    assert_forced(
+        &schema,
+        &["Once", "Item", "Pair", "Fixed"],
+        &[],
+        &["Item", "Pair"],
+    );
 }
 
 /// Forced inline, the methods of tables that hold themselves would inline
