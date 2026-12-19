@@ -257,6 +257,8 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- C# asks the JIT to inline `PutTo()` for fixed-size vector items
+  of up to 128 bytes so it can see which stores fit the span.
 - C# uses `TableWriter.ReserveFixedVector()` for vectors of fixed-size
   tables up to 128 bytes each. Larger and variable-size tables still
   use the per-item writer. The new code needs the runtime with

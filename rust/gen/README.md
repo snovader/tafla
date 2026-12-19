@@ -481,8 +481,9 @@ those fields with its fields' `PutTo()`, at constant positions in the bytes
 that the runtime's `TableWriter.ReserveTableBytes()` reserves for it, whose
 length its parent's sizer adds with `TableSizer.AddTableBytes()`, for every
 item of a vector of them at once. For items of up to 128 bytes,
-`ReserveFixedVector()` reserves the ends and the tables together.
-Larger items keep their per-item reservations.
+`ReserveFixedVector()` reserves the ends and the tables together. The
+writer asks the JIT to inline the item's `PutTo()` so it can see which
+stores fit. Larger items keep their per-item reservations.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested

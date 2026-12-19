@@ -1161,6 +1161,7 @@ public readonly record struct MoveNextFields
     public required byte Value { get; init; }
 
     /// <summary>Writes a <see cref="MoveNext"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1241,6 +1242,7 @@ public readonly record struct ItemFields
     public required byte Value { get; init; }
 
     /// <summary>Writes an <see cref="Item"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1449,6 +1451,7 @@ public readonly record struct GetEnumeratorFields
     public required byte Value { get; init; }
 
     /// <summary>Writes a <see cref="GetEnumerator"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1584,6 +1587,7 @@ public readonly record struct RangeFields
     public required byte Start { get; init; }
 
     /// <summary>Writes a <see cref="Range"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
