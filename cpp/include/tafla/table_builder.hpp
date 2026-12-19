@@ -451,7 +451,7 @@ public:
     /// the setters do, and passes on what `fill` throws, leaving the builder
     /// as it was either way.
     template <std::invocable<TableFields&> Fill>
-    void set_table(std::size_t fields, Fill&& fill);
+    TAFLA_ALWAYS_INLINE void set_table(std::size_t fields, Fill&& fill);
 
     /// Records a vector of `count` tables of `fields` fields each, in place,
     /// as `set_table(fields, fill)` records one: `fill(index, item)` sets the
