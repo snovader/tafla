@@ -46,6 +46,7 @@ jobs:
       pull-requests: read
     outputs:
       swift: ${{ inputs.all_paths && 'true' || steps.filter.outputs.swift }}
+      reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -69,6 +70,22 @@ jobs:
               # The manifest at the repository's root, from which SwiftPM
               # resolves the package, and which the formatting check lints
               - "Package.swift"
+            # The reporter that every language's suites share, which the
+            # benchmark job runs on the comparison's runs, with the script
+            # that runs it and what Yarn's install reads: its release, its
+            # configuration, the lock file and the workspaces' manifests
+            reporter:
+              - ".github/actions/prepare-node-dependencies/action.yml"
+              - ".github/actions/prepare-node-environment/action.yml"
+              - "typescript/.yarn/releases/**"
+              - "typescript/.yarnrc.yml"
+              - "typescript/benchmarks/package.json"
+              - "typescript/benchmarks/report/**"
+              - "typescript/core/package.json"
+              - "typescript/gen/package.json"
+              - "typescript/package.json"
+              - "typescript/stubs/**"
+              - "typescript/yarn.lock"
 
   formatting:
     name: Formatting
@@ -237,7 +254,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.swift == 'true' && !inputs.skip_benchmarks
+    if: (needs.changes.outputs.swift == 'true' || needs.changes.outputs.reporter == 'true') && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container: swift:6.4-noble

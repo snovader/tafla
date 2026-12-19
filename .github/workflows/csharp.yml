@@ -56,6 +56,8 @@ jobs:
     outputs:
       csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}
       gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}
+      package: ${{ inputs.all_paths && 'true' || steps.filter.outputs.package }}
+      reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -78,12 +80,36 @@ jobs:
               - "benchmarks/schemas/**"
               # Sets the runtime's version, in its lock files too
               - "scripts/version.sh"
-            # tafla-gen, which the package Tafla.Gen packs
+            # tafla-gen, which the package Tafla.Gen packs, the toolchain
+            # that scripts/build-gen.sh builds it with, and the schema that
+            # the package's test project generates its code from
             gen:
               - "rust/Cargo.lock"
               - "rust/Cargo.toml"
               - "rust/gen/Cargo.toml"
               - "rust/gen/src/**"
+              - "rust/rust-toolchain.toml"
+              - "schemas/shapes.tafla"
+            # What both packages pack from outside csharp/, which the jobs
+            # that pack and test them run for
+            package:
+              - "LICENSE"
+            # The reporter that every language's suites share, which the
+            # benchmark job runs on the comparison's runs, with the script
+            # that runs it and what Yarn's install reads: its release, its
+            # configuration, the lock file and the workspaces' manifests
+            reporter:
+              - ".github/actions/prepare-node-dependencies/action.yml"
+              - ".github/actions/prepare-node-environment/action.yml"
+              - "typescript/.yarn/releases/**"
+              - "typescript/.yarnrc.yml"
+              - "typescript/benchmarks/package.json"
+              - "typescript/benchmarks/report/**"
+              - "typescript/core/package.json"
+              - "typescript/gen/package.json"
+              - "typescript/package.json"
+              - "typescript/stubs/**"
+              - "typescript/yarn.lock"
 
   formatting:
     name: Formatting
@@ -200,7 +226,7 @@ jobs:
   package:
     name: Package
     needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -247,7 +273,7 @@ jobs:
   gen-package:
     name: Tafla.Gen on ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.gen == 'true'
+    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.gen == 'true' || needs.changes.outputs.package == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -299,7 +325,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.csharp == 'true' && !inputs.skip_benchmarks
+    if: (needs.changes.outputs.csharp == 'true' || needs.changes.outputs.reporter == 'true') && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

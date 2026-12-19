@@ -222,3 +222,39 @@
   replace: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}"
   with: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}"
   check: job-selection
+
+- name: C++'s benchmark not running for a change to the reporter
+  file: .github/workflows/cpp.yml
+  replace: "if: needs.changes.outputs.cpp == 'true' || needs.changes.outputs.reporter == 'true'"
+  with: "if: needs.changes.outputs.cpp == 'true'"
+  check: job-selection
+
+- name: the reporter's filter without the release of Yarn
+  file: .github/workflows/swift.yml
+  replace: "              - \"typescript/.yarn/releases/**\"\n"
+  with: ""
+  check: planning
+
+- name: C#'s package not running for the license
+  file: .github/workflows/csharp.yml
+  replace: "if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true'"
+  with: "if: needs.changes.outputs.csharp == 'true'"
+  check: job-selection
+
+- name: Rust's filter without Go's golden files
+  file: .github/workflows/rust.yml
+  replace: "              - \"go/tests/generated/*/**\"\n"
+  with: ""
+  check: filter-coverage
+
+- name: Python's filter without the conformance suite
+  file: .github/workflows/python.yml
+  replace: "              - \"conformance/**\"\n"
+  with: ""
+  check: filter-coverage
+
+- name: Rust's filter without the C# tests' schemas
+  file: .github/workflows/rust.yml
+  replace: "              - \"csharp/tests/names.tafla\"\n"
+  with: ""
+  check: filter-coverage
