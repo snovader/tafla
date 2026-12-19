@@ -1405,8 +1405,10 @@ private:
         table_;
 };
 
+// When vector items contain a nested table, Clang can otherwise leave
+// a call to set_table in the code that fills each item.
 template <std::invocable<detail::TableFields&> Fill>
-void detail::TableFields::set_table(std::size_t fields, Fill&& fill) {
+TAFLA_ALWAYS_INLINE void detail::TableFields::set_table(std::size_t fields, Fill&& fill) {
     if (set_ == fields_) [[unlikely]] {
         throw_too_many_fields(fields_);
     }
