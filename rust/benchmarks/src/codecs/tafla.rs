@@ -129,7 +129,9 @@ impl Workload<ListShape> for Tafla {
     fn serialize(self, input: &List) -> Result<Vec<u8>, Error> {
         let items = &input.items;
 
-        let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+        // The vector, then two fields of each item and two of its pair.
+        let records = items.len().saturating_mul(4).saturating_add(1);
+        let mut builder = TableBuilder::with_field_capacity(1, TableLayout::DEFAULT, records)?;
         builder.set_vector_with(items.len(), 2, |index, item| set_item(item, &items[index]))?;
 
         Ok(builder.into_bytes()?)

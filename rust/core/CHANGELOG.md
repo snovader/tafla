@@ -14,6 +14,8 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder::with_field_capacity()` takes an estimate of the total
+  field count, including fields of tables nested in place.
 - `TableBuilder::into_bytes()`, which writes the table as `to_bytes()`
   does and consumes the builder. Unless a field owns its values, it frees
   the builder's records of its fields as a whole, rather than dropping each
