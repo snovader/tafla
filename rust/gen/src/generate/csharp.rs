@@ -37,6 +37,8 @@
 //! `Has<Field>` property tells whether the table holds the field. An optional
 //! field is nullable in its definition's fields, and left out when it's null.
 
+use std::collections::BTreeMap;
+
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
 use super::room::{
@@ -63,6 +65,12 @@ const MAX_LAID_OUT: usize = i32::MAX as usize;
 /// Reserve both the ends and the tables together through this item size.
 /// On .NET 10 separate reservations were faster for some wider tables.
 const MAX_FIXED_VECTOR_ITEM: usize = 128;
+
+/// Estimate the stores in a serializer's loops by counting one item and
+/// its end per vector. On .NET 10 arm64, two 112-byte items were faster
+/// in place. Two 128-byte items and eight 28-byte items benefited from
+/// separate loops. This is a code size heuristic, independent of counts.
+const SHARED_VECTOR_BYTES: usize = 256;
 
 /// The most room that the runtime's `BufferWriterTable` asks a buffer writer
 /// for, its `MaxRoom`, the most bytes of a .NET array
@@ -773,6 +781,12 @@ impl Generator<'_> {
                 None => self.add_to_and_write_to(writer, index),
             },
             Kind::Struct(_) => unreachable!("structs are their own fields"),
+        }
+        if let Some(vectors) = self.shared_vectors(definition) {
+            for (table, size) in vectors.collect::<BTreeMap<_, _>>() {
+                writer.blank();
+                self.vector_writer(writer, table, size);
+            }
         }
         writer.close("}");
     }
@@ -1946,6 +1960,30 @@ impl Generator<'_> {
         writer.line(call);
     }
 
+    /// The fixed item types and sizes to give a separate loop, or `None`
+    /// to write them directly in each serializer. Inlining many copies of
+    /// `PutTo()` into the same method increases stack traffic.
+    fn shared_vectors<'a>(
+        &'a self,
+        definition: &'a Definition,
+    ) -> Option<impl Iterator<Item = (usize, usize)> + 'a> {
+        let vectors = definition.fields.iter().filter_map(|field| {
+            let FieldType::Vector(table) = field.field_type else {
+                return None;
+            };
+            let size = self.fixed.table(table)?;
+            (size <= MAX_FIXED_VECTOR_ITEM).then_some((table, size))
+        });
+        let mut bytes = 0;
+        for (_, size) in vectors.clone() {
+            bytes += NESTED_OFFSET_SIZE + size;
+            if bytes >= SHARED_VECTOR_BYTES {
+                return Some(vectors);
+            }
+        }
+        None
+    }
+
     /// The calls that write a table's fields, in order, each with its index:
     /// an optional field as absent when it's null, and those of `strings`
     /// with a copy from the scratch that holds them, a run of adjacent
@@ -1958,6 +1996,7 @@ impl Generator<'_> {
         cursor: Option<&Cursor>,
         scratch: &str,
     ) {
+        let share_vectors = self.shared_vectors(definition).is_some();
         for (index, field) in definition.fields.iter().enumerate() {
             let property = member(&field.name, &definition.name);
             if let Some(run) = EncodedStrings::holding(strings, index) {
@@ -1986,7 +2025,7 @@ impl Generator<'_> {
             }
 
             if !field.optional {
-                self.write(writer, index, field, &property, cursor);
+                self.write(writer, index, field, &property, cursor, share_vectors);
                 continue;
             }
 
@@ -2000,6 +2039,7 @@ impl Generator<'_> {
                 field,
                 &present(field.field_type, &property),
                 cursor,
+                share_vectors,
             );
             writer.close("}");
         }
@@ -2015,6 +2055,7 @@ impl Generator<'_> {
         field: &Field,
         value: &str,
         cursor: Option<&Cursor>,
+        share_vectors: bool,
     ) {
         // A table that holds vectors of strings writes them with the cursor
         let strings = |table| {
@@ -2096,8 +2137,8 @@ impl Generator<'_> {
                 }
             }
             FieldType::Vector(table) => {
-                writer.line(format!("var items{index} = {value}.Span;"));
-                Self::write_vector(writer, index, self.fixed.table(table), strings(table));
+                let size = self.fixed.table(table);
+                Self::write_vector(writer, index, value, size, strings(table), share_vectors);
                 return;
             }
         };
@@ -2105,9 +2146,24 @@ impl Generator<'_> {
     }
 
     /// Writes each item and its end. Small fixed items share a reservation.
-    fn write_vector(writer: &mut CodeWriter, index: usize, size: Option<usize>, strings: &str) {
-        if let Some(bytes) = size.filter(|&n| n <= MAX_FIXED_VECTOR_ITEM) {
-            Self::write_fixed_vector(writer, index, bytes);
+    fn write_vector(
+        writer: &mut CodeWriter,
+        index: usize,
+        value: &str,
+        size: Option<usize>,
+        strings: &str,
+        share_vectors: bool,
+    ) {
+        let small = size.filter(|&n| n <= MAX_FIXED_VECTOR_ITEM);
+        if small.is_some() && share_vectors {
+            writer.line(format!("WriteTo(ref writer, {index}, {value}.Span);"));
+            return;
+        }
+
+        writer.line(format!("var items{index} = {value}.Span;"));
+        if let Some(bytes) = small {
+            let position = index.to_string();
+            Self::write_fixed_vector(writer, &position, &position, bytes);
             return;
         }
         let write = match size {
@@ -2126,29 +2182,43 @@ impl Generator<'_> {
         writer.close("}");
     }
 
+    /// One overload per item type, shared by the table's serializers.
+    fn vector_writer(&self, writer: &mut CodeWriter, table: usize, size: usize) {
+        let name = &self.schema.definition(table).name;
+        let table_writer = self.runtime_type("TableWriter");
+        open_block(
+            writer,
+            format!(
+                "private static void WriteTo(ref {table_writer} writer, int index, global::System.ReadOnlySpan<{name}Fields> items)"
+            ),
+        );
+        Self::write_fixed_vector(writer, "index", "", size);
+        writer.close("}");
+    }
+
     /// Writes a vector of fixed tables into the two ranges reserved for
     /// its ends and its tables, advancing both after each item.
-    fn write_fixed_vector(writer: &mut CodeWriter, index: usize, size: usize) {
+    fn write_fixed_vector(writer: &mut CodeWriter, position: &str, suffix: &str, size: usize) {
         let width = NESTED_OFFSET_SIZE;
         writer.line(format!(
-            "var tables{index} = writer.ReserveFixedVector({index}, items{index}.Length, {size}, out var ends{index});"
+            "var tables{suffix} = writer.ReserveFixedVector({position}, items{suffix}.Length, {size}, out var ends{suffix});"
         ));
         writer.line(format!(
-            "var end{index} = (uint)(ends{index}.Length + {width});"
+            "var end{suffix} = (uint)(ends{suffix}.Length + {width});"
         ));
         open_block(
             writer,
-            format!("for (var item = 0; item < items{index}.Length; item++)"),
+            format!("for (var item = 0; item < items{suffix}.Length; item++)"),
         );
         writer.line(format!(
-            "items{index}[item].PutTo(tables{index}[..{size}]);"
+            "items{suffix}[item].PutTo(tables{suffix}[..{size}]);"
         ));
-        writer.line(format!("end{index} += {size};"));
+        writer.line(format!("end{suffix} += {size};"));
         writer.line(format!(
-            "{BINARY_PRIMITIVES}.WriteUInt32LittleEndian(ends{index}, end{index});"
+            "{BINARY_PRIMITIVES}.WriteUInt32LittleEndian(ends{suffix}, end{suffix});"
         ));
-        writer.line(format!("ends{index} = ends{index}[{width}..];"));
-        writer.line(format!("tables{index} = tables{index}[{size}..];"));
+        writer.line(format!("ends{suffix} = ends{suffix}[{width}..];"));
+        writer.line(format!("tables{suffix} = tables{suffix}[{size}..];"));
         writer.close("}");
     }
 
