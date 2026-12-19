@@ -58,6 +58,7 @@ jobs:
       gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}
       package: ${{ inputs.all_paths && 'true' || steps.filter.outputs.package }}
       reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}
+      locks: ${{ inputs.all_paths && 'true' || steps.filter.outputs.locks }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -101,11 +102,93 @@ jobs:
             # own code.
             reporter:
               - "typescript/benchmarks/report/**"
+            # What the lock files record, which the locks job restores
+            # before the other jobs start, as a change of a package's version
+            # makes a lock file out of date
+            locks:
+              - ".github/workflows/csharp.yml"
+              - "csharp/Directory.Build.props"
+              - "csharp/Directory.Packages.props"
+              - "csharp/**/*.csproj"
+              - "csharp/**/packages.lock.json"
+              - "scripts/version.sh"
+
+  # A change of the packages' versions, or of the projects, restores the
+  # packages as the lock files lock them on one host before the other jobs,
+  # every one of which restores them too, start: a lock file that the change
+  # left out of date then fails here alone, with the update that it needs,
+  # rather than in every job with NU1004. Other changes skip it, and the jobs
+  # start at once.
+  locks:
+    name: Lock files
+    needs: changes
+    if: needs.changes.outputs.locks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: csharp
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      # In locked mode, as ContinuousIntegrationBuild sets it
+      - name: Restore the packages as the lock files lock them
+        id: restore
+        run: dotnet restore Tafla.slnx
+
+      # A locked restore writes a lock file that's missing, as a project's
+      # first or one that a change deletes, and succeeds. git diff doesn't
+      # show a file that git doesn't track, so status lists them.
+      - name: Check that the restore wrote no lock file
+        run: |
+          written=$(git status --porcelain --untracked-files=all -- ':(glob)**/packages.lock.json' | cut -c4-)
+          for file in $written; do
+            echo "::error file=$file::$file isn't committed, and a restore writes it. Run \`dotnet restore csharp/Tafla.slnx\` and commit it."
+          done
+          [[ -z $written ]]
+
+      # The restore that a developer runs to update the lock files, and the
+      # changes that it makes, with the lock files that it writes anew
+      - name: Show how to update the lock files
+        if: failure() && steps.restore.outcome == 'failure'
+        run: |
+          if ! dotnet restore Tafla.slnx --force-evaluate -p:RestoreLockedMode=false; then
+            echo "::error::The restore fails without the lock files too: its log says why"
+            exit 1
+          fi
+          git ls-files -z --others --exclude-standard -- ':(glob)**/packages.lock.json' |
+            xargs -0 -r git add --intent-to-add
+          if git diff --quiet -- '*packages.lock.json'; then
+            echo "::error::The restore failed, but not because a lock file is out of date: its log says why"
+            exit 1
+          fi
+          git diff --stat -- '*packages.lock.json'
+          echo "::error::The lock files are out of date. Run \`dotnet restore csharp/Tafla.slnx --force-evaluate\` and commit the lock files that it changes, as the summary shows."
+          {
+            cat <<'EOF'
+          ### The lock files that a restore updates
+
+          Run `dotnet restore csharp/Tafla.slnx --force-evaluate` and commit these changes:
+
+          ```diff
+          EOF
+            git diff -- '*packages.lock.json' | head -c 400000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   formatting:
     name: Formatting
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -137,8 +220,8 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -177,8 +260,8 @@ jobs:
   # runtime for it.
   big-endian:
     name: Test (big-endian)
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -216,8 +299,8 @@ jobs:
   # warning
   package:
     name: Package
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && (needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true') && needs.locks.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -315,8 +398,8 @@ jobs:
 
   benchmark:
     name: Benchmark
-    needs: changes
-    if: (needs.changes.outputs.csharp == 'true' || needs.changes.outputs.reporter == 'true') && !inputs.skip_benchmarks
+    needs: [changes, locks]
+    if: ${{ !cancelled() && (needs.changes.outputs.csharp == 'true' || needs.changes.outputs.reporter == 'true') && needs.locks.result != 'failure' && !inputs.skip_benchmarks }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -372,8 +455,8 @@ jobs:
   # 32 bits, and floats return on the x87 stack
   x86:
     name: Test (32-bit x86)
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
@@ -406,8 +489,8 @@ jobs:
   # the code.
   arm:
     name: Test (32-bit Arm)
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     defaults:
@@ -458,8 +541,8 @@ jobs:
   # the fuzz workflow runs them for longer every week
   fuzz:
     name: Fuzz
-    needs: changes
-    if: needs.changes.outputs.csharp == 'true'
+    needs: [changes, locks]
+    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -507,7 +590,7 @@ jobs:
   # job passed, or was skipped because the change doesn't touch C#.
   checks:
     name: C# checks
-    needs: [changes, formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
+    needs: [changes, locks, formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

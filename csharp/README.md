@@ -634,7 +634,11 @@ and the benchmarks' check that every codec reads back what it wrote. The
 tests' packages, xUnit v3 and CsCheck, the fuzz targets', SharpFuzz, and the
 libraries that the benchmarks compare tafla with, are pinned in
 `Directory.Packages.props` and locked in each project's `packages.lock.json`,
-which CI restores in locked mode. The runtime and the library of generated
+which CI restores in locked mode, on one host before its other jobs when a
+change touches them. After a change of a version, `dotnet restore
+--force-evaluate` updates every lock file that records it, including those
+of the projects that reference the one whose package changed, such as the
+benchmarks' tests. The runtime and the library of generated
 code depend on no package, and have no lock file: the SDK adds its trimming
 analyzers' package to them, at the SDK's own version, which a lock file would
 tie to one SDK. The build writes
