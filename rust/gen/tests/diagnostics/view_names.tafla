@@ -7,6 +7,8 @@ message Views {
     // `a1View` in camelCase, as `a_1_view` is
     a_1: [Point];
     a1_view: uint8;
+    // Both names clash with the view, in declaration order
+    a_1_view: uint8;
     // Java views an array of scalars in place
     values: [float32];
     values_view: uint8;

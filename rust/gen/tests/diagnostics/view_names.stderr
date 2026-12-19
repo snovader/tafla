@@ -10,26 +10,38 @@ error: `a1_view` clashes with the view of `a_1`
 9 |     a1_view: uint8;
   |     ^^^^^^^ the generated code reads `a_1` lazily with `a_1_view()`, or `a1View()` in camelCase
 
-error: `values_view` clashes with the view of `values`
-  --> view_names.tafla:12:5
+error: `a_1_view` and `a1_view` are both `a1View` in camelCase
+  --> view_names.tafla:11:5
    |
-12 |     values_view: uint8;
+11 |     a_1_view: uint8;
+   |     ^^^^^^^^ TypeScript, JavaScript, Java and Swift name fields in camelCase
+
+error: `a_1_view` clashes with the view of `a_1`
+  --> view_names.tafla:11:5
+   |
+11 |     a_1_view: uint8;
+   |     ^^^^^^^^ the generated code reads `a_1` lazily with `a_1_view()`, or `a1View()` in camelCase
+
+error: `values_view` clashes with the view of `values`
+  --> view_names.tafla:14:5
+   |
+14 |     values_view: uint8;
    |     ^^^^^^^^^^^ Java's generated code reads `values` in place with `valuesView()`
 
 error: `children_view` clashes with the view of `children`
-  --> view_names.tafla:17:5
+  --> view_names.tafla:19:5
    |
-17 |     children_view: [Item];
+19 |     children_view: [Item];
    |     ^^^^^^^^^^^^^ the generated code reads `children` lazily with `children_view()`, or `childrenView()` in camelCase
 
 error: `ItemVector` clashes with the view of a vector of `Item`
-  --> view_names.tafla:26:7
+  --> view_names.tafla:28:7
    |
-26 | table ItemVector {
+28 | table ItemVector {
    |       ^^^^^^^^^^ the generated code declares `ItemVector` to read a vector of `Item` lazily
 
 error: `PointArray` clashes with the view of an array of `Point`
-  --> view_names.tafla:30:8
+  --> view_names.tafla:32:8
    |
-30 | struct PointArray {
+32 | struct PointArray {
    |        ^^^^^^^^^^ the generated code declares `PointArray` to read an array of `Point` lazily
