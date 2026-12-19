@@ -222,7 +222,7 @@ impl<'a> Pair<'a> {
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
     #[inline(always)]
-    pub fn optional(&self) -> Result<Option<At128Vector<'a>>, DecodeError> {
+    pub fn optional_items(&self) -> Result<Option<At128Vector<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
         if position == 0 {
@@ -241,7 +241,7 @@ impl<'a> Pair<'a> {
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
     #[inline(always)]
-    pub fn required(&self) -> Result<At128Vector<'a>, DecodeError> {
+    pub fn required_items(&self) -> Result<At128Vector<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
         Ok(At128Vector {
@@ -254,9 +254,9 @@ impl<'a> Pair<'a> {
 #[derive(Clone, Debug)]
 pub struct PairFields<'a, T = At128Fields, U = At128Fields> {
     /// [`At128Fields`], or items of any type `T` whose reference converts into them
-    pub optional: Option<&'a [T]>,
+    pub optional_items: Option<&'a [T]>,
     /// [`At128Fields`], or items of any type `U` whose reference converts into them
-    pub required: &'a [U],
+    pub required_items: &'a [U],
 }
 
 impl<'a, T, U> PairFields<'a, T, U>
@@ -272,20 +272,22 @@ where
     #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(2, Pair::LAYOUT)?;
-        if let Some(value) = self.optional {
+        if let Some(value) = self.optional_items {
             sizer.add_vector(value.len());
             sizer.add_table_bytes(value.len(), At128Fields::SIZE);
         }
-        sizer.add_vector(self.required.len());
-        sizer.add_table_bytes(self.required.len(), At128Fields::SIZE);
+        sizer.add_vector(self.required_items.len());
+        sizer.add_table_bytes(self.required_items.len(), At128Fields::SIZE);
 
         let mut writer = sizer.writer()?;
-        if let Some(value) = self.optional {
+        if let Some(value) = self.optional_items {
             writer.set_fixed_vector(0, value, |item| At128Fields::to_bytes(&item.into()));
         } else {
             writer.set_absent(0);
         }
-        writer.set_fixed_vector(1, self.required, |item| At128Fields::to_bytes(&item.into()));
+        writer.set_fixed_vector(1, self.required_items, |item| {
+            At128Fields::to_bytes(&item.into())
+        });
 
         writer.into_bytes()
     }

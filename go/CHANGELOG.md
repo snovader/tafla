@@ -99,8 +99,10 @@ first commits, for code built from its source before the release.
 - The test of vectors of fixed-size tables runs the code generated from
   `rust/gen/tests/fixed_vectors.tafla`, which Go shares with C# and Rust,
   in `tests/fixedvectors`, in place of `tests/vectors.tafla`, and checks
-  items of 128 and 129 bytes too. The runtime and the generated code are
-  unchanged.
+  items of 128 and 129 bytes too. Its `Pair`'s vectors are `OptionalItems`
+  and `RequiredItems`, names long enough that tafla-gen's Rust test checks a
+  call wider than rustfmt's `fn_call_width`. The runtime and the generated
+  code are unchanged.
 
 - A layout holds its table's version, `TableLayout{}.WithVersion(1)`,
   rather than only whether the header has a slot for one, and `Versioned()`

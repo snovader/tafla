@@ -860,7 +860,9 @@ first commits, for code built from its source before the release.
   closure's body takes a block, as in
   `writer.set_fixed_vector(2, self.items, |item| {`, so that `cargo fmt`
   leaves the code that writes a vector of small tables alone. A closure
-  that doesn't fit on a line of its own takes a block too.
+  that doesn't fit on a line of its own takes a block too. The vectors of
+  `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
+  `required_items`, check it.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.
