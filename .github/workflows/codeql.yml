@@ -16,6 +16,8 @@ on:
   pull_request:
     branches:
       - main
+      # TEMPORARY (CI-16): a stacked probe PR tests the skip path; remove
+      - claude/ci-16-codeql-advanced
 
   # After the switch: every push to main, and the weekly scan, analyze every
   # language
