@@ -15,8 +15,8 @@ use std::path::Path;
 
 use common::{REPOSITORY, assert_no_differences, compare_tree};
 use generated::{
-    At32Fields, At128Fields, Batch, BatchFields, Block, Past32Fields, Past128Fields, Tagged,
-    TaggedBlock,
+    At32Fields, At128Fields, Batch, BatchFields, Block, Past32Fields, Past128ByteItemLimitFields,
+    Tagged, TaggedBlock,
 };
 use proptest::{collection::vec, option, prelude::*};
 use tafla::{BuildError, DecodeError, InPlaceTable, TableBuilder, TableLayout};
@@ -87,7 +87,7 @@ impl From<&Row> for At128Fields {
     }
 }
 
-impl From<&Row> for Past128Fields {
+impl From<&Row> for Past128ByteItemLimitFields {
     fn from(row: &Row) -> Self {
         Self {
             value: TaggedBlock::read(row).unwrap(),
@@ -189,7 +189,7 @@ proptest! {
             (fields.x, fields.y, fields.z)
         };
         let value128 = |item: &generated::At128| item.value();
-        let value129 = |item: &generated::Past128| item.value();
+        let value129 = |item: &generated::Past128ByteItemLimit| item.value();
 
         let optional = batch.optional32()?;
         prop_assert_eq!(optional.is_some(), optional32.is_some());

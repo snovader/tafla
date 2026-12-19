@@ -854,6 +854,11 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Generated Rust puts the `{` of a method whose parameters lie on lines of
+  their own on a line of its own when the line of its result is wider than
+  rustfmt allows it to share, as for the `iter()` of a vector of a table
+  whose name has 20 characters or more, so that `cargo fmt` leaves it as it
+  is. `tests/fixed_vectors.tafla`'s `Past128ByteItemLimit` checks it.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.

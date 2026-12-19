@@ -85,7 +85,7 @@ public readonly ref struct Batch
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public Past128Vector Past128 => new(_reader.GetVector(_reader.RootOffset(5)));
+    public Past128ByteItemLimitVector Past128 => new(_reader.GetVector(_reader.RootOffset(5)));
 }
 
 /// <summary>The fields of a <see cref="Batch"/>, to write.</summary>
@@ -103,7 +103,7 @@ public readonly record struct BatchFields
 
     public required global::System.ReadOnlyMemory<At128Fields> At128 { get; init; }
 
-    public required global::System.ReadOnlyMemory<Past128Fields> Past128 { get; init; }
+    public required global::System.ReadOnlyMemory<Past128ByteItemLimitFields> Past128 { get; init; }
 
     /// <summary>Writes a <see cref="Batch"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
@@ -769,12 +769,12 @@ public readonly ref struct At128Vector
     }
 }
 
-public readonly ref struct Past128
+public readonly ref struct Past128ByteItemLimit
 {
     private readonly global::Tafla.TableReader _reader;
     private readonly int _position;
 
-    internal Past128(global::Tafla.TableReader reader, int position)
+    internal Past128ByteItemLimit(global::Tafla.TableReader reader, int position)
     {
         _reader = reader;
         _position = position;
@@ -783,12 +783,12 @@ public readonly ref struct Past128
     public TaggedBlock Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 125));
 }
 
-/// <summary>The fields of a <see cref="Past128"/>, to write.</summary>
-public readonly record struct Past128Fields
+/// <summary>The fields of a <see cref="Past128ByteItemLimit"/>, to write.</summary>
+public readonly record struct Past128ByteItemLimitFields
 {
     public required TaggedBlock Value { get; init; }
 
-    /// <summary>Writes a <see cref="Past128"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 129 bytes, where its parent's writer reserved them.</summary>
+    /// <summary>Writes a <see cref="Past128ByteItemLimit"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 129 bytes, where its parent's writer reserved them.</summary>
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -796,12 +796,12 @@ public readonly record struct Past128Fields
     }
 }
 
-/// <summary>A vector of <see cref="Past128"/>s, which reads each item when it's asked for.</summary>
-public readonly ref struct Past128Vector
+/// <summary>A vector of <see cref="Past128ByteItemLimit"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct Past128ByteItemLimitVector
 {
     private readonly global::Tafla.Vector _vector;
 
-    internal Past128Vector(global::Tafla.Vector vector)
+    internal Past128ByteItemLimitVector(global::Tafla.Vector vector)
     {
         _vector = vector;
     }
@@ -812,13 +812,13 @@ public readonly ref struct Past128Vector
     /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
     /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
     /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
-    public Past128 this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
+    public Past128ByteItemLimit this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
 
     /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
     public Enumerator GetEnumerator() => new(_vector.ItemsInPlace().GetEnumerator());
 
     /// <summary>
-    /// Reads the items of a <see cref="Past128Vector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// Reads the items of a <see cref="Past128ByteItemLimitVector"/> in order. Its <see cref="MoveNext"/> throws a
     /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
     /// </summary>
     public ref struct Enumerator
@@ -832,7 +832,7 @@ public readonly ref struct Past128Vector
         }
 
         /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
-        public Past128 Current { get; private set; }
+        public Past128ByteItemLimit Current { get; private set; }
 
         /// <summary>Moves to the next item, and returns false after the last.</summary>
         /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
@@ -843,7 +843,7 @@ public readonly ref struct Past128Vector
                 return false;
             }
 
-            Current = new Past128(new global::Tafla.TableReader(_items.Current), 0);
+            Current = new Past128ByteItemLimit(new global::Tafla.TableReader(_items.Current), 0);
             return true;
         }
     }

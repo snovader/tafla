@@ -38,7 +38,7 @@ public class FixedVectorTests
                 ? optional128.AsMemory(0, count128)
                 : (ReadOnlyMemory<At128Fields>?)null,
             At128 = Reversed.Select(ToAt128).ToArray(),
-            Past128 = Reversed.Select(row => new Past128Fields { Value = new TaggedBlock(row) }).ToArray()
+            Past128 = Reversed.Select(row => new Past128ByteItemLimitFields { Value = new TaggedBlock(row) }).ToArray()
         };
 
         var builder = new TableBuilder(6);

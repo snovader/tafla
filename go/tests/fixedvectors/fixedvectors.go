@@ -113,14 +113,14 @@ func (t Batch) At128() (At128Vector, error) {
 // fails with a [*tafla.DecodeError] if the field, or the vector's count or the
 // ends of its items, lie outside the bytes. An item fails with one when it's
 // read if its own bytes are corrupt.
-func (t Batch) Past128() (Past128Vector, error) {
+func (t Batch) Past128() (Past128ByteItemLimitVector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 20)
 	if err != nil {
-		return Past128Vector{}, err
+		return Past128ByteItemLimitVector{}, err
 	}
 	vector, err := reader.GetVector(position)
-	return Past128Vector{vector: vector}, err
+	return Past128ByteItemLimitVector{vector: vector}, err
 }
 
 // BatchFields are the fields of a [Batch], to write.
@@ -130,7 +130,7 @@ type BatchFields struct {
 	Past32      []Past32Fields
 	Optional128 tafla.Optional[[]At128Fields]
 	At128       []At128Fields
-	Past128     []Past128Fields
+	Past128     []Past128ByteItemLimitFields
 }
 
 // MarshalBinary writes a [Batch] with every field but the absent optional ones,
@@ -706,13 +706,13 @@ func (v At128Vector) All() iter.Seq2[At128, error] {
 	}
 }
 
-type Past128 struct {
+type Past128ByteItemLimit struct {
 	bytes    []byte
 	position int
 }
 
 // Value fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Past128) Value() (TaggedBlock, error) {
+func (t Past128ByteItemLimit) Value() (TaggedBlock, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
@@ -725,12 +725,13 @@ func (t Past128) Value() (TaggedBlock, error) {
 	return readTaggedBlock(bytes), nil
 }
 
-// Fields reads every field of a [Past128] at once, into the [Past128Fields]
-// that it's written from, as its getters read them, and its nested tables and
-// the items of its vectors as their Fields() reads them. Its strings, and its
-// arrays and arrays of structs as their Slice() returns them, share the bytes.
-// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
-func (t Past128) Fields() (Past128Fields, error) {
+// Fields reads every field of a [Past128ByteItemLimit] at once, into the
+// [Past128ByteItemLimitFields] that it's written from, as its getters read
+// them, and its nested tables and the items of its vectors as their Fields()
+// reads them. Its strings, and its arrays and arrays of structs as their
+// Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
+// if a field lies outside the bytes.
+func (t Past128ByteItemLimit) Fields() (Past128ByteItemLimitFields, error) {
 	if t.position < 0 || t.position > len(t.bytes)-4 {
 		return t.checkedFields()
 	}
@@ -742,66 +743,67 @@ func (t Past128) Fields() (Past128Fields, error) {
 	}
 	value1 := readTaggedBlock(table[position:])
 
-	return Past128Fields{
+	return Past128ByteItemLimitFields{
 		Value: value1,
 	}, nil
 }
 
-// checkedFields reads every field of a [Past128] as its getters read them, for
-// the error of the first field that fails, where Fields' own reads fail. It
-// isn't inlined, which keeps it out of Fields' code.
+// checkedFields reads every field of a [Past128ByteItemLimit] as its getters
+// read them, for the error of the first field that fails, where Fields' own
+// reads fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Past128) checkedFields() (Past128Fields, error) {
-	var fields Past128Fields
+func (t Past128ByteItemLimit) checkedFields() (Past128ByteItemLimitFields, error) {
+	var fields Past128ByteItemLimitFields
 	var err error
 
 	if fields.Value, err = t.Value(); err != nil {
-		return Past128Fields{}, err
+		return Past128ByteItemLimitFields{}, err
 	}
 
 	return fields, nil
 }
 
-// Past128Fields are the fields of a [Past128], to write.
-type Past128Fields struct {
+// Past128ByteItemLimitFields are the fields of a [Past128ByteItemLimit], to
+// write.
+type Past128ByteItemLimitFields struct {
 	Value TaggedBlock
 }
 
-// put writes a [Past128] whole, its offsets and its fields, into the start of
-// bytes, which hold at least its 129 bytes, where its parent's writer reserved
-// them
-func (f *Past128Fields) put(bytes []byte) {
+// put writes a [Past128ByteItemLimit] whole, its offsets and its fields, into
+// the start of bytes, which hold at least its 129 bytes, where its parent's
+// writer reserved them
+func (f *Past128ByteItemLimitFields) put(bytes []byte) {
 	_ = bytes[128]
 	binary.LittleEndian.PutUint32(bytes, 4)
 	f.Value.put(bytes[4:])
 }
 
-// Past128Vector is a vector of [Past128]s, which reads each item when it's
-// asked for.
-type Past128Vector struct {
+// Past128ByteItemLimitVector is a vector of [Past128ByteItemLimit]s, which
+// reads each item when it's asked for.
+type Past128ByteItemLimitVector struct {
 	vector tafla.Vector
 }
 
 // Len returns the number of items.
-func (v Past128Vector) Len() int {
+func (v Past128ByteItemLimitVector) Len() int {
 	return v.vector.Len()
 }
 
 // Get reads item index, without reading the others. It fails with a
 // [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
 // is out of range, as indexing a slice does.
-func (v Past128Vector) Get(index int) (Past128, error) {
+func (v Past128ByteItemLimitVector) Get(index int) (Past128ByteItemLimit, error) {
 	bytes, err := v.vector.GetInPlace(index)
-	return Past128{bytes: bytes}, err
+	return Past128ByteItemLimit{bytes: bytes}, err
 }
 
 // All returns an iterator over the items, which reads each item's end once. An
 // item that fails doesn't keep the others from being read.
-func (v Past128Vector) All() iter.Seq2[Past128, error] {
-	return func(yield func(Past128, error) bool) {
+func (v Past128ByteItemLimitVector) All() iter.Seq2[Past128ByteItemLimit, error] {
+	return func(yield func(Past128ByteItemLimit, error) bool) {
 		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
-			return yield(Past128{bytes: bytes}, err)
+			return yield(Past128ByteItemLimit{bytes: bytes}, err)
 		})
 	}
 }

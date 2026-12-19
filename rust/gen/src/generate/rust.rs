@@ -2248,9 +2248,14 @@ fn open_reader_impl(writer: &mut CodeWriter, definition: &Definition) {
 /// Opens a method of an `impl` block, with its parameters on lines of their
 /// own when its signature is wider than rustfmt's `max_width`, as rustfmt
 /// breaks it
+///
+/// rustfmt then puts the `{` on a line of its own when the line of the
+/// result, with ` {`, is wider than `max_width` less the block's indentation,
+/// though the line itself starts at that indentation: at a depth of 1, when
+/// it's wider than 96 columns.
 fn open_method(writer: &mut CodeWriter, head: &str, parameters: &[&str], result: &str) {
     let signature = format!("{head}({}) -> {result} {{", parameters.join(", "));
-    if STYLE.indent.len() + signature.len() <= STYLE.width {
+    if writer.fits(&STYLE, &signature) {
         writer.open(signature);
         return;
     }
@@ -2261,7 +2266,14 @@ fn open_method(writer: &mut CodeWriter, head: &str, parameters: &[&str], result:
         writer.line(format!("{parameter},"));
     }
     writer.dedent();
-    writer.open(format!(") -> {result} {{"));
+
+    let end = format!(") -> {result} {{");
+    if writer.indentation() + end.len() <= STYLE.width - writer.indentation() {
+        writer.open(end);
+    } else {
+        writer.line(format!(") -> {result}"));
+        writer.open("{");
+    }
 }
 
 /// The calls of a chain on `root`, on one line, or each on a line of its own

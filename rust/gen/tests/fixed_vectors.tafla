@@ -1,7 +1,9 @@
 // Vectors of tables of fixed size on either side of the limits of the
 // writers that reserve a whole vector in one call: 32 bytes per item in Go,
 // and 128 in C# and Rust. Including the four-byte offsets of their fields,
-// At32 takes exactly 32 bytes, Past32 33, At128 128 and Past128 129.
+// At32 takes exactly 32 bytes, Past32 33, At128 128 and
+// Past128ByteItemLimit 129. That name, of 20 characters, is long enough that
+// rustfmt puts the `{` of its Rust vector's `iter()` on a line of its own.
 // An optional vector beside a required one of each item at a limit can be
 // present but empty, with a count, where an absent one has none.
 // C#'s serializers share one loop per item type from 256 bytes of items of
@@ -13,7 +15,7 @@ message Batch {
     past32: [Past32];
     optional128: [At128]?;
     at128: [At128];
-    past128: [Past128];
+    past128: [Past128ByteItemLimit];
 }
 
 message Pair {
@@ -37,7 +39,7 @@ table At128 {
     value: Block;
 }
 
-table Past128 {
+table Past128ByteItemLimit {
     value: TaggedBlock;
 }
 
