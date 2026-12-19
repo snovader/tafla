@@ -361,12 +361,7 @@ where
         sizer.add_table_bytes(self.items.len(), ItemFields::SIZE);
 
         let mut writer = sizer.writer()?;
-        let vector = writer.set_vector(0, self.items.len());
-        for (index, item) in self.items.iter().enumerate() {
-            let fields: ItemFields = item.into();
-            fields.write(&mut writer);
-            writer.set_item_end(vector, index);
-        }
+        writer.set_fixed_vector(0, self.items, |item| ItemFields::to_bytes(&item.into()));
 
         writer.into_bytes()
     }

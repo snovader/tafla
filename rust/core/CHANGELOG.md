@@ -14,6 +14,10 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter::set_fixed_vector()` writes the ends and bodies of a
+  vector of fixed-size tables together, for generated code.
+- `TableBuilder::with_field_capacity()` takes an estimate of the total
+  field count, including fields of tables nested in place.
 - `TableBuilder::into_bytes()`, which writes the table as `to_bytes()`
   does and consumes the builder. Unless a field owns its values, it frees
   the builder's records of its fields as a whole, rather than dropping each
@@ -97,6 +101,10 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableWriter::set_structs()` fills each struct's bytes in place,
+  avoiding iterator calls that could remain in the inner loop.
+- Scalar reads check the exact byte range of the value. Positions
+  whose end would overflow still return `DecodeError::OutOfRange`.
 - A layout holds its table's version, `TableLayout::DEFAULT.with_version(1)`,
   rather than only whether the header has a slot for one, and `versioned()`
   is gone. `TableBuilder::new()`, `TableSizer::new()` and

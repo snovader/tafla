@@ -62,8 +62,9 @@ names the field that made the table too long and the length after it.
 the schema, so it doesn't check them again. Its contract:
 
 - Fields are set in index order, each once, as the sizer added them, and
-  each vector item is followed by its `set_item_end()`. An absent field,
-  which the sizer adds nothing for, is set with `set_absent()`.
+  each vector item is followed by its `set_item_end()` unless
+  `set_fixed_vector()` writes the whole vector. An absent field, which
+  the sizer adds nothing for, is set with `set_absent()`.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the writer's bytes: one whose
@@ -85,7 +86,9 @@ whole, at positions that it works out: a nested one from its bytes, which
 the sizer's `add_table_bytes()` adds and the writer's `copy_table()` copies,
 and a message of such fields, and a string after them, into the bytes that
 `TableWriter::table_bytes()` returns with its header, without a sizer and a
-writer. Like Go's `AppendTable()`, these are for the generated code, outside
+writer. For a vector of small fixed-size tables, `set_fixed_vector()`
+writes all the ends and tables into the space the sizer counted.
+Like Go's `AppendTable()`, these are for the generated code, outside
 the compatibility promise of the rest of the API, and may change with the
 generator.
 
@@ -173,12 +176,20 @@ repository's conformance suite, which covers the whole format.
   bytes, with `set_table()` and `set_vector()`, is still what a table built
   elsewhere, or reused, needs.
 
+  If you know the total number of fields to record, construct the
+  builder with `with_field_capacity()` to save reallocations. Count the
+  root's fields, each vector item's fields and those of any other tables
+  recorded in place. Only use a count from trusted inputs. The builder
+  allocates the space immediately, and an underestimate can cost more
+  than letting the builder grow on its own.
+
   ```rust
   # use tafla::{BuildError, TableBuilder, TableLayout};
   let items = [(1.0_f32, [2.0_f32, 3.0]), (4.0, [5.0, 6.0])];
 
   // Items of a float32 and a nested table of two
-  let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+  let records = 1 + 4 * items.len();
+  let mut builder = TableBuilder::with_field_capacity(1, TableLayout::DEFAULT, records)?;
   builder.set_vector_with(items.len(), 2, |index, item| {
       let (value, pair) = items[index];
       item.set_f32(value)?;

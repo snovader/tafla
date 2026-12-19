@@ -170,24 +170,56 @@ impl<'a> TableBuilder<'a> {
         fields: usize,
         layout: TableLayout<VERSIONED>,
     ) -> Result<Self, BuildError> {
-        layout.check_version()?;
-        let header = layout.header_length(fields)?;
-
-        Ok(Self::create(fields, header, layout))
+        Self::create(fields, layout, Vec::with_capacity)
     }
 
-    /// A builder of a table of `fields` fields, whose header of `header`
-    /// bytes its layout checked
+    /// Starts a table as [`TableBuilder::new()`] does, reserving room for
+    /// `capacity` field records in all. Count the fields of the root table
+    /// and of each table recorded in place, including every vector item.
+    ///
+    /// An accurate count from trusted inputs can save reallocations. A low
+    /// estimate can cost more than leaving the builder to grow on its own.
+    /// Field records can be larger than their values. An estimate above
+    /// the offset type's field limit or a failed reservation is ignored.
+    /// The number of fields to set is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The same layout and header errors as [`TableBuilder::new()`].
+    pub fn with_field_capacity<const VERSIONED: bool>(
+        fields: usize,
+        layout: TableLayout<VERSIONED>,
+        capacity: usize,
+    ) -> Result<Self, BuildError> {
+        let offset_type = layout.offset_type();
+        let limit = offset_type.max_value() as usize >> offset_type.size_shift();
+
+        Self::create(fields, layout, |minimum| {
+            if capacity > minimum && capacity <= limit {
+                let mut values = Vec::new();
+                if values.try_reserve_exact(capacity).is_ok() {
+                    return values;
+                }
+            }
+            Vec::with_capacity(minimum)
+        })
+    }
+
+    /// Check the header before allocating for at least the root's fields.
+    /// Taking the allocation as a function keeps `new()`'s single allocation
+    /// free of the estimate and its fallback.
     #[allow(clippy::cast_possible_truncation)]
     fn create<const VERSIONED: bool>(
         fields: usize,
-        header: u32,
         layout: TableLayout<VERSIONED>,
-    ) -> Self {
+        allocate: impl FnOnce(usize) -> Vec<Recorded<'a>>,
+    ) -> Result<Self, BuildError> {
+        layout.check_version()?;
+        let header = layout.header_length(fields)?;
         let version = layout.header_version();
 
-        Self {
-            values: Vec::with_capacity(fields.max(MIN_RECORDED)),
+        Ok(Self {
+            values: allocate(fields.max(MIN_RECORDED)),
             // The header holds an offset of at least a byte per field
             fields: fields as u32,
             set: 0,
@@ -199,7 +231,7 @@ impl<'a> TableBuilder<'a> {
             offset_type: layout.offset_type(),
             alignment: Alignment::One,
             depth: 1,
-        }
+        })
     }
 
     /// Writes the table, at its exact size.

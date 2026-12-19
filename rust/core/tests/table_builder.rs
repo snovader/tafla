@@ -947,6 +947,32 @@ fn items_in_place(values: &[f32], builder: &mut TableBuilder<'_>) -> Result<Vec<
     builder.to_bytes()
 }
 
+#[test]
+fn reserving_fields_changes_neither_the_bytes_nor_the_number_of_fields_to_set() {
+    for width in [OffsetType::Uint8, OffsetType::Uint16, OffsetType::Uint32] {
+        let layout = TableLayout::DEFAULT
+            .with_offset_type(width)
+            .sized()
+            .with_version(0);
+        let mut reference = TableBuilder::new(1, layout).unwrap();
+        let bytes = items_in_place(&VALUES, &mut reference).unwrap();
+
+        for hint in [0, 1, 4, 13, 512, usize::MAX] {
+            let mut builder = TableBuilder::with_field_capacity(1, layout, hint).unwrap();
+            assert_eq!(
+                builder.to_bytes(),
+                Err(BuildError::Incomplete { fields: 1, set: 0 })
+            );
+            assert_eq!(items_in_place(&VALUES, &mut builder).unwrap(), bytes);
+            assert_eq!(
+                builder.set_u32(42),
+                Err(BuildError::TooManyFields { fields: 1 })
+            );
+            assert_eq!(builder.into_bytes().unwrap(), bytes);
+        }
+    }
+}
+
 /// Writes the vector of [`items_in_place()`] from a builder per item
 fn items_from_builders(values: &[f32]) -> Vec<u8> {
     let item = |value: f32| {
