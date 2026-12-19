@@ -237,8 +237,8 @@
 
 - name: C#'s package not running for the license
   file: .github/workflows/csharp.yml
-  replace: "if: needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true'"
-  with: "if: needs.changes.outputs.csharp == 'true'"
+  replace: "(needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true')"
+  with: "needs.changes.outputs.csharp == 'true'"
   check: job-selection
 
 - name: Rust's filter without Go's golden files
@@ -263,4 +263,28 @@
   file: .github/workflows/swift.yml
   replace: "              - \"typescript/benchmarks/report/**\"\n"
   with: "              - \"typescript/benchmarks/report/**\"\n              - \"typescript/yarn.lock\"\n"
+  check: job-selection
+
+- name: C#'s tests starting after the lock files failed to restore
+  file: .github/workflows/csharp.yml
+  replace: "    name: Test (${{ matrix.os }})\n    needs: [changes, locks]\n    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' }}"
+  with: "    name: Test (${{ matrix.os }})\n    needs: [changes, locks]\n    if: ${{ !cancelled() && needs.changes.outputs.csharp == 'true' }}"
+  check: job-selection
+
+- name: C#'s tests waiting on a lock check that a change of the packages skips
+  file: .github/workflows/csharp.yml
+  replace: "      locks: ${{ inputs.all_paths && 'true' || steps.filter.outputs.locks }}"
+  with: "      locks: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}"
+  check: changes-outputs
+
+- name: C#'s benchmark not running for a change to the reporter
+  file: .github/workflows/csharp.yml
+  replace: "(needs.changes.outputs.csharp == 'true' || needs.changes.outputs.reporter == 'true')"
+  with: "needs.changes.outputs.csharp == 'true'"
+  check: job-selection
+
+- name: C#'s package running for the license after a failed restore
+  file: .github/workflows/csharp.yml
+  replace: "(needs.changes.outputs.csharp == 'true' || needs.changes.outputs.package == 'true') && needs.locks.result != 'failure'"
+  with: "needs.changes.outputs.csharp == 'true' && needs.locks.result != 'failure' || needs.changes.outputs.package == 'true'"
   check: job-selection

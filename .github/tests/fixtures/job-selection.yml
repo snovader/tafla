@@ -3,7 +3,8 @@
 # outputs and each job's if. Neither the planner nor a job that runs always
 # to report is listed. A change of a runtime, a generator, a benchmark or the
 # reporter alone, or of several, runs different jobs, so that an output that
-# reads another's filter shows here.
+# reads another's filter shows here. A case's `fails` names jobs that fail if
+# they run, and the jobs that wait on them.
 cases:
   - workflow: csharp.yml
     name: a runtime change
@@ -34,6 +35,32 @@ cases:
     name: a change to the tests' generated C#
     paths: [csharp/tests/names/Names.cs]
     runs: [formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
+
+  - workflow: csharp.yml
+    name: a change of a package's version
+    paths: [csharp/Directory.Packages.props]
+    runs: [locks, formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
+
+  # A lock file out of date fails the restore on one host, and no job that
+  # restores the packages again starts
+  - workflow: csharp.yml
+    name: a change of a package's version that leaves a lock file out of date
+    paths: [csharp/Directory.Packages.props]
+    fails: [locks]
+    runs: [locks, gen-package]
+
+  # Nor does a job that the license or the reporter runs
+  - workflow: csharp.yml
+    name: a change of the license, the reporter and a lock file that's out of date
+    paths: [LICENSE, typescript/benchmarks/report/main.ts, csharp/tests/Tafla.Tests/packages.lock.json]
+    fails: [locks]
+    runs: [locks, gen-package]
+
+  # which run without the lock check, which they skip
+  - workflow: csharp.yml
+    name: a change of the license and the reporter
+    paths: [LICENSE, typescript/benchmarks/report/main.ts]
+    runs: [package, gen-package, benchmark]
 
   - workflow: go.yml
     name: a runtime change
