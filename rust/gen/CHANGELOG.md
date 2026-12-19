@@ -257,6 +257,8 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- C# readers use the default `TableReader` constructor for messages with
+  `uint32` offsets and no length or version in their header.
 - The C# that tafla-gen generates for a message with strings of its own
   that isn't written whole adds and writes its fields once, in private
   `AddTo()` and `WriteTo()` methods of its fields, which `SerializeInto()`

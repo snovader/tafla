@@ -37,7 +37,7 @@ fn imports_the_runtime_that_the_options_name() {
         (
             "csharp",
             "Vendor.Tafla",
-            " _reader = new global::Vendor.Tafla.TableReader(bytes, TableLayout);\n",
+            " _reader = new global::Vendor.Tafla.TableReader(bytes);\n",
         ),
     ] {
         let options = Options {
@@ -99,7 +99,7 @@ fn imports_taflas_runtimes_by_default() {
         ("swift", "\nimport Tafla\n"),
         (
             "csharp",
-            " _reader = new global::Tafla.TableReader(bytes, TableLayout);\n",
+            " _reader = new global::Tafla.TableReader(bytes);\n",
         ),
     ] {
         for file in generate("point.tafla", SCHEMA, target, &Options::default()) {

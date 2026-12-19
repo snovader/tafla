@@ -524,7 +524,7 @@ public readonly ref struct Views
     /// <summary>Reads a <see cref="Views"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Views(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the structs in place, reading each one when it's asked for.</summary>
@@ -1609,7 +1609,7 @@ public readonly ref struct Enums
     /// <summary>Reads an <see cref="Enums"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Enums(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public Color Shade => (Color)_reader.GetUInt8(_reader.RootOffset(0));

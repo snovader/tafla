@@ -17,7 +17,7 @@ public readonly ref struct Strings
     /// <summary>Reads a <see cref="Strings"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Strings(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public string S0 => _reader.GetString(_reader.RootOffset(0));

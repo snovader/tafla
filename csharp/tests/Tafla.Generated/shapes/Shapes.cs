@@ -39,7 +39,7 @@ public readonly ref struct Point
     /// <summary>Reads a <see cref="Point"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Point(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public double X => _reader.GetFloat64(_reader.RootOffset(0));
@@ -446,7 +446,7 @@ public readonly ref struct ItemList
     /// <summary>Reads an <see cref="ItemList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public ItemList(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
@@ -742,7 +742,7 @@ public readonly ref struct Task
     /// <summary>Reads a <see cref="Task"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Task(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public Priority Priority => (Priority)_reader.GetInt8(_reader.RootOffset(0));
