@@ -156,6 +156,8 @@ commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader` checks the end of a scalar against the length of the
+  span in one comparison, including for a negative position.
 - `TableBuilder.SetStructArray()` and `TableWriter.SetStructArray()` throw a
   `BuildException` of the kind `NotWholeStructs` for structs of 0 bytes, as
   for bytes that aren't a whole number of structs, and as every
