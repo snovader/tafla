@@ -423,9 +423,12 @@ for them all; its sizer adds the vector's tables at once with
 `add_fixed_vector()`. Rust writes
 such a message whole too, into the bytes that the runtime's
 `TableWriter::table_bytes()` returns with its header, and its nested tables
-of only those fields have a `SIZE` and a `to_bytes()` too, whose bytes the
-parent's writer copies whole, and whose `SIZE` its sizer adds for every item
-of a vector of them at once. TypeScript and JavaScript write such a message
+of only those fields have a `SIZE` and a `to_bytes()` too. The sizer counts
+all items of a vector of them at once. For items of up to 128 bytes,
+`TableWriter::set_fixed_vector()` reserves the ends and the tables together
+and writes each `to_bytes()` result into its slot. For larger items the
+writer copies each table and records its end separately.
+TypeScript and JavaScript write such a message
 whole too, into the bytes that the runtime's `TableWriter.tableBytes()`
 returns with its header, with the runtime's write functions. A nested table
 of only those fields has a `SIZE` and a `writeAt()`, which writes it at an
@@ -1579,6 +1582,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   scalars through more than 1,024 fields and chains of tables or structs
   more than 64 deep fail with errors that point at them, and the command writes and prints what the library generates and
   finds.
+- `tests/fixed_vectors.rs` checks and runs the generated Rust of
+  `tests/fixed_vectors.tafla`. Conversions from borrowed rows write
+  128- and 129-byte items, on either side of the fixed-vector limit.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

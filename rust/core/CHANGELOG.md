@@ -14,6 +14,8 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter::set_fixed_vector()` writes the ends and bodies of a
+  vector of fixed-size tables together, for generated code.
 - `TableBuilder::with_field_capacity()` takes an estimate of the total
   field count, including fields of tables nested in place.
 - `TableBuilder::into_bytes()`, which writes the table as `to_bytes()`

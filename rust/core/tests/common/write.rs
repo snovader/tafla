@@ -1,7 +1,7 @@
 //! Sizes and writes tables as their descriptions set them out, with
 //! `TableSizer` and `TableWriter`, which write tables nested in them in place
 
-use tafla::{Alignment, BuildError, TableSizer, TableWriter};
+use tafla::{Alignment, BuildError, OffsetType, TableSizer, TableWriter};
 
 use super::description::{
     Field, Layout, Nested, Source, Table, struct_alignment, struct_bytes, struct_size, struct_types,
@@ -128,6 +128,10 @@ impl Field {
                 sizer.add_table(self.alignment());
                 nested.table.add_nested(sizer);
             }
+            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+                sizer.add_vector(items.len());
+                sizer.add_table_bytes(items.len(), 8);
+            }
             Self::Vector(items) => {
                 sizer.add_vector(items.len());
                 for item in items {
@@ -178,6 +182,11 @@ impl Field {
             Self::Table { nested, .. } => {
                 writer.set_table(index, self.alignment());
                 nested.table.write_nested(writer);
+            }
+            // The description has no schema. Specialize one fixed layout
+            // as generated code does, including when the vector is nested.
+            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+                writer.set_fixed_vector(index, items, scalar_item_bytes);
             }
             Self::Vector(items) => {
                 let vector = writer.set_vector(index, items.len());
@@ -235,4 +244,21 @@ impl Field {
             _ => self.clone(),
         }
     }
+}
+
+/// A headerless table of one 32-bit scalar at offset four.
+fn is_scalar_item(item: &Nested) -> bool {
+    item.table.layout == Layout::headerless(OffsetType::Uint32)
+        && matches!(
+            item.table.fields.as_slice(),
+            [Field::U32(_) | Field::I32(_) | Field::F32(_)]
+        )
+}
+
+fn scalar_item_bytes(item: &Nested) -> [u8; 8] {
+    item.table
+        .to_bytes()
+        .expect("one scalar fits")
+        .try_into()
+        .expect("a four-byte offset and a four-byte scalar")
 }

@@ -64,6 +64,10 @@ const KEYWORDS: [&str; 48] = [
 /// array of their bytes is copied on the stack.
 const MAX_LAID_OUT: usize = 8192;
 
+/// The largest table to write with its vector's other items in one call.
+/// The extra array copy can outweigh the saving for wider tables.
+const MAX_FIXED_VECTOR_ITEM: usize = 128;
+
 /// Keywords that can't be raw identifiers, which names take a `_` after
 const PATH_KEYWORDS: [&str; 3] = ["crate", "self", "super"];
 
@@ -1204,6 +1208,21 @@ impl Generator<'_> {
                     ";",
                 );
                 return;
+            }
+            FieldType::Vector(table)
+                if self
+                    .fixed
+                    .table(table)
+                    .is_some_and(|size| size <= MAX_FIXED_VECTOR_ITEM) =>
+            {
+                let name = &self.schema.definition(table).name;
+                // Only recursive vector items lack a generic parameter.
+                // A fixed-size item cannot contain a vector.
+                let convert = format!("|item| {name}Fields::to_bytes(&item.into())");
+                (
+                    "set_fixed_vector".to_owned(),
+                    vec![position, text(value), text(convert)],
+                )
             }
             FieldType::Vector(_) => {
                 let count = text(format!("{value}.len()"));
