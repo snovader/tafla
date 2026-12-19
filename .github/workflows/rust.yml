@@ -133,6 +133,7 @@ jobs:
             # The runtime and what its tests read, which the jobs that test only
             # the runtime, under Miri and on a 32-bit target, run for
             runtime:
+              - ".github/actions/apt-install/action.yml"
               - ".github/workflows/rust.yml"
               - "conformance/**"
               - "rust/Cargo.lock"
@@ -355,7 +356,9 @@ jobs:
       # The 32-bit C runtime that the linker needs, so that the tests run
       # natively on the 64-bit runner
       - name: Install the 32-bit C runtime
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends gcc-multilib
+        uses: ./.github/actions/apt-install
+        with:
+          packages: gcc-multilib
 
       # The runtime's tests, including the conformance suite
       - name: Run tests on a 32-bit target

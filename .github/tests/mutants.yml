@@ -264,3 +264,9 @@
   replace: "              - \"typescript/benchmarks/report/**\"\n"
   with: "              - \"typescript/benchmarks/report/**\"\n              - \"typescript/yarn.lock\"\n"
   check: job-selection
+
+- name: C++'s filter without the action that installs its packages
+  file: .github/workflows/cpp.yml
+  replace: "              - \".github/actions/apt-install/action.yml\"\n"
+  with: ""
+  check: planning
