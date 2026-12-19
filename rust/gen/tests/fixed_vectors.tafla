@@ -1,0 +1,34 @@
+// Including the four-byte field offset, Small takes exactly 128 bytes
+// and Large takes 129.
+message Batch {
+    small: [Small]?;
+    large: [Large];
+}
+
+table Small {
+    value: Block;
+}
+
+table Large {
+    value: Tagged;
+}
+
+struct Tagged {
+    block: Block;
+    tag: uint8;
+}
+
+struct Block {
+    first: Words;
+    second: Words;
+    third: Words;
+    fourth: Words;
+    fifth: Words;
+    last: uint32;
+}
+
+struct Words {
+    a: uint64;
+    b: uint64;
+    c: uint64;
+}
