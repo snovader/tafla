@@ -532,9 +532,9 @@ fn check_view_names(declaration: &Declaration, fields: &[Field], errors: &mut Ve
     }
 }
 
-/// Only a valid field name ending in `_view` can match. Compare the part
-/// before it in camelCase, since `a_1` and `a1` coincide. Keep every match in
-/// declaration order, even when two names already clash with each other.
+/// Maps each valid `_view` field's prefix in camelCase to the full field
+/// names in declaration order. For example, `a_1_view` and `a1_view` both
+/// belong under `a1`, even though the names already clash with each other.
 fn possible_view_names(declaration: &Declaration) -> HashMap<String, Vec<&Name>> {
     let mut names: HashMap<String, Vec<&Name>> = HashMap::new();
     for field in &declaration.fields {
