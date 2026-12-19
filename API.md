@@ -163,6 +163,16 @@ and Rust's `get_str_vector_item()`, read one string with the count that a caller
 has read, as `StringVector` does in TypeScript, Python and Java, and as a
 binding of Rust's reader to another language does.
 
+## Reserving field records in Rust
+
+Rust's `TableBuilder::with_field_capacity(fields, layout, capacity)` can
+reserve the field records that the builder collects before writing the
+table. The estimate includes the root fields and the fields of tables and
+vector items recorded in place. It doesn't change the number of fields
+to set. Use a trusted count because a field record can be larger than its
+value. An estimate past the layout's field limit or a failed reservation
+falls back to the usual allocation.
+
 ## Building tables in place
 
 Each builder can record a nested table, or each item of a vector, among its
