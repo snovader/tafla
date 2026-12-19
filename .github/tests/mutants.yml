@@ -378,3 +378,27 @@
   replace: "if: inputs.save == 'true' && github.ref == 'refs/heads/main'"
   with: "if: inputs.save == 'true'"
   check: ccache
+
+- name: fuzz corpus downloading the newest without the run's token
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "        run-id: ${{ steps.find.outputs.newest-run-id }}\n        github-token: ${{ github.token }}\n"
+  with: "        run-id: ${{ steps.find.outputs.newest-run-id }}\n"
+  check: fuzz-corpus-restore
+
+- name: fuzz corpus keeping its artifact for a day
+  file: .github/actions/fuzz-corpus/action.yml
+  replace: "retention-days: 28"
+  with: "retention-days: 1"
+  check: fuzz-corpus-restore
+
+- name: ccache restoring under a key without the commit
+  file: .github/actions/ccache/action.yml
+  replace: "key: ccache-${{ inputs.name }}-${{ github.sha }}\n        restore-keys:"
+  with: "key: ccache-${{ inputs.name }}\n        restore-keys:"
+  check: ccache
+
+- name: ccache restoring the newest of another name
+  file: .github/actions/ccache/action.yml
+  replace: "restore-keys: ccache-${{ inputs.name }}-"
+  with: "restore-keys: compiler-${{ inputs.name }}-"
+  check: ccache

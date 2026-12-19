@@ -273,7 +273,7 @@ def fuzz_corpus_restore(repository: Repository, fixtures: dict[str, Any]) -> lis
         for scenario in fixture["scenarios"]:
             with temporary_directory("fuzz-corpus") as temp:
                 failures += _check_restore_scenario(
-                    action, corpus, scenario, find, temp
+                    action, fixture, corpus, scenario, find, temp
                 )
     return failures
 
@@ -297,6 +297,7 @@ def _gnu_find() -> dict[str, str] | None:
 
 def _check_restore_scenario(
     action: Mapping[str, Any],
+    fixture: Mapping[str, Any],
     corpus_spec: str,
     scenario: Mapping[str, Any],
     find: Mapping[str, str],
@@ -309,6 +310,7 @@ def _check_restore_scenario(
     where = f"fuzz corpus, {corpus_spec}, {scenario['name']}"
     path = _find_path(find, temp)
 
+    token = fixture["token"]
     found = scenario["find"]
     ids = {which: found[which] for which in ("newest", "older") if which in found}
     tried: list[str] = []
@@ -327,7 +329,14 @@ def _check_restore_scenario(
             return "success", outputs
         if kind == "actions/download-artifact":
             return _download(
-                given, ids, scenario["downloads"], tried, workspace, failures, where
+                given,
+                ids,
+                token,
+                scenario["downloads"],
+                tried,
+                workspace,
+                failures,
+                where,
             )
         if kind == "actions/upload-artifact":
             return _upload(given, workspace, uploads)
@@ -340,7 +349,7 @@ def _check_restore_scenario(
     restoring = run_composite(
         action,
         inputs={"name": name, "path": corpus_input},
-        github={"token": "fixture"},
+        github={"token": token},
         workspace=workspace,
         temp=temp,
         uses=uses,
@@ -359,7 +368,7 @@ def _check_restore_scenario(
     saving = run_composite(
         action,
         inputs={"name": name, "path": corpus_input, "save": "true"},
-        github={"token": "fixture"},
+        github={"token": token},
         workspace=workspace,
         temp=temp,
         uses=uses,
@@ -369,7 +378,13 @@ def _check_restore_scenario(
     failures += _failed_scripts(where, saving)
 
     expected_upload = (
-        [{"name": f"fuzz-corpus-v1-{name}", "files": len(inputs) + 1}]
+        [
+            {
+                "name": f"fuzz-corpus-v1-{name}",
+                "files": len(inputs) + 1,
+                "retention-days": str(fixture["retention_days"]),
+            }
+        ]
         if scenario["saves"]
         else []
     )
@@ -377,9 +392,7 @@ def _check_restore_scenario(
         "restored": restored,
         "inputs": len(inputs),
         "tried": tried,
-        "uploads": [
-            {"name": upload["name"], "files": upload["files"]} for upload in uploads
-        ],
+        "uploads": uploads,
     }
     expected = {
         "restored": scenario["restored"],
@@ -412,6 +425,7 @@ def _find_path(find: Mapping[str, str], temp: Path) -> dict[str, str]:
 def _download(
     given: Mapping[str, str],
     ids: Mapping[str, int],
+    token: str,
     outcomes: Mapping[str, str],
     tried: list[str],
     workspace: Path,
@@ -437,6 +451,12 @@ def _download(
     if given.get("run-id") != str(100 + ids[which]):
         failures.append(
             f"{where}: downloads the {which} artifact from run {given.get('run-id')!r}, rather than {100 + ids[which]}"
+        )
+    # Without the run's token, download-artifact reads only this run's
+    # artifacts, and finds none
+    if given.get("github-token") != token:
+        failures.append(
+            f"{where}: downloads the {which} artifact with the token {given.get('github-token')!r}, rather than the run's"
         )
 
     directory = workspace / given["path"]
@@ -467,7 +487,13 @@ def _upload(
     ]
     if not files and given.get("if-no-files-found") == "error":
         return "failure", {}
-    uploads.append({"name": given["name"], "files": len(files)})
+    uploads.append(
+        {
+            "name": given["name"],
+            "files": len(files),
+            "retention-days": given.get("retention-days"),
+        }
+    )
     return "success", {}
 
 
@@ -511,6 +537,13 @@ def _check_ccache_restore(
     stubs_dir.mkdir()
     stubs = Stubs(stubs_dir, {"ccache": []})
     restored = case["restored"]
+    # The cache the case restores matches only a request for this build's
+    # key under the commit, or else for the build's newest
+    requested = {
+        "key": f"ccache-{case['build']}-{fixture['sha']}",
+        "restore-keys": f"ccache-{case['build']}-",
+    }
+    failures: list[str] = []
 
     def uses(
         step: Mapping[str, Any], given: dict[str, str]
@@ -519,6 +552,9 @@ def _check_ccache_restore(
             raise ValueError(
                 f"the ccache action restores with {step['uses']}, which the fixture doesn't answer"
             )
+        request = {input: given.get(input) for input in requested}
+        if request != requested:
+            failures.append(f"{where}: restores {request}, rather than {requested}")
         if restored:
             (workspace / given["path"]).mkdir()
             (workspace / given["path"] / "object").write_text("object")
@@ -534,7 +570,7 @@ def _check_ccache_restore(
         env={},
         path=stubs.env(),
     )
-    failures = _failed_scripts(where, taken)
+    failures += _failed_scripts(where, taken)
     kept = (workspace / ".ccache").exists()
     warned = any("::warning::" in step.result.stdout for step in taken if step.result)
     got = {"keeps": kept, "warns": warned}
