@@ -492,6 +492,8 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- Swift sizes a vector of fixed-size tables in one call, with the
+  runtime's new `TableSizer.addVector(count:tableSize:)`.
 - Swift structs write their standalone bytes with the same stores as
   structs in a table. This requires a runtime with
   `StructWriter.bytes(of:size:_:)`.

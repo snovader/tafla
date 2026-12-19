@@ -262,11 +262,6 @@ public struct RangeFields: Hashable, Sendable {
     }
 
     /// Adds a `Range` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addUInt32()
@@ -1205,10 +1200,7 @@ public struct SpanFields: Hashable, Sendable {
         self.range.add(to: &sizer)
         sizer.addTable(alignment: FrameFields.alignment)
         self.frame.add(to: &sizer)
-        sizer.addVector(count: self.ranges.count)
-        for item in self.ranges {
-            item.add(to: &sizer)
-        }
+        sizer.addVector(count: self.ranges.count, tableSize: 16)
 
         return try sizer.bytes { writer in
             writer.setString(0, self.name)

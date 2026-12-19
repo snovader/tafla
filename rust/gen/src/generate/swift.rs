@@ -30,12 +30,11 @@
 //! are, so that the root's layout, a constant in its `serialize()`, is the
 //! layout of the tables nested in it too: out of line, each nested table
 //! loads the writer's offset type and switches on it at each field. So is the
-//! `add(to:)` of a table that a vector holds, or that is nested in one, which
-//! its parent calls for each item. The `add(to:)` of a table that's sized
+//! `add(to:)` of a variable-size vector item and the tables nested in it,
+//! which its parent calls for each item. The `add(to:)` of a table that's sized
 //! once is left to the optimizer: forced inline, that of a document's columns
 //! made its `serialize()` some 5% slower, though shorter, in the time of the
-//! runtime's array writes that followed it. The rule is one for each table,
-//! not for each field that holds it, so a table that a vector holds has its
+//! runtime's array writes that followed it. A table sized per item has its
 //! `add(to:)` forced inline where it's nested once too. A table that holds
 //! itself, or whose code with that of the tables inlined into it writes many
 //! fields, is left to the optimizer, as C++'s are.
@@ -64,10 +63,11 @@
 //! A field that may be missing, optional or added `since` a version, reads as
 //! `nil`, the views of its bytes too, since `Optional` holds a nonescapable
 //! view and keeps its lifetime, or as a scalar's default, with `has<Field>`.
-//! Swift writes every table field by field, through the sizer and the writer,
-//! so no table is written or read whole without the checks.
+//! For a vector of tables of fixed size, the sizer counts all the items
+//! at once. Other tables go through the sizer field by field.
 
-use super::inlining::{inlined_tables, sized_per_item};
+use super::fixed::FixedSizes;
+use super::inlining::{in_vector_items, inlined_tables};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
@@ -167,10 +167,12 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
+    let fixed = FixedSizes::new(schema, i32::MAX as usize);
     let generator = Generator {
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS),
-        sized_per_item: sized_per_item(schema),
+        sized_per_item: in_vector_items(schema, |index| fixed.table(index).is_none()),
+        fixed,
     };
 
     let mut writer = CodeWriter::new(STYLE.indent);
@@ -233,6 +235,8 @@ struct Generator<'a> {
     /// Whether each table's parent sizes it for each item of a vector, so that
     /// its `add(to:)` is forced inline too if its `write(to:)` is
     sized_per_item: Vec<bool>,
+    /// Table sizes that fit a Swift `Int` even on 32-bit hosts
+    fixed: FixedSizes,
 }
 
 /// How a getter reads its field
@@ -856,11 +860,17 @@ impl Generator<'_> {
                 ));
                 writer.line(format!("{value}.add(to: &sizer)"));
             }
-            FieldType::Vector(_) => {
-                writer.line(format!("sizer.addVector(count: {value}.count)"));
-                writer.open(format!("for item in {value} {{"));
-                writer.line("item.add(to: &sizer)");
-                writer.close("}");
+            FieldType::Vector(index) => {
+                if let Some(size) = self.fixed.table(index) {
+                    writer.line(format!(
+                        "sizer.addVector(count: {value}.count, tableSize: {size})"
+                    ));
+                } else {
+                    writer.line(format!("sizer.addVector(count: {value}.count)"));
+                    writer.open(format!("for item in {value} {{"));
+                    writer.line("item.add(to: &sizer)");
+                    writer.close("}");
+                }
             }
         }
     }

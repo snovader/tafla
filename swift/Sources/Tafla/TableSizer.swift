@@ -9,8 +9,9 @@
 /// what decides its length: nothing for a scalar, the count of an array, the
 /// string itself. A nested table is added with ``addTable(alignment:)``, and
 /// a vector with ``addVector(count:)``, and the fields of each such table
-/// then follow between ``startTable(fields:)`` and ``endTable(_:)``. The
-/// sizer pads arrays and nested tables as `TableBuilder` does, so a writer
+/// then follow between ``startTable(fields:)`` and ``endTable(_:)``. Where the
+/// tables have a fixed size, ``addVector(count:tableSize:)`` counts them too.
+/// The sizer pads arrays and nested tables as `TableBuilder` does, so a writer
 /// that takes the same fields in the same order writes each where the sizer
 /// counted it. A field left out, which `TableWriter.setAbsent(_:)` writes,
 /// isn't added: it takes no bytes but its offset, which the table's number
@@ -354,6 +355,16 @@ public struct TableSizer: Sendable {
     @inline(__always)
     public mutating func addVector(count: Int) {
         add(vectorBytes(count: count, width: layout.offsetSize))
+    }
+
+    /// Adds a vector of `count` tables of `tableSize` bytes each, including
+    /// each table's offsets. Neither may be negative. This counts the whole
+    /// field, so the caller doesn't add each table's fields separately.
+    @inlinable
+    @inline(__always)
+    public mutating func addVector(count: Int, tableSize: Int) {
+        addVector(count: count)
+        add(length(of: count, size: tableSize))
     }
 
     /// Adds a field of `byteLength` bytes, without padding
