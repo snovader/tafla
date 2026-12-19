@@ -1187,10 +1187,7 @@ impl Generator<'_> {
                     vec![
                         position,
                         text(value),
-                        closure(
-                            "|item|",
-                            call(format!("{structure}::to_bytes"), vec![text("item.into()")]),
-                        ),
+                        struct_bytes(structure),
                         text(format!("{structure}::ALIGNMENT")),
                     ],
                 )
@@ -1221,11 +1218,9 @@ impl Generator<'_> {
                 let name = &self.schema.definition(table).name;
                 // Only recursive vector items lack a generic parameter.
                 // A fixed-size item cannot contain a vector.
-                let to_bytes = format!("{name}Fields::to_bytes");
-                let convert = closure("|item|", call(to_bytes, vec![text("&item.into()")]));
                 (
                     "set_fixed_vector".to_owned(),
-                    vec![position, text(value), convert],
+                    vec![position, text(value), table_bytes(name)],
                 )
             }
             FieldType::Vector(_) => {
@@ -2252,6 +2247,20 @@ fn open_reader_impl(writer: &mut CodeWriter, definition: &Definition) {
 /// Opens a method of an `impl` block, with its parameters on lines of their
 /// own when its signature is wider than rustfmt's `max_width`, as rustfmt
 /// breaks it
+/// The closure that converts an item of an array of structs into the bytes
+/// of `structure`
+fn struct_bytes(structure: &str) -> Expr {
+    let function = format!("{structure}::to_bytes");
+    closure("|item|", call(function, vec![text("item.into()")]))
+}
+
+/// The closure that converts an item of a vector of fixed-size tables into
+/// the bytes of `table`'s fields
+fn table_bytes(table: &str) -> Expr {
+    let function = format!("{table}Fields::to_bytes");
+    closure("|item|", call(function, vec![text("&item.into()")]))
+}
+
 fn open_method(writer: &mut CodeWriter, head: &str, parameters: &[&str], result: &str) {
     let signature = format!("{head}({}) -> {result} {{", parameters.join(", "));
     if STYLE.indent.len() + signature.len() <= STYLE.width {
@@ -2531,13 +2540,17 @@ mod tests {
         writer.finish()
     }
 
-    /// `writer.<method>(position, value, ...)` with a closure that converts
-    /// each item of `value` with `function`
-    fn vector_call(method: &str, value: &str, function: &str, after: &[&str]) -> Expr {
-        let convert = closure("|item|", call(function, vec![text("&item.into()")]));
-        let mut arguments = vec![text("4"), text(value), convert];
-        arguments.extend(after.iter().map(|&argument| text(argument)));
-        call(format!("writer.{method}"), arguments)
+    /// `writer.set_fixed_vector(4, value, ...)` of items of `table`
+    fn fixed_vector(value: &str, table: &str) -> Expr {
+        let arguments = vec![text("4"), text(value), table_bytes(table)];
+        call("writer.set_fixed_vector", arguments)
+    }
+
+    /// `writer.set_structs(4, value, ...)` of items of `structure`
+    fn structs(value: &str, structure: &str) -> Expr {
+        let alignment = text(format!("{structure}::ALIGNMENT"));
+        let arguments = vec![text("4"), text(value), struct_bytes(structure), alignment];
+        call("writer.set_structs", arguments)
     }
 
     /// Calls with closures, as rustfmt formats them: a last closure
@@ -2547,12 +2560,11 @@ mod tests {
     /// that doesn't fit on its line takes a block.
     #[test]
     fn test_statement_writes_closures_as_rustfmt_does() {
-        let fields = "Item128Fields::to_bytes";
-        let long = "Item12812345678901234567890123456789012345678901234567890123::to_bytes";
+        let long = "Item12812345678901234567890123456789012345678901234567890123";
         let cases = [
             (
                 2,
-                vector_call("set_fixed_vector", "self.items128", fields, &[]),
+                fixed_vector("self.items128", "Item128"),
                 "        writer.set_fixed_vector(4, self.items128, |item| {
             Item128Fields::to_bytes(&item.into())
         });",
@@ -2560,14 +2572,14 @@ mod tests {
             // Arguments as wide as fn_call_width, and a column wider
             (
                 2,
-                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(42)), fields, &[]),
+                fixed_vector(&format!("self.{}", "x".repeat(42)), "Item128"),
                 "        writer.set_fixed_vector(4, self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, |item| {
             Item128Fields::to_bytes(&item.into())
         });",
             ),
             (
                 2,
-                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(43)), fields, &[]),
+                fixed_vector(&format!("self.{}", "x".repeat(43)), "Item128"),
                 "        writer.set_fixed_vector(
             4,
             self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
@@ -2578,14 +2590,14 @@ mod tests {
             // wider
             (
                 4,
-                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(40)), fields, &[]),
+                fixed_vector(&format!("self.{}", "x".repeat(40)), "Item128"),
                 "                writer.set_fixed_vector(4, self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, |item| {
                     Item128Fields::to_bytes(&item.into())
                 });",
             ),
             (
                 4,
-                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(41)), fields, &[]),
+                fixed_vector(&format!("self.{}", "x".repeat(41)), "Item128"),
                 "                writer.set_fixed_vector(
                     4,
                     self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
@@ -2595,24 +2607,24 @@ mod tests {
             // A closure before the last argument, which doesn't overflow
             (
                 2,
-                vector_call("set_structs", "self.items128", fields, &["Item128::ALIGNMENT"]),
+                structs("self.items128", "Item128"),
                 "        writer.set_structs(
             4,
             self.items128,
-            |item| Item128Fields::to_bytes(&item.into()),
+            |item| Item128::to_bytes(item.into()),
             Item128::ALIGNMENT,
         );",
             ),
             (
                 2,
-                vector_call("set_structs", "self.items128", long, &["Item128::ALIGNMENT"]),
+                structs("self.items128", long),
                 "        writer.set_structs(
             4,
             self.items128,
             |item| {
-                Item12812345678901234567890123456789012345678901234567890123::to_bytes(&item.into())
+                Item12812345678901234567890123456789012345678901234567890123::to_bytes(item.into())
             },
-            Item128::ALIGNMENT,
+            Item12812345678901234567890123456789012345678901234567890123::ALIGNMENT,
         );",
             ),
         ];
