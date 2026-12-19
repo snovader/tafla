@@ -173,12 +173,20 @@ repository's conformance suite, which covers the whole format.
   bytes, with `set_table()` and `set_vector()`, is still what a table built
   elsewhere, or reused, needs.
 
+  If you know the total number of fields to record, construct the
+  builder with `with_field_capacity()` to save reallocations. Count the
+  root's fields, each vector item's fields and those of any other tables
+  recorded in place. Only use a count from trusted inputs. The builder
+  allocates the space immediately, and an underestimate can cost more
+  than letting the builder grow on its own.
+
   ```rust
   # use tafla::{BuildError, TableBuilder, TableLayout};
   let items = [(1.0_f32, [2.0_f32, 3.0]), (4.0, [5.0, 6.0])];
 
   // Items of a float32 and a nested table of two
-  let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+  let records = 1 + 4 * items.len();
+  let mut builder = TableBuilder::with_field_capacity(1, TableLayout::DEFAULT, records)?;
   builder.set_vector_with(items.len(), 2, |index, item| {
       let (value, pair) = items[index];
       item.set_f32(value)?;
