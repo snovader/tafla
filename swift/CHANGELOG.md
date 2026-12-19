@@ -259,6 +259,9 @@ The first release.
 
 ### Changed
 
+- `TableBuilder` inlines the final update of a table or vector recorded
+  in place, so the compiler can specialize the padding and length
+  calculations for each kind of field.
 - Documented how to use `TableWriter.writeStruct(size:)` to write the
   offsets and fields of a fixed-size vector item together.
 
