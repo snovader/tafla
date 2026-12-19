@@ -20,8 +20,13 @@ use crate::model::{Definition, FieldType, Schema, strongly_connected_components}
 /// and the code of the others is that of their own fields, with that of the
 /// tables they inline, so that the code of a schema grows linearly with its
 /// definitions. Each target sets `max_fields` by the length of the code that
-/// writes a field.
-pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
+/// writes a field. `count_item` selects the vector items whose fields
+/// count towards the limit. The vector itself always counts as a field.
+pub fn inlined_tables(
+    schema: &Schema,
+    max_fields: usize,
+    count_item: impl Fn(usize) -> bool,
+) -> Vec<bool> {
     let recursive = recursive_tables(schema);
 
     // The fields that each table's functions write, counted after those of
@@ -47,6 +52,7 @@ pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
                 .fields
                 .iter()
                 .map(|field| match field.field_type {
+                    FieldType::Vector(table) if !count_item(table) => 1,
                     FieldType::Table(table) | FieldType::Vector(table) => match fields[table] {
                         Some(inlined) if inlined <= max_fields => inlined.saturating_add(1),
                         _ => 1,

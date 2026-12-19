@@ -871,8 +871,9 @@ even where the same table occurs once. For tables only ever sized once,
 the optimizer decides. Forcing a document's columns inline made its
 serialization some 5% slower. A table that holds itself, or whose methods
 write more than 8 fields with those of the tables inlined into them, is left
-to the optimizer, so the code of deeply nested tables grows linearly.
-A struct reads itself from the start of bytes with
+to the optimizer, so the code of deeply nested tables grows linearly. A
+vector of fixed-size tables counts as one field because its item writer
+isn't forced inline. A struct reads itself from the start of bytes with
 `init(_:)`, writes itself with `serialize()` and writes an array of structs
 with `serializeArray(_:)`.
 
