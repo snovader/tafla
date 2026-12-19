@@ -40,6 +40,7 @@ too. CI runs it on Python 3.12, the oldest that it supports.
 | `changes-outputs` | each changes job's outputs, with each filter set alone, and with a call's `all_paths` | |
 | `job-selection` | which jobs a change runs, through the filter, the outputs and each job's `if` | `job-selection.yml` |
 | `aggregate` | each required result, found by name, with its jobs' results set, and any observer beside it | `aggregate.yml` |
+| `codeql-plan` | the CodeQL workflow's plan step, with `gh` stubbed, from the files between a pull request event's base and head commits, on a rerun after the pull request moved on too | `codeql-plan.yml` |
 | `workflow-run-names` | each `workflow_run` trigger's names, as GitHub's filter patterns, such as `C\+\+` | |
 | `release-plan` | the release's plan of a pull request, on a commit of each change | `release-plan.yml` |
 | `dispatch-plan` | the release's plan of a manual run, for each package, ref, dry run and version | `dispatch-plan.yml` |

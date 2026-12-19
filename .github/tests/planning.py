@@ -1,6 +1,7 @@
 """Checks of what the workflows decide to run: each language workflow's
-changes job, its required result, the release's plan of a pull request, and
-the names that a workflow_run trigger waits on."""
+changes job, its required result, the CodeQL workflow's analyses of a pull
+request, the release's plan of a pull request, and the names that a
+workflow_run trigger waits on."""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from checks import check
 from expressions import evaluate, interpolate_value, to_string
 from harness import (
     Repository,
+    StepResult,
+    Stubs,
     git,
     needs_of,
     run_step,
@@ -391,6 +394,80 @@ def _check_aggregate_case(
             verb = "passed" if outcome.passed else "failed"
             failures.append(f"{file}: the result {verb} when {case['name']}: {results}")
     return failures
+
+
+@check("codeql-plan")
+def codeql_plan(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
+    """The CodeQL workflow's plan step, with gh stubbed, chooses its analyses
+    from the files between a pull request event's base and head commits, and
+    every analysis for any other event. The analyses are those of the analyze
+    job's matrix, from the plan's output, in the order of its fallback."""
+    workflow = repository.workflow("codeql.yml")
+    fixture = fixtures["codeql-plan"]
+    step = step_by(workflow["jobs"]["plan"], id="plan")
+    include = workflow["jobs"]["analyze"]["strategy"]["matrix"]["include"]
+    languages = _codeql_matrix(include, "")
+
+    failures = []
+    for case in fixture["cases"]:
+        with temporary_directory("codeql-plan") as temp:
+            result = _run_codeql_plan(repository, step, fixture, case, temp)
+        if result.exit_code != 0:
+            failures.append(
+                f"codeql.yml, {case['name']}: exited {result.exit_code}: {result.output.strip()}"
+            )
+            continue
+
+        included = _codeql_matrix(include, result.outputs.get("include", ""))
+        expected = [
+            language for language in languages if language not in case["skipped"]
+        ]
+        if included != expected:
+            failures.append(
+                f"codeql.yml, {case['name']}: plans {included}, rather than {expected}"
+            )
+    return failures
+
+
+def _codeql_matrix(include: str, planned: str) -> list[str]:
+    contexts = {"needs": {"plan": {"outputs": {"include": planned}}}}
+    return [entry["language"] for entry in interpolate_value(include, contexts)]
+
+
+def _run_codeql_plan(
+    repository: Repository,
+    step: dict[str, Any],
+    fixture: dict[str, Any],
+    case: dict[str, Any],
+    temp: Path,
+) -> StepResult:
+    name = fixture["repository"]
+    rules = [
+        {"args": ["api", f"repos/{name}/{endpoint}"], "stdout": stdout}
+        for endpoint, stdout in fixture["responses"].items()
+    ]
+    rules += [
+        {"args": ["api", "--paginate", f"repos/{name}/{endpoint}"], "stdout": stdout}
+        for endpoint, stdout in fixture["responses"].items()
+    ]
+    stubs_dir = temp / "stubs"
+    stubs_dir.mkdir()
+    stubs = Stubs(stubs_dir, {"gh": rules})
+
+    event: dict[str, Any] = {}
+    if "head" in case:
+        event["pull_request"] = {
+            "number": 7,
+            "base": {"sha": fixture["base"]},
+            "head": {"sha": case["head"]},
+            "changed_files": case["changed_files"],
+        }
+    contexts = {
+        "github": {"repository": name, "token": "fixture-token", "event": event}
+    }
+    return run_step(
+        step, contexts=contexts, cwd=repository.root, temp=temp, env=stubs.env()
+    )
 
 
 @check("workflow-run-names")

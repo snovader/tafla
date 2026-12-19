@@ -264,3 +264,15 @@
   replace: "              - \"typescript/benchmarks/report/**\"\n"
   with: "              - \"typescript/benchmarks/report/**\"\n              - \"typescript/yarn.lock\"\n"
   check: job-selection
+
+- name: CodeQL's plan reading the pull request's latest files
+  file: .github/workflows/codeql.yml
+  replace: 'gh api "repos/$REPOSITORY/compare/$BASE_SHA...$HEAD_SHA?per_page=1"'
+  with: 'gh api --paginate "repos/$REPOSITORY/pulls/7/files?per_page=100"'
+  check: codeql-plan
+
+- name: CodeQL's plan without the event's count of files
+  file: .github/workflows/codeql.yml
+  replace: '--changed-files "$CHANGED_FILES"'
+  with: '--changed-files 1'
+  check: codeql-plan
