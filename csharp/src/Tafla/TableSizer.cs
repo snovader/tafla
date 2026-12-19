@@ -338,10 +338,11 @@ public struct TableSizer
 
     /// <summary>
     /// Adds <paramref name="count"/> nested tables of <paramref name="size"/> bytes each, whose fields'
-    /// sizes their schema fixes, which their writer lays out itself and writes whole into the bytes
-    /// that <see cref="TableWriter.ReserveTableBytes"/> returns: a field's table, after
-    /// <see cref="AddTable"/>, or a vector's items of the same length, after <see cref="AddVector"/>. It
-    /// takes the place of each table's <see cref="StartTable"/>, adders and <see cref="EndTable"/>.
+    /// sizes their schema fixes. Add a field's table after <see cref="AddTable"/>, or a vector's
+    /// items of the same length after <see cref="AddVector"/>. The writer reserves a whole table
+    /// with <see cref="TableWriter.ReserveTableBytes"/> or all the items and their ends together
+    /// with <see cref="TableWriter.ReserveFixedVector"/>. This takes the place of each table's
+    /// <see cref="StartTable"/>, adders and <see cref="EndTable"/>.
     /// </summary>
     /// <remarks>
     /// It's for the code that tafla-gen generates, as Go's <c>AddTableBytes()</c> and Rust's

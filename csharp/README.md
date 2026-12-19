@@ -280,11 +280,16 @@ has a fixed length, and code that lays it out itself, as tafla-gen's does,
 writes it whole rather than field by field. `AddTableBytes()` adds tables of
 one length in place of their fields, every item of a vector of them at once,
 and `ReserveTableBytes()` returns each one's bytes, for the caller to write
-its offsets and its fields at the positions that it works out. A message of
-such fields, and a string after them, is written whole without a sizer and a
-writer, into the bytes that `TableWriter.CreateTableBytes()` returns with
-its header, once the string's length in UTF-8 is known, which
-`TableSizer.Utf8Length()` counts. On an Apple M2
+its offsets and its fields at the positions that it works out. For a
+vector of small fixed-size tables, generated code instead uses
+`ReserveFixedVector()` to write the count and reserve two spans, one for
+the ends and another for the tables. The caller fills both spans, including
+the ends relative to the start of the vector.
+
+A message of fixed-size fields followed by a string is written whole,
+without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted
+the string's bytes, `TableWriter.CreateTableBytes()` returns the bytes for
+the message with its header already written. On an Apple M2
 Pro with .NET 10, tafla-gen's code wrote a vector of 100 tables of a
 `float32` and a nested table of two `float32`s in 0.31 of the time that
 writing each field took, and a table of three 8-byte scalars and a 16-byte
@@ -536,7 +541,7 @@ throw the argument exceptions of .NET's own APIs:
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
 | `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `WrittenBytes()`, `ToArray()` and nesting the builder throw `InvalidOperationException` |
 | `new TableSizer()`                              | `ArgumentOutOfRangeException` for a negative number of fields |
-| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
+| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields, table size or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |

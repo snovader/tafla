@@ -14,6 +14,8 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter.ReserveFixedVector()` writes a vector's count and
+  reserves its ends and its fixed-size tables in two spans.
 - `TableBuilder.WrittenBytes()` returns a read-only span over the finished
   table without the copy that `ToArray()` makes.
 - `TableBuilder(int fields, TableLayout layout, int payloadCapacity)`

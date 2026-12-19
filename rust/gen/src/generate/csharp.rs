@@ -46,8 +46,8 @@ use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Scalar, ScalarValue, Schema,
 };
 use crate::naming::pascal_case;
 
@@ -59,6 +59,10 @@ const INDENT: &str = "    ";
 /// The longest table that the generated code lays out itself, whose
 /// positions an `int` holds, as spans of bytes count them
 const MAX_LAID_OUT: usize = i32::MAX as usize;
+
+/// Reserve both the ends and the tables together through this item size.
+/// On .NET 10 separate reservations were faster for some wider tables.
+const MAX_FIXED_VECTOR_ITEM: usize = 128;
 
 /// The most room that the runtime's `BufferWriterTable` asks a buffer writer
 /// for, its `MaxRoom`, the most bytes of a .NET array
@@ -2083,28 +2087,60 @@ impl Generator<'_> {
                 }
             }
             FieldType::Vector(table) => {
-                let write = match self.fixed.table(table) {
-                    Some(size) => {
-                        format!("items{index}[item].PutTo(writer.ReserveTableBytes({size}));")
-                    }
-                    None => format!("items{index}[item].WriteTo(ref writer{});", strings(table)),
-                };
                 writer.line(format!("var items{index} = {value}.Span;"));
-                writer.line(format!(
-                    "var vector{index} = writer.SetVector({index}, items{index}.Length);"
-                ));
-                writer.line(format!(
-                    "for (var item = 0; item < items{index}.Length; item++)"
-                ));
-                writer.line("{");
-                writer.indent();
-                writer.line(write);
-                writer.line(format!("writer.SetItemEnd(vector{index}, item);"));
-                writer.close("}");
+                Self::write_vector(writer, index, self.fixed.table(table), strings(table));
                 return;
             }
         };
         writer.line(call);
+    }
+
+    /// Writes each item and its end. Small fixed items share a reservation.
+    fn write_vector(writer: &mut CodeWriter, index: usize, size: Option<usize>, strings: &str) {
+        if let Some(bytes) = size.filter(|&n| n <= MAX_FIXED_VECTOR_ITEM) {
+            Self::write_fixed_vector(writer, index, bytes);
+            return;
+        }
+        let write = match size {
+            Some(bytes) => format!("items{index}[item].PutTo(writer.ReserveTableBytes({bytes}));"),
+            None => format!("items{index}[item].WriteTo(ref writer{strings});"),
+        };
+        writer.line(format!(
+            "var vector{index} = writer.SetVector({index}, items{index}.Length);"
+        ));
+        open_block(
+            writer,
+            format!("for (var item = 0; item < items{index}.Length; item++)"),
+        );
+        writer.line(write);
+        writer.line(format!("writer.SetItemEnd(vector{index}, item);"));
+        writer.close("}");
+    }
+
+    /// Writes a vector of fixed tables into the two ranges reserved for
+    /// its ends and its tables, advancing both after each item.
+    fn write_fixed_vector(writer: &mut CodeWriter, index: usize, size: usize) {
+        let width = NESTED_OFFSET_SIZE;
+        writer.line(format!(
+            "var tables{index} = writer.ReserveFixedVector({index}, items{index}.Length, {size}, out var ends{index});"
+        ));
+        writer.line(format!(
+            "var end{index} = (uint)(ends{index}.Length + {width});"
+        ));
+        open_block(
+            writer,
+            format!("for (var item = 0; item < items{index}.Length; item++)"),
+        );
+        writer.line(format!(
+            "items{index}[item].PutTo(tables{index}[..{size}]);"
+        ));
+        writer.line(format!("end{index} += {size};"));
+        writer.line(format!(
+            "{BINARY_PRIMITIVES}.WriteUInt32LittleEndian(ends{index}, end{index});"
+        ));
+        writer.line(format!("ends{index} = ends{index}[{width}..];"));
+        writer.line(format!("tables{index} = tables{index}[{size}..];"));
+        writer.close("}");
     }
 
     /// A struct: a `readonly record struct` of its scalars and structs, read
