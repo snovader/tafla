@@ -104,6 +104,10 @@ pub enum Expr {
     Call(String, Vec<Expr>),
     /// An object literal of `key: value` entries, which oxfmt hugs
     Object(Vec<(String, String)>),
+    /// A Rust closure of its parameters, such as `|item|`, and its body,
+    /// which rustfmt puts in a block when it doesn't fit, and overflows from
+    /// the end of a call's arguments
+    Closure(String, Box<Self>),
 }
 
 pub fn text(text: impl Into<String>) -> Expr {
@@ -114,7 +118,15 @@ pub fn call(callee: impl Into<String>, arguments: Vec<Expr>) -> Expr {
     Expr::Call(callee.into(), arguments)
 }
 
+pub fn closure(parameters: impl Into<String>, body: Expr) -> Expr {
+    Expr::Closure(parameters.into(), Box::new(body))
+}
+
 impl Expr {
+    const fn is_closure(&self) -> bool {
+        matches!(self, Self::Closure(..))
+    }
+
     pub fn flat(&self) -> String {
         let mut output = String::new();
         self.write_flat(&mut output);
@@ -144,6 +156,11 @@ impl Expr {
                     write_object_entry(output, key, value);
                 }
                 output.push_str(" }");
+            }
+            Self::Closure(parameters, body) => {
+                output.push_str(parameters);
+                output.push(' ');
+                body.write_flat(output);
             }
         }
     }
@@ -204,6 +221,9 @@ impl Style {
                 lines.push(format!("}}{suffix}"));
                 lines
             }
+            Expr::Closure(parameters, body) => {
+                self.block(format!("{prefix}{parameters} {{"), body, suffix, inner)
+            }
             Expr::Call(callee, arguments) => {
                 // Hug a lone object, as Prettier and oxfmt do
                 if let [Expr::Object(_)] = arguments.as_slice() {
@@ -213,6 +233,10 @@ impl Style {
                         &format!("){suffix}"),
                         width,
                     );
+                }
+                if let Some(lines) = self.overflow_closure(prefix, callee, arguments, suffix, width)
+                {
+                    return lines;
                 }
 
                 let mut lines = vec![format!("{prefix}{callee}(")];
@@ -239,6 +263,55 @@ impl Style {
                 lines
             }
         }
+    }
+
+    /// A call whose last argument is its only closure, with the other
+    /// arguments on the call's line and the closure's body in a block, as
+    /// rustfmt writes it when that line and its arguments fit
+    fn overflow_closure(
+        &self,
+        prefix: &str,
+        callee: &str,
+        arguments: &[Expr],
+        suffix: &str,
+        width: usize,
+    ) -> Option<Vec<String>> {
+        // rustfmt overflows the last argument only if it's the call's one closure
+        let (Expr::Closure(parameters, body), leading) = arguments.split_last()? else {
+            return None;
+        };
+        if leading.iter().any(Expr::is_closure) {
+            return None;
+        }
+
+        let mut first = String::new();
+        for argument in leading {
+            argument.write_flat(&mut first);
+            first.push_str(", ");
+        }
+        first.push_str(parameters);
+        first.push_str(" {");
+
+        // rustfmt counts the call's ")" and the suffix after the block as if
+        // they ended the first line.
+        let line = prefix.len() + callee.len() + 1 + first.len() + 1 + suffix.len();
+        let max_arguments = self.max_arguments_width.unwrap_or(usize::MAX);
+        if line > width || first.len() > max_arguments {
+            return None;
+        }
+
+        let inner = width.saturating_sub(self.indent.len());
+        let opening = format!("{prefix}{callee}({first}");
+        Some(self.block(opening, body, &format!("){suffix}"), inner))
+    }
+
+    /// `opening`, which opens a block, then `body` in the block's `inner`
+    /// columns, then `suffix` after the block
+    fn block(&self, opening: String, body: &Expr, suffix: &str, inner: usize) -> Vec<String> {
+        let mut lines = vec![opening];
+        lines.extend(self.indented(body, "", inner));
+        lines.push(format!("}}{suffix}"));
+        lines
     }
 
     fn indented(&self, expression: &Expr, suffix: &str, width: usize) -> Vec<String> {

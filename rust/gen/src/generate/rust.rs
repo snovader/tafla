@@ -17,7 +17,7 @@ use std::ops::Range;
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
-use super::writer::{CodeWriter, Expr, Style, call, text};
+use super::writer::{CodeWriter, Expr, Style, call, closure, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
@@ -1187,7 +1187,10 @@ impl Generator<'_> {
                     vec![
                         position,
                         text(value),
-                        text(format!("|item| {structure}::to_bytes(item.into())")),
+                        closure(
+                            "|item|",
+                            call(format!("{structure}::to_bytes"), vec![text("item.into()")]),
+                        ),
                         text(format!("{structure}::ALIGNMENT")),
                     ],
                 )
@@ -1218,10 +1221,11 @@ impl Generator<'_> {
                 let name = &self.schema.definition(table).name;
                 // Only recursive vector items lack a generic parameter.
                 // A fixed-size item cannot contain a vector.
-                let convert = format!("|item| {name}Fields::to_bytes(&item.into())");
+                let to_bytes = format!("{name}Fields::to_bytes");
+                let convert = closure("|item|", call(to_bytes, vec![text("&item.into()")]));
                 (
                     "set_fixed_vector".to_owned(),
-                    vec![position, text(value), text(convert)],
+                    vec![position, text(value), convert],
                 )
             }
             FieldType::Vector(_) => {
@@ -2513,6 +2517,108 @@ mod tests {
 
         for (value, scalar, literal) in cases {
             assert_eq!(rust_literal(value, scalar), literal, "{value:?}");
+        }
+    }
+
+    /// A statement of `expression` at `depth`, as the generated code writes
+    /// it
+    fn statement(depth: usize, expression: &Expr) -> String {
+        let mut writer = CodeWriter::new(STYLE.indent);
+        for _ in 0..depth {
+            writer.indent();
+        }
+        writer.statement(&STYLE, "", expression, ";");
+        writer.finish()
+    }
+
+    /// `writer.<method>(position, value, ...)` with a closure that converts
+    /// each item of `value` with `function`
+    fn vector_call(method: &str, value: &str, function: &str, after: &[&str]) -> Expr {
+        let convert = closure("|item|", call(function, vec![text("&item.into()")]));
+        let mut arguments = vec![text("4"), text(value), convert];
+        arguments.extend(after.iter().map(|&argument| text(argument)));
+        call(format!("writer.{method}"), arguments)
+    }
+
+    /// Calls with closures, as rustfmt formats them: a last closure
+    /// overflows into a block while the line up to its `{`, with the call's
+    /// `)` and `;`, fits, and while the arguments up to it are no wider than
+    /// `fn_call_width`. Otherwise each argument takes a line, and a closure
+    /// that doesn't fit on its line takes a block.
+    #[test]
+    fn test_statement_writes_closures_as_rustfmt_does() {
+        let fields = "Item128Fields::to_bytes";
+        let long = "Item12812345678901234567890123456789012345678901234567890123::to_bytes";
+        let cases = [
+            (
+                2,
+                vector_call("set_fixed_vector", "self.items128", fields, &[]),
+                "        writer.set_fixed_vector(4, self.items128, |item| {
+            Item128Fields::to_bytes(&item.into())
+        });",
+            ),
+            // Arguments as wide as fn_call_width, and a column wider
+            (
+                2,
+                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(42)), fields, &[]),
+                "        writer.set_fixed_vector(4, self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, |item| {
+            Item128Fields::to_bytes(&item.into())
+        });",
+            ),
+            (
+                2,
+                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(43)), fields, &[]),
+                "        writer.set_fixed_vector(
+            4,
+            self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
+            |item| Item128Fields::to_bytes(&item.into()),
+        );",
+            ),
+            // A first line that fits with the call's `);`, and one a column
+            // wider
+            (
+                4,
+                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(40)), fields, &[]),
+                "                writer.set_fixed_vector(4, self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, |item| {
+                    Item128Fields::to_bytes(&item.into())
+                });",
+            ),
+            (
+                4,
+                vector_call("set_fixed_vector", &format!("self.{}", "x".repeat(41)), fields, &[]),
+                "                writer.set_fixed_vector(
+                    4,
+                    self.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
+                    |item| Item128Fields::to_bytes(&item.into()),
+                );",
+            ),
+            // A closure before the last argument, which doesn't overflow
+            (
+                2,
+                vector_call("set_structs", "self.items128", fields, &["Item128::ALIGNMENT"]),
+                "        writer.set_structs(
+            4,
+            self.items128,
+            |item| Item128Fields::to_bytes(&item.into()),
+            Item128::ALIGNMENT,
+        );",
+            ),
+            (
+                2,
+                vector_call("set_structs", "self.items128", long, &["Item128::ALIGNMENT"]),
+                "        writer.set_structs(
+            4,
+            self.items128,
+            |item| {
+                Item12812345678901234567890123456789012345678901234567890123::to_bytes(&item.into())
+            },
+            Item128::ALIGNMENT,
+        );",
+            ),
+        ];
+
+        for (depth, expression, expected) in cases {
+            assert_eq!(statement(depth, &expression), format!("{expected}\n"));
         }
     }
 }
