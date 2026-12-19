@@ -694,7 +694,8 @@ Some of GitHub's Arm runners have cores without AArch32, such as
 Neoverse-V3, and CI can't choose its host. On those a pull request's or a
 push's job warns that no test ran, while the release's checks fail, so that
 a rerun takes another host. Each of the two containers' jobs writes how many
-tests ran, and which were skipped, to its summary:
+tests ran, and which were skipped, to its summary, with the message of each
+test that failed, where CsCheck names the seed that reproduces it:
 `-result-ctrf tests.json` writes the runner's report, and
 `scripts/summarize-tests.sh <title> tests.json` reads it.
 
