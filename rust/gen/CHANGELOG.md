@@ -258,10 +258,12 @@ first commits, for code built from its source before the release.
 ### Changed
 
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
-  of up to 128 bytes so it can see which stores fit the span.
+  of up to 128 bytes so it can see which stores fit the span. For wide
+  tables the serializers share one loop per item type to limit code size.
 - C# uses `TableWriter.ReserveFixedVector()` for vectors of fixed-size
   tables up to 128 bytes each. Larger and variable-size tables still
-  use the per-item writer.
+  use the per-item writer. The new code needs the runtime with
+  `ReserveFixedVector()`.
 - C# readers use the default `TableReader` constructor for messages with
   `uint32` offsets and no length or version in their header.
 - The C# that tafla-gen generates for a message with strings of its own
