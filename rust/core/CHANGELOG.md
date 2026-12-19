@@ -97,6 +97,8 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Scalar reads check the exact byte range of the value. Positions
+  whose end would overflow still return `DecodeError::OutOfRange`.
 - A layout holds its table's version, `TableLayout::DEFAULT.with_version(1)`,
   rather than only whether the header has a slot for one, and `versioned()`
   is gone. `TableBuilder::new()`, `TableSizer::new()` and
