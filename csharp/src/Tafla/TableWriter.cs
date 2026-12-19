@@ -28,7 +28,8 @@ namespace Tafla;
 /// <para>
 /// It's the target of code whose calls follow from a schema, such as the code that tafla-gen
 /// generates, so it doesn't check them again: fields are set in index order, each once, as the sizer
-/// added them, and each vector item is followed by its <see cref="SetItemEnd"/>. A field index
+/// added them, and each vector item is followed by its <see cref="SetItemEnd"/> unless the whole
+/// vector was reserved with <see cref="ReserveFixedVector"/>. A field index
 /// outside its table, or an item outside its vector, writes an offset or end over another slot or
 /// field, so the table's bytes are undefined, though never outside the writer's bytes. Hand-written
 /// tables use <see cref="TableBuilder"/>, which checks every field.
@@ -632,6 +633,34 @@ public struct TableWriter
     {
         ArgumentOutOfRangeException.ThrowIfNegative(size);
         return Reserve(0, size);
+    }
+
+    /// <summary>
+    /// Writes a vector's count and returns the bytes of its <paramref name="count"/> tables of
+    /// <paramref name="size"/> bytes each, with their end slots in <paramref name="ends"/>.
+    /// </summary>
+    /// <remarks>
+    /// Used by generated code when the schema fixes every table's size. Write every byte of both
+    /// spans. Each end is relative to the vector's count, little-endian, in the layout's offset type.
+    /// This takes the place of <see cref="SetVector"/> and the calls to <see cref="SetItemEnd"/>.
+    /// </remarks>
+    /// <exception cref="BuildException">The vector ends past the table being written.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="count"/> or <paramref name="size"/> is negative.
+    /// </exception>
+    public Span<byte> ReserveFixedVector(int index, int count, int size, out Span<byte> ends)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+
+        var position = _position;
+        var first = (count + 1L) * Width;
+        var vector = StartField(index, 0, first + (long)size * count);
+        WriteSlot(position, (uint)count);
+
+        // StartField checked the whole vector against the destination, so the index fits.
+        ends = vector[Width..(int)first];
+        return vector[(int)first..];
     }
 
     /// <summary>Writes the end of item <paramref name="item"/> of <paramref name="vector"/>, which was just written.</summary>

@@ -13,6 +13,45 @@ public class TableBuilderTests
     private static readonly Gen<Table> ShortTables =
         Strategy.TablesOf(Strategy.LayoutsOf(Gen.OneOf(OffsetType.UInt8, OffsetType.UInt16)));
 
+    [Fact]
+    public void TheInitialPayloadCapacityDoesNotChangeTheBytes() =>
+        Gen.Select(Strategy.Tables, Gen.Int[0, 512]).Check(sample =>
+        {
+            var (table, capacity) = sample;
+            var layout = table.Layout.ToTableLayout(table.Version);
+            var builder = new TableBuilder(table.Fields.Count, layout, capacity);
+            foreach (var field in table.Fields)
+            {
+                Build.Set(builder, field);
+            }
+
+            Assert.Equal(table.Bytes(), builder.ToArray());
+        });
+
+    [Fact]
+    public void TheDefaultLayoutAcceptsAPayloadEstimate()
+    {
+        var original = new TableBuilder(1, default);
+        var estimated = new TableBuilder(1, payloadCapacity: 4);
+        original.SetInt32(42);
+        estimated.SetInt32(42);
+
+        Assert.Equal(original.ToArray(), estimated.ToArray());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public void ThePayloadCapacityDoesNotChangeTheLimitOfTheOffsetType(int capacity)
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var builder = new TableBuilder(1, layout, payloadCapacity: capacity);
+
+        Assert.Throws<BuildException>(() => builder.SetString(new string('s', 254)));
+        builder.SetString(new string('s', 253));
+        Assert.Equal(255, builder.ToArray().Length);
+    }
+
     /// <summary>
     /// After any fields, an array of bytes as long as fits is written and reads back, and a byte
     /// longer is rejected with the length that it would make the table
@@ -606,6 +645,41 @@ public class TableBuilderTests
         Assert.Equal(expected.ToArray(), builder.ToArray());
     }
 
+    [Fact]
+    public void TheCompletedSpanMatchesTheTableAndIsIndependentOfCopies() =>
+        Strategy.Tables.Check(table =>
+        {
+            var builder = table.Built();
+            var bytes = builder.WrittenBytes();
+            var copy = builder.ToArray();
+            Assert.True(bytes.SequenceEqual(copy));
+
+            var error = Assert.Throws<BuildException>(() => builder.SetUInt8(1));
+            Assert.Equal(BuildErrorKind.TooManyFields, error.Kind);
+            Assert.True(bytes.SequenceEqual(copy));
+
+            if (copy.Length > 0)
+            {
+                copy[0] ^= 0xff;
+                Assert.NotEqual(copy[0], bytes[0]);
+            }
+
+            Assert.Equal(table, Read.Table(bytes, table));
+        });
+
+    [Fact]
+    public void TheSpanIsOnlyAvailableForACompletedTable()
+    {
+        var builder = new TableBuilder(1, new TableLayout { Sized = true });
+        Assert.Equal(BuildErrorKind.Incomplete, Assert.Throws<BuildException>(() => builder.WrittenBytes()).Kind);
+        Assert.Throws<InvalidOperationException>(() => builder.SetTable(0, _ => builder.WrittenBytes()));
+
+        builder.SetInt32(42);
+        var reader = new TableReader(builder.WrittenBytes(), builder.Layout);
+        Assert.Equal(42, reader.GetInt32(reader.RootOffset(0)));
+        Assert.Equal(12u, reader.GetSize());
+    }
+
     /// <summary>
     /// While a table is recorded in place, the builder's bytes hold it unfinished, so copying them,
     /// by ToArray() or by nesting the builder, throws InvalidOperationException, which the fill
@@ -752,6 +826,8 @@ public class TableBuilderTests
         var builder = new TableBuilder(4);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, payloadCapacity: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, default, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new byte[4], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new TableBuilder(0), 16));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], -1, 1));

@@ -68,10 +68,22 @@ internal readonly struct TaflaCodec
         );
     }
 
+    // The base and three counts take 20 bytes, then four bytes per element.
+    private static int ColumnsCapacity(Document document) =>
+        (int)Math.Min(20 + 4 * (document.Keys.LongLength + document.A.Length + document.B.Length), Array.MaxLength);
+
+    // Allow 40 bytes for the coordinates, string count, padding and columns' offsets,
+    // and up to three bytes per UTF-16 code unit without scanning the name.
+    private static int DocumentCapacity(Document document) =>
+        (int)Math.Min(40 + 3L * document.Name.Length + ColumnsCapacity(document), Array.MaxLength);
+
+    // One count, then an end and a 28-byte table with its nested pair for each item.
+    private static int ListCapacity(int count) => (int)Math.Min(4 + 32L * count, Array.MaxLength);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public byte[] SerializeDocument(Document document)
     {
-        var builder = new TableBuilder(4, DocumentLayout);
+        var builder = new TableBuilder(4, DocumentLayout, DocumentCapacity(document));
         builder.SetFloat64(document.X);
         builder.SetFloat64(document.Y);
         builder.SetString(document.Name);
@@ -96,12 +108,12 @@ internal readonly struct TaflaCodec
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static byte[] SerializeDocumentFromBuilders(Document document)
     {
-        var builder = new TableBuilder(4, DocumentLayout);
+        var builder = new TableBuilder(4, DocumentLayout, DocumentCapacity(document));
         builder.SetFloat64(document.X);
         builder.SetFloat64(document.Y);
         builder.SetString(document.Name);
 
-        var columns = new TableBuilder(4);
+        var columns = new TableBuilder(4, default, ColumnsCapacity(document));
         columns.SetInt64(document.Base);
         columns.SetUInt32Array(document.Keys);
         columns.SetFloat32Array(document.A);
@@ -143,7 +155,7 @@ internal readonly struct TaflaCodec
     {
         var items = list.Items;
 
-        var builder = new TableBuilder(1);
+        var builder = new TableBuilder(1, default, ListCapacity(items.Length));
         builder.SetVector(items.Length, 2, (item, index) => SetItem(item, items[index]));
 
         return builder.ToArray();
@@ -174,7 +186,7 @@ internal readonly struct TaflaCodec
             tables[index] = NestedTable.FromBuilder(item);
         }
 
-        var builder = new TableBuilder(1);
+        var builder = new TableBuilder(1, default, ListCapacity(items.Length));
         builder.SetVector(tables);
 
         return builder.ToArray();
@@ -189,7 +201,7 @@ internal readonly struct TaflaCodec
     {
         var items = list.Items;
 
-        var builder = new TableBuilder(1);
+        var builder = new TableBuilder(1, default, ListCapacity(items.Length));
         builder.SetVector(items.Length, 2, items, static (item, index, inputs) => SetItemWithState(item, inputs[index]));
 
         return builder.ToArray();

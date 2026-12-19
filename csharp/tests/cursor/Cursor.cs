@@ -21,7 +21,7 @@ public readonly ref struct Page
     /// <summary>Reads a <see cref="Page"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Page(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public string Title => _reader.GetString(_reader.RootOffset(0));

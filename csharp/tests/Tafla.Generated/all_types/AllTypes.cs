@@ -139,7 +139,7 @@ public readonly ref struct Scalars
     /// <summary>Reads a <see cref="Scalars"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Scalars(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public sbyte Int8 => _reader.GetInt8(_reader.RootOffset(0));
@@ -334,7 +334,7 @@ public readonly ref struct Arrays
     /// <summary>Reads an <see cref="Arrays"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Arrays(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public global::System.ReadOnlySpan<sbyte> Int8 => _reader.GetInt8Array(_reader.RootOffset(0));
@@ -537,7 +537,7 @@ public readonly ref struct Nested
     /// <summary>Reads a <see cref="Nested"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Nested(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>A string beside the tables</summary>
@@ -1027,7 +1027,7 @@ public readonly ref struct Reserved
     /// <summary>Reads a <see cref="Reserved"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Reserved(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public Keywords Keywords => new(_reader, _reader.RootOffset(0));
@@ -1125,7 +1125,7 @@ public readonly ref struct StringVectors
     /// <summary>Reads a <see cref="StringVectors"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public StringVectors(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
@@ -1557,7 +1557,7 @@ public readonly ref struct Structs
     /// <summary>Reads a <see cref="Structs"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Structs(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>A struct of every scalar type</summary>
@@ -2313,7 +2313,7 @@ public readonly ref struct Enums
     /// <summary>Reads an <see cref="Enums"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Enums(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>An enum of one byte</summary>

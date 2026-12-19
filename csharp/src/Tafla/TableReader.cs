@@ -574,7 +574,8 @@ public readonly ref struct TableReader
     private ReadOnlySpan<byte> Scalar(int position, int size)
     {
         var bytes = _bytes;
-        if (position < 0 || position > bytes.Length - size)
+        // Match Slice's check. Negative positions become larger than any span.
+        if ((ulong)unchecked((uint)position) + (uint)size > (uint)bytes.Length)
         {
             DecodeException.ThrowOutOfRange(position, size, bytes.Length);
         }

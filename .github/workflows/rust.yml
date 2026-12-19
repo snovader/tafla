@@ -92,6 +92,8 @@ jobs:
               - "csharp/tests/names/**"
               - "csharp/tests/cursor.tafla"
               - "csharp/tests/cursor/**"
+              - "csharp/tests/vectors.tafla"
+              - "csharp/tests/vectors/**"
               # The C++ tests' own schemas and their generated code, which
               # tests/cpp_schemas.rs checks
               - "cpp/tests/macros.tafla"

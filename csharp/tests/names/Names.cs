@@ -524,7 +524,7 @@ public readonly ref struct Views
     /// <summary>Reads a <see cref="Views"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Views(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the structs in place, reading each one when it's asked for.</summary>
@@ -620,18 +620,26 @@ public readonly record struct ViewsFields
             structs1[index].Write(bytes1.Slice(index * 1, 1));
         }
         var items2 = MoveNext.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
+        var end2 = (uint)(ends2.Length + 4);
         for (var item = 0; item < items2.Length; item++)
         {
-            items2[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector2, item);
+            items2[item].PutTo(tables2[..5]);
+            end2 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends2, end2);
+            ends2 = ends2[4..];
+            tables2 = tables2[5..];
         }
         var items3 = Item.Span;
-        var vector3 = writer.SetVector(3, items3.Length);
+        var tables3 = writer.ReserveFixedVector(3, items3.Length, 5, out var ends3);
+        var end3 = (uint)(ends3.Length + 4);
         for (var item = 0; item < items3.Length; item++)
         {
-            items3[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector3, item);
+            items3[item].PutTo(tables3[..5]);
+            end3 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends3, end3);
+            ends3 = ends3[4..];
+            tables3 = tables3[5..];
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
@@ -640,20 +648,28 @@ public readonly record struct ViewsFields
             structs4[index].Write(bytes4.Slice(index * 1, 1));
         }
         var items5 = GetEnumerator.Span;
-        var vector5 = writer.SetVector(5, items5.Length);
+        var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
+        var end5 = (uint)(ends5.Length + 4);
         for (var item = 0; item < items5.Length; item++)
         {
-            items5[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector5, item);
+            items5[item].PutTo(tables5[..5]);
+            end5 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends5, end5);
+            ends5 = ends5[4..];
+            tables5 = tables5[5..];
         }
         writer.SetUInt8(6, Point);
         Origin.Write(writer.ReserveStruct(7, size: 4));
         var items8 = Range.Span;
-        var vector8 = writer.SetVector(8, items8.Length);
+        var tables8 = writer.ReserveFixedVector(8, items8.Length, 5, out var ends8);
+        var end8 = (uint)(ends8.Length + 4);
         for (var item = 0; item < items8.Length; item++)
         {
-            items8[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector8, item);
+            items8[item].PutTo(tables8[..5]);
+            end8 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends8, end8);
+            ends8 = ends8[4..];
+            tables8 = tables8[5..];
         }
         writer.SetTable(9, alignment: 1);
         First.PutTo(writer.ReserveTableBytes(5));
@@ -703,18 +719,26 @@ public readonly record struct ViewsFields
             structs1[index].Write(bytes1.Slice(index * 1, 1));
         }
         var items2 = MoveNext.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
+        var end2 = (uint)(ends2.Length + 4);
         for (var item = 0; item < items2.Length; item++)
         {
-            items2[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector2, item);
+            items2[item].PutTo(tables2[..5]);
+            end2 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends2, end2);
+            ends2 = ends2[4..];
+            tables2 = tables2[5..];
         }
         var items3 = Item.Span;
-        var vector3 = writer.SetVector(3, items3.Length);
+        var tables3 = writer.ReserveFixedVector(3, items3.Length, 5, out var ends3);
+        var end3 = (uint)(ends3.Length + 4);
         for (var item = 0; item < items3.Length; item++)
         {
-            items3[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector3, item);
+            items3[item].PutTo(tables3[..5]);
+            end3 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends3, end3);
+            ends3 = ends3[4..];
+            tables3 = tables3[5..];
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
@@ -723,20 +747,28 @@ public readonly record struct ViewsFields
             structs4[index].Write(bytes4.Slice(index * 1, 1));
         }
         var items5 = GetEnumerator.Span;
-        var vector5 = writer.SetVector(5, items5.Length);
+        var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
+        var end5 = (uint)(ends5.Length + 4);
         for (var item = 0; item < items5.Length; item++)
         {
-            items5[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector5, item);
+            items5[item].PutTo(tables5[..5]);
+            end5 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends5, end5);
+            ends5 = ends5[4..];
+            tables5 = tables5[5..];
         }
         writer.SetUInt8(6, Point);
         Origin.Write(writer.ReserveStruct(7, size: 4));
         var items8 = Range.Span;
-        var vector8 = writer.SetVector(8, items8.Length);
+        var tables8 = writer.ReserveFixedVector(8, items8.Length, 5, out var ends8);
+        var end8 = (uint)(ends8.Length + 4);
         for (var item = 0; item < items8.Length; item++)
         {
-            items8[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector8, item);
+            items8[item].PutTo(tables8[..5]);
+            end8 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends8, end8);
+            ends8 = ends8[4..];
+            tables8 = tables8[5..];
         }
         writer.SetTable(9, alignment: 1);
         First.PutTo(writer.ReserveTableBytes(5));
@@ -795,18 +827,26 @@ public readonly record struct ViewsFields
             structs1[index].Write(bytes1.Slice(index * 1, 1));
         }
         var items2 = MoveNext.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
+        var end2 = (uint)(ends2.Length + 4);
         for (var item = 0; item < items2.Length; item++)
         {
-            items2[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector2, item);
+            items2[item].PutTo(tables2[..5]);
+            end2 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends2, end2);
+            ends2 = ends2[4..];
+            tables2 = tables2[5..];
         }
         var items3 = Item.Span;
-        var vector3 = writer.SetVector(3, items3.Length);
+        var tables3 = writer.ReserveFixedVector(3, items3.Length, 5, out var ends3);
+        var end3 = (uint)(ends3.Length + 4);
         for (var item = 0; item < items3.Length; item++)
         {
-            items3[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector3, item);
+            items3[item].PutTo(tables3[..5]);
+            end3 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends3, end3);
+            ends3 = ends3[4..];
+            tables3 = tables3[5..];
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
@@ -815,20 +855,28 @@ public readonly record struct ViewsFields
             structs4[index].Write(bytes4.Slice(index * 1, 1));
         }
         var items5 = GetEnumerator.Span;
-        var vector5 = writer.SetVector(5, items5.Length);
+        var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
+        var end5 = (uint)(ends5.Length + 4);
         for (var item = 0; item < items5.Length; item++)
         {
-            items5[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector5, item);
+            items5[item].PutTo(tables5[..5]);
+            end5 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends5, end5);
+            ends5 = ends5[4..];
+            tables5 = tables5[5..];
         }
         writer.SetUInt8(6, Point);
         Origin.Write(writer.ReserveStruct(7, size: 4));
         var items8 = Range.Span;
-        var vector8 = writer.SetVector(8, items8.Length);
+        var tables8 = writer.ReserveFixedVector(8, items8.Length, 5, out var ends8);
+        var end8 = (uint)(ends8.Length + 4);
         for (var item = 0; item < items8.Length; item++)
         {
-            items8[item].PutTo(writer.ReserveTableBytes(5));
-            writer.SetItemEnd(vector8, item);
+            items8[item].PutTo(tables8[..5]);
+            end8 += 5;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends8, end8);
+            ends8 = ends8[4..];
+            tables8 = tables8[5..];
         }
         writer.SetTable(9, alignment: 1);
         First.PutTo(writer.ReserveTableBytes(5));
@@ -1113,6 +1161,7 @@ public readonly record struct MoveNextFields
     public required byte Value { get; init; }
 
     /// <summary>Writes a <see cref="MoveNext"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1193,6 +1242,7 @@ public readonly record struct ItemFields
     public required byte Value { get; init; }
 
     /// <summary>Writes an <see cref="Item"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1401,6 +1451,7 @@ public readonly record struct GetEnumeratorFields
     public required byte Value { get; init; }
 
     /// <summary>Writes a <see cref="GetEnumerator"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1536,6 +1587,7 @@ public readonly record struct RangeFields
     public required byte Start { get; init; }
 
     /// <summary>Writes a <see cref="Range"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -1609,7 +1661,7 @@ public readonly ref struct Enums
     /// <summary>Reads an <see cref="Enums"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Enums(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public Color Shade => (Color)_reader.GetUInt8(_reader.RootOffset(0));

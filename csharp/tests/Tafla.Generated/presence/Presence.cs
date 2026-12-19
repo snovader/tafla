@@ -1663,7 +1663,7 @@ public readonly ref struct Sample
     /// <summary>Reads a <see cref="Sample"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Sample(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public uint Key => _reader.GetUInt32(_reader.RootOffset(0));
@@ -1775,7 +1775,7 @@ public readonly ref struct SampleV1
     /// <summary>Reads a <see cref="SampleV1"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public SampleV1(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public uint Key => _reader.GetUInt32(_reader.RootOffset(0));
@@ -1861,7 +1861,7 @@ public readonly ref struct Graded
     /// <summary>Reads a <see cref="Graded"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Graded(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public byte Grade => _reader.GetUInt8(_reader.RootOffset(0));

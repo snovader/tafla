@@ -17,7 +17,7 @@ public readonly ref struct StringList
     /// <summary>Reads a <see cref="StringList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public StringList(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
@@ -113,7 +113,7 @@ public readonly ref struct NameList
     /// <summary>Reads a <see cref="NameList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public NameList(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>

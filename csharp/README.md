@@ -111,7 +111,19 @@ and of tables that a later revision of their format reads.
   times. Setters take spans, such as a `ReadOnlySpan<int>` of an array, a
   slice of one or a collection expression. `ToArray()` copies the finished
   table, at its exact length, out of the builder's bytes, which grow as
-  fields are set.
+  fields are set. For immediate use, `WrittenBytes()` returns a
+  `ReadOnlySpan<byte>` over the same completed table without copying it.
+  Once the table is complete, further setters throw and the bytes stay
+  unchanged for the lifetime of the span.
+  The span keeps the whole backing array alive, including spare capacity.
+  Both methods require every field to have been set.
+- **An initial capacity can save copies.** If the inputs give a good
+  estimate of the size, `new TableBuilder(fields, layout, payloadCapacity)`
+  reserves that many bytes after the header and offsets, up to the layout's
+  limit. For the default layout, use `new TableBuilder(fields, payloadCapacity)`.
+  A small estimate lets the buffer grow as usual. The allocation
+  happens immediately, so only use a nonnegative estimate from trusted
+  inputs.
 - **Nested tables are copied, or recorded in place.** `SetTable()` and
   `SetVector()` copy the bytes of a complete builder or of a table's bytes.
   `SetVector()` takes `NestedTable`s, which convert implicitly from a
@@ -218,7 +230,7 @@ never moved.
 
 `TableBuilder.Item` is a `ref struct`, valid only while `fill` runs, which
 keeps a lambda from capturing it. The builder is used only through it
-meanwhile: `ToArray()` and nesting the builder throw
+meanwhile. `WrittenBytes()`, `ToArray()` and nesting the builder throw
 `InvalidOperationException` until `fill` returns. Whatever `fill` throws is
 passed on, and the builder is left as it was, as it is when the errors below
 are thrown.
@@ -271,11 +283,16 @@ has a fixed length, and code that lays it out itself, as tafla-gen's does,
 writes it whole rather than field by field. `AddTableBytes()` adds tables of
 one length in place of their fields, every item of a vector of them at once,
 and `ReserveTableBytes()` returns each one's bytes, for the caller to write
-its offsets and its fields at the positions that it works out. A message of
-such fields, and a string after them, is written whole without a sizer and a
-writer, into the bytes that `TableWriter.CreateTableBytes()` returns with
-its header, once the string's length in UTF-8 is known, which
-`TableSizer.Utf8Length()` counts. On an Apple M2
+its offsets and its fields at the positions that it works out. For a
+vector of small fixed-size tables, generated code instead uses
+`ReserveFixedVector()` to write the count and reserve two spans, one for
+the ends and another for the tables. The caller fills both spans, including
+the ends relative to the start of the vector.
+
+A message of fixed-size fields followed by a string is written whole,
+without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted
+the string's bytes, `TableWriter.CreateTableBytes()` returns the bytes for
+the message with its header already written. On an Apple M2
 Pro with .NET 10, tafla-gen's code wrote a vector of 100 tables of a
 `float32` and a nested table of two `float32`s in 0.31 of the time that
 writing each field took, and a table of three 8-byte scalars and a 16-byte
@@ -486,8 +503,8 @@ the values, and leaves the builder as it was:
   of it. `SetStructArray()` throws `NotWholeStructs` for bytes that aren't a
   whole number of structs, or a struct size of 0, which no bytes are a whole
   number of.
-- `ToArray()`, and nesting a builder, throw `Incomplete` while fields are left
-  to set.
+- `WrittenBytes()`, `ToArray()` and nesting a builder throw `Incomplete`
+  while fields are left to set.
 - `SetTable(fields, fill)` and `SetVector(count, fields, fill)` throw
   `TooManyFields` as the other setters do, and `HeaderTooLong` when the
   nested table's offsets alone are too long for the offset type, before
@@ -522,12 +539,12 @@ throw the argument exceptions of .NET's own APIs:
 | `Vector.Get()`, `Vector.GetInPlace()`           | `ArgumentOutOfRangeException` for an index that isn't an item's                           |
 | `StringVector`'s indexer                        | `ArgumentOutOfRangeException` for an index that isn't a string's                          |
 | `TableLayout.OffsetType`                        | `ArgumentOutOfRangeException` for a value that isn't an offset type                       |
-| `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields |
+| `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields or payload capacity |
 | `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a negative struct size |
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
-| `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `ToArray()` and nesting the builder throw `InvalidOperationException` |
-| `new TableSizer()`                              | As `new TableBuilder()`                                                                   |
-| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
+| `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `WrittenBytes()`, `ToArray()` and nesting the builder throw `InvalidOperationException` |
+| `new TableSizer()`                              | `ArgumentOutOfRangeException` for a negative number of fields |
+| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields, table size or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
@@ -602,7 +619,7 @@ band. Run the commands below from this directory:
 
 ```sh
 dotnet format --verify-no-changes
-dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
+dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
 dotnet build
 dotnet test
 dotnet test -p:TaflaPortable=true
@@ -842,8 +859,10 @@ analyzers of trimming and ahead-of-time compilation. Its
 off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
-of `tests/names.tafla`, and `tests/cursor` that of `tests/cursor.tafla`,
-which `rust/gen/tests/csharp_schemas.rs` keeps.
+of `tests/names.tafla`, `tests/cursor` that of `tests/cursor.tafla` and
+`tests/vectors` that of `tests/vectors.tafla`, whose 128- and 129-byte items
+`FixedVectorTests` checks with all three serializers. The generator test
+`rust/gen/tests/csharp_schemas.rs` keeps these files up to date.
 
 A field that may be missing from a table, optional or added `since` a
 version, reads as `null` where the table lacks it when it's a string or a

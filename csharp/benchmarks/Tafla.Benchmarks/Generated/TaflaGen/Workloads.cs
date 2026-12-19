@@ -17,7 +17,7 @@ public readonly ref struct Record
     /// <summary>Reads a <see cref="Record"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Record(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public double X => _reader.GetFloat64(_reader.RootOffset(0));
@@ -422,7 +422,7 @@ public readonly ref struct ItemList
     /// <summary>Reads an <see cref="ItemList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public ItemList(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
@@ -445,11 +445,15 @@ public readonly record struct ItemListFields
 
         var writer = sizer.CreateWriter();
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return writer.Bytes;
@@ -472,11 +476,15 @@ public readonly record struct ItemListFields
 
         var writer = sizer.CreateWriter(bytes);
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return writer.ByteLength;
@@ -513,11 +521,15 @@ public readonly record struct ItemListFields
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(1, ItemList.TableLayout);
         var items0 = Items.Span;
-        var vector0 = writer.SetVector(0, items0.Length);
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 28, out var ends0);
+        var end0 = (uint)(ends0.Length + 4);
         for (var item = 0; item < items0.Length; item++)
         {
-            items0[item].PutTo(writer.ReserveTableBytes(28));
-            writer.SetItemEnd(vector0, item);
+            items0[item].PutTo(tables0[..28]);
+            end0 += 28;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
+            ends0 = ends0[4..];
+            tables0 = tables0[28..];
         }
 
         return table.Finish(in writer, 1, ItemList.TableLayout);
@@ -549,6 +561,7 @@ public readonly record struct ItemFields
     public required PairFields Pair { get; init; }
 
     /// <summary>Writes an <see cref="Item"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 28 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 8);
@@ -654,7 +667,7 @@ public readonly ref struct Triples
     /// <summary>Reads a <see cref="Triples"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Triples(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     /// <summary>Views the structs in place, reading each one when it's asked for.</summary>

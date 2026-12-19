@@ -14,6 +14,14 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter.ReserveFixedVector()` writes a vector's count and
+  reserves its ends and its fixed-size tables in two spans.
+- `TableBuilder.WrittenBytes()` returns a read-only span over the finished
+  table without the copy that `ToArray()` makes.
+- `TableBuilder(int fields, int payloadCapacity)` and
+  `TableBuilder(int fields, TableLayout layout, int payloadCapacity)`
+  reserve an initial number of bytes for the fields, up to the layout's
+  limit. The buffer can grow if the fields need more.
 - The runtime, for .NET 10, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,
@@ -156,6 +164,8 @@ commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader` checks the end of a scalar against the length of the
+  span in one comparison, including for a negative position.
 - `TableBuilder.SetStructArray()` and `TableWriter.SetStructArray()` throw a
   `BuildException` of the kind `NotWholeStructs` for structs of 0 bytes, as
   for bytes that aren't a whole number of structs, and as every

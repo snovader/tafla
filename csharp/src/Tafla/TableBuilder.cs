@@ -20,7 +20,8 @@ namespace Tafla;
 /// <para>
 /// Each setter writes its field into the builder's bytes, which grow as fields are set, so a value
 /// may change once it's set, and a nested builder too. <see cref="ToArray"/> copies the table, at its
-/// exact length, once every field is set.
+/// exact length, once every field is set. <see cref="WrittenBytes"/> gives a read-only span of
+/// those bytes for immediate use.
 /// </para>
 /// <para>
 /// <see cref="SetTable(int, Action{Item})"/> and <see cref="SetVector(int, int, Action{Item, int})"/>
@@ -97,13 +98,44 @@ public sealed partial class TableBuilder
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields"/> is negative.</exception>
     public TableBuilder(int fields, TableLayout layout = default)
+        : this(fields, layout, InitialCapacity) { }
+
+    /// <summary>
+    /// Starts a table in the default layout with room for <paramref name="payloadCapacity"/>
+    /// bytes after the field offsets. The buffer can grow. Use a trusted estimate because the
+    /// allocation happens immediately.
+    /// </summary>
+    /// <exception cref="BuildException">The field offsets alone are too long for the layout.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fields"/> or <paramref name="payloadCapacity"/> is negative.
+    /// </exception>
+    // Keep new TableBuilder(fields, default) bound to the layout overload.
+    [OverloadResolutionPriority(-1)]
+    public TableBuilder(int fields, int payloadCapacity)
+        : this(fields, default, payloadCapacity) { }
+
+    /// <summary>
+    /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, reserving
+    /// <paramref name="payloadCapacity"/> bytes after the header and field offsets, up to the layout's
+    /// limit. The buffer can grow if the estimate falls short. The allocation happens immediately,
+    /// so only estimate from trusted inputs.
+    /// </summary>
+    /// <exception cref="BuildException">
+    /// The layout's version doesn't fit in its offset type, or the header alone is too long for it.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fields"/> or <paramref name="payloadCapacity"/> is negative.
+    /// </exception>
+    public TableBuilder(int fields, TableLayout layout, int payloadCapacity)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(payloadCapacity);
         int header = TableLayout.HeaderLength(fields, layout);
+        int limit = layout.MaxLength;
 
         _layout = layout;
         _length = header;
-        _bytes = new byte[Math.Min((long)header + InitialCapacity, Array.MaxLength)];
-        _table = new Counters(start: 0, offsets: layout.HeaderSize, fields, limit: layout.MaxLength);
+        _bytes = new byte[header + Math.Min(payloadCapacity, limit - header)];
+        _table = new Counters(start: 0, offsets: layout.HeaderSize, fields, limit: limit);
 
         if (layout.Version is { } version)
         {
@@ -113,6 +145,36 @@ public sealed partial class TableBuilder
 
     /// <summary>The layout that the table is written in.</summary>
     public TableLayout Layout => _layout;
+
+    /// <summary>
+    /// Borrows the completed table's bytes, including its length when sized.
+    /// The span keeps the builder's backing array alive, including any spare capacity.
+    /// Once the table is complete, further setters throw and the bytes stay unchanged
+    /// for the lifetime of the span. Use <see cref="ToArray"/> for a separate, exact-length copy.
+    /// </summary>
+    /// <exception cref="BuildException">Fewer fields were set than the table holds.</exception>
+    /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in it.</exception>
+    public ReadOnlySpan<byte> WrittenBytes()
+    {
+        if (RecordingInPlace)
+        {
+            throw new InvalidOperationException(
+                "A builder's bytes can't be read while a table is recorded in place"
+            );
+        }
+
+        if (_table.FieldsSet != _table.Fields)
+        {
+            throw BuildException.Incomplete(_table.FieldsSet, _table.Fields);
+        }
+
+        if (_layout.Sized)
+        {
+            WriteSlot(_bytes, (uint)_length);
+        }
+
+        return _bytes.AsSpan(0, _length);
+    }
 
     /// <summary>Copies the table, at its exact length, into a new array.</summary>
     /// <exception cref="BuildException">Fewer fields were set than the table holds.</exception>
@@ -467,9 +529,9 @@ public sealed partial class TableBuilder
     /// </para>
     /// <para>
     /// While <paramref name="fill"/> runs, the builder records the nested table, so it's used only
-    /// through the item, and <see cref="ToArray"/> and nesting it throw
-    /// <see cref="InvalidOperationException"/>. Whatever <paramref name="fill"/> throws is passed
-    /// on, and whatever is thrown, the builder is left as it was.
+    /// through the item. Calling <see cref="WrittenBytes"/> or <see cref="ToArray"/> or nesting it
+    /// throws <see cref="InvalidOperationException"/>. Whatever <paramref name="fill"/> throws is
+    /// passed on, and whatever is thrown, the builder is left as it was.
     /// </para>
     /// <para>
     /// A lambda that captures variables allocates each time that it's created, which
@@ -647,34 +709,6 @@ public sealed partial class TableBuilder
             RollBack(parent, start);
             throw;
         }
-    }
-
-    /// <summary>
-    /// The table's bytes, once every field is set, with its length in its header when it's sized,
-    /// which its parent copies when it nests it
-    /// </summary>
-    /// <exception cref="BuildException">Fewer fields were set than the table holds.</exception>
-    /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in it.</exception>
-    internal ReadOnlySpan<byte> WrittenBytes()
-    {
-        if (RecordingInPlace)
-        {
-            throw new InvalidOperationException(
-                "A table can't be copied while a table is recorded in place in it"
-            );
-        }
-
-        if (_table.FieldsSet != _table.Fields)
-        {
-            throw BuildException.Incomplete(_table.FieldsSet, _table.Fields);
-        }
-
-        if (_layout.Sized)
-        {
-            WriteSlot(_bytes, (uint)_length);
-        }
-
-        return _bytes.AsSpan(0, _length);
     }
 
     /// <summary>
