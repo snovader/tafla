@@ -1216,11 +1216,9 @@ impl Generator<'_> {
                     .is_some_and(|size| size <= MAX_FIXED_VECTOR_ITEM) =>
             {
                 let name = &self.schema.definition(table).name;
-                let convert = if generic.is_some() {
-                    format!("|item| {name}Fields::to_bytes(&item.into())")
-                } else {
-                    format!("{name}Fields::to_bytes")
-                };
+                // Only recursive vector items lack a generic parameter.
+                // A fixed-size item cannot contain a vector.
+                let convert = format!("|item| {name}Fields::to_bytes(&item.into())");
                 (
                     "set_fixed_vector".to_owned(),
                     vec![position, text(value), text(convert)],

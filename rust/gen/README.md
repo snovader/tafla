@@ -1574,6 +1574,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   scalars through more than 1,024 fields and chains of tables or structs
   more than 64 deep fail with errors that point at them, and the command writes and prints what the library generates and
   finds.
+- `tests/fixed_vectors.rs` checks and runs the generated Rust of
+  `tests/fixed_vectors.tafla`. Conversions from borrowed rows write
+  128- and 129-byte items, on either side of the fixed-vector limit.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly
