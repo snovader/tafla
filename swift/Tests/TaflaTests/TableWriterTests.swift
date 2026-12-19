@@ -102,6 +102,37 @@ struct TableWriterTests {
         }
     }
 
+    @Test func countsAVectorOfFixedTablesAsItCountsEachTableSeparately() throws {
+        for type in [OffsetType.uint8, .uint16, .uint32] {
+            let layout = TableLayout(offsetType: type)
+            for count in [0, 1, 8] {
+                var vector = try TableSizer(fields: 1, layout: layout)
+                vector.addVector(count: count, tableSize: layout.offsetSize + 4)
+
+                var items = try TableSizer(fields: 1, layout: layout)
+                items.addVector(count: count)
+                for _ in 0..<count {
+                    let parent = items.startTable(fields: 1)
+                    items.addUInt32()
+                    items.endTable(parent)
+                }
+                #expect(try vector.byteLength == items.byteLength)
+            }
+        }
+
+        var tooLong = try TableSizer(fields: 1, layout: TableLayout(offsetType: .uint8))
+        tooLong.addVector(count: 2, tableSize: 126)
+        #expect(throws: BuildError.tooLong(index: 0, length: 256, offsetType: .uint8)) {
+            try tooLong.byteLength
+        }
+
+        var huge = try TableSizer(fields: 1)
+        huge.addVector(count: 3, tableSize: .max)
+        #expect(throws: BuildError.self) {
+            try huge.byteLength
+        }
+    }
+
     @Test func countsLengthsPastAnyIntWithoutOverflowing() throws {
         var sizer = try TableSizer(fields: 3)
         sizer.addFloat64Array(count: .max)

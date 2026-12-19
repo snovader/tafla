@@ -14,6 +14,8 @@ The first release.
 
 ### Added
 
+- `TableSizer.addVector(count:tableSize:)` counts a whole vector of
+  fixed-size tables, including each table's offsets.
 - `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size
   structs into a single byte array, with zeroes for any unwritten bytes.
 - The runtime, which writes and reads tables in the format that

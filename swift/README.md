@@ -315,8 +315,11 @@ let bytes = try sizer.bytes { writer in
 A nested table's fields follow its `addTable(alignment:)` and
 `setTable(_:alignment:)`, between `startTable(fields:)` and `endTable(_:)`,
 and so do each vector item's, after the vector's `addVector(count:)` and
-`setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`. A
-struct's scalars follow its `setStruct(_:)`, and an array's structs its
+`setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`.
+For a vector of tables of fixed size, `addVector(count:tableSize:)` counts
+the entire vector in one call, including all its tables.
+
+A struct's scalars follow its `setStruct(_:)`, and an array's structs its
 `setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
 struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
 stores each scalar at its offset in them, so that the generated code writes
