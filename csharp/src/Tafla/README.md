@@ -38,6 +38,12 @@ int table = reader.RootOffset(2);
 ReadOnlySpan<float> values = reader.GetFloat32Array(reader.FieldOffset(table, 1)); // in place
 ```
 
+If you can estimate the payload size from trusted inputs,
+`new TableBuilder(100, payloadCapacity: 4096)` reserves 4,096 bytes after
+the offsets of 100 fields. For a custom layout, use
+`new TableBuilder(100, layout, payloadCapacity: 4096)`. The reservation
+stays within the layout's limit. The buffer can grow as usual.
+
 `TableBuilder.SetTable(fields, fill)` and `SetVector(count, fields, fill)`
 record a nested table, or each item of a vector, in place among its
 parent's fields, rather than from a builder of its own that's then copied.

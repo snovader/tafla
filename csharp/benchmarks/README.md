@@ -144,7 +144,10 @@ comparisons use their counterparts:
   `setTable(fields, fill)` are given closures. The overloads that pass a
   `state` to a `static` lambda would avoid allocating the closures, which the
   other languages' codecs don't. Arrays of the elements' own type are copied
-  in bulk. It reads with `TableReader`'s
+  in bulk. The document and vector writers estimate the initial capacity
+  from the lengths of the input columns and name or the item count, including
+  in the separate-builder comparison. They allocate new bytes on every call.
+  It reads with `TableReader`'s
   getters, after checking the document's version, as the runtime's README
   does, and reads each of the vector's items in place, with a reader of its
   bytes. The array of structs and the fixed-size record are written with
