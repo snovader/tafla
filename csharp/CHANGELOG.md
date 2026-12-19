@@ -18,9 +18,10 @@ commits, for code built from its source before the release.
   reserves its ends and its fixed-size tables in two spans.
 - `TableBuilder.WrittenBytes()` returns a read-only span over the finished
   table without the copy that `ToArray()` makes.
-- `TableBuilder(int fields, TableLayout layout, int payloadCapacity)`
-  reserves an initial number of bytes for the fields, up to the layout's
-  limit, and can grow if the fields need more.
+- `TableBuilder(int fields, int payloadCapacity)` and
+  `TableBuilder(int fields, TableLayout layout, int payloadCapacity)`
+  reserve an initial number of bytes for the fields, up to the layout's
+  limit. The buffer can grow if the fields need more.
 - The runtime, for .NET 10, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,

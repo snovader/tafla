@@ -190,6 +190,18 @@ that takes a function. Python's `set_vector_in_place()` takes the values to
 write, and calls the function with the builder and each value, where the others
 take a count and call it with each index.
 
+## Reserving and borrowing a C# builder's bytes
+
+C#'s `TableBuilder` writes into a growing array. Its constructors accept
+`payloadCapacity` after the field count or after the count and layout.
+This trusted estimate reserves bytes after the header and field offsets,
+up to the layout's limit, to avoid copying the payload as the array grows.
+
+Once every field is set, `WrittenBytes()` returns a `ReadOnlySpan<byte>` of
+the finished table. Further setters throw, so its bytes stay unchanged.
+The span keeps the entire array alive, including spare capacity. `ToArray()`
+returns an independent copy of the exact length.
+
 ## Writing for generated code
 
 Every runtime's `TableWriter` shares the calls that write fields, in each

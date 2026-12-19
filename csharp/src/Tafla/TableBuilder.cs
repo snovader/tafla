@@ -101,6 +101,20 @@ public sealed partial class TableBuilder
         : this(fields, layout, InitialCapacity) { }
 
     /// <summary>
+    /// Starts a table in the default layout with room for <paramref name="payloadCapacity"/>
+    /// bytes after the field offsets. The buffer can grow. Use a trusted estimate because the
+    /// allocation happens immediately.
+    /// </summary>
+    /// <exception cref="BuildException">The field offsets alone are too long for the layout.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fields"/> or <paramref name="payloadCapacity"/> is negative.
+    /// </exception>
+    // Keep new TableBuilder(fields, default) bound to the layout overload.
+    [OverloadResolutionPriority(-1)]
+    public TableBuilder(int fields, int payloadCapacity)
+        : this(fields, default, payloadCapacity) { }
+
+    /// <summary>
     /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, reserving
     /// <paramref name="payloadCapacity"/> bytes after the header and field offsets, up to the layout's
     /// limit. The buffer can grow if the estimate falls short. The allocation happens immediately,
@@ -134,8 +148,9 @@ public sealed partial class TableBuilder
 
     /// <summary>
     /// Borrows the completed table's bytes, including its length when sized.
-    /// The span shares the builder's backing array. Use <see cref="ToArray"/>
-    /// for a separate, exact-length copy.
+    /// The span keeps the builder's backing array alive, including any spare capacity.
+    /// Once the table is complete, further setters throw and the bytes stay unchanged
+    /// for the lifetime of the span. Use <see cref="ToArray"/> for a separate, exact-length copy.
     /// </summary>
     /// <exception cref="BuildException">Fewer fields were set than the table holds.</exception>
     /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in it.</exception>

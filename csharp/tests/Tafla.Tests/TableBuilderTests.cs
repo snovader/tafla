@@ -28,6 +28,17 @@ public class TableBuilderTests
             Assert.Equal(table.Bytes(), builder.ToArray());
         });
 
+    [Fact]
+    public void TheDefaultLayoutAcceptsAPayloadEstimate()
+    {
+        var original = new TableBuilder(1, default);
+        var estimated = new TableBuilder(1, payloadCapacity: 4);
+        original.SetInt32(42);
+        estimated.SetInt32(42);
+
+        Assert.Equal(original.ToArray(), estimated.ToArray());
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(int.MaxValue)]
@@ -643,6 +654,10 @@ public class TableBuilderTests
             var copy = builder.ToArray();
             Assert.True(bytes.SequenceEqual(copy));
 
+            var error = Assert.Throws<BuildException>(() => builder.SetUInt8(1));
+            Assert.Equal(BuildErrorKind.TooManyFields, error.Kind);
+            Assert.True(bytes.SequenceEqual(copy));
+
             if (copy.Length > 0)
             {
                 copy[0] ^= 0xff;
@@ -811,6 +826,7 @@ public class TableBuilderTests
         var builder = new TableBuilder(4);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, payloadCapacity: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, default, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new byte[4], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new TableBuilder(0), 16));

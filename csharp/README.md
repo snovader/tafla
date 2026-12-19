@@ -113,12 +113,15 @@ and of tables that a later revision of their format reads.
   table, at its exact length, out of the builder's bytes, which grow as
   fields are set. For immediate use, `WrittenBytes()` returns a
   `ReadOnlySpan<byte>` over the same completed table without copying it.
+  Once the table is complete, further setters throw and the bytes stay
+  unchanged for the lifetime of the span.
   The span keeps the whole backing array alive, including spare capacity.
   Both methods require every field to have been set.
 - **An initial capacity can save copies.** If the inputs give a good
   estimate of the size, `new TableBuilder(fields, layout, payloadCapacity)`
   reserves that many bytes after the header and offsets, up to the layout's
-  limit. A small estimate lets the buffer grow as usual. The allocation
+  limit. For the default layout, use `new TableBuilder(fields, payloadCapacity)`.
+  A small estimate lets the buffer grow as usual. The allocation
   happens immediately, so only use a nonnegative estimate from trusted
   inputs.
 - **Nested tables are copied, or recorded in place.** `SetTable()` and
