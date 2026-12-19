@@ -1365,11 +1365,9 @@ func (v TreeVector) Get(index int) (Tree, error) {
 // item that fails doesn't keep the others from being read.
 func (v TreeVector) All() iter.Seq2[Tree, error] {
 	return func(yield func(Tree, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Tree{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Tree{bytes: bytes}, err)
+		})
 	}
 }
 
@@ -2078,11 +2076,9 @@ func (v EntryVector) Get(index int) (Entry, error) {
 // item that fails doesn't keep the others from being read.
 func (v EntryVector) All() iter.Seq2[Entry, error] {
 	return func(yield func(Entry, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Entry{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Entry{bytes: bytes}, err)
+		})
 	}
 }
 
@@ -3953,11 +3949,9 @@ func (v StepVector) Get(index int) (Step, error) {
 // item that fails doesn't keep the others from being read.
 func (v StepVector) All() iter.Seq2[Step, error] {
 	return func(yield func(Step, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Step{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Step{bytes: bytes}, err)
+		})
 	}
 }
 

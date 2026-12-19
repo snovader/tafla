@@ -345,7 +345,8 @@ func (s *TableSizer) AddFields(count, byteLength int) {
 // first fields: a field's table, after [TableSizer.AddTable], or a vector's
 // items of the same length, after [TableSizer.AddVector]. It takes the place
 // of each table's [TableSizer.StartTable], adders and [TableSizer.EndTable],
-// and [TableWriter.ReserveTableBytes] returns each one's bytes.
+// and [TableWriter.ReserveTableBytes] returns each one's bytes
+// or [TableWriter.ReserveFixedVector] all the items' bytes together.
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
@@ -402,15 +403,17 @@ func elements(count int) uint64 {
 // whose fields are as sized, its padding's zeros too, so the bytes that
 // AppendWriter writes into needn't be zero. Fields that the sizer added
 // together, which the caller lays out itself, it reserves together:
-// [TableWriter.ReserveFields] for a table's first fields, and
-// [TableWriter.ReserveTableBytes] for a nested table.
+// [TableWriter.ReserveFields] for a table's first fields,
+// [TableWriter.ReserveTableBytes] for a nested table and
+// [TableWriter.ReserveFixedVector] for a vector of such tables.
 //
 // It's the target of the code that tafla-gen generates, whose calls follow
 // from the schema, so it doesn't check them again: fields are set in index
-// order, each once, as the sizer added them, and each vector item is
-// followed by its [TableWriter.SetItemEnd]. A field index outside its table,
-// or an item outside its vector, writes an offset or item end over another
-// slot or field, so the table's bytes are undefined, though never outside
+// order, each once, as the sizer added them, and each item of a vector
+// started with [TableWriter.SetVector] is followed by its
+// [TableWriter.SetItemEnd]. A field index outside its table, or an item
+// outside its vector, writes an offset or item end over another slot or
+// field, so the table's bytes are undefined, though never outside
 // the table's bytes: a write past them panics, as indexing a slice past its
 // length does. Hand-written tables use TableBuilder, which checks every
 // field.
@@ -825,6 +828,25 @@ func (w *TableWriter) SetVector(index, count int) VectorPosition {
 	w.position = position + (count+1)*width
 
 	return VectorPosition{position: position}
+}
+
+// ReserveFixedVector writes the offset and count of vector field index and
+// returns the bytes of its item ends and of its tables. The sizer added
+// them with [TableSizer.AddVector] and [TableSizer.AddTableBytes], count
+// tables of byteLength bytes each. The caller writes both slices whole,
+// each end counted from the start of the vector's count. The bytes aren't
+// zeroed in storage that [TableSizer.AppendWriter] reuses.
+//
+// It's for the code that tafla-gen generates, outside the compatibility
+// promise of the rest of the API. It may change in any release, with the
+// generator.
+func (w *TableWriter) ReserveFixedVector(index, count, byteLength int) (ends, tables []byte) {
+	vector := w.SetVector(index, count)
+	ends = w.bytes[vector.position+w.width : w.position : w.position]
+	// The sizer checked that the tables fit before the writer was made.
+	tables = w.ReserveTableBytes(count * byteLength)
+
+	return ends, tables
 }
 
 // SetItemEnd writes the end of item item of the vector, which was just

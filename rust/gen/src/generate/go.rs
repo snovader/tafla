@@ -427,9 +427,15 @@ impl<'a> Generator<'a> {
                 .chain(&laid_out_scalars)
                 .chain(&fast_scalars)
         };
+        let writes_ends = || {
+            definitions
+                .iter()
+                .flat_map(|d| &d.fields)
+                .any(|field| self.short_vector_size(field.field_type).is_some())
+        };
 
         let mut standard = Vec::new();
-        if wide_offsets || wide_fast || scalars().any(|scalar| scalar.size() > 1) {
+        if wide_offsets || wide_fast || scalars().any(|scalar| scalar.size() > 1) || writes_ends() {
             standard.push("encoding/binary");
         }
         if (0..definitions.len()).any(|index| self.schema.is_item(index)) {
@@ -484,7 +490,8 @@ impl<'a> Generator<'a> {
                 (&definition.fields[..count], width)
             };
 
-            wide_offsets |= !fields.is_empty() && width > 1;
+            wide_offsets |=
+                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, fields.len());
             scalars.extend(fields.iter().filter_map(|field| match field.field_type {
                 FieldType::Scalar(scalar) => Some(scalar),
                 _ => None,
@@ -492,6 +499,16 @@ impl<'a> Generator<'a> {
         }
 
         (scalars, wide_offsets)
+    }
+
+    /// Reserve the whole vector when its tables are small. Beyond 32
+    /// bytes, carrying both slices across calls to put can cost more than
+    /// advancing the writer for each table.
+    fn short_vector_size(&self, field_type: FieldType) -> Option<usize> {
+        let FieldType::Vector(index) = field_type else {
+            return None;
+        };
+        self.fixed.table(index).filter(|&size| size <= 32)
     }
 
     fn message(&self, writer: &mut CodeWriter, definition: &Definition, layout: Layout) {
@@ -1677,15 +1694,24 @@ impl<'a> Generator<'a> {
         let last = if string.is_some() { end + width } else { end };
         writer.line(format!("_ = {bytes}[{}]", last - 1));
 
-        // The fields follow the header and the offsets
-        for (index, &position) in positions.iter().enumerate() {
-            put_slot(
-                writer,
-                bytes,
-                width,
-                prefix.slot(index),
-                &position.to_string(),
-            );
+        if uses_offset_literal(definition, positions.len()) {
+            // Assign the whole array. Go 1.23 on arm64 calls memmove for
+            // copy from a string even with a known length above 8 bytes.
+            let length = positions.len() * width;
+            writer.line(format!(
+                "*(*[{length}]byte)({bytes}) = [{length}]byte{{{}}}",
+                offset_literal(positions)
+            ));
+        } else {
+            for (index, &position) in positions.iter().enumerate() {
+                put_slot(
+                    writer,
+                    bytes,
+                    width,
+                    prefix.slot(index),
+                    &position.to_string(),
+                );
+            }
         }
         if string.is_some() {
             put_slot(
@@ -1964,6 +1990,10 @@ impl<'a> Generator<'a> {
                 }
             }
             FieldType::Vector(item_index) => {
+                if let Some(size) = self.short_vector_size(field.field_type) {
+                    Self::write_fixed_vector(writer, index, value, size);
+                    return;
+                }
                 let assign = if locals.vector { "=" } else { ":=" };
                 locals.vector = true;
                 writer.line(format!(
@@ -1980,6 +2010,27 @@ impl<'a> Generator<'a> {
                 writer.close("}");
             }
         }
+    }
+
+    /// Writes each fixed table and its relative end. Giving both
+    /// destinations their exact length and capacity avoids carrying two
+    /// changing slice descriptors across a call to `put`.
+    fn write_fixed_vector(writer: &mut CodeWriter, index: usize, value: &str, size: usize) {
+        // The checker only allows nested tables with uint32 offsets.
+        let width = NESTED_OFFSET_SIZE;
+        writer.line(format!(
+            "ends{index}, tables{index} := writer.ReserveFixedVector({index}, len({value}), {size})"
+        ));
+        writer.line(format!("first{index} := len(ends{index}) + {width}"));
+        writer.open(format!("for item := range {value} {{"));
+        writer.line(format!("start := item * {size}"));
+        writer.line(format!("end := start + {size}"));
+        writer.line(format!("{value}[item].put(tables{index}[start:end:end])"));
+        writer.line(format!("slot := item * {width}"));
+        writer.line(format!(
+            "binary.LittleEndian.PutUint32(ends{index}[slot:slot+{width}:slot+{width}], uint32(first{index}+end))"
+        ));
+        writer.close("}");
     }
 
     /// The enum of a scalar field or of an array's elements, if it has one
@@ -2878,12 +2929,10 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     ));
     writer.open(format!("return func(yield func({table}, error) bool) {{"));
     writer.open(format!(
-        "for bytes, err := range {VIEW}.vector.ItemsInPlace() {{"
+        "{VIEW}.vector.ItemsInPlace()(func(bytes []byte, err error) bool {{"
     ));
-    writer.open(format!("if !yield({table}{{bytes: bytes}}, err) {{"));
-    writer.line("return");
-    writer.close("}");
-    writer.close("}");
+    writer.line(format!("return yield({table}{{bytes: bytes}}, err)"));
+    writer.close("})");
     writer.close("}");
     writer.close("}");
 }
@@ -3082,6 +3131,37 @@ fn put_scalar(
         Scalar::Float32 => writer.line(put(4, format!("math.Float32bits({member})"))),
         Scalar::Float64 => writer.line(put(8, format!("math.Float64bits({member})"))),
     }
+}
+
+/// A nested table written whole starts with its uint32 offsets. From three
+/// fields on, assigning them together keeps more put methods small enough for
+/// Go to inline.
+fn uses_offset_literal(definition: &Definition, fields: usize) -> bool {
+    matches!(definition.kind, Kind::Table) && fields >= 3 && fields == definition.fields.len()
+}
+
+/// The nonzero bytes of the little-endian offsets, keyed by their position
+/// in a Go array literal. The assignment zeros every other byte, even when
+/// the caller reuses storage.
+fn offset_literal(positions: &[usize]) -> String {
+    use std::fmt::Write as _;
+
+    let mut offsets = String::new();
+    for (index, &position) in positions.iter().enumerate() {
+        let offset = u32::try_from(position).expect("a fixed table fits in its offsets");
+        for (byte_index, byte) in offset.to_le_bytes().into_iter().enumerate() {
+            if byte == 0 {
+                continue;
+            }
+
+            if !offsets.is_empty() {
+                offsets.push_str(", ");
+            }
+            let at = index * NESTED_OFFSET_SIZE + byte_index;
+            write!(offsets, "{at}: {byte}").expect("writing to a string");
+        }
+    }
+    offsets
 }
 
 /// The lines that write an offset, a count or a length, `value`, in `width`

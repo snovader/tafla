@@ -344,11 +344,9 @@ func (v RangeVector) Get(index int) (Range, error) {
 // item that fails doesn't keep the others from being read.
 func (v RangeVector) All() iter.Seq2[Range, error] {
 	return func(yield func(Range, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Range{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Range{bytes: bytes}, err)
+		})
 	}
 }
 
@@ -483,9 +481,7 @@ type FrameFields struct {
 // them
 func (f *FrameFields) put(bytes []byte) {
 	_ = bytes[37]
-	binary.LittleEndian.PutUint32(bytes, 12)
-	binary.LittleEndian.PutUint32(bytes[4:], 20)
-	binary.LittleEndian.PutUint32(bytes[8:], 36)
+	*(*[12]byte)(bytes) = [12]byte{0: 12, 4: 20, 8: 36}
 	f.Origin.put(bytes[12:])
 	f.Range.put(bytes[20:])
 	binary.LittleEndian.PutUint16(bytes[36:], f.Flags)
@@ -2032,10 +2028,14 @@ func (f SpanFields) AppendBinary(bytes []byte) ([]byte, error) {
 	f.Range.put(writer.ReserveTableBytes(16))
 	writer.SetTable(2, tafla.Align1)
 	f.Frame.put(writer.ReserveTableBytes(38))
-	vector := writer.SetVector(3, len(f.Ranges))
+	ends3, tables3 := writer.ReserveFixedVector(3, len(f.Ranges), 16)
+	first3 := len(ends3) + 4
 	for item := range f.Ranges {
-		f.Ranges[item].put(writer.ReserveTableBytes(16))
-		writer.SetItemEnd(vector, item)
+		start := item * 16
+		end := start + 16
+		f.Ranges[item].put(tables3[start:end:end])
+		slot := item * 4
+		binary.LittleEndian.PutUint32(ends3[slot:slot+4:slot+4], uint32(first3+end))
 	}
 
 	return writer.Bytes()

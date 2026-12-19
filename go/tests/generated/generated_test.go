@@ -445,6 +445,37 @@ func TestAnItemIsReadInPlacePastItsEndWithinTheBytesOfItsItemList(t *testing.T) 
 	}
 }
 
+// Stopping early leaves the view ready for another iteration from the start.
+func TestAVectorCanBeIteratedAgainAfterAnEarlyBreak(t *testing.T) {
+	fields := shapes.ItemListFields{Items: []shapes.ItemFields{
+		{Value: math.Float32frombits(0x80000000)},
+		{Value: math.Float32frombits(0x7fc00042)},
+		{Value: 3},
+	}}
+	written := must(fields.MarshalBinary())
+	items := must(shapes.NewItemList(written).Items())
+	all := items.All()
+
+	for limit := 1; limit <= len(fields.Items); limit++ {
+		seen := 0
+		for item, err := range all {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := math.Float32bits(must(item.Value())); got != math.Float32bits(fields.Items[seen].Value) {
+				t.Fatalf("item %d has bits %08x", seen, got)
+			}
+			seen++
+			if seen == limit {
+				break
+			}
+		}
+		if seen != limit {
+			t.Fatalf("read %d items, want %d", seen, limit)
+		}
+	}
+}
+
 // The getter of a vector returns its view, which reads each item when it's
 // asked for, so an item whose bytes are corrupt fails when it's read, by
 // index or by iterating, rather than when the getter is called, and the
