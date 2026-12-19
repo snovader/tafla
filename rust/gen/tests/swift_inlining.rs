@@ -112,26 +112,42 @@ fn forces_a_table_of_8_fields_inline_and_leaves_one_of_9_to_the_optimizer() {
 }
 
 /// A nested table that's inlined counts as its fields and the field that
-/// holds it, whether that's a table or a vector of them
+/// holds it, whether that's a table or a vector of variable-size tables
 #[test]
 fn counts_the_fields_of_the_tables_inlined_into_a_table() {
     let schema = [
         "message Root {\n    within: Within;\n    vector: WithinVector;\n    past: Past;\n    vector_past: PastVector;\n}\n"
             .to_owned(),
         table("Four", 4, &[]),
+        table("Variable", 3, &["string"]),
         table("Within", 3, &["Four"]),
-        table("WithinVector", 3, &["[Four]"]),
+        table("WithinVector", 3, &["[Variable]"]),
         table("Past", 4, &["Four"]),
-        table("PastVector", 4, &["[Four]"]),
+        table("PastVector", 4, &["[Variable]"]),
     ]
     .concat();
 
     assert_forced(
         &schema,
-        &["Four", "Within", "WithinVector"],
+        &["Four", "Variable", "Within", "WithinVector"],
         &["Past", "PastVector"],
-        &[],
+        &["Variable"],
     );
+}
+
+/// A fixed-size vector calls a separate item writer. Its fields count
+/// only where the same table is written as a single nested table.
+#[test]
+fn counts_a_vector_of_fixed_tables_as_one_field() {
+    let schema = [
+        "message Root { groups: [Group]; one: Single; }\n".to_owned(),
+        table("Group", 7, &["[Entry]"]),
+        table("Single", 7, &["Entry"]),
+        table("Entry", 1, &[]),
+    ]
+    .concat();
+
+    assert_forced(&schema, &["Group", "Entry"], &["Single"], &["Group"]);
 }
 
 /// A table past the limit is called, so its parent counts it as one field

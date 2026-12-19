@@ -495,7 +495,8 @@ first commits, for code built from its source before the release.
 - Swift writes a fixed-size vector item directly into its reserved
   bytes, using the offsets known from the schema. The item writer is
   `@usableFromInline` so that Swift 6.3 and later can compile an inlined
-  table writer that calls it.
+  table writer that calls it. The vector counts as a single field towards
+  the parent's limit of eight fields for inlining.
 - Swift sizes a vector of fixed-size tables in one call, with the
   runtime's new `TableSizer.addVector(count:tableSize:)`.
 - Swift structs write their standalone bytes with the same stores as

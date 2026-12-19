@@ -170,10 +170,13 @@ pub fn generate(
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
     let fixed = FixedSizes::new(schema, i32::MAX as usize);
+    // A fixed-size item has a separate writer that isn't forced inline,
+    // and its vector is sized in one call.
+    let per_item = |index| fixed.table(index).is_none();
     let generator = Generator {
         schema,
-        inlined: inlined_tables(schema, INLINE_FIELDS),
-        sized_per_item: in_vector_items(schema, |index| fixed.table(index).is_none()),
+        inlined: inlined_tables(schema, INLINE_FIELDS, per_item),
+        sized_per_item: in_vector_items(schema, per_item),
         fixed_items: in_vector_items(schema, |index| fixed.table(index).is_some()),
         fixed,
     };
