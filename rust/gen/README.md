@@ -483,7 +483,10 @@ length its parent's sizer adds with `TableSizer.AddTableBytes()`, for every
 item of a vector of them at once. For items of up to 128 bytes,
 `ReserveFixedVector()` reserves the ends and the tables together. The
 writer asks the JIT to inline the item's `PutTo()` so it can see which
-stores fit. Larger items keep their per-item reservations.
+stores fit. For a table with many such vectors, the serializers share one
+loop per item type to limit the size of the compiled methods. The generator
+counts one item and its four-byte end per eligible vector and shares the
+loops at 256 bytes in all. Larger items keep their per-item reservations.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested

@@ -86,29 +86,9 @@ public readonly record struct BatchFields
         }
         else
         {
-            var items0 = Optional.GetValueOrDefault().Span;
-            var tables0 = writer.ReserveFixedVector(0, items0.Length, 128, out var ends0);
-            var end0 = (uint)(ends0.Length + 4);
-            for (var item = 0; item < items0.Length; item++)
-            {
-                items0[item].PutTo(tables0[..128]);
-                end0 += 128;
-                global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
-                ends0 = ends0[4..];
-                tables0 = tables0[128..];
-            }
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
         }
-        var items1 = Small.Span;
-        var tables1 = writer.ReserveFixedVector(1, items1.Length, 128, out var ends1);
-        var end1 = (uint)(ends1.Length + 4);
-        for (var item = 0; item < items1.Length; item++)
-        {
-            items1[item].PutTo(tables1[..128]);
-            end1 += 128;
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends1, end1);
-            ends1 = ends1[4..];
-            tables1 = tables1[128..];
-        }
+        WriteTo(ref writer, 1, Small.Span);
         var items2 = Large.Span;
         var vector2 = writer.SetVector(2, items2.Length);
         for (var item = 0; item < items2.Length; item++)
@@ -149,29 +129,9 @@ public readonly record struct BatchFields
         }
         else
         {
-            var items0 = Optional.GetValueOrDefault().Span;
-            var tables0 = writer.ReserveFixedVector(0, items0.Length, 128, out var ends0);
-            var end0 = (uint)(ends0.Length + 4);
-            for (var item = 0; item < items0.Length; item++)
-            {
-                items0[item].PutTo(tables0[..128]);
-                end0 += 128;
-                global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
-                ends0 = ends0[4..];
-                tables0 = tables0[128..];
-            }
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
         }
-        var items1 = Small.Span;
-        var tables1 = writer.ReserveFixedVector(1, items1.Length, 128, out var ends1);
-        var end1 = (uint)(ends1.Length + 4);
-        for (var item = 0; item < items1.Length; item++)
-        {
-            items1[item].PutTo(tables1[..128]);
-            end1 += 128;
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends1, end1);
-            ends1 = ends1[4..];
-            tables1 = tables1[128..];
-        }
+        WriteTo(ref writer, 1, Small.Span);
         var items2 = Large.Span;
         var vector2 = writer.SetVector(2, items2.Length);
         for (var item = 0; item < items2.Length; item++)
@@ -223,29 +183,9 @@ public readonly record struct BatchFields
         }
         else
         {
-            var items0 = Optional.GetValueOrDefault().Span;
-            var tables0 = writer.ReserveFixedVector(0, items0.Length, 128, out var ends0);
-            var end0 = (uint)(ends0.Length + 4);
-            for (var item = 0; item < items0.Length; item++)
-            {
-                items0[item].PutTo(tables0[..128]);
-                end0 += 128;
-                global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends0, end0);
-                ends0 = ends0[4..];
-                tables0 = tables0[128..];
-            }
+            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
         }
-        var items1 = Small.Span;
-        var tables1 = writer.ReserveFixedVector(1, items1.Length, 128, out var ends1);
-        var end1 = (uint)(ends1.Length + 4);
-        for (var item = 0; item < items1.Length; item++)
-        {
-            items1[item].PutTo(tables1[..128]);
-            end1 += 128;
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends1, end1);
-            ends1 = ends1[4..];
-            tables1 = tables1[128..];
-        }
+        WriteTo(ref writer, 1, Small.Span);
         var items2 = Large.Span;
         var vector2 = writer.SetVector(2, items2.Length);
         for (var item = 0; item < items2.Length; item++)
@@ -255,6 +195,20 @@ public readonly record struct BatchFields
         }
 
         return table.Finish(in writer, 3, Batch.TableLayout);
+    }
+
+    private static void WriteTo(ref global::Tafla.TableWriter writer, int index, global::System.ReadOnlySpan<SmallFields> items)
+    {
+        var tables = writer.ReserveFixedVector(index, items.Length, 128, out var ends);
+        var end = (uint)(ends.Length + 4);
+        for (var item = 0; item < items.Length; item++)
+        {
+            items[item].PutTo(tables[..128]);
+            end += 128;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(ends, end);
+            ends = ends[4..];
+            tables = tables[128..];
+        }
     }
 }
 
