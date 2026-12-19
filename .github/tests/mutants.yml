@@ -157,6 +157,12 @@
   with: '    directory: "/c-sharp"'
   check: dependency-config
 
+- name: Dependabot leaving the fuzz targets' lock file out
+  file: .github/dependabot.yml
+  replace: '    directory: "/rust/fuzz"'
+  with: '    directory: "/rust"'
+  check: dependency-config
+
 - name: a manual dry run that publishes from main
   file: .github/workflows/release.yml
   replace: 'if [[ "$REF" == refs/heads/main && "$DRY_RUN" == false ]]; then'

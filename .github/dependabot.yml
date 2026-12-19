@@ -1,4 +1,9 @@
 version: 2
+
+# Each entry groups its patch and minor updates as "minor-and-patch", so that
+# a day's updates of one directory arrive as one pull request. A major
+# update still arrives alone, and so does a security update, which a group
+# applies to only when it says so.
 updates:
   # Each language adds its own ecosystem when its code moves here
   - package-ecosystem: "github-actions"
@@ -7,6 +12,11 @@ updates:
       - "/.github/workflows"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/typescript"
@@ -25,16 +35,31 @@ updates:
       "snovader":
         patterns:
           - "@snovader/*"
+      # A dependency goes to the first group that it matches
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "uv"
     directory: "/python"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "gradle"
     directory: "/java"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "cargo"
     directory: "/rust"
@@ -42,6 +67,25 @@ updates:
       interval: "daily"
     allow:
       - dependency-type: "all"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
+
+  # The fuzz targets, a workspace of their own, with its own lock file,
+  # which the entry above doesn't update
+  - package-ecosystem: "cargo"
+    directory: "/rust/fuzz"
+    schedule:
+      interval: "daily"
+    allow:
+      - dependency-type: "all"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   # The Python runtime's native module, a crate of its own, with its own lock
   # file
@@ -51,6 +95,11 @@ updates:
       interval: "daily"
     allow:
       - dependency-type: "all"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   # The tests' module, whose only requirement is the property tests'
   # library, and the benchmarks' module of the libraries they compare. The
@@ -61,6 +110,11 @@ updates:
       - "/go/benchmarks"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   # The property tests' library, which only the tests depend on, and which
   # Package.resolved pins. The runtime depends on nothing.
@@ -68,6 +122,11 @@ updates:
     directory: "/swift"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   # The libraries that the benchmarks compare the runtime with, a package of
   # their own, which its Package.resolved pins. FlatBuffers' and protobuf's
@@ -77,6 +136,11 @@ updates:
     directory: "/swift/benchmarks"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
 
   # The tests', the fuzz targets' and the benchmarks' packages, which
   # Directory.Packages.props pins and each project's packages.lock.json
@@ -87,3 +151,8 @@ updates:
     directory: "/csharp"
     schedule:
       interval: "daily"
+    groups:
+      "minor-and-patch":
+        update-types:
+          - "minor"
+          - "patch"
