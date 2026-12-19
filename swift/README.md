@@ -326,6 +326,11 @@ the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
 
+Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
+collection of structs in one array. Its closure takes each item and a
+`StructWriter` for just that item's bytes. Unwritten bytes are zero.
+Generated structs use it for both `serialize()` and `serializeArray(_:)`.
+
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
 runtimes share:

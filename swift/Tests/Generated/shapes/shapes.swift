@@ -660,27 +660,16 @@ public struct Sample: Hashable, Sendable {
 
     /// The bytes of a `Sample`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Sample`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.key.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.a.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        withUnsafeBytes(of: self.b.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -828,27 +817,16 @@ public struct Step: Hashable, Sendable {
 
     /// The bytes of a `Step`: its scalars, little-endian, one after another
     public func serialize() -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(Self.size)
-        self.append(to: &bytes)
-        return bytes
+        StructWriter.bytes(of: Swift.CollectionOfOne(self), size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
+        }
     }
 
     /// The bytes of an array of `Step`s, as a table holds them: theirs, one after another
     public static func serializeArray(_ items: [Self]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(items.count * Self.size)
-        for item in items {
-            item.append(to: &bytes)
+        StructWriter.bytes(of: items, size: Self.size) { item, bytes in
+            item.write(to: bytes, at: 0)
         }
-        return bytes
-    }
-
-    /// Appends the scalars to `bytes`, little-endian
-    func append(to bytes: inout [UInt8]) {
-        withUnsafeBytes(of: self.state.rawValue.littleEndian) { bytes.append(contentsOf: $0) }
-        bytes.append(UInt8(bitPattern: self.priority.rawValue))
-        withUnsafeBytes(of: self.seconds.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the

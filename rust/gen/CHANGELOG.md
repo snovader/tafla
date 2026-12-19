@@ -492,6 +492,9 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- Swift structs write their standalone bytes with the same stores as
+  structs in a table. This requires a runtime with
+  `StructWriter.bytes(of:size:_:)`.
 - The Swift that tafla-gen generates writes a struct with one
   `writeStruct(size:)`, which checks the table's length once, and stores its
   scalars into the `StructWriter` that it returns at constant offsets, whose

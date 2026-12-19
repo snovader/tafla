@@ -14,6 +14,8 @@ The first release.
 
 ### Added
 
+- `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size
+  structs into a single byte array, with zeroes for any unwritten bytes.
 - The runtime, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,
