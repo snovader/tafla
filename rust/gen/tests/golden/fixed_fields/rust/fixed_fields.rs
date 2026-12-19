@@ -1246,12 +1246,7 @@ where
         self.range.write(&mut writer);
         writer.set_table(2, FrameFields::ALIGNMENT);
         self.frame.write(&mut writer);
-        let vector = writer.set_vector(3, self.ranges.len());
-        for (index, item) in self.ranges.iter().enumerate() {
-            let fields: RangeFields = item.into();
-            fields.write(&mut writer);
-            writer.set_item_end(vector, index);
-        }
+        writer.set_fixed_vector(3, self.ranges, |item| RangeFields::to_bytes(&item.into()));
 
         writer.into_bytes()
     }

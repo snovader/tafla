@@ -404,6 +404,10 @@ enum Call {
         index: usize,
         count: usize,
     },
+    FixedVector {
+        index: usize,
+        count: usize,
+    },
     ItemEnd {
         item: usize,
     },
@@ -444,6 +448,7 @@ fn call() -> impl Strategy<Value = Call> {
         small().prop_map(|fields| Call::StartTable { fields }),
         Just(Call::EndTable),
         (small(), small()).prop_map(|(index, count)| Call::Vector { index, count }),
+        (small(), 0..8_usize).prop_map(|(index, count)| Call::FixedVector { index, count }),
         small().prop_map(|item| Call::ItemEnd { item }),
         (0..40_usize).prop_map(|length| Call::CopyTable { length }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::StrVector { index, count }),
@@ -480,6 +485,9 @@ impl Call {
                 }
             }
             Self::Vector { index, count } => vectors.push(writer.set_vector(index, count)),
+            Self::FixedVector { index, count } => {
+                writer.set_fixed_vector(index, &vec![[0xa5; 7]; count], |row| *row);
+            }
             Self::ItemEnd { item } => {
                 if let Some(&vector) = vectors.last() {
                     writer.set_item_end(vector, item);
@@ -858,6 +866,146 @@ fn test_fails_for_a_field_past_its_tables_fields() {
         writer.into_bytes(),
         Err(BuildError::TooManyFields { fields: 1 })
     );
+}
+
+fn compare_fixed_vector<const N: usize>(offset: OffsetType, count: usize) {
+    let layout = TableLayout::DEFAULT
+        .with_offset_type(offset)
+        .sized()
+        .with_version(0);
+    // The first scalar leaves the vector unaligned. The last checks
+    // where the writer resumes after its final item.
+    let mut sizer = TableSizer::new(3, layout).unwrap();
+    sizer.add_u8();
+    sizer.add_vector(count);
+    sizer.add_table_bytes(count, N);
+    sizer.add_u16();
+
+    // Two header slots, three fields, the count, two scalars, and the items.
+    let length = 6 * offset.size() + 3 + count * (offset.size() + N);
+    if length > offset.max_value() as usize {
+        assert!(matches!(sizer.writer(), Err(BuildError::TooLong { .. })));
+        return;
+    }
+    assert_eq!(sizer.byte_length().unwrap(), length);
+
+    let rows = (0..count)
+        .map(|i| std::array::from_fn::<u8, N, _>(|j| (i + j).to_le_bytes()[0]))
+        .collect::<Vec<_>>();
+    let mut normal = sizer.writer().unwrap();
+    normal.set_u8(0, 0x80);
+    let position = normal.set_vector(1, count);
+    for (i, row) in rows.iter().enumerate() {
+        normal.copy_table(row);
+        normal.set_item_end(position, i);
+    }
+    normal.set_u16(2, 0xabcd);
+
+    let mut fixed = sizer.writer().unwrap();
+    fixed.set_u8(0, 0x80);
+    fixed.set_fixed_vector(1, &rows, |row| *row);
+    fixed.set_u16(2, 0xabcd);
+
+    assert_eq!(fixed.into_bytes().unwrap(), normal.into_bytes().unwrap());
+}
+
+#[test]
+fn fixed_vectors_match_the_separate_writes_of_ends_and_bodies() {
+    for offset in [OffsetType::Uint8, OffsetType::Uint16, OffsetType::Uint32] {
+        for n in [0, 1, 2, 9] {
+            compare_fixed_vector::<0>(offset, n);
+            compare_fixed_vector::<7>(offset, n);
+            compare_fixed_vector::<28>(offset, n);
+            compare_fixed_vector::<128>(offset, n);
+        }
+    }
+
+    // Exactly 255 bytes and one item too many, with and without bodies.
+    for n in [123, 124] {
+        compare_fixed_vector::<1>(OffsetType::Uint8, n);
+    }
+    for n in [246, 247] {
+        compare_fixed_vector::<0>(OffsetType::Uint8, n);
+    }
+
+    // Exactly 65,535 bytes and one item too many. Writing 64 KiB takes
+    // minutes under Miri.
+    if !cfg!(miri) {
+        for n in [2184, 2185] {
+            compare_fixed_vector::<28>(OffsetType::Uint16, n);
+        }
+    }
+}
+
+#[test]
+fn a_fixed_vector_converts_even_empty_tables_in_input_order() {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+    let mut sizer = TableSizer::new(1, layout).unwrap();
+    sizer.add_vector(3);
+    sizer.add_table_bytes(3, 0);
+
+    let mut writer = sizer.writer().unwrap();
+    let mut values = Vec::new();
+    writer.set_fixed_vector(0, &[7, 4, 9], |&value| {
+        values.push(value);
+        []
+    });
+
+    // The count and three end slots occupy four bytes. All items end there.
+    assert_eq!(writer.into_bytes().unwrap(), [1, 3, 4, 4, 4]);
+    assert_eq!(values, [7, 4, 9]);
+}
+
+#[test]
+fn fixed_vectors_reject_mismatched_sizes_and_bad_indices() {
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_vector(1);
+    sizer.add_table_bytes(1, 4);
+    for (index, n) in [(0, 0), (0, 2), (1, 1), (usize::MAX, 1)] {
+        let mut writer = sizer.writer().unwrap();
+        writer.set_fixed_vector(index, &[42_u32, 77][..n], |x| x.to_le_bytes());
+        let result = writer.into_bytes();
+        if index == 0 {
+            assert!(matches!(result, Err(BuildError::NotAsSized { .. })));
+        } else {
+            assert_eq!(result, Err(BuildError::TooManyFields { fields: 1 }));
+        }
+    }
+}
+
+#[test]
+fn a_fixed_vector_rejects_an_end_region_that_would_wrap() {
+    // A unit slice needs no storage, so its slot count can exceed usize::MAX / 4.
+    let items = [(); usize::MAX / 4 + 1];
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_vector(0);
+    let mut writer = sizer.writer().unwrap();
+    writer.set_fixed_vector(0, &items, |()| []);
+    assert!(matches!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized { .. })
+    ));
+}
+
+#[test]
+fn a_panicking_conversion_cannot_publish_partial_fixed_vector_items() {
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_vector(3);
+    sizer.add_table_bytes(3, 4);
+    let mut writer = sizer.writer().unwrap();
+
+    let conversion = catch_unwind(AssertUnwindSafe(|| {
+        writer.set_fixed_vector(0, &[1_u32, 2, 3], |value| {
+            assert_ne!(*value, 2, "interrupted conversion");
+            value.to_le_bytes()
+        });
+    }));
+
+    assert!(conversion.is_err());
+    assert!(matches!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized { .. })
+    ));
 }
 
 #[test]

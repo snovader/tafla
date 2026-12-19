@@ -287,13 +287,13 @@ impl TableSizer {
         self.add(str_vector_bytes(strings, self.width()));
     }
 
-    /// Adds `count` nested tables of `byte_length` bytes each, whose
-    /// fields' sizes the schema fixes, which [`TableWriter::copy_table()`]
-    /// then writes whole: a field's table, after
-    /// [`TableSizer::add_table()`], or a vector's items of the same length,
-    /// after [`TableSizer::add_vector()`]. It takes the place of each
-    /// table's [`TableSizer::start_table()`], adders and
-    /// [`TableSizer::end_table()`].
+    /// Adds `count` nested tables of exactly `byte_length` bytes each.
+    /// Call this after [`TableSizer::add_table()`] for a single table or
+    /// after [`TableSizer::add_vector()`] for fixed-size items. It replaces
+    /// [`TableSizer::start_table()`], the field adders and
+    /// [`TableSizer::end_table()`] for each table. [`TableWriter::copy_table()`]
+    /// writes one table and [`TableWriter::set_fixed_vector()`] writes the
+    /// whole vector.
     ///
     /// It's for the code that tafla-gen generates, as Go's `AddTableBytes()`
     /// is, outside the compatibility promise of the rest of the API: it may
@@ -355,14 +355,15 @@ pub struct SizerParent {
 /// [`TableWriter::start_table()`] and [`TableWriter::end_table()`]; the items
 /// of a vector follow its [`TableWriter::set_vector()`] the same way, each
 /// followed by [`TableWriter::set_item_end()`], which writes where it ends.
+/// For a vector of fixed-size items, [`TableWriter::set_fixed_vector()`]
+/// can write all the ends and the tables together.
 /// Arrays and nested tables are padded so that their elements are aligned
 /// from their table's start, as the sizer counts them.
 ///
 /// It's the target of the code that tafla-gen generates, whose calls follow
 /// from the schema: fields are set in index order, each once, as the sizer
-/// added them, and each vector item is followed by its
-/// [`TableWriter::set_item_end()`]. Hand-written tables use `TableBuilder`,
-/// which checks every field.
+/// added them. Hand-written tables use `TableBuilder`, which checks every
+/// field.
 ///
 /// Writing a field doesn't fail: [`TableWriter::into_bytes()`] returns the
 /// error of fields that differ from those that the sizer added. The writer
@@ -720,7 +721,7 @@ impl TableWriter {
         }
 
         self.start_array(index, structs.len(), alignment);
-        self.push_fixed(structs, to_bytes);
+        self.push_fixed::<_, N, 0>(structs, to_bytes);
     }
 
     /// Writes field `index` as absent: an offset of 0 and no value, which a
@@ -809,6 +810,30 @@ impl TableWriter {
         self.push_zeros(count * width);
 
         VectorPosition { position, count }
+    }
+
+    /// Writes field `index`, a vector of tables of `N` bytes each.
+    /// `to_bytes` returns one whole table using this writer's offset type.
+    /// If the vector fits, it runs for each item in order, even if `N` is 0.
+    ///
+    /// For generated code, which has called [`TableSizer::add_vector()`]
+    /// and [`TableSizer::add_table_bytes()`] for the vector and its items.
+    /// Like the latter, this method is outside the compatibility promise
+    /// of the rest of the API.
+    #[inline]
+    pub fn set_fixed_vector<'s, T, const N: usize>(
+        &mut self,
+        index: usize,
+        tables: &'s [T],
+        to_bytes: impl FnMut(&'s T) -> [u8; N],
+    ) {
+        self.set_offset(index);
+        self.push_slot(tables.len());
+        match self.offset_type {
+            OffsetType::Uint8 => self.push_fixed::<_, N, 1>(tables, to_bytes),
+            OffsetType::Uint16 => self.push_fixed::<_, N, 2>(tables, to_bytes),
+            OffsetType::Uint32 => self.push_fixed::<_, N, 4>(tables, to_bytes),
+        }
     }
 
     /// Writes vector of strings field `index`: its count, the end of each
@@ -938,17 +963,19 @@ impl TableWriter {
         self.bytes.capacity() - self.bytes.len()
     }
 
-    /// Appends fixed-size items with one space check. Indexing the two
-    /// arrays of the same size lets the compiler combine byte stores.
-    /// Extending the bytes from a `flat_map` can leave a call per byte
-    /// when the conversion is compiled separately.
+    /// Appends fixed-size items. Each table needs a W-byte end,
+    /// while adjacent structs have no ends (W = 0). Constant-size
+    /// chunks let the compiler combine byte stores. Extending from a
+    /// `flat_map` can leave a call per byte when compiled separately.
     #[inline]
-    fn push_fixed<'s, T, const N: usize>(
+    fn push_fixed<'s, T, const N: usize, const W: usize>(
         &mut self,
         items: &'s [T],
         mut to_bytes: impl FnMut(&'s T) -> [u8; N],
     ) {
-        let Some(length) = items.len().checked_mul(N) else {
+        let count = items.len();
+        let length = N.checked_add(W).and_then(|item| count.checked_mul(item));
+        let Some(length) = length else {
             self.fail();
             return;
         };
@@ -958,18 +985,39 @@ impl TableWriter {
             self.fail();
             return;
         };
+        let (ends, bodies) = output.split_at_mut(count * W);
+        if W != 0 {
+            // Ends include the count slot and all the end slots. With
+            // for_each, Rust 1.88 can store whole offsets in this loop.
+            let mut end = W + ends.len();
+            ends.as_chunks_mut::<W>().0.iter_mut().for_each(|slot| {
+                end += N;
+                let bytes = end.to_le_bytes();
+                for i in 0..W {
+                    slot[i].write(bytes[i]);
+                }
+            });
+        }
 
-        let bodies = output.as_chunks_mut::<N>().0;
-        items.iter().zip(bodies).for_each(|(item, body)| {
-            let bytes = to_bytes(item);
-            for i in 0..N {
-                body[i].write(bytes[i]);
+        if N == 0 {
+            for item in items {
+                let _ = to_bytes(item);
             }
-        });
+        } else {
+            let bodies = bodies.as_chunks_mut::<N>().0;
+            items.iter().zip(bodies).for_each(|(item, body)| {
+                let bytes = to_bytes(item);
+                for i in 0..N {
+                    body[i].write(bytes[i]);
+                }
+            });
+        }
 
-        // SAFETY: N is nonzero. The checked slice holds one complete
-        // N-byte body per item. All were initialized before this point.
-        // A panic in to_bytes leaves them outside the vector's length.
+        // SAFETY: the checked slice of spare capacity holds exactly
+        // count * W bytes of ends and count * N of bodies. Both
+        // loops have initialized every byte before the length changes,
+        // even if N is zero (no body bytes). A panic in to_bytes leaves
+        // the spare capacity outside the vector's length.
         unsafe { self.bytes.set_len(start + length) };
     }
 
