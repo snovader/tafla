@@ -1,0 +1,154 @@
+# CodeQL's analyses as an advanced setup, which chooses on a pull request
+# which of the Swift and Rust analyses its changes need. Each analysis
+# matches GitHub's default setup: the same languages, categories, build
+# modes, runners, default query suite and threat model.
+#
+# SHADOW: default setup still scans the repository, and GitHub rejects an
+# advanced setup's uploads while it does. Until it is switched off, this
+# workflow uploads nothing: it keeps each analysis's SARIF as an artifact
+# for comparison with default setup's, and only restores CodeQL's
+# dependency caches, which default setup writes. CI-16 records the
+# comparison, and the switch: add the push and schedule triggers below,
+# remove `upload: never` and the artifact, and let main write the caches.
+name: CodeQL
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  # After the switch: every push to main, and the weekly scan, analyze every
+  # language
+  #
+  # push:
+  #   branches:
+  #     - main
+  # schedule:
+  #   - cron: "17 3 * * 1"
+
+  workflow_dispatch:
+
+# Read-only, unless a job asks for more
+permissions:
+  contents: read
+
+concurrency:
+  # A pull request's newer commit cancels the analysis of its older one
+  group: CodeQL-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Chooses the analyses. If this job fails, the analyses below run every
+  # language, from the list in their matrix.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          # The planner, and this workflow, which its tests read
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Test the planner
+        working-directory: .github/scripts
+        run: python3 -m unittest test_plan_codeql
+
+      # A pull request's files, as the API lists them, with a rename's
+      # earlier path; any other event analyzes every language
+      - name: Plan the analyses
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          set -o pipefail
+          if [[ -z "$NUMBER" ]]; then
+            python3 .github/scripts/plan_codeql.py
+          else
+            gh api --paginate "repos/$REPOSITORY/pulls/$NUMBER/files?per_page=100" \
+              --jq '.[] | [.filename, .previous_filename // ""] | @tsv' \
+              | python3 .github/scripts/plan_codeql.py --changed-files "$CHANGED_FILES"
+          fi
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: plan
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # The planner's choice, or every language, as ANALYSES in
+        # plan_codeql.py lists them, whose tests compare this list with it
+        include: ${{ fromJSON(needs.plan.outputs.include || '[{"language":"actions","category":"/language:actions","build-mode":"none","runner":"ubuntu-latest"},{"language":"c-cpp","category":"/language:c-cpp","build-mode":"none","runner":"ubuntu-latest"},{"language":"csharp","category":"/language:csharp","build-mode":"none","runner":"ubuntu-latest"},{"language":"go","category":"/language:go","build-mode":"autobuild","runner":"ubuntu-latest"},{"language":"java-kotlin","category":"/language:java-kotlin","build-mode":"none","runner":"ubuntu-latest"},{"language":"javascript-typescript","category":"/language:javascript-typescript","build-mode":"none","runner":"ubuntu-latest"},{"language":"python","category":"/language:python","build-mode":"none","runner":"ubuntu-latest"},{"language":"rust","category":"/language:rust","build-mode":"none","runner":"ubuntu-latest"},{"language":"swift","category":"/language:swift","build-mode":"autobuild","runner":"macos-latest"}]') }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Pull requests restore the dependencies that main saved, and save
+      # none of their own: Java alone saved 22.23 GiB in a week of pull
+      # requests under default setup. The overlay databases that speed up
+      # a pull request's analysis are a separate cache, which main saves.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          analysis-kinds: code-scanning
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # SHADOW: 'restore' everywhere until the switch, then 'true' on
+          # main and 'restore' on pull requests
+          dependency-caching: restore
+          # The default query suite, and the default threat model, remote
+          queries: ""
+
+      # Go's autobuild, as default setup runs it, with the Go version that
+      # the module asks for
+      - name: Configure
+        id: resolve-environment
+        if: matrix.language == 'go'
+        uses: github/codeql-action/resolve-environment@v4
+        with:
+          language: ${{ matrix.language }}
+
+      - name: Setup Go
+        if: matrix.language == 'go' && fromJSON(steps.resolve-environment.outputs.environment).configuration.go.version
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ fromJSON(steps.resolve-environment.outputs.environment).configuration.go.version }}
+          cache: false
+
+      - name: Autobuild
+        if: matrix.build-mode == 'autobuild'
+        uses: github/codeql-action/autobuild@v4
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: ${{ matrix.category }}
+          output: ${{ runner.temp }}/codeql-results
+          # SHADOW: remove at the switch, with the artifact below
+          upload: never
+
+      - name: Keep the SARIF for comparison
+        uses: actions/upload-artifact@v7
+        with:
+          name: codeql-sarif-${{ matrix.language }}
+          path: ${{ runner.temp }}/codeql-results
+          retention-days: 14
