@@ -215,7 +215,7 @@ jobs:
       - name: Run formatting check of the generated code
         run: >-
           dotnet format whitespace --folder --include-generated --verify-no-changes
-          --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/
+          --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/fixed_vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/
           benchmarks/Tafla.Benchmarks/Generated/Lists/ benchmarks/Tafla.Benchmarks/Generated/Strings/
 
   test:

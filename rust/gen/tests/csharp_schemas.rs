@@ -1,6 +1,7 @@
 //! The C# tests compile and run one file per schema in `csharp/tests/`.
-//! `names.tafla` covers names that would clash, `cursor.tafla` covers
-//! vectors of strings and `vectors.tafla` covers 128- and 129-byte items.
+//! `names.tafla` covers names that would clash and `cursor.tafla` covers
+//! vectors of strings. `tests/fixed_vectors.rs` checks the C# of the
+//! schema of fixed-size items that Go and Rust share.
 //! `TAFLA_GEN_UPDATE=1` rewrites each file beside its schema.
 
 mod common;
@@ -12,11 +13,7 @@ use common::{REPOSITORY, assert_no_differences, compare_tree};
 use tafla_gen::{Options, Target, compile};
 
 /// Each schema's name, and the package of its namespace
-const SCHEMAS: [(&str, &str); 3] = [
-    ("names", "Names.event.global"),
-    ("cursor", "Cursor"),
-    ("vectors", "FixedVectors"),
-];
+const SCHEMAS: [(&str, &str); 2] = [("names", "Names.event.global"), ("cursor", "Cursor")];
 
 #[test]
 fn generated_code_of_the_csharp_tests_schemas_matches_their_files() {

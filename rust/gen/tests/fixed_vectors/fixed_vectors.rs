@@ -18,36 +18,100 @@ impl<'a> Batch<'a> {
         Self { bytes }
     }
 
-    /// A view of the items, which reads each [`Small`] when it's asked for, and
+    /// A view of the items, which reads each [`At32`] when it's asked for, and
     /// fails then if its bytes are corrupt
     ///
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
     #[inline(always)]
-    pub fn small(&self) -> Result<Option<SmallVector<'a>>, DecodeError> {
+    pub fn optional32(&self) -> Result<Option<At32Vector<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
         if position == 0 {
             return Ok(None);
         }
 
-        Ok(Some(SmallVector {
+        Ok(Some(At32Vector {
             vector: reader.get_vector(position)?,
         }))
     }
 
-    /// A view of the items, which reads each [`Large`] when it's asked for, and
+    /// A view of the items, which reads each [`At32`] when it's asked for, and
     /// fails then if its bytes are corrupt
     ///
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
     #[inline(always)]
-    pub fn large(&self) -> Result<LargeVector<'a>, DecodeError> {
+    pub fn at32(&self) -> Result<At32Vector<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        Ok(LargeVector {
+        Ok(At32Vector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+
+    /// A view of the items, which reads each [`Past32`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn past32(&self) -> Result<Past32Vector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(2)?;
+        Ok(Past32Vector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn optional128(&self) -> Result<Option<At128Vector<'a>>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(3)?;
+        if position == 0 {
+            return Ok(None);
+        }
+
+        Ok(Some(At128Vector {
+            vector: reader.get_vector(position)?,
+        }))
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn at128(&self) -> Result<At128Vector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(4)?;
+        Ok(At128Vector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+
+    /// A view of the items, which reads each [`Past128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn past128(&self) -> Result<Past128Vector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(5)?;
+        Ok(Past128Vector {
             vector: reader.get_vector(position)?,
         })
     }
@@ -55,17 +119,37 @@ impl<'a> Batch<'a> {
 
 /// The fields of a [`Batch`], to write
 #[derive(Clone, Debug)]
-pub struct BatchFields<'a, T = SmallFields, U = LargeFields> {
-    /// [`SmallFields`], or items of any type `T` whose reference converts into them
-    pub small: Option<&'a [T]>,
-    /// [`LargeFields`], or items of any type `U` whose reference converts into them
-    pub large: &'a [U],
+pub struct BatchFields<
+    'a,
+    T = At32Fields,
+    U = At32Fields,
+    V = Past32Fields,
+    W = At128Fields,
+    T5 = At128Fields,
+    T6 = Past128Fields,
+> {
+    /// [`At32Fields`], or items of any type `T` whose reference converts into them
+    pub optional32: Option<&'a [T]>,
+    /// [`At32Fields`], or items of any type `U` whose reference converts into them
+    pub at32: &'a [U],
+    /// [`Past32Fields`], or items of any type `V` whose reference converts into them
+    pub past32: &'a [V],
+    /// [`At128Fields`], or items of any type `W` whose reference converts into them
+    pub optional128: Option<&'a [W]>,
+    /// [`At128Fields`], or items of any type `T5` whose reference converts into them
+    pub at128: &'a [T5],
+    /// [`Past128Fields`], or items of any type `T6` whose reference converts into them
+    pub past128: &'a [T6],
 }
 
-impl<'a, T, U> BatchFields<'a, T, U>
+impl<'a, T, U, V, W, T5, T6> BatchFields<'a, T, U, V, W, T5, T6>
 where
-    &'a T: Into<SmallFields>,
-    &'a U: Into<LargeFields>,
+    &'a T: Into<At32Fields>,
+    &'a U: Into<At32Fields>,
+    &'a V: Into<Past32Fields>,
+    &'a W: Into<At128Fields>,
+    &'a T5: Into<At128Fields>,
+    &'a T6: Into<Past128Fields>,
 {
     /// Writes a [`Batch`] with every field
     ///
@@ -74,23 +158,41 @@ where
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
     #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
-        let mut sizer = TableSizer::new(2, Batch::LAYOUT)?;
-        if let Some(value) = self.small {
+        let mut sizer = TableSizer::new(6, Batch::LAYOUT)?;
+        if let Some(value) = self.optional32 {
             sizer.add_vector(value.len());
-            sizer.add_table_bytes(value.len(), SmallFields::SIZE);
+            sizer.add_table_bytes(value.len(), At32Fields::SIZE);
         }
-        sizer.add_vector(self.large.len());
-        sizer.add_table_bytes(self.large.len(), LargeFields::SIZE);
+        sizer.add_vector(self.at32.len());
+        sizer.add_table_bytes(self.at32.len(), At32Fields::SIZE);
+        sizer.add_vector(self.past32.len());
+        sizer.add_table_bytes(self.past32.len(), Past32Fields::SIZE);
+        if let Some(value) = self.optional128 {
+            sizer.add_vector(value.len());
+            sizer.add_table_bytes(value.len(), At128Fields::SIZE);
+        }
+        sizer.add_vector(self.at128.len());
+        sizer.add_table_bytes(self.at128.len(), At128Fields::SIZE);
+        sizer.add_vector(self.past128.len());
+        sizer.add_table_bytes(self.past128.len(), Past128Fields::SIZE);
 
         let mut writer = sizer.writer()?;
-        if let Some(value) = self.small {
-            writer.set_fixed_vector(0, value, |item| SmallFields::to_bytes(&item.into()));
+        if let Some(value) = self.optional32 {
+            writer.set_fixed_vector(0, value, |item| At32Fields::to_bytes(&item.into()));
         } else {
             writer.set_absent(0);
         }
-        let vector = writer.set_vector(1, self.large.len());
-        for (index, item) in self.large.iter().enumerate() {
-            let fields: LargeFields = item.into();
+        writer.set_fixed_vector(1, self.at32, |item| At32Fields::to_bytes(&item.into()));
+        writer.set_fixed_vector(2, self.past32, |item| Past32Fields::to_bytes(&item.into()));
+        if let Some(value) = self.optional128 {
+            writer.set_fixed_vector(3, value, |item| At128Fields::to_bytes(&item.into()));
+        } else {
+            writer.set_absent(3);
+        }
+        writer.set_fixed_vector(4, self.at128, |item| At128Fields::to_bytes(&item.into()));
+        let vector = writer.set_vector(5, self.past128.len());
+        for (index, item) in self.past128.iter().enumerate() {
+            let fields: Past128Fields = item.into();
             fields.write(&mut writer);
             writer.set_item_end(vector, index);
         }
@@ -100,13 +202,365 @@ where
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Small<'a> {
+pub struct Pair<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Pair<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT;
+
+    /// Reads a [`Pair`] from `bytes`
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn optional(&self) -> Result<Option<At128Vector<'a>>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        if position == 0 {
+            return Ok(None);
+        }
+
+        Ok(Some(At128Vector {
+            vector: reader.get_vector(position)?,
+        }))
+    }
+
+    /// A view of the items, which reads each [`At128`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn required(&self) -> Result<At128Vector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(1)?;
+        Ok(At128Vector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+}
+
+/// The fields of a [`Pair`], to write
+#[derive(Clone, Debug)]
+pub struct PairFields<'a, T = At128Fields, U = At128Fields> {
+    /// [`At128Fields`], or items of any type `T` whose reference converts into them
+    pub optional: Option<&'a [T]>,
+    /// [`At128Fields`], or items of any type `U` whose reference converts into them
+    pub required: &'a [U],
+}
+
+impl<'a, T, U> PairFields<'a, T, U>
+where
+    &'a T: Into<At128Fields>,
+    &'a U: Into<At128Fields>,
+{
+    /// Writes a [`Pair`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(2, Pair::LAYOUT)?;
+        if let Some(value) = self.optional {
+            sizer.add_vector(value.len());
+            sizer.add_table_bytes(value.len(), At128Fields::SIZE);
+        }
+        sizer.add_vector(self.required.len());
+        sizer.add_table_bytes(self.required.len(), At128Fields::SIZE);
+
+        let mut writer = sizer.writer()?;
+        if let Some(value) = self.optional {
+            writer.set_fixed_vector(0, value, |item| At128Fields::to_bytes(&item.into()));
+        } else {
+            writer.set_absent(0);
+        }
+        writer.set_fixed_vector(1, self.required, |item| At128Fields::to_bytes(&item.into()));
+
+        writer.into_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct At32<'a> {
     bytes: &'a [u8],
     position: usize,
 }
 
 #[allow(clippy::inline_always)]
-impl<'a> Small<'a> {
+impl<'a> At32<'a> {
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    const fn new(bytes: &'a [u8], position: usize) -> Self {
+        Self { bytes, position }
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn x(&self) -> Result<u64, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 0)?;
+        reader.get_u64(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn y(&self) -> Result<u64, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 1)?;
+        reader.get_u64(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn z(&self) -> Result<u32, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 2)?;
+        reader.get_u32(position)
+    }
+}
+
+/// The fields of an [`At32`], to write
+#[derive(Clone, Debug)]
+pub struct At32Fields {
+    pub x: u64,
+    pub y: u64,
+    pub z: u32,
+}
+
+impl At32Fields {
+    /// The alignment that a parent pads an [`At32`] to: the largest alignment of its
+    /// arrays and nested tables, or 1
+    pub const ALIGNMENT: Alignment = Alignment::One;
+
+    /// The byte length of an [`At32`]: its offsets and its fields, whose sizes the
+    /// schema fixes, so that its parent writes it whole
+    pub const SIZE: usize = 32;
+
+    /// Adds an [`At32`] to its parent's sizer, after the field or vector that holds it
+    #[allow(clippy::unused_self)]
+    pub fn size(&self, sizer: &mut TableSizer) {
+        sizer.add_table_bytes(1, Self::SIZE);
+    }
+
+    /// Writes an [`At32`] where its parent's writer is, after the field or vector that holds it
+    pub fn write(&self, writer: &mut TableWriter) {
+        writer.copy_table(&self.to_bytes());
+    }
+
+    /// The bytes of an [`At32`], as its parent holds it: its offsets, and then its
+    /// fields at them
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; 32] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0..4].copy_from_slice(&12_u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&28_u32.to_le_bytes());
+        bytes[12..20].copy_from_slice(&self.x.to_le_bytes());
+        bytes[20..28].copy_from_slice(&self.y.to_le_bytes());
+        bytes[28..32].copy_from_slice(&self.z.to_le_bytes());
+
+        bytes
+    }
+}
+
+impl From<&Self> for At32Fields {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
+/// A vector of [`At32`]s, which reads each item when it's asked for
+#[derive(Clone, Copy, Debug)]
+pub struct At32Vector<'a> {
+    vector: Vector<'a>,
+}
+
+impl<'a> At32Vector<'a> {
+    /// The number of items
+    pub const fn len(&self) -> usize {
+        self.vector.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.vector.is_empty()
+    }
+
+    /// Reads item `index`, without reading the others, or returns `None` past the end
+    ///
+    /// # Errors
+    ///
+    /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
+    pub fn get(&self, index: usize) -> Option<Result<At32<'a>, DecodeError>> {
+        self.vector.get_in_place(index).map(Self::item)
+    }
+
+    /// Iterates over the items, reading each item's end once
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<At32<'a>, DecodeError>> + use<'a> {
+        self.vector.iter_in_place().map(Self::item)
+    }
+
+    /// Reads an item in place, from its bytes and those after it in the message
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<At32<'a>, DecodeError> {
+        Ok(At32::new(bytes?, 0))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Past32<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Past32<'a> {
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    const fn new(bytes: &'a [u8], position: usize) -> Self {
+        Self { bytes, position }
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn x(&self) -> Result<u64, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 0)?;
+        reader.get_u64(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn y(&self) -> Result<u64, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 1)?;
+        reader.get_u64(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn z(&self) -> Result<Tagged, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 2)?;
+        let bytes = reader.get_struct(position, Tagged::SIZE)?;
+
+        Tagged::read(bytes)
+    }
+}
+
+/// The fields of a [`Past32`], to write
+#[derive(Clone, Debug)]
+pub struct Past32Fields {
+    pub x: u64,
+    pub y: u64,
+    pub z: Tagged,
+}
+
+impl Past32Fields {
+    /// The alignment that a parent pads a [`Past32`] to: the largest alignment of its
+    /// arrays and nested tables, or 1
+    pub const ALIGNMENT: Alignment = Alignment::One;
+
+    /// The byte length of a [`Past32`]: its offsets and its fields, whose sizes the
+    /// schema fixes, so that its parent writes it whole
+    pub const SIZE: usize = 33;
+
+    /// Adds a [`Past32`] to its parent's sizer, after the field or vector that holds it
+    #[allow(clippy::unused_self)]
+    pub fn size(&self, sizer: &mut TableSizer) {
+        sizer.add_table_bytes(1, Self::SIZE);
+    }
+
+    /// Writes a [`Past32`] where its parent's writer is, after the field or vector that holds it
+    pub fn write(&self, writer: &mut TableWriter) {
+        writer.copy_table(&self.to_bytes());
+    }
+
+    /// The bytes of a [`Past32`], as its parent holds it: its offsets, and then its
+    /// fields at them
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; 33] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0..4].copy_from_slice(&12_u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
+        bytes[8..12].copy_from_slice(&28_u32.to_le_bytes());
+        bytes[12..20].copy_from_slice(&self.x.to_le_bytes());
+        bytes[20..28].copy_from_slice(&self.y.to_le_bytes());
+        bytes[28..33].copy_from_slice(&self.z.to_bytes());
+
+        bytes
+    }
+}
+
+impl From<&Self> for Past32Fields {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
+/// A vector of [`Past32`]s, which reads each item when it's asked for
+#[derive(Clone, Copy, Debug)]
+pub struct Past32Vector<'a> {
+    vector: Vector<'a>,
+}
+
+impl<'a> Past32Vector<'a> {
+    /// The number of items
+    pub const fn len(&self) -> usize {
+        self.vector.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.vector.is_empty()
+    }
+
+    /// Reads item `index`, without reading the others, or returns `None` past the end
+    ///
+    /// # Errors
+    ///
+    /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
+    pub fn get(&self, index: usize) -> Option<Result<Past32<'a>, DecodeError>> {
+        self.vector.get_in_place(index).map(Self::item)
+    }
+
+    /// Iterates over the items, reading each item's end once
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<Past32<'a>, DecodeError>> + use<'a> {
+        self.vector.iter_in_place().map(Self::item)
+    }
+
+    /// Reads an item in place, from its bytes and those after it in the message
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Past32<'a>, DecodeError> {
+        Ok(Past32::new(bytes?, 0))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct At128<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> At128<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
         Self { bytes, position }
@@ -125,33 +579,33 @@ impl<'a> Small<'a> {
     }
 }
 
-/// The fields of a [`Small`], to write
+/// The fields of an [`At128`], to write
 #[derive(Clone, Debug)]
-pub struct SmallFields {
+pub struct At128Fields {
     pub value: Block,
 }
 
-impl SmallFields {
-    /// The alignment that a parent pads a [`Small`] to: the largest alignment of its
+impl At128Fields {
+    /// The alignment that a parent pads an [`At128`] to: the largest alignment of its
     /// arrays and nested tables, or 1
     pub const ALIGNMENT: Alignment = Alignment::One;
 
-    /// The byte length of a [`Small`]: its offsets and its fields, whose sizes the
+    /// The byte length of an [`At128`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
     pub const SIZE: usize = 128;
 
-    /// Adds a [`Small`] to its parent's sizer, after the field or vector that holds it
+    /// Adds an [`At128`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
     pub fn size(&self, sizer: &mut TableSizer) {
         sizer.add_table_bytes(1, Self::SIZE);
     }
 
-    /// Writes a [`Small`] where its parent's writer is, after the field or vector that holds it
+    /// Writes an [`At128`] where its parent's writer is, after the field or vector that holds it
     pub fn write(&self, writer: &mut TableWriter) {
         writer.copy_table(&self.to_bytes());
     }
 
-    /// The bytes of a [`Small`], as its parent holds it: its offsets, and then its
+    /// The bytes of an [`At128`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 128] {
@@ -163,19 +617,19 @@ impl SmallFields {
     }
 }
 
-impl From<&Self> for SmallFields {
+impl From<&Self> for At128Fields {
     fn from(value: &Self) -> Self {
         value.clone()
     }
 }
 
-/// A vector of [`Small`]s, which reads each item when it's asked for
+/// A vector of [`At128`]s, which reads each item when it's asked for
 #[derive(Clone, Copy, Debug)]
-pub struct SmallVector<'a> {
+pub struct At128Vector<'a> {
     vector: Vector<'a>,
 }
 
-impl<'a> SmallVector<'a> {
+impl<'a> At128Vector<'a> {
     /// The number of items
     pub const fn len(&self) -> usize {
         self.vector.len()
@@ -190,29 +644,29 @@ impl<'a> SmallVector<'a> {
     /// # Errors
     ///
     /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
-    pub fn get(&self, index: usize) -> Option<Result<Small<'a>, DecodeError>> {
+    pub fn get(&self, index: usize) -> Option<Result<At128<'a>, DecodeError>> {
         self.vector.get_in_place(index).map(Self::item)
     }
 
     /// Iterates over the items, reading each item's end once
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<Small<'a>, DecodeError>> + use<'a> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<At128<'a>, DecodeError>> + use<'a> {
         self.vector.iter_in_place().map(Self::item)
     }
 
     /// Reads an item in place, from its bytes and those after it in the message
-    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Small<'a>, DecodeError> {
-        Ok(Small::new(bytes?, 0))
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<At128<'a>, DecodeError> {
+        Ok(At128::new(bytes?, 0))
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Large<'a> {
+pub struct Past128<'a> {
     bytes: &'a [u8],
     position: usize,
 }
 
 #[allow(clippy::inline_always)]
-impl<'a> Large<'a> {
+impl<'a> Past128<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
         Self { bytes, position }
@@ -222,42 +676,42 @@ impl<'a> Large<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn value(&self) -> Result<Tagged, DecodeError> {
+    pub fn value(&self) -> Result<TaggedBlock, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct(position, Tagged::SIZE)?;
+        let bytes = reader.get_struct(position, TaggedBlock::SIZE)?;
 
-        Tagged::read(bytes)
+        TaggedBlock::read(bytes)
     }
 }
 
-/// The fields of a [`Large`], to write
+/// The fields of a [`Past128`], to write
 #[derive(Clone, Debug)]
-pub struct LargeFields {
-    pub value: Tagged,
+pub struct Past128Fields {
+    pub value: TaggedBlock,
 }
 
-impl LargeFields {
-    /// The alignment that a parent pads a [`Large`] to: the largest alignment of its
+impl Past128Fields {
+    /// The alignment that a parent pads a [`Past128`] to: the largest alignment of its
     /// arrays and nested tables, or 1
     pub const ALIGNMENT: Alignment = Alignment::One;
 
-    /// The byte length of a [`Large`]: its offsets and its fields, whose sizes the
+    /// The byte length of a [`Past128`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
     pub const SIZE: usize = 129;
 
-    /// Adds a [`Large`] to its parent's sizer, after the field or vector that holds it
+    /// Adds a [`Past128`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
     pub fn size(&self, sizer: &mut TableSizer) {
         sizer.add_table_bytes(1, Self::SIZE);
     }
 
-    /// Writes a [`Large`] where its parent's writer is, after the field or vector that holds it
+    /// Writes a [`Past128`] where its parent's writer is, after the field or vector that holds it
     pub fn write(&self, writer: &mut TableWriter) {
         writer.copy_table(&self.to_bytes());
     }
 
-    /// The bytes of a [`Large`], as its parent holds it: its offsets, and then its
+    /// The bytes of a [`Past128`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 129] {
@@ -269,19 +723,19 @@ impl LargeFields {
     }
 }
 
-impl From<&Self> for LargeFields {
+impl From<&Self> for Past128Fields {
     fn from(value: &Self) -> Self {
         value.clone()
     }
 }
 
-/// A vector of [`Large`]s, which reads each item when it's asked for
+/// A vector of [`Past128`]s, which reads each item when it's asked for
 #[derive(Clone, Copy, Debug)]
-pub struct LargeVector<'a> {
+pub struct Past128Vector<'a> {
     vector: Vector<'a>,
 }
 
-impl<'a> LargeVector<'a> {
+impl<'a> Past128Vector<'a> {
     /// The number of items
     pub const fn len(&self) -> usize {
         self.vector.len()
@@ -296,35 +750,97 @@ impl<'a> LargeVector<'a> {
     /// # Errors
     ///
     /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
-    pub fn get(&self, index: usize) -> Option<Result<Large<'a>, DecodeError>> {
+    pub fn get(&self, index: usize) -> Option<Result<Past128<'a>, DecodeError>> {
         self.vector.get_in_place(index).map(Self::item)
     }
 
     /// Iterates over the items, reading each item's end once
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<Large<'a>, DecodeError>> + use<'a> {
+    pub fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Result<Past128<'a>, DecodeError>> + use<'a> {
         self.vector.iter_in_place().map(Self::item)
     }
 
     /// Reads an item in place, from its bytes and those after it in the message
-    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Large<'a>, DecodeError> {
-        Ok(Large::new(bytes?, 0))
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Past128<'a>, DecodeError> {
+        Ok(Past128::new(bytes?, 0))
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tagged {
-    pub block: Block,
+    pub value: u32,
     pub tag: u8,
 }
 
 impl Tagged {
     /// The byte length of a [`Tagged`]
-    pub const SIZE: usize = 125;
+    pub const SIZE: usize = 5;
 
     /// The alignment of an array of a [`Tagged`]: its largest scalar's size
-    pub const ALIGNMENT: Alignment = Alignment::Eight;
+    pub const ALIGNMENT: Alignment = Alignment::Four;
 
     /// Reads a [`Tagged`] from the start of `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are shorter than [`Self::SIZE`].
+    pub fn read(bytes: &[u8]) -> Result<Self, DecodeError> {
+        match bytes.first_chunk() {
+            Some(bytes) => Ok(Self::from_bytes(bytes)),
+            None => Err(DecodeError::OutOfRange {
+                position: 0,
+                byte_length: 5,
+                available: bytes.len(),
+            }),
+        }
+    }
+
+    /// Reads a [`Tagged`] from its bytes, such as those of an array of them
+    #[must_use]
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    pub fn from_bytes(bytes: &[u8; 5]) -> Self {
+        Self {
+            value: u32::from_le_bytes(bytes[0..4].try_into().unwrap_or_default()),
+            tag: u8::from_le_bytes(bytes[4..5].try_into().unwrap_or_default()),
+        }
+    }
+
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; 5] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0..4].copy_from_slice(&self.value.to_le_bytes());
+        bytes[4..5].copy_from_slice(&self.tag.to_le_bytes());
+
+        bytes
+    }
+
+    /// Writes [`Tagged`]s one after another, as an array of them holds them
+    #[must_use]
+    pub fn array_to_bytes(items: &[Self]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(items.len() * Self::SIZE);
+        for item in items {
+            bytes.extend_from_slice(&item.to_bytes());
+        }
+
+        bytes
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TaggedBlock {
+    pub block: Block,
+    pub tag: u8,
+}
+
+impl TaggedBlock {
+    /// The byte length of a [`TaggedBlock`]
+    pub const SIZE: usize = 125;
+
+    /// The alignment of an array of a [`TaggedBlock`]: its largest scalar's size
+    pub const ALIGNMENT: Alignment = Alignment::Eight;
+
+    /// Reads a [`TaggedBlock`] from the start of `bytes`
     ///
     /// # Errors
     ///
@@ -340,7 +856,7 @@ impl Tagged {
         }
     }
 
-    /// Reads a [`Tagged`] from its bytes, such as those of an array of them
+    /// Reads a [`TaggedBlock`] from its bytes, such as those of an array of them
     #[must_use]
     pub fn from_bytes(bytes: &[u8; 125]) -> Self {
         Self {
@@ -385,7 +901,7 @@ impl Tagged {
         bytes
     }
 
-    /// Writes [`Tagged`]s one after another, as an array of them holds them
+    /// Writes [`TaggedBlock`]s one after another, as an array of them holds them
     #[must_use]
     pub fn array_to_bytes(items: &[Self]) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(items.len() * Self::SIZE);

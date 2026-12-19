@@ -1582,9 +1582,15 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   scalars through more than 1,024 fields and chains of tables or structs
   more than 64 deep fail with errors that point at them, and the command writes and prints what the library generates and
   finds.
-- `tests/fixed_vectors.rs` checks and runs the generated Rust of
-  `tests/fixed_vectors.tafla`. Conversions from borrowed rows write
-  128- and 129-byte items, on either side of the fixed-vector limit.
+- `tests/fixed_vectors.rs` checks the code generated from
+  `tests/fixed_vectors.tafla` for the targets whose writers reserve a
+  vector of fixed-size tables in one call: the Rust beside it, the Go in
+  `go/tests/fixedvectors` and the C# in `csharp/tests/fixed_vectors`, whose
+  tests run it. Its items of 32, 33, 128 and 129 bytes lie on either side
+  of Go's limit and of C#'s and Rust's, and its `Pair` of two vectors of
+  128-byte items, 264 bytes, lies just past the 256 from which C#'s
+  serializers share one loop per item type. It runs the Rust, whose
+  conversions from borrowed rows write every vector of `Batch`.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly
@@ -1604,15 +1610,12 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   schema's module holds its entries in the tables and the tests of what
   holds for one message, struct or enum alone, and `main.rs` checks that the
   tables list every message and struct that the schemas declare.
-- `tests/go_vectors.rs` checks the output of `go/tests/vectors.tafla`.
-  The Go tests run both the 32-byte and 33-byte item writers.
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
+- `tests/csharp_schemas.rs` checks the C# generated from two schemas in
   `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
-  that would clash, `cursor.tafla` for vectors of strings and
-  `vectors.tafla` for vectors of 128- and 129-byte tables.
+  that would clash and `cursor.tafla` for vectors of strings.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with

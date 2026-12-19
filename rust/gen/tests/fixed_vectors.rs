@@ -1,5 +1,8 @@
-//! The generated Rust of a vector at the 128-byte limit and one beyond it.
-//! Exercise both with conversions from the same caller-owned rows.
+//! The code that tafla-gen generates from `fixed_vectors.tafla` for each
+//! target whose writer reserves a vector of fixed-size tables in one call,
+//! and the Rust of it run with conversions from the same caller-owned rows:
+//! vectors of 32-, 33-, 128- and 129-byte items, on either side of Go's limit
+//! and of Rust's and C#'s.
 
 mod common;
 
@@ -11,24 +14,72 @@ mod generated;
 use std::path::Path;
 
 use common::{REPOSITORY, assert_no_differences, compare_tree};
-use generated::{Batch, BatchFields, Block, LargeFields, SmallFields, Tagged};
-use proptest::{collection::vec, prelude::*};
-use tafla::{TableBuilder, TableLayout};
+use generated::{
+    At32Fields, At128Fields, Batch, BatchFields, Block, Past32Fields, Past128Fields, Tagged,
+    TaggedBlock,
+};
+use proptest::{collection::vec, option, prelude::*};
+use tafla::{BuildError, DecodeError, InPlaceTable, TableBuilder, TableLayout};
 use tafla_gen::{Options, Target, compile};
 
+/// The directory of each target's generated code, from the root of the
+/// repository, and the package of its C# namespace
+const TARGETS: [(Target, &str, Option<&str>); 3] = [
+    (Target::Rust, "rust/gen/tests/fixed_vectors", None),
+    (Target::Go, "go/tests/fixedvectors", None),
+    (
+        Target::CSharp,
+        "csharp/tests/fixed_vectors",
+        Some("FixedVectors"),
+    ),
+];
+
 #[test]
-fn the_compiled_vector_writers_match_the_generated_code() {
+fn the_vector_writers_of_each_target_match_the_generated_code() {
     let path = "rust/gen/tests/fixed_vectors.tafla";
     let source = include_str!("fixed_vectors.tafla");
-    let files = compile(path, source, Target::Rust, &Options::default()).unwrap();
+    let mut differences = Vec::new();
 
-    let directory = Path::new(REPOSITORY).join("rust/gen/tests/fixed_vectors");
-    assert_no_differences(&compare_tree(&directory, &files));
+    for (target, directory, package) in TARGETS {
+        let options = Options {
+            runtime: None,
+            package: package.map(|package| package.parse().unwrap()),
+        };
+        let files = compile(path, source, target, &options).unwrap();
+        differences.extend(compare_tree(&Path::new(REPOSITORY).join(directory), &files));
+    }
+
+    assert_no_differences(&differences);
 }
 
+/// The bytes of every item: each table takes its fields from the start
 type Row = [u8; 125];
 
-impl From<&Row> for SmallFields {
+fn uint64_at(row: &Row, start: usize) -> u64 {
+    u64::from_le_bytes(row[start..start + 8].try_into().unwrap())
+}
+
+impl From<&Row> for At32Fields {
+    fn from(row: &Row) -> Self {
+        Self {
+            x: uint64_at(row, 0),
+            y: uint64_at(row, 8),
+            z: u32::from_le_bytes(row[16..20].try_into().unwrap()),
+        }
+    }
+}
+
+impl From<&Row> for Past32Fields {
+    fn from(row: &Row) -> Self {
+        Self {
+            x: uint64_at(row, 0),
+            y: uint64_at(row, 8),
+            z: Tagged::read(&row[16..]).unwrap(),
+        }
+    }
+}
+
+impl From<&Row> for At128Fields {
     fn from(row: &Row) -> Self {
         Self {
             value: Block::read(row).unwrap(),
@@ -36,48 +87,124 @@ impl From<&Row> for SmallFields {
     }
 }
 
-impl From<&Row> for LargeFields {
+impl From<&Row> for Past128Fields {
     fn from(row: &Row) -> Self {
         Self {
-            value: Tagged::read(row).unwrap(),
+            value: TaggedBlock::read(row).unwrap(),
         }
     }
 }
 
+fn set_at32<'a>(row: &'a Row, item: &mut InPlaceTable<'_, 'a>) -> Result<(), BuildError> {
+    item.set_u64(uint64_at(row, 0))?;
+    item.set_u64(uint64_at(row, 8))?;
+    item.set_struct(&row[16..20])
+}
+
+fn set_past32<'a>(row: &'a Row, item: &mut InPlaceTable<'_, 'a>) -> Result<(), BuildError> {
+    item.set_u64(uint64_at(row, 0))?;
+    item.set_u64(uint64_at(row, 8))?;
+    item.set_struct(&row[16..21])
+}
+
+fn set_at128<'a>(row: &'a Row, item: &mut InPlaceTable<'_, 'a>) -> Result<(), BuildError> {
+    item.set_struct(&row[..124])
+}
+
+fn set_past128<'a>(row: &'a Row, item: &mut InPlaceTable<'_, 'a>) -> Result<(), BuildError> {
+    item.set_struct(&row[..])
+}
+
+/// Sets a vector of a table of `fields` for each row, which `set` sets the
+/// fields of, or leaves the field absent when there are no rows
+fn set_rows<'a>(
+    builder: &mut TableBuilder<'a>,
+    rows: Option<&'a [Row]>,
+    fields: usize,
+    set: fn(&'a Row, &mut InPlaceTable<'_, 'a>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    match rows {
+        Some(rows) => builder.set_vector_with(rows.len(), fields, |i, item| set(&rows[i], item)),
+        None => builder.set_absent(),
+    }
+}
+
+/// The table that `TableBuilder` writes for the fields
+fn build(fields: &BatchFields<Row, Row, Row, Row, Row, Row>) -> Result<Vec<u8>, BuildError> {
+    let mut builder = TableBuilder::new(6, TableLayout::DEFAULT)?;
+    set_rows(&mut builder, fields.optional32, 3, set_at32)?;
+    set_rows(&mut builder, Some(fields.at32), 3, set_at32)?;
+    set_rows(&mut builder, Some(fields.past32), 3, set_past32)?;
+    set_rows(&mut builder, fields.optional128, 1, set_at128)?;
+    set_rows(&mut builder, Some(fields.at128), 1, set_at128)?;
+    set_rows(&mut builder, Some(fields.past128), 1, set_past128)?;
+
+    builder.to_bytes()
+}
+
+/// Checks that the items read back as the rows that they were written from
+fn check_items<T, U: PartialEq + std::fmt::Debug>(
+    items: impl ExactSizeIterator<Item = Result<T, DecodeError>>,
+    rows: &[Row],
+    read: impl Fn(&T) -> Result<U, DecodeError>,
+    expected: impl Fn(&Row) -> U,
+) -> Result<(), TestCaseError> {
+    prop_assert_eq!(items.len(), rows.len());
+    for (item, row) in items.zip(rows) {
+        prop_assert_eq!(read(&item?)?, expected(row));
+    }
+
+    Ok(())
+}
+
 proptest! {
     #[test]
-    fn both_vectors_write_the_same_bytes_as_the_builder(
+    fn every_vector_writes_the_same_bytes_as_the_builder(
         rows in vec(any::<Row>(), 0..=4),
-        present in any::<bool>(),
+        optional32 in option::of(vec(any::<Row>(), 0..=4)),
+        optional128 in option::of(vec(any::<Row>(), 0..=4)),
     ) {
+        // The optional vectors hold rows of their own, so that a writer that
+        // wrote a required vector's items in their place fails
         let fields = BatchFields {
-            small: present.then_some(rows.as_slice()),
-            large: &rows,
+            optional32: optional32.as_deref(),
+            at32: &rows,
+            past32: &rows,
+            optional128: optional128.as_deref(),
+            at128: &rows,
+            past128: &rows,
         };
         let bytes = fields.serialize()?;
-
-        let mut builder = TableBuilder::new(2, TableLayout::DEFAULT)?;
-        if present {
-            builder.set_vector_with(rows.len(), 1, |i, item| item.set_struct(&rows[i][..124]))?;
-        } else {
-            builder.set_absent()?;
-        }
-        builder.set_vector_with(rows.len(), 1, |i, item| item.set_struct(&rows[i][..]))?;
-        prop_assert_eq!(&bytes, &builder.to_bytes()?);
+        prop_assert_eq!(&bytes, &build(&fields)?);
 
         let batch = Batch::new(&bytes);
-        let small = batch.small()?;
-        prop_assert_eq!(small.is_some(), present);
-        if let Some(items) = small {
-            prop_assert_eq!(items.len(), rows.len());
-            for (i, row) in rows.iter().enumerate() {
-                prop_assert_eq!(items.get(i).unwrap()?.value()?, Block::read(row)?);
-            }
+        let at32 = |item: &generated::At32| Ok((item.x()?, item.y()?, item.z()?));
+        let row32 = |row: &Row| {
+            let fields = At32Fields::from(row);
+            (fields.x, fields.y, fields.z)
+        };
+        let past32 = |item: &generated::Past32| Ok((item.x()?, item.y()?, item.z()?));
+        let row33 = |row: &Row| {
+            let fields = Past32Fields::from(row);
+            (fields.x, fields.y, fields.z)
+        };
+        let value128 = |item: &generated::At128| item.value();
+        let value129 = |item: &generated::Past128| item.value();
+
+        let optional = batch.optional32()?;
+        prop_assert_eq!(optional.is_some(), optional32.is_some());
+        if let (Some(items), Some(rows)) = (optional, &optional32) {
+            check_items(items.iter(), rows, at32, row32)?;
         }
-        let large = batch.large()?;
-        prop_assert_eq!(large.len(), rows.len());
-        for (i, row) in rows.iter().enumerate() {
-            prop_assert_eq!(large.get(i).unwrap()?.value()?, Tagged::read(row)?);
+        check_items(batch.at32()?.iter(), &rows, at32, row32)?;
+        check_items(batch.past32()?.iter(), &rows, past32, row33)?;
+
+        let optional = batch.optional128()?;
+        prop_assert_eq!(optional.is_some(), optional128.is_some());
+        if let (Some(items), Some(rows)) = (optional, &optional128) {
+            check_items(items.iter(), rows, value128, |row| Block::read(row).unwrap())?;
         }
+        check_items(batch.at128()?.iter(), &rows, value128, |row| Block::read(row).unwrap())?;
+        check_items(batch.past128()?.iter(), &rows, value129, |row| TaggedBlock::read(row).unwrap())?;
     }
 }
