@@ -379,3 +379,64 @@ jobs:
       - name: Fail if a job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+
+  # Beside the required check, and not yet required in its place: compares
+  # each job that the plan selected, and each entry of its matrix, with its
+  # result in the run, which the check above sees only reduced to one result
+  # per job. An entry that never got a runner left that result a success.
+  # This job reports a discrepancy without failing the run, beside the
+  # required check's result, which it waits for. The required check doesn't
+  # wait for this job.
+  compare:
+    name: Compare the jobs with the plan
+    needs: [changes, formatting, lint, test, architectures, fuzz, benchmark, checks]
+    if: always()
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The jobs of the run, which a call's caller must grant as well
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      # Names each job of the workflow but the planner and the checks, with
+      # the plan's outputs and inputs that select it, as its if does
+      - name: Compare the plan with each job's result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          PLAN_RESULT: ${{ needs.changes.result }}
+          PLAN: ${{ toJSON(needs.changes.outputs) }}
+          INPUTS: ${{ toJSON(inputs) }}
+          REQUIRED_RESULT: ${{ needs.checks.result }}
+          EXPECTED_JOBS: |
+            {
+              "planner": "Changes",
+              "required": "Go checks",
+              "jobs": [
+                {"name": "Formatting", "when": ["go"]},
+                {"name": "Lint", "when": ["go"]},
+                {
+                  "name": "Test ({os}, Go {go})",
+                  "matrix": {"os": ["ubuntu-latest", "macos-latest"], "go": ["stable", "1.23"]},
+                  "when": ["go"]
+                },
+                {"name": "Test ({goarch})", "matrix": {"goarch": ["s390x", "386"]}, "when": ["go"]},
+                {
+                  "name": "Fuzz ({target}, {os})",
+                  "matrix": {
+                    "target": ["FuzzTableReader", "FuzzConformance", "FuzzTableBuilder"],
+                    "os": ["ubuntu-latest", "ubuntu-24.04-arm"]
+                  },
+                  "when": ["go"]
+                },
+                {"name": "Benchmark", "when": ["go", "reporter"], "unless": ["skip_benchmarks"]}
+              ]
+            }
+        run: python3 .github/scripts/compare_jobs.py
