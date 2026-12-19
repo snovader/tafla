@@ -176,8 +176,10 @@ pub struct Style {
 impl Style {
     fn render(&self, prefix: &str, expression: &Expr, suffix: &str, width: usize) -> Vec<String> {
         let flat = expression.flat();
+        // The flat call already contains the arguments between its parentheses.
+        let flat_arguments = |callee: &str| &flat[callee.len() + 1..flat.len() - 1];
         let arguments_fit = match (expression, self.max_arguments_width) {
-            (Expr::Call(callee, _), Some(max)) => flat.len() - callee.len() - 2 <= max,
+            (Expr::Call(callee, _), Some(max)) => flat_arguments(callee).len() <= max,
             _ => true,
         };
         if prefix.len() + flat.len() + suffix.len() <= width && arguments_fit {
@@ -214,8 +216,7 @@ impl Style {
                 }
 
                 let mut lines = vec![format!("{prefix}{callee}(")];
-                let joined: Vec<String> = arguments.iter().map(Expr::flat).collect();
-                let joined = joined.join(", ");
+                let joined = flat_arguments(callee);
 
                 if self.hug_arguments && (arguments.len() == 1 || joined.len() <= inner) {
                     if arguments.len() == 1 {

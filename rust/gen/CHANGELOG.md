@@ -271,6 +271,8 @@ first commits, for code built from its source before the release.
   M2 Pro with .NET 10, wrote it with `SerializeInto()` in 0.94 of the time,
   tables of 16 strings in 0.98 to 0.99, and every other row within the
   noise of an A/A pair. The bytes and the errors are unchanged.
+- When a call needs line breaks, the generator reuses the arguments it
+  has already formatted to decide which ones fit on a line.
 - Generating calls and object literals uses one output string for the
   expression on a single line. This saves temporary strings when calls
   are nested.
