@@ -244,6 +244,7 @@ public readonly record struct RangeFields
     public required uint End { get; init; }
 
     /// <summary>Writes a <see cref="Range"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 16 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 8);
