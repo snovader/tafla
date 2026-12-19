@@ -1596,10 +1596,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
-  the vectors of strings that a message's `StringCursor` encodes, matches the
-  files that the C# build compiles and its tests run.
+- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
+  `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
+  that would clash, `cursor.tafla` for vectors of strings and
+  `vectors.tafla` for vectors of 128- and 129-byte tables.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with

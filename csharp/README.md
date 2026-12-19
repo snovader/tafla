@@ -619,7 +619,7 @@ band. Run the commands below from this directory:
 
 ```sh
 dotnet format --verify-no-changes
-dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
+dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
 dotnet build
 dotnet test
 dotnet test -p:TaflaPortable=true
@@ -859,8 +859,10 @@ analyzers of trimming and ahead-of-time compilation. Its
 off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
-of `tests/names.tafla`, and `tests/cursor` that of `tests/cursor.tafla`,
-which `rust/gen/tests/csharp_schemas.rs` keeps.
+of `tests/names.tafla`, `tests/cursor` that of `tests/cursor.tafla` and
+`tests/vectors` that of `tests/vectors.tafla`, whose 128- and 129-byte items
+`FixedVectorTests` checks with all three serializers. The generator test
+`rust/gen/tests/csharp_schemas.rs` keeps these files up to date.
 
 A field that may be missing from a table, optional or added `since` a
 version, reads as `null` where the table lacks it when it's a string or a
