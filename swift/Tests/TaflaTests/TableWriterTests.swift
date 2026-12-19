@@ -102,6 +102,45 @@ struct TableWriterTests {
         }
     }
 
+    @Test func countsAVectorOfFixedTablesAsItCountsEachTableSeparately() throws {
+        for type in [OffsetType.uint8, .uint16, .uint32] {
+            let layout = TableLayout(offsetType: type)
+            for count in [0, 1, 8] {
+                var vector = try TableSizer(fields: 1, layout: layout)
+                vector.addVector(count: count, tableSize: layout.offsetSize + 4)
+
+                var items = try TableSizer(fields: 1, layout: layout)
+                items.addVector(count: count)
+                for _ in 0..<count {
+                    let parent = items.startTable(fields: 1)
+                    items.addUInt32()
+                    items.endTable(parent)
+                }
+                #expect(try vector.byteLength == items.byteLength)
+            }
+        }
+
+        var tooLong = try TableSizer(fields: 1, layout: TableLayout(offsetType: .uint8))
+        tooLong.addVector(count: 2, tableSize: 126)
+        #expect(throws: BuildError.tooLong(index: 0, length: 256, offsetType: .uint8)) {
+            try tooLong.byteLength
+        }
+
+        // Four items make 2^64 bytes on a 64-bit host. A wrapping
+        // multiply would count only the field offset, count and four ends.
+        let size = Int.max / 2 + 1
+        #if _pointerBitWidth(_64)
+            let length = UInt64.max
+        #else
+            let length = 24 + 4 * UInt64(size)
+        #endif
+        var huge = try TableSizer(fields: 1)
+        huge.addVector(count: 4, tableSize: size)
+        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint32)) {
+            try huge.byteLength
+        }
+    }
+
     @Test func countsLengthsPastAnyIntWithoutOverflowing() throws {
         var sizer = try TableSizer(fields: 3)
         sizer.addFloat64Array(count: .max)
@@ -119,7 +158,11 @@ struct TableWriterTests {
     // an Int is 32 bits they're 4 + (2^31 - 1) * 4 bytes after the offset,
     // too long for the table's offsets without saturating.
     @Test func rejectsAVectorOfIntMaxTablesAsTableBuilderDoes() throws {
-        let length: UInt64 = Int.bitWidth < 64 ? 4 + 4 + 4 * UInt64(Int.max) : .max
+        #if _pointerBitWidth(_64)
+            let length = UInt64.max
+        #else
+            let length = 4 + 4 + 4 * UInt64(Int.max)
+        #endif
         let tooLong = BuildError.tooLong(index: 0, length: length, offsetType: .uint32)
 
         var sizer = try TableSizer(fields: 1)

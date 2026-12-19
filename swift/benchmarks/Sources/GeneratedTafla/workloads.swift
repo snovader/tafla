@@ -357,10 +357,7 @@ public struct ItemListFields: Hashable, Sendable {
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
         var sizer = try TableSizer(fields: 1, layout: ItemList.layout)
-        sizer.addVector(count: self.items.count)
-        for item in self.items {
-            item.add(to: &sizer)
-        }
+        sizer.addVector(count: self.items.count, tableSize: 28)
 
         return try sizer.bytes { writer in
             let vector0 = writer.setVector(0, count: self.items.count)
@@ -430,11 +427,6 @@ public struct ItemFields: Hashable, Sendable {
     }
 
     /// Adds an `Item` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
@@ -548,11 +540,6 @@ public struct PairFields: Hashable, Sendable {
     }
 
     /// Adds a `Pair` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()

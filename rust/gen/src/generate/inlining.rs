@@ -4,7 +4,8 @@
 //! a constant, rather than through a function that loads it from memory and
 //! switches on its offset type at each field. C++ forces both functions of
 //! the tables of [`inlined_tables()`], and Swift their writing functions, and
-//! the sizing functions of those that are [`sized_per_item()`] too.
+//! the sizing functions of those [in vectors](in_vector_items) that
+//! need each item sized separately.
 
 use crate::model::{Definition, FieldType, Schema, strongly_connected_components};
 
@@ -63,14 +64,13 @@ pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
         .collect()
 }
 
-/// Whether each definition is held by a vector, or nested in a table that
-/// is, through tables and vectors, so that its parent sizes and writes it for
-/// each item. A table that is also nested once, outside any vector, is sized
-/// per item all the same.
-pub fn sized_per_item(schema: &Schema) -> Vec<bool> {
+/// The items of the selected vectors and the tables nested in them.
+/// Follow only table fields. Each nested vector is considered separately,
+/// since a variable-size item can itself hold a vector of fixed-size tables.
+pub fn in_vector_items(schema: &Schema, select: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut reached = vec![false; schema.definitions.len()];
     let mut stack: Vec<usize> = (0..schema.definitions.len())
-        .filter(|&index| schema.is_item(index))
+        .filter(|&index| schema.is_item(index) && select(index))
         .collect();
 
     while let Some(index) = stack.pop() {
@@ -79,7 +79,11 @@ pub fn sized_per_item(schema: &Schema) -> Vec<bool> {
         }
         reached[index] = true;
 
-        stack.extend(schema.definition(index).held_tables());
+        for field in &schema.definition(index).fields {
+            if let FieldType::Table(table) = field.field_type {
+                stack.push(table);
+            }
+        }
     }
 
     reached
