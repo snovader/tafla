@@ -97,13 +97,30 @@ public sealed partial class TableBuilder
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields"/> is negative.</exception>
     public TableBuilder(int fields, TableLayout layout = default)
+        : this(fields, layout, InitialCapacity) { }
+
+    /// <summary>
+    /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, reserving
+    /// <paramref name="payloadCapacity"/> bytes after the header and field offsets, up to the layout's
+    /// limit. The buffer can grow if the estimate falls short. The allocation happens immediately,
+    /// so only estimate from trusted inputs.
+    /// </summary>
+    /// <exception cref="BuildException">
+    /// The layout's version doesn't fit in its offset type, or the header alone is too long for it.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fields"/> or <paramref name="payloadCapacity"/> is negative.
+    /// </exception>
+    public TableBuilder(int fields, TableLayout layout, int payloadCapacity)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(payloadCapacity);
         int header = TableLayout.HeaderLength(fields, layout);
+        int limit = layout.MaxLength;
 
         _layout = layout;
         _length = header;
-        _bytes = new byte[Math.Min((long)header + InitialCapacity, Array.MaxLength)];
-        _table = new Counters(start: 0, offsets: layout.HeaderSize, fields, limit: layout.MaxLength);
+        _bytes = new byte[header + Math.Min(payloadCapacity, limit - header)];
+        _table = new Counters(start: 0, offsets: layout.HeaderSize, fields, limit: limit);
 
         if (layout.Version is { } version)
         {

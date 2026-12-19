@@ -13,6 +13,34 @@ public class TableBuilderTests
     private static readonly Gen<Table> ShortTables =
         Strategy.TablesOf(Strategy.LayoutsOf(Gen.OneOf(OffsetType.UInt8, OffsetType.UInt16)));
 
+    [Fact]
+    public void TheInitialPayloadCapacityDoesNotChangeTheBytes() =>
+        Gen.Select(Strategy.Tables, Gen.Int[0, 512]).Check(sample =>
+        {
+            var (table, capacity) = sample;
+            var layout = table.Layout.ToTableLayout(table.Version);
+            var builder = new TableBuilder(table.Fields.Count, layout, capacity);
+            foreach (var field in table.Fields)
+            {
+                Build.Set(builder, field);
+            }
+
+            Assert.Equal(table.Bytes(), builder.ToArray());
+        });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public void ThePayloadCapacityDoesNotChangeTheLimitOfTheOffsetType(int capacity)
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var builder = new TableBuilder(1, layout, payloadCapacity: capacity);
+
+        Assert.Throws<BuildException>(() => builder.SetString(new string('s', 254)));
+        builder.SetString(new string('s', 253));
+        Assert.Equal(255, builder.ToArray().Length);
+    }
+
     /// <summary>
     /// After any fields, an array of bytes as long as fits is written and reads back, and a byte
     /// longer is rejected with the length that it would make the table
@@ -752,6 +780,7 @@ public class TableBuilderTests
         var builder = new TableBuilder(4);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, default, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new byte[4], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new TableBuilder(0), 16));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], -1, 1));

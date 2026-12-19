@@ -112,6 +112,12 @@ and of tables that a later revision of their format reads.
   slice of one or a collection expression. `ToArray()` copies the finished
   table, at its exact length, out of the builder's bytes, which grow as
   fields are set.
+- **An initial capacity can save copies.** If the inputs give a good
+  estimate of the size, `new TableBuilder(fields, layout, payloadCapacity)`
+  reserves that many bytes after the header and offsets, up to the layout's
+  limit. A small estimate lets the buffer grow as usual. The allocation
+  happens immediately, so only use a nonnegative estimate from trusted
+  inputs.
 - **Nested tables are copied, or recorded in place.** `SetTable()` and
   `SetVector()` copy the bytes of a complete builder or of a table's bytes.
   `SetVector()` takes `NestedTable`s, which convert implicitly from a
@@ -522,11 +528,11 @@ throw the argument exceptions of .NET's own APIs:
 | `Vector.Get()`, `Vector.GetInPlace()`           | `ArgumentOutOfRangeException` for an index that isn't an item's                           |
 | `StringVector`'s indexer                        | `ArgumentOutOfRangeException` for an index that isn't a string's                          |
 | `TableLayout.OffsetType`                        | `ArgumentOutOfRangeException` for a value that isn't an offset type                       |
-| `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields |
+| `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields or payload capacity |
 | `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a negative struct size |
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
 | `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `ToArray()` and nesting the builder throw `InvalidOperationException` |
-| `new TableSizer()`                              | As `new TableBuilder()`                                                                   |
+| `new TableSizer()`                              | `ArgumentOutOfRangeException` for a negative number of fields |
 | `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
