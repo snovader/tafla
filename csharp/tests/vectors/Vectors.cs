@@ -278,6 +278,7 @@ public readonly record struct SmallFields
     public required Block Value { get; init; }
 
     /// <summary>Writes a <see cref="Small"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 128 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);

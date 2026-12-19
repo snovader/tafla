@@ -769,7 +769,7 @@ impl Generator<'_> {
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
             Kind::Table => match self.fixed.table(index) {
-                Some(size) => self.put_to(writer, definition, size),
+                Some(size) => self.put_to(writer, index, size),
                 None => self.add_to_and_write_to(writer, index),
             },
             Kind::Struct(_) => unreachable!("structs are their own fields"),
@@ -1789,7 +1789,8 @@ impl Generator<'_> {
     /// generator works out, where its parent's writer reserved its bytes. It
     /// has no padding, since it holds no arrays, and its parent's sizer adds
     /// its constant length, for every item of a vector of it at once.
-    fn put_to(&self, writer: &mut CodeWriter, definition: &Definition, size: usize) {
+    fn put_to(&self, writer: &mut CodeWriter, index: usize, size: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
 
         summary(
@@ -1800,6 +1801,14 @@ impl Generator<'_> {
                 cref(name)
             )],
         );
+        // The vector loop gives PutTo an exact-length span. Inlining
+        // lets the JIT prove each store fits. Without the hint, .NET 10
+        // on arm64 kept a call per item for a table of seven scalars.
+        if size <= MAX_FIXED_VECTOR_ITEM && self.schema.is_item(index) {
+            writer.line(
+                "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]",
+            );
+        }
         open_block(
             writer,
             "internal void PutTo(global::System.Span<byte> bytes)",
