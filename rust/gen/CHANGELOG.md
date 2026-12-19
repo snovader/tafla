@@ -531,7 +531,8 @@ first commits, for code built from its source before the release.
   when the getter is called. A caller that wants every item at once collects
   the view's `iter()`.
 - Rust uses `TableWriter::set_fixed_vector()` for vectors of tables
-  whose size is fixed and at most 128 bytes.
+  whose size is fixed and at most 128 bytes. Code generated for these
+  vectors needs the Rust runtime with this method.
 - Generated Rust writes a nested table whose fields' sizes the schema fixes
   whole, from the array that its `to_bytes()` returns, and sizes a vector of
   them in one call, as Go and C++ do. A message of such fields, with or

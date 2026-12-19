@@ -423,9 +423,12 @@ for them all; its sizer adds the vector's tables at once with
 `add_fixed_vector()`. Rust writes
 such a message whole too, into the bytes that the runtime's
 `TableWriter::table_bytes()` returns with its header, and its nested tables
-of only those fields have a `SIZE` and a `to_bytes()` too, whose bytes the
-parent's writer copies whole, and whose `SIZE` its sizer adds for every item
-of a vector of them at once. TypeScript and JavaScript write such a message
+of only those fields have a `SIZE` and a `to_bytes()` too. The sizer counts
+all items of a vector of them at once. For items of up to 128 bytes,
+`TableWriter::set_fixed_vector()` reserves the ends and the tables together
+and writes each `to_bytes()` result into its slot. For larger items the
+writer copies each table and records its end separately.
+TypeScript and JavaScript write such a message
 whole too, into the bytes that the runtime's `TableWriter.tableBytes()`
 returns with its header, with the runtime's write functions. A nested table
 of only those fields has a `SIZE` and a `writeAt()`, which writes it at an
