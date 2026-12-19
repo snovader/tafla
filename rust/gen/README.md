@@ -1587,6 +1587,8 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   schema's module holds its entries in the tables and the tests of what
   holds for one message, struct or enum alone, and `main.rs` checks that the
   tables list every message and struct that the schemas declare.
+- `tests/go_vectors.rs` checks the output of `go/tests/vectors.tafla`.
+  The Go tests run both the 32-byte and 33-byte item writers.
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.

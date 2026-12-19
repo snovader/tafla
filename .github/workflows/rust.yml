@@ -82,6 +82,8 @@ jobs:
               - "cpp/tests/generated/*/**"
               - "csharp/tests/Tafla.Generated/*/**"
               - "go/tests/generated/*/**"
+              - "go/tests/vectors.tafla"
+              - "go/tests/vectors/**"
               - "java/core/src/test/java/io/github/snovader/tafla/test/generated/*/**"
               - "python/core/tests/generated/*/**"
               - "swift/Tests/Generated/*/**"
