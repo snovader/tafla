@@ -1076,7 +1076,7 @@ public readonly ref struct Track
     /// <summary>Reads a <see cref="Track"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Track(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
@@ -1249,7 +1249,7 @@ public readonly ref struct Label
     /// <summary>Reads a <see cref="Label"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Label(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public string Text => _reader.GetString(_reader.RootOffset(0));
@@ -1372,7 +1372,7 @@ public readonly ref struct Span
     /// <summary>Reads a <see cref="Span"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
     public Span(global::System.ReadOnlySpan<byte> bytes)
     {
-        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+        _reader = new global::Tafla.TableReader(bytes);
     }
 
     public string Name => _reader.GetString(_reader.RootOffset(0));

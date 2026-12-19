@@ -411,10 +411,14 @@ impl Generator<'_> {
         ));
         writer.line("{");
         writer.indent();
-        writer.line(format!(
-            "_reader = new {}(bytes, TableLayout);",
-            self.runtime_type("TableReader")
-        ));
+        let reader = self.runtime_type("TableReader");
+        // The one-argument constructor lets the JIT see the default layout
+        // when it inlines a getter, including the offset width.
+        if layout.header_slots() == 0 && layout.offset_type == OffsetType::Uint32 {
+            writer.line(format!("_reader = new {reader}(bytes);"));
+        } else {
+            writer.line(format!("_reader = new {reader}(bytes, TableLayout);"));
+        }
         if layout.version.is_some() {
             writer.blank();
             writer.line("var version = _reader.GetVersion();");
