@@ -188,6 +188,12 @@ paths:
     TypeScript: [generator, typescript]
     Workflows: [ci]
   # Beyond the audit's probes
+  .github/actions/apt-install/action.yml:
+    "C++": [cpp]
+    "C#": [csharp]
+    Go: [go]
+    Rust: [runtime]
+    Workflows: [ci]
   rust/fuzz/Cargo.lock:
     Rust: [rust]
   rust/fuzz/fuzz_targets/gen.rs:

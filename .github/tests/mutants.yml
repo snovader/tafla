@@ -264,3 +264,27 @@
   replace: "              - \"typescript/benchmarks/report/**\"\n"
   with: "              - \"typescript/benchmarks/report/**\"\n              - \"typescript/yarn.lock\"\n"
   check: job-selection
+
+- name: C++'s filter without the action that installs its packages
+  file: .github/workflows/cpp.yml
+  replace: "              - \".github/actions/apt-install/action.yml\"\n"
+  with: ""
+  check: planning
+
+- name: apt-install's update that exits 0 when a source can't be reached
+  file: .github/actions/apt-install/action.yml
+  replace: "sudo apt-get --error-on=any update"
+  with: "sudo apt-get update"
+  check: apt-install
+
+- name: apt-install failing for a source that the packages don't need
+  file: .github/actions/apt-install/action.yml
+  replace: "installing from the lists that updated\"\n            break"
+  with: "installing from the lists that updated\"\n            exit 1"
+  check: apt-install
+
+- name: apt-install waiting as long before each update
+  file: .github/actions/apt-install/action.yml
+  replace: "delay=$((attempt * 15))"
+  with: "delay=15"
+  check: apt-install

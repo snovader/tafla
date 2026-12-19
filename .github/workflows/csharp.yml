@@ -72,6 +72,7 @@ jobs:
         with:
           filters: |
             csharp:
+              - ".github/actions/apt-install/action.yml"
               - ".github/workflows/csharp.yml"
               - "conformance/**"
               - "csharp/**"
@@ -469,13 +470,11 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Clang's runtime of libFuzzer, to build libfuzzer-dotnet with, whose
-      # package is named after the default Clang's major version
+      # Clang's runtime of libFuzzer, to build libfuzzer-dotnet with
       - name: Install libFuzzer
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-              "libclang-rt-$(clang++ -dumpversion | cut -d. -f1)-dev"
+        uses: ./.github/actions/apt-install
+        with:
+          clang-runtime: true
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6

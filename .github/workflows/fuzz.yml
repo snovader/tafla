@@ -182,13 +182,12 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # With Clang's runtime of libFuzzer and the sanitizers, whose package is
-      # named after the default Clang's major version
+      # With Clang's runtime of libFuzzer and the sanitizers
       - name: Install Ninja
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ninja-build \
-              "libclang-rt-$(clang++ -dumpversion | cut -d. -f1)-dev"
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build
+          clang-runtime: true
 
       - name: Restore the corpus
         uses: ./.github/actions/fuzz-corpus
@@ -318,13 +317,11 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Clang's runtime of libFuzzer, to build libfuzzer-dotnet with, whose
-      # package is named after the default Clang's major version
+      # Clang's runtime of libFuzzer, to build libfuzzer-dotnet with
       - name: Install libFuzzer
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-              "libclang-rt-$(clang++ -dumpversion | cut -d. -f1)-dev"
+        uses: ./.github/actions/apt-install
+        with:
+          clang-runtime: true
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
