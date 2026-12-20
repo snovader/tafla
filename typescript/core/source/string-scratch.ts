@@ -46,12 +46,22 @@ const MAX_UNIT_BYTES = 3;
 const TAKE_MASK = 0x3fff_ffff;
 
 /**
- * The longest run that `copyScratchStrings()` copies a byte at a time.
+ * The longest run that `copyScratchStrings()` always copies a byte at a time.
  * Timed apart in Node 26 and 27, the loop copied up to 32 bytes in 4-15 ns,
  * `Buffer.prototype.copy()` up to 256 in 16-19 ns, and `set()` of a
  * `subarray()` in 33-36 ns.
  */
 const LOOP_BYTES = 32;
+
+/**
+ * The longest `Uint8Array` that V8 keeps in its own heap, without a
+ * backing store, until native code asks for its bytes. The loop avoids
+ * the backing store that Node's `Buffer.copy()` then allocates for a
+ * fresh one: in Node 27, 1,000 new arrays of 64 bytes held no bytes of
+ * `ArrayBuffer` storage, and of 65 bytes 65 each. Keep `set()` where
+ * there's no such `Buffer`: it beat the loop on these runs in Firefox.
+ */
+const SMALL_TARGET_BYTES = 64;
 
 /**
  * Node's `Buffer.prototype.copy()`, which copies a range of a `Uint8Array`
@@ -171,9 +181,9 @@ export function holdsScratchStrings(take: number): boolean {
  * Copies the bytes from `start` to `end` of the scratch, a run of strings
  * or a string's UTF-8, to `position` in `target`, which must have room for
  * them, such as the bytes that `TableSizer.addStringRun()` added, at the
- * position that it returned. A short run is copied a byte at a time, and a
- * longer one with Node's `Buffer.prototype.copy()`, or with `set()` of a
- * `subarray()` where there's no such `Buffer`.
+ * position that it returned. A short run is copied a byte at a time.
+ * Longer runs use `set()` of a `subarray()`, or in Node, the same loop for
+ * small destinations and `Buffer.prototype.copy()` for larger ones.
  */
 export function copyScratchStrings(
     start: number,
@@ -181,7 +191,10 @@ export function copyScratchStrings(
     target: Uint8Array,
     position: number
 ): void {
-    if (end - start > LOOP_BYTES) {
+    if (
+        end - start > LOOP_BYTES &&
+        (bufferCopy === undefined || target.length > SMALL_TARGET_BYTES)
+    ) {
         copyLongRun(start, end, target, position);
         return;
     }

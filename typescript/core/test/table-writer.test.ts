@@ -1293,6 +1293,21 @@ describe('strings that generated code encodes into the string scratch', () => {
         }
     });
 
+    it.each([63, 64, 65])(
+        'should copy a run into a %d-byte view and leave the rest intact',
+        size => {
+            const text = '€'.repeat(16);
+            takeStringScratch(text.length, 0);
+            const end = encodeScratchUtf8(0, text);
+            const bytes = new Uint8Array(128).fill(0xaa);
+            const expected = bytes.slice();
+            expected.set(new TextEncoder().encode(text), 10);
+
+            copyScratchStrings(0, end, bytes.subarray(3, 3 + size), 7);
+            expect(bytes).toStrictEqual(expected);
+        }
+    );
+
     it('should throw RangeError for a run that does not fit, without moving', () => {
         const sizer = new TableSizer(2);
         expect(sizer.addStringRun(5)).toBe(8);

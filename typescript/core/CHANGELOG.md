@@ -143,6 +143,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- In Node, `copyScratchStrings()` copies a run a byte at a time when the
+  destination has at most 64 bytes. This avoids an extra allocation for some
+  small messages that tafla-gen writes into new bytes.
 - The tests' conformance code sets, adds and writes each integer and float type
   with `TableBuilder`, `TableSizer` and `TableWriter`, and each array of them,
   through a map from the type to its call, rather than a case of a switch for
