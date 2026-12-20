@@ -976,7 +976,7 @@ impl<'a> Generator<'a> {
         writer.line(format!("return {READER}.checkedFields()"));
         writer.close("}");
 
-        checked_fields(writer, name);
+        checked_fields(writer, name, self.fast[index].reader);
         writer.line(format!("var fields {fields_type}"));
         writer.line("var err error");
         let fail = return_error(&zero);
@@ -2095,7 +2095,7 @@ fn offset_type(definition: &Definition) -> OffsetType {
 
 /// The start of `checkedFields()`, whose body reads a message's or table's
 /// fields through its getters
-fn checked_fields(writer: &mut CodeWriter, name: &str) {
+fn checked_fields(writer: &mut CodeWriter, name: &str, uses_reader: bool) {
     writer.blank();
     writer.lines(&prose(&[format!(
         "checkedFields reads every field of {} as its getters read them, for \
@@ -2105,8 +2105,13 @@ fn checked_fields(writer: &mut CodeWriter, name: &str) {
     )]));
     writer.line("//");
     writer.line("//go:noinline");
+
+    // After a call to TableReader, passing a pointer keeps Go from
+    // reloading the receiver at each jump to the shared return. A reader
+    // of fixed fields can keep the receiver in registers throughout.
+    let pointer = if uses_reader { "*" } else { "" };
     writer.open(format!(
-        "func ({READER} {name}) checkedFields() ({name}Fields, error) {{"
+        "func ({READER} {pointer}{name}) checkedFields() ({name}Fields, error) {{"
     ));
 }
 

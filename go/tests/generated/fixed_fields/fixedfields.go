@@ -737,7 +737,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Tagged) checkedFields() (TaggedFields, error) {
+func (t *Tagged) checkedFields() (TaggedFields, error) {
 	var fields TaggedFields
 	var err error
 
@@ -887,7 +887,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Header) checkedFields() (HeaderFields, error) {
+func (t *Header) checkedFields() (HeaderFields, error) {
 	var fields HeaderFields
 	var err error
 
@@ -1190,7 +1190,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Strip) checkedFields() (StripFields, error) {
+func (t *Strip) checkedFields() (StripFields, error) {
 	var fields StripFields
 	var err error
 
@@ -1613,7 +1613,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Track) checkedFields() (TrackFields, error) {
+func (t *Track) checkedFields() (TrackFields, error) {
 	var fields TrackFields
 	var err error
 
@@ -1753,7 +1753,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Label) checkedFields() (LabelFields, error) {
+func (t *Label) checkedFields() (LabelFields, error) {
 	var fields LabelFields
 	var err error
 
@@ -1990,7 +1990,7 @@ checked:
 // inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Span) checkedFields() (SpanFields, error) {
+func (t *Span) checkedFields() (SpanFields, error) {
 	var fields SpanFields
 	var err error
 

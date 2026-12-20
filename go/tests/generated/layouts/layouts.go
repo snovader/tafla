@@ -133,7 +133,7 @@ checked:
 // reads fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Uint8OffsetsVersioned) checkedFields() (Uint8OffsetsVersionedFields, error) {
+func (t *Uint8OffsetsVersioned) checkedFields() (Uint8OffsetsVersionedFields, error) {
 	var fields Uint8OffsetsVersionedFields
 	var err error
 
@@ -297,7 +297,7 @@ checked:
 // fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Uint16OffsetsSized) checkedFields() (Uint16OffsetsSizedFields, error) {
+func (t *Uint16OffsetsSized) checkedFields() (Uint16OffsetsSizedFields, error) {
 	var fields Uint16OffsetsSizedFields
 	var err error
 
@@ -480,7 +480,7 @@ checked:
 // reads fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Uint16OffsetsVersioned) checkedFields() (Uint16OffsetsVersionedFields, error) {
+func (t *Uint16OffsetsVersioned) checkedFields() (Uint16OffsetsVersionedFields, error) {
 	var fields Uint16OffsetsVersionedFields
 	var err error
 
@@ -644,7 +644,7 @@ checked:
 // fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
+func (t *Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
 	var fields Uint32OffsetsSizedFields
 	var err error
 

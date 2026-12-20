@@ -124,7 +124,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Record) checkedFields() (RecordFields, error) {
+func (t *Record) checkedFields() (RecordFields, error) {
 	var fields RecordFields
 	var err error
 
@@ -364,7 +364,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Document) checkedFields() (DocumentFields, error) {
+func (t *Document) checkedFields() (DocumentFields, error) {
 	var fields DocumentFields
 	var err error
 
@@ -550,7 +550,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Columns) checkedFields() (ColumnsFields, error) {
+func (t *Columns) checkedFields() (ColumnsFields, error) {
 	var fields ColumnsFields
 	var err error
 
@@ -715,7 +715,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t ItemList) checkedFields() (ItemListFields, error) {
+func (t *ItemList) checkedFields() (ItemListFields, error) {
 	var fields ItemListFields
 	var err error
 
@@ -1081,7 +1081,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Triples) checkedFields() (TriplesFields, error) {
+func (t *Triples) checkedFields() (TriplesFields, error) {
 	var fields TriplesFields
 	var err error
 

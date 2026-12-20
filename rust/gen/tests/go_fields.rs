@@ -100,7 +100,7 @@ fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
 
     // Each read that fails leaves the error to checkedFields()
     assert!(!root.contains("return RootFields{}, err"), "{root}");
-    assert!(go.contains("func (t Root) checkedFields() (RootFields, error) {\n"));
+    assert!(go.contains("func (t *Root) checkedFields() (RootFields, error) {\n"));
 }
 
 /// gofmt starts a new run of aligned values at a key longer than 40 bytes

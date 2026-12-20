@@ -802,7 +802,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Arrays) checkedFields() (ArraysFields, error) {
+func (t *Arrays) checkedFields() (ArraysFields, error) {
 	var fields ArraysFields
 	var err error
 
@@ -1137,7 +1137,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Outer) checkedFields() (OuterFields, error) {
+func (t *Outer) checkedFields() (OuterFields, error) {
 	var fields OuterFields
 	var err error
 
@@ -1256,7 +1256,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Inner) checkedFields() (InnerFields, error) {
+func (t *Inner) checkedFields() (InnerFields, error) {
 	var fields InnerFields
 	var err error
 
@@ -1526,7 +1526,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Keywords) checkedFields() (KeywordsFields, error) {
+func (t *Keywords) checkedFields() (KeywordsFields, error) {
 	var fields KeywordsFields
 	var err error
 
@@ -1703,7 +1703,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Reserved) checkedFields() (ReservedFields, error) {
+func (t *Reserved) checkedFields() (ReservedFields, error) {
 	var fields ReservedFields
 	var err error
 
@@ -1926,7 +1926,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Labels) checkedFields() (LabelsFields, error) {
+func (t *Labels) checkedFields() (LabelsFields, error) {
 	var fields LabelsFields
 	var err error
 
@@ -2042,7 +2042,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Entry) checkedFields() (EntryFields, error) {
+func (t *Entry) checkedFields() (EntryFields, error) {
 	var fields EntryFields
 	var err error
 
@@ -2202,7 +2202,7 @@ checked:
 // reads fail. It isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t NarrowStringVectors) checkedFields() (NarrowStringVectorsFields, error) {
+func (t *NarrowStringVectors) checkedFields() (NarrowStringVectorsFields, error) {
 	var fields NarrowStringVectorsFields
 	var err error
 
@@ -2436,7 +2436,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Structs) checkedFields() (StructsFields, error) {
+func (t *Structs) checkedFields() (StructsFields, error) {
 	var fields StructsFields
 	var err error
 
@@ -2602,7 +2602,7 @@ checked:
 // inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Path) checkedFields() (PathFields, error) {
+func (t *Path) checkedFields() (PathFields, error) {
 	var fields PathFields
 	var err error
 
@@ -3621,7 +3621,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Enums) checkedFields() (EnumsFields, error) {
+func (t *Enums) checkedFields() (EnumsFields, error) {
 	var fields EnumsFields
 	var err error
 
@@ -3930,7 +3930,7 @@ checked:
 // inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Step) checkedFields() (StepFields, error) {
+func (t *Step) checkedFields() (StepFields, error) {
 	var fields StepFields
 	var err error
 

@@ -371,7 +371,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Strings) checkedFields() (StringsFields, error) {
+func (t *Strings) checkedFields() (StringsFields, error) {
 	var fields StringsFields
 	var err error
 

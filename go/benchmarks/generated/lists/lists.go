@@ -79,7 +79,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t StringList) checkedFields() (StringListFields, error) {
+func (t *StringList) checkedFields() (StringListFields, error) {
 	var fields StringListFields
 	var err error
 
@@ -217,7 +217,7 @@ checked:
 // isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t NameList) checkedFields() (NameListFields, error) {
+func (t *NameList) checkedFields() (NameListFields, error) {
 	var fields NameListFields
 	var err error
 
@@ -329,7 +329,7 @@ checked:
 // inlined, which keeps it out of Fields' code.
 //
 //go:noinline
-func (t Name) checkedFields() (NameFields, error) {
+func (t *Name) checkedFields() (NameFields, error) {
 	var fields NameFields
 	var err error
 
