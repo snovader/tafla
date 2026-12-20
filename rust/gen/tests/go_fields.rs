@@ -63,10 +63,10 @@ fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
         "{root}"
     );
     assert!(
-        root.contains("\tWithin: WithinFields{\n\t\t\tF0:  value1,\n"),
+        root.contains("\t\tWithin: WithinFields{\n\t\t\t\tF0:  value1,\n"),
         "{root}"
     );
-    assert!(root.contains("\t\t\tF15: value16,\n\t\t},\n"), "{root}");
+    assert!(root.contains("\t\t\t\tF15: value16,\n\t\t\t},\n"), "{root}");
     assert!(root.contains("value18 = make([]WithinFields, "), "{root}");
     assert!(
         root.contains("item1.F15 = binary.LittleEndian.Uint32(table"),
@@ -92,7 +92,7 @@ fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
     );
     assert!(
         root.contains(
-            "\t\tOver:    value17,\n\t\tWithins: value18,\n\t\tOvers:   value19,\n\t\tHolder: HolderFields{\n\t\t\tId:   value20,\n\t\t\tOver: value21,\n"
+            "\t\t\tOver:    value17,\n\t\t\tWithins: value18,\n\t\t\tOvers:   value19,\n\t\t\tHolder: HolderFields{\n\t\t\t\tId:   value20,\n\t\t\t\tOver: value21,\n"
         ),
         "{root}"
     );
@@ -100,7 +100,7 @@ fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
 
     // Each read that fails leaves the error to checkedFields()
     assert!(!root.contains("return RootFields{}, err"), "{root}");
-    assert!(go.contains("func (t Root) checkedFields() (RootFields, error) {\n"));
+    assert!(go.contains("func (t *Root) checkedFields() (RootFields, error) {\n"));
 }
 
 /// gofmt starts a new run of aligned values at a key longer than 40 bytes
@@ -122,12 +122,12 @@ message Wide {
     let wide = fields_body(&go, "Wide");
 
     let literal = "\
-\treturn WideFields{
-\t\tA: value1,
-\t\tAFieldWithANameThatIsMuchLongerThanFortyBytes: value2,
-\t\tAnotherFieldWithANameLongerThanFortyBytes:     value3,
-\t\tB:     value4,
-\t\tCount: value5,
-\t}, nil";
-    assert!(wide.ends_with(literal), "{wide}");
+\t\treturn WideFields{
+\t\t\tA: value1,
+\t\t\tAFieldWithANameThatIsMuchLongerThanFortyBytes: value2,
+\t\t\tAnotherFieldWithANameLongerThanFortyBytes:     value3,
+\t\t\tB:     value4,
+\t\t\tCount: value5,
+\t\t}, nil";
+    assert!(wide.contains(literal), "{wide}");
 }
