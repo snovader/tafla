@@ -1342,6 +1342,18 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
 
     const VECTORS = [['a', 'b€'], [], ['', '😀'], ['\ud800c']];
 
+    it('should preserve earlier strings when later vectors need more room', () => {
+        const table = vectorsTable([
+            ['a', 'b€'],
+            ['😀'.repeat(50)],
+            ['東'.repeat(1500)],
+            ['x'.repeat(22_000)],
+            ['last']
+        ]);
+
+        expect(writeTableWithStringScratch(table)).toStrictEqual(writeTable(table));
+    });
+
     it.prop([inPlaceTables(), fc.nat({ max: 0x1_0000 })])(
         'should write the bytes of a sizer that counts each vector, or throw as it does',
         (table, position) => {

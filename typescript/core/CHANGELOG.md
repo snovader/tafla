@@ -30,8 +30,8 @@ repository's first commits, for code built from its source before the release.
   `copyScratchStrings()`, with `TableSizer.addStringRun()` and
   `TableWriter.reserveStringRun()`, which add and move past a run of strings
   that follow one another, encoded as they lie in the table. They're for the
-  generated code, and may change with the generator. The scratch starts at 4 KiB
-  and keeps up to 64 KiB, with room for 3 bytes for each UTF-16 code unit:
+  generated code, and may change with the generator. The scratch starts at 256
+  bytes and keeps up to 64 KiB, with room for 3 bytes for each UTF-16 code unit:
   strings that may need more are counted and encoded as before. Generated code
   writes tables of 16 strings of 8 to 32 characters in 0.50–0.80 times the time,
   of 33 to 1,024 in 0.59–0.95, and the comparison's record in 0.90–0.98, in Node
@@ -263,6 +263,9 @@ repository's first commits, for code built from its source before the release.
   units that doesn't fit in the bytes still throws its `RangeError`, with what
   fits of it written, which may now end with the first bytes of a character,
   where `TextEncoder` stopped before it.
+- The module allocates the 4 KiB buffer for counting UTF-8 bytes only when it
+  first needs to encode a string to count it. Together with the smaller initial
+  string scratch this saves 7,936 bytes on import.
 - A string of up to 48 UTF-16 code units that starts with ASCII is written a
   byte at a time up to its first character outside ASCII, and from there a unit
   at a time when no more than 32 units are left, rather than written again from
