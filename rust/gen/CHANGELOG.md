@@ -652,6 +652,9 @@ first commits, for code built from its source before the release.
   `Uint32FieldOffset()`, which the compiler inlines, at the slot of each
   field, rather than through `TableReader.FieldOffset()` or `RootOffset()`, so
   that a getter is one call rather than two.
+- Generated Go readers share one return through `checkedFields()` in each
+  `Fields()` method. This shrinks the compiled code for the bounds and read
+  checks while preserving the error of the first invalid field.
 - Generated Go's `Fields()` reads a nested table's fields into the member of
   its parent's struct of fields, in place, through an unexported
   `readFields()` that the nested table's own `Fields()` calls too, rather

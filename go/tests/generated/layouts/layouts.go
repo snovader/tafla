@@ -83,45 +83,49 @@ func (t Uint8OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
 // if a field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Fields() (Uint8OffsetsVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
 
-	table := t.bytes
-	if len(table) < 4 {
-		return t.checkedFields()
-	}
+		table := t.bytes
+		if len(table) < 4 {
+			goto checked
+		}
 
-	position := int(table[1])
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
+		position := int(table[1])
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := binary.LittleEndian.Uint32(table[position:])
 
-	position = int(table[2])
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
+		position = int(table[2])
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		var err error
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
 
-	position = int(table[3])
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
+		position = int(table[3])
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value3 []uint16
+		array2, err := reader.GetUint16Array(position)
+		if err != nil {
+			goto checked
+		}
+		value3 = array2.Slice()
 
-	return Uint8OffsetsVersionedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
+		return Uint8OffsetsVersionedFields{
+			Id:     value1,
+			Name:   value2,
+			Values: value3,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
 }
 
 // checkedFields reads every field of a [Uint8OffsetsVersioned] as its getters
@@ -243,45 +247,49 @@ func (t Uint16OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t Uint16OffsetsSized) Fields() (Uint16OffsetsSizedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
 
-	table := t.bytes
-	if len(table) < 8 {
-		return t.checkedFields()
-	}
+		table := t.bytes
+		if len(table) < 8 {
+			goto checked
+		}
 
-	position := int(binary.LittleEndian.Uint16(table[2:]))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
+		position := int(binary.LittleEndian.Uint16(table[2:]))
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := binary.LittleEndian.Uint32(table[position:])
 
-	position = int(binary.LittleEndian.Uint16(table[4:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
+		position = int(binary.LittleEndian.Uint16(table[4:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		var err error
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
 
-	position = int(binary.LittleEndian.Uint16(table[6:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
+		position = int(binary.LittleEndian.Uint16(table[6:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value3 []uint16
+		array2, err := reader.GetUint16Array(position)
+		if err != nil {
+			goto checked
+		}
+		value3 = array2.Slice()
 
-	return Uint16OffsetsSizedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
+		return Uint16OffsetsSizedFields{
+			Id:     value1,
+			Name:   value2,
+			Values: value3,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
 }
 
 // checkedFields reads every field of a [Uint16OffsetsSized] as its getters read
@@ -422,45 +430,49 @@ func (t Uint16OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
 // if a field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Fields() (Uint16OffsetsVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
 
-	table := t.bytes
-	if len(table) < 8 {
-		return t.checkedFields()
-	}
+		table := t.bytes
+		if len(table) < 8 {
+			goto checked
+		}
 
-	position := int(binary.LittleEndian.Uint16(table[2:]))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
+		position := int(binary.LittleEndian.Uint16(table[2:]))
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := binary.LittleEndian.Uint32(table[position:])
 
-	position = int(binary.LittleEndian.Uint16(table[4:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
+		position = int(binary.LittleEndian.Uint16(table[4:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		var err error
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
 
-	position = int(binary.LittleEndian.Uint16(table[6:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
+		position = int(binary.LittleEndian.Uint16(table[6:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value3 []uint16
+		array2, err := reader.GetUint16Array(position)
+		if err != nil {
+			goto checked
+		}
+		value3 = array2.Slice()
 
-	return Uint16OffsetsVersionedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
+		return Uint16OffsetsVersionedFields{
+			Id:     value1,
+			Name:   value2,
+			Values: value3,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
 }
 
 // checkedFields reads every field of a [Uint16OffsetsVersioned] as its getters
@@ -582,45 +594,49 @@ func (t Uint32OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
 
-	table := t.bytes
-	if len(table) < 16 {
-		return t.checkedFields()
-	}
+		table := t.bytes
+		if len(table) < 16 {
+			goto checked
+		}
 
-	position := int(binary.LittleEndian.Uint32(table[4:]))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
+		position := int(binary.LittleEndian.Uint32(table[4:]))
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := binary.LittleEndian.Uint32(table[position:])
 
-	position = int(binary.LittleEndian.Uint32(table[8:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
+		position = int(binary.LittleEndian.Uint32(table[8:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		var err error
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
 
-	position = int(binary.LittleEndian.Uint32(table[12:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
+		position = int(binary.LittleEndian.Uint32(table[12:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value3 []uint16
+		array2, err := reader.GetUint16Array(position)
+		if err != nil {
+			goto checked
+		}
+		value3 = array2.Slice()
 
-	return Uint32OffsetsSizedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
+		return Uint32OffsetsSizedFields{
+			Id:     value1,
+			Name:   value2,
+			Values: value3,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
 }
 
 // checkedFields reads every field of a [Uint32OffsetsSized] as its getters read
