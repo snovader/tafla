@@ -54,9 +54,12 @@ const TAKE_MASK = 0x3fff_ffff;
 const LOOP_BYTES = 32;
 
 /**
- * The loop avoids the backing store that Node's `Buffer.copy()` can
- * allocate for a fresh, small `Uint8Array`. Keep `set()` where there's
- * no such `Buffer`: it beat the loop on these runs in Firefox.
+ * The longest `Uint8Array` that V8 keeps in its own heap, without a
+ * backing store, until native code asks for its bytes. The loop avoids
+ * the backing store that Node's `Buffer.copy()` then allocates for a
+ * fresh one: in Node 27, 1,000 new arrays of 64 bytes held no bytes of
+ * `ArrayBuffer` storage, and of 65 bytes 65 each. Keep `set()` where
+ * there's no such `Buffer`: it beat the loop on these runs in Firefox.
  */
 const SMALL_TARGET_BYTES = 64;
 
