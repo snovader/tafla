@@ -85,7 +85,7 @@ public readonly ref struct Batch
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public Past128Vector Past128 => new(_reader.GetVector(_reader.RootOffset(5)));
+    public Past128ByteItemLimitVector Past128 => new(_reader.GetVector(_reader.RootOffset(5)));
 }
 
 /// <summary>The fields of a <see cref="Batch"/>, to write.</summary>
@@ -103,7 +103,7 @@ public readonly record struct BatchFields
 
     public required global::System.ReadOnlyMemory<At128Fields> At128 { get; init; }
 
-    public required global::System.ReadOnlyMemory<Past128Fields> Past128 { get; init; }
+    public required global::System.ReadOnlyMemory<Past128ByteItemLimitFields> Past128 { get; init; }
 
     /// <summary>Writes a <see cref="Batch"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
@@ -346,14 +346,14 @@ public readonly ref struct Pair
 
     /// <summary>
     /// <para>
-    /// Empty when the table doesn't hold it, as <see cref="HasOptional"/> tells.
+    /// Empty when the table doesn't hold it, as <see cref="HasOptionalItems"/> tells.
     /// </para>
     /// <para>
     /// Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
     /// </para>
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public At128Vector Optional
+    public At128Vector OptionalItems
     {
         get
         {
@@ -367,45 +367,45 @@ public readonly ref struct Pair
         }
     }
 
-    /// <summary>Whether the table holds <see cref="Optional"/>.</summary>
-    public bool HasOptional => _reader.RootOffset(0) != 0;
+    /// <summary>Whether the table holds <see cref="OptionalItems"/>.</summary>
+    public bool HasOptionalItems => _reader.RootOffset(0) != 0;
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public At128Vector Required => new(_reader.GetVector(_reader.RootOffset(1)));
+    public At128Vector RequiredItems => new(_reader.GetVector(_reader.RootOffset(1)));
 }
 
 /// <summary>The fields of a <see cref="Pair"/>, to write.</summary>
 public readonly record struct PairFields
 {
     /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
-    public global::System.ReadOnlyMemory<At128Fields>? Optional { get; init; }
+    public global::System.ReadOnlyMemory<At128Fields>? OptionalItems { get; init; }
 
-    public required global::System.ReadOnlyMemory<At128Fields> Required { get; init; }
+    public required global::System.ReadOnlyMemory<At128Fields> RequiredItems { get; init; }
 
     /// <summary>Writes a <see cref="Pair"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
-        if (Optional is not null)
+        if (OptionalItems is not null)
         {
-            sizer.AddVector(Optional.GetValueOrDefault().Length);
-            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+            sizer.AddVector(OptionalItems.GetValueOrDefault().Length);
+            sizer.AddTableBytes(OptionalItems.GetValueOrDefault().Length, size: 128);
         }
-        sizer.AddVector(Required.Length);
-        sizer.AddTableBytes(Required.Length, size: 128);
+        sizer.AddVector(RequiredItems.Length);
+        sizer.AddTableBytes(RequiredItems.Length, size: 128);
 
         var writer = sizer.CreateWriter();
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return writer.Bytes;
     }
@@ -422,24 +422,24 @@ public readonly record struct PairFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
-        if (Optional is not null)
+        if (OptionalItems is not null)
         {
-            sizer.AddVector(Optional.GetValueOrDefault().Length);
-            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+            sizer.AddVector(OptionalItems.GetValueOrDefault().Length);
+            sizer.AddTableBytes(OptionalItems.GetValueOrDefault().Length, size: 128);
         }
-        sizer.AddVector(Required.Length);
-        sizer.AddTableBytes(Required.Length, size: 128);
+        sizer.AddVector(RequiredItems.Length);
+        sizer.AddTableBytes(RequiredItems.Length, size: 128);
 
         var writer = sizer.CreateWriter(bytes);
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return writer.ByteLength;
     }
@@ -465,7 +465,10 @@ public readonly record struct PairFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
-        var room = 16L + (Optional is null ? 0 : 132L * Optional.GetValueOrDefault().Length) + 132L * Required.Length;
+        var room =
+            16L
+            + (OptionalItems is null ? 0 : 132L * OptionalItems.GetValueOrDefault().Length)
+            + 132L * RequiredItems.Length;
         if (room > global::Tafla.BufferWriterTable.MaxRoom)
         {
             // A message whose room is more than an array's is written into new bytes, and copied
@@ -474,15 +477,15 @@ public readonly record struct PairFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(2, Pair.TableLayout);
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return table.Finish(in writer, 2, Pair.TableLayout);
     }
@@ -769,12 +772,12 @@ public readonly ref struct At128Vector
     }
 }
 
-public readonly ref struct Past128
+public readonly ref struct Past128ByteItemLimit
 {
     private readonly global::Tafla.TableReader _reader;
     private readonly int _position;
 
-    internal Past128(global::Tafla.TableReader reader, int position)
+    internal Past128ByteItemLimit(global::Tafla.TableReader reader, int position)
     {
         _reader = reader;
         _position = position;
@@ -783,12 +786,12 @@ public readonly ref struct Past128
     public TaggedBlock Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 125));
 }
 
-/// <summary>The fields of a <see cref="Past128"/>, to write.</summary>
-public readonly record struct Past128Fields
+/// <summary>The fields of a <see cref="Past128ByteItemLimit"/>, to write.</summary>
+public readonly record struct Past128ByteItemLimitFields
 {
     public required TaggedBlock Value { get; init; }
 
-    /// <summary>Writes a <see cref="Past128"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 129 bytes, where its parent's writer reserved them.</summary>
+    /// <summary>Writes a <see cref="Past128ByteItemLimit"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 129 bytes, where its parent's writer reserved them.</summary>
     internal void PutTo(global::System.Span<byte> bytes)
     {
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
@@ -796,12 +799,12 @@ public readonly record struct Past128Fields
     }
 }
 
-/// <summary>A vector of <see cref="Past128"/>s, which reads each item when it's asked for.</summary>
-public readonly ref struct Past128Vector
+/// <summary>A vector of <see cref="Past128ByteItemLimit"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct Past128ByteItemLimitVector
 {
     private readonly global::Tafla.Vector _vector;
 
-    internal Past128Vector(global::Tafla.Vector vector)
+    internal Past128ByteItemLimitVector(global::Tafla.Vector vector)
     {
         _vector = vector;
     }
@@ -812,13 +815,13 @@ public readonly ref struct Past128Vector
     /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
     /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
     /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
-    public Past128 this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
+    public Past128ByteItemLimit this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
 
     /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
     public Enumerator GetEnumerator() => new(_vector.ItemsInPlace().GetEnumerator());
 
     /// <summary>
-    /// Reads the items of a <see cref="Past128Vector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// Reads the items of a <see cref="Past128ByteItemLimitVector"/> in order. Its <see cref="MoveNext"/> throws a
     /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
     /// </summary>
     public ref struct Enumerator
@@ -832,7 +835,7 @@ public readonly ref struct Past128Vector
         }
 
         /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
-        public Past128 Current { get; private set; }
+        public Past128ByteItemLimit Current { get; private set; }
 
         /// <summary>Moves to the next item, and returns false after the last.</summary>
         /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
@@ -843,7 +846,7 @@ public readonly ref struct Past128Vector
                 return false;
             }
 
-            Current = new Past128(new global::Tafla.TableReader(_items.Current), 0);
+            Current = new Past128ByteItemLimit(new global::Tafla.TableReader(_items.Current), 0);
             return true;
         }
     }
