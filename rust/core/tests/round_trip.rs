@@ -209,6 +209,16 @@ fn test_arrays_in_place_when_aligned() {
             bits_of(float64s.iter().rev()),
             bits_of(values.into_iter().rev())
         );
+
+        // The iterator can outlive a temporary view of the same bytes.
+        let elements = reader
+            .get_f64_array(reader.root_offset(1).unwrap())
+            .unwrap()
+            .values();
+        assert_eq!(elements.len(), values.len());
+        assert_eq!(bits_of(elements.clone()), bits_of(values));
+        assert_eq!(bits_of(elements.rev()), bits_of(values.into_iter().rev()));
+
         assert_eq!(
             float64s.get(1).map(f64::to_bits),
             Some((-0.0_f64).to_bits())

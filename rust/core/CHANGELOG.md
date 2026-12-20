@@ -14,6 +14,10 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `ArrayView::values()` reads the same elements as `iter()` through a
+  slice iterator, for collecting transformed elements or combining arrays
+  with `zip()`. The named `Iter` and both `IntoIterator` implementations
+  stay the same.
 - `TableWriter::set_fixed_vector()` writes the ends and bodies of a
   vector of fixed-size tables together, for generated code.
 - `TableBuilder::with_field_capacity()` takes an estimate of the total
