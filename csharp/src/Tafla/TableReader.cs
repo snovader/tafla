@@ -46,17 +46,19 @@ public readonly ref struct TableReader
     private const int MaxStringLength = 0x3fff_ffdf;
 
     /// <summary>
-    /// The longest string, in bytes, that <see cref="GetString"/> decodes in one pass, into chars on
-    /// the stack. The runtime zeroes them first, as it doesn't skip locals' initialization, which
-    /// costs more than the second pass for longer ASCII.
+    /// The most bytes worth decoding on the stack without checking for ASCII first. Above this
+    /// length, widening verified ASCII directly into the string saves zeroing and copying the chars.
     /// </summary>
+    private const int MaxStringLengthBeforeAsciiCheck = 32;
+
+    /// <summary>The longest string, in bytes, that the reader decodes into chars on the stack.</summary>
     private const int MaxStackStringLength = 128;
 
     /// <summary>
     /// The longest string, in bytes, that isn't ASCII and that <see cref="GetString"/> decodes into
     /// <see cref="MediumStringChars"/> in one pass. A longer one is counted and decoded into the
     /// string, so that no thread holds on to chars as long as the longest string that it read. ASCII
-    /// of any length longer than <see cref="MaxStackStringLength"/> is widened into the string.
+    /// longer than <see cref="MaxStringLengthBeforeAsciiCheck"/> is widened into the string.
     /// </summary>
     private const int MaxMediumStringLength = 1024;
 
@@ -337,6 +339,13 @@ public readonly ref struct TableReader
             return bytes.Length <= MaxMediumStringLength ? DecodeMediumString(bytes, position) : DecodeLongString(bytes, position);
         }
 
+        // When the last character is multibyte, skip the extra scan of its ASCII prefix.
+        // An ASCII last byte still requires checking the whole string.
+        if (bytes.Length > MaxStringLengthBeforeAsciiCheck && bytes[^1] < 128 && Ascii.IsValid(bytes))
+        {
+            return WidenAscii(bytes);
+        }
+
         // A short string decodes in one pass, into chars on the stack that it copies into the string,
         // rather than in two, which count its chars and then decode them into the string.
         // UTF-8 has at most one UTF-16 char per byte: a 4-byte sequence is two
@@ -350,6 +359,12 @@ public readonly ref struct TableReader
         return new string(chars[..length]);
     }
 
+    /// <summary>Widens bytes already checked for ASCII, which map to the same chars in Latin-1.</summary>
+    // Sharing the BCL's decoder saved 384 to 484 bytes of Arm64 code over inlining it at all
+    // four calls on .NET 11 and 10. Keep the ASCII check in the caller.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string WidenAscii(ReadOnlySpan<byte> bytes) => Encoding.Latin1.GetString(bytes);
+
     /// <summary>
     /// Decodes a string of up to <see cref="MaxMediumStringLength"/> bytes. ASCII is Latin-1 too, whose
     /// chars are its bytes, so the BCL widens it into a string of its length. Other UTF-8 decodes in
@@ -359,7 +374,7 @@ public readonly ref struct TableReader
     {
         if (Ascii.IsValid(bytes))
         {
-            return Encoding.Latin1.GetString(bytes);
+            return WidenAscii(bytes);
         }
 
         var chars = MediumStringChars ??= new char[MaxMediumStringLength];
@@ -388,7 +403,7 @@ public readonly ref struct TableReader
 
         var ascii = AsciiLength(bytes);
 
-        return ascii == bytes.Length ? Encoding.Latin1.GetString(bytes) : DecodeCountedString(bytes, ascii, position);
+        return ascii == bytes.Length ? WidenAscii(bytes) : DecodeCountedString(bytes, ascii, position);
     }
 
     /// <summary>
@@ -557,6 +572,11 @@ public readonly ref struct TableReader
         if (bytes.Length > MaxStackStringLength)
         {
             return bytes.Length <= MaxMediumStringLength ? DecodeMediumString(bytes, position) : DecodeLongString(bytes, position);
+        }
+
+        if (bytes.Length > MaxStringLengthBeforeAsciiCheck && bytes[^1] < 128 && Ascii.IsValid(bytes))
+        {
+            return WidenAscii(bytes);
         }
 
         // In one pass into chars on the stack, as GetString decodes a short string

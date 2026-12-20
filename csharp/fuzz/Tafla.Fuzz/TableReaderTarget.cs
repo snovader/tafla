@@ -123,9 +123,9 @@ internal static class TableReaderTarget
         }
         catch (DecodeException) { }
 
-        // The reader decodes strings of up to 128 bytes, of up to 1,024 and longer ones each in its
-        // own way, and ASCII in another, and a long string after the ASCII that it starts with
-        foreach (var length in new[] { 1, 200, 1100 })
+        // Exercise both sides of the ASCII check at 32 bytes, the stack and thread buffers,
+        // and long strings with a leading chunk of ASCII.
+        foreach (var length in new[] { 1, 64, 200, 1100 })
         {
             WarmUpString(Encoding.ASCII.GetBytes(new string('a', length)));
             WarmUpString(Encoding.UTF8.GetBytes(new string('é', (length + 1) / 2)));
