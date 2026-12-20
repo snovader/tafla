@@ -257,6 +257,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The generator writes statements that fit on one line directly into the
+  output, avoiding temporary strings and lists of lines. The generated
+  files are unchanged.
 - The tests generate the Go, C# and Rust of one schema of fixed-size
   vector items, `tests/fixed_vectors.tafla`, with items of 32, 33, 128 and
   129 bytes on either side of each target's limit, and a `Pair` of 264

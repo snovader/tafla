@@ -19,12 +19,16 @@ impl CodeWriter {
     pub fn line(&mut self, text: impl AsRef<str>) {
         let text = text.as_ref();
         if !text.is_empty() {
-            for _ in 0..self.depth {
-                self.output.push_str(self.indent);
-            }
+            self.write_indent();
             self.output.push_str(text);
         }
         self.output.push('\n');
+    }
+
+    fn write_indent(&mut self) {
+        for _ in 0..self.depth {
+            self.output.push_str(self.indent);
+        }
     }
 
     /// An empty line, unless the last line is empty or opened a block
@@ -84,9 +88,31 @@ impl CodeWriter {
     /// Writes `prefix` + `expression` + `suffix`, broken over lines when it
     /// doesn't fit
     pub fn statement(&mut self, style: &Style, prefix: &str, expression: &Expr, suffix: &str) {
-        let width = style.width - self.depth * self.indent.len();
-        let lines = style.render(prefix, expression, suffix, width);
-        self.lines(&lines);
+        let width = style.width.saturating_sub(self.indentation());
+
+        // Most statements fit. Write the flat form straight into the
+        // output and reuse it to decide where to wrap the others.
+        let start = self.output.len();
+        self.write_indent();
+        let content = self.output.len();
+        self.output.push_str(prefix);
+        let body = self.output.len();
+        expression.write_flat(&mut self.output);
+
+        let flat = &self.output[body..];
+        if !style.fits(prefix, expression, flat, suffix, width) {
+            let lines = style.wrap(prefix, expression, flat, suffix, width);
+            self.output.truncate(start);
+            self.lines(&lines);
+            return;
+        }
+
+        self.output.push_str(suffix);
+        if self.output.len() == content {
+            // Like line(), leave an empty line unindented.
+            self.output.truncate(start);
+        }
+        self.output.push('\n');
     }
 
     pub fn finish(mut self) -> String {
@@ -176,6 +202,11 @@ fn write_object_entry(output: &mut String, key: &str, value: &str) {
     }
 }
 
+/// The arguments between the parentheses of an already flattened call
+fn flat_arguments<'a>(callee: &str, flat: &'a str) -> &'a str {
+    &flat[callee.len() + 1..flat.len() - 1]
+}
+
 /// How a language's formatter breaks calls that don't fit
 pub struct Style {
     pub width: usize,
@@ -193,16 +224,37 @@ pub struct Style {
 impl Style {
     fn render(&self, prefix: &str, expression: &Expr, suffix: &str, width: usize) -> Vec<String> {
         let flat = expression.flat();
-        // The flat call already contains the arguments between its parentheses.
-        let flat_arguments = |callee: &str| &flat[callee.len() + 1..flat.len() - 1];
-        let arguments_fit = match (expression, self.max_arguments_width) {
-            (Expr::Call(callee, _), Some(max)) => flat_arguments(callee).len() <= max,
-            _ => true,
-        };
-        if prefix.len() + flat.len() + suffix.len() <= width && arguments_fit {
+        if self.fits(prefix, expression, &flat, suffix, width) {
             return vec![format!("{prefix}{flat}{suffix}")];
         }
+        self.wrap(prefix, expression, &flat, suffix, width)
+    }
 
+    fn fits(
+        &self,
+        prefix: &str,
+        expression: &Expr,
+        flat: &str,
+        suffix: &str,
+        width: usize,
+    ) -> bool {
+        if prefix.len() + flat.len() + suffix.len() > width {
+            return false;
+        }
+        match (expression, self.max_arguments_width) {
+            (Expr::Call(callee, _), Some(max)) => flat_arguments(callee, flat).len() <= max,
+            _ => true,
+        }
+    }
+
+    fn wrap(
+        &self,
+        prefix: &str,
+        expression: &Expr,
+        flat: &str,
+        suffix: &str,
+        width: usize,
+    ) -> Vec<String> {
         let inner = width.saturating_sub(self.indent.len());
         match expression {
             Expr::Text(_) => vec![format!("{prefix}{flat}{suffix}")],
@@ -240,7 +292,7 @@ impl Style {
                 }
 
                 let mut lines = vec![format!("{prefix}{callee}(")];
-                let joined = flat_arguments(callee);
+                let joined = flat_arguments(callee, flat);
 
                 if self.hug_arguments && (arguments.len() == 1 || joined.len() <= inner) {
                     if arguments.len() == 1 {
