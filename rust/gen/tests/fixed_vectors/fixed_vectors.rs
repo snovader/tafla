@@ -101,17 +101,17 @@ impl<'a> Batch<'a> {
         })
     }
 
-    /// A view of the items, which reads each [`Past128`] when it's asked for, and
+    /// A view of the items, which reads each [`Past128ByteItemLimit`] when it's asked for, and
     /// fails then if its bytes are corrupt
     ///
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
     #[inline(always)]
-    pub fn past128(&self) -> Result<Past128Vector<'a>, DecodeError> {
+    pub fn past128(&self) -> Result<Past128ByteItemLimitVector<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(5)?;
-        Ok(Past128Vector {
+        Ok(Past128ByteItemLimitVector {
             vector: reader.get_vector(position)?,
         })
     }
@@ -126,7 +126,7 @@ pub struct BatchFields<
     V = Past32Fields,
     W = At128Fields,
     T5 = At128Fields,
-    T6 = Past128Fields,
+    T6 = Past128ByteItemLimitFields,
 > {
     /// [`At32Fields`], or items of any type `T` whose reference converts into them
     pub optional32: Option<&'a [T]>,
@@ -138,7 +138,7 @@ pub struct BatchFields<
     pub optional128: Option<&'a [W]>,
     /// [`At128Fields`], or items of any type `T5` whose reference converts into them
     pub at128: &'a [T5],
-    /// [`Past128Fields`], or items of any type `T6` whose reference converts into them
+    /// [`Past128ByteItemLimitFields`], or items of any type `T6` whose reference converts into them
     pub past128: &'a [T6],
 }
 
@@ -149,7 +149,7 @@ where
     &'a V: Into<Past32Fields>,
     &'a W: Into<At128Fields>,
     &'a T5: Into<At128Fields>,
-    &'a T6: Into<Past128Fields>,
+    &'a T6: Into<Past128ByteItemLimitFields>,
 {
     /// Writes a [`Batch`] with every field
     ///
@@ -174,7 +174,7 @@ where
         sizer.add_vector(self.at128.len());
         sizer.add_table_bytes(self.at128.len(), At128Fields::SIZE);
         sizer.add_vector(self.past128.len());
-        sizer.add_table_bytes(self.past128.len(), Past128Fields::SIZE);
+        sizer.add_table_bytes(self.past128.len(), Past128ByteItemLimitFields::SIZE);
 
         let mut writer = sizer.writer()?;
         if let Some(value) = self.optional32 {
@@ -192,7 +192,7 @@ where
         writer.set_fixed_vector(4, self.at128, |item| At128Fields::to_bytes(&item.into()));
         let vector = writer.set_vector(5, self.past128.len());
         for (index, item) in self.past128.iter().enumerate() {
-            let fields: Past128Fields = item.into();
+            let fields: Past128ByteItemLimitFields = item.into();
             fields.write(&mut writer);
             writer.set_item_end(vector, index);
         }
@@ -662,13 +662,13 @@ impl<'a> At128Vector<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Past128<'a> {
+pub struct Past128ByteItemLimit<'a> {
     bytes: &'a [u8],
     position: usize,
 }
 
 #[allow(clippy::inline_always)]
-impl<'a> Past128<'a> {
+impl<'a> Past128ByteItemLimit<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
         Self { bytes, position }
@@ -687,33 +687,33 @@ impl<'a> Past128<'a> {
     }
 }
 
-/// The fields of a [`Past128`], to write
+/// The fields of a [`Past128ByteItemLimit`], to write
 #[derive(Clone, Debug)]
-pub struct Past128Fields {
+pub struct Past128ByteItemLimitFields {
     pub value: TaggedBlock,
 }
 
-impl Past128Fields {
-    /// The alignment that a parent pads a [`Past128`] to: the largest alignment of its
+impl Past128ByteItemLimitFields {
+    /// The alignment that a parent pads a [`Past128ByteItemLimit`] to: the largest alignment of its
     /// arrays and nested tables, or 1
     pub const ALIGNMENT: Alignment = Alignment::One;
 
-    /// The byte length of a [`Past128`]: its offsets and its fields, whose sizes the
+    /// The byte length of a [`Past128ByteItemLimit`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
     pub const SIZE: usize = 129;
 
-    /// Adds a [`Past128`] to its parent's sizer, after the field or vector that holds it
+    /// Adds a [`Past128ByteItemLimit`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
     pub fn size(&self, sizer: &mut TableSizer) {
         sizer.add_table_bytes(1, Self::SIZE);
     }
 
-    /// Writes a [`Past128`] where its parent's writer is, after the field or vector that holds it
+    /// Writes a [`Past128ByteItemLimit`] where its parent's writer is, after the field or vector that holds it
     pub fn write(&self, writer: &mut TableWriter) {
         writer.copy_table(&self.to_bytes());
     }
 
-    /// The bytes of a [`Past128`], as its parent holds it: its offsets, and then its
+    /// The bytes of a [`Past128ByteItemLimit`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 129] {
@@ -725,19 +725,19 @@ impl Past128Fields {
     }
 }
 
-impl From<&Self> for Past128Fields {
+impl From<&Self> for Past128ByteItemLimitFields {
     fn from(value: &Self) -> Self {
         value.clone()
     }
 }
 
-/// A vector of [`Past128`]s, which reads each item when it's asked for
+/// A vector of [`Past128ByteItemLimit`]s, which reads each item when it's asked for
 #[derive(Clone, Copy, Debug)]
-pub struct Past128Vector<'a> {
+pub struct Past128ByteItemLimitVector<'a> {
     vector: Vector<'a>,
 }
 
-impl<'a> Past128Vector<'a> {
+impl<'a> Past128ByteItemLimitVector<'a> {
     /// The number of items
     pub const fn len(&self) -> usize {
         self.vector.len()
@@ -752,20 +752,21 @@ impl<'a> Past128Vector<'a> {
     /// # Errors
     ///
     /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
-    pub fn get(&self, index: usize) -> Option<Result<Past128<'a>, DecodeError>> {
+    pub fn get(&self, index: usize) -> Option<Result<Past128ByteItemLimit<'a>, DecodeError>> {
         self.vector.get_in_place(index).map(Self::item)
     }
 
     /// Iterates over the items, reading each item's end once
     pub fn iter(
         &self,
-    ) -> impl ExactSizeIterator<Item = Result<Past128<'a>, DecodeError>> + use<'a> {
+    ) -> impl ExactSizeIterator<Item = Result<Past128ByteItemLimit<'a>, DecodeError>> + use<'a>
+    {
         self.vector.iter_in_place().map(Self::item)
     }
 
     /// Reads an item in place, from its bytes and those after it in the message
-    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Past128<'a>, DecodeError> {
-        Ok(Past128::new(bytes?, 0))
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Past128ByteItemLimit<'a>, DecodeError> {
+        Ok(Past128ByteItemLimit::new(bytes?, 0))
     }
 }
 

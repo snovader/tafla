@@ -104,6 +104,11 @@ first commits, for code built from its source before the release.
   call wider than rustfmt's `fn_call_width`. The runtime and the generated
   code are unchanged.
 
+- The 129-byte table of `rust/gen/tests/fixed_vectors.tafla` is
+  `Past128ByteItemLimit`, a name long enough that tafla-gen's Rust test
+  checks where rustfmt puts the `{` of a method's broken signature. The
+  runtime and the generated code are unchanged.
+
 - A layout holds its table's version, `TableLayout{}.WithVersion(1)`,
   rather than only whether the header has a slot for one, and `Versioned()`
   is gone. `NewTableBuilder()`, `NewTableSizer()` and `AppendTable()` write

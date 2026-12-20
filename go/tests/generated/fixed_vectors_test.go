@@ -67,7 +67,7 @@ type rowItems struct {
 	at32    []fixedvectors.At32Fields
 	past32  []fixedvectors.Past32Fields
 	at128   []fixedvectors.At128Fields
-	past128 []fixedvectors.Past128Fields
+	past128 []fixedvectors.Past128ByteItemLimitFields
 }
 
 // itemsOf converts each row to the fields of each item type
@@ -78,7 +78,7 @@ func itemsOf(rows [][125]byte) rowItems {
 		items.at32 = append(items.at32, fixedvectors.At32Fields{X: x, Y: y, Z: binary.LittleEndian.Uint32(row[16:])})
 		items.past32 = append(items.past32, fixedvectors.Past32Fields{X: x, Y: y, Z: must(fixedvectors.ReadTagged(row[16:]))})
 		items.at128 = append(items.at128, fixedvectors.At128Fields{Value: must(fixedvectors.ReadBlock(row[:]))})
-		items.past128 = append(items.past128, fixedvectors.Past128Fields{Value: must(fixedvectors.ReadTaggedBlock(row[:]))})
+		items.past128 = append(items.past128, fixedvectors.Past128ByteItemLimitFields{Value: must(fixedvectors.ReadTaggedBlock(row[:]))})
 	}
 
 	return items
