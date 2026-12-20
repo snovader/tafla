@@ -1601,7 +1601,7 @@ class Track:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[TrackFields]) -> memoryview:
@@ -1710,7 +1710,7 @@ class Track:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
             return cls(data).field_values()
@@ -1749,7 +1749,7 @@ class Label:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[LabelFields]) -> memoryview:
@@ -1797,7 +1797,7 @@ class Label:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (reader.get_string(reader.root_offset(0)),)
 
 
@@ -1819,7 +1819,7 @@ class Span:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[SpanFields]) -> memoryview:
@@ -1885,7 +1885,7 @@ class Span:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (
             reader.get_string(reader.root_offset(0)),
             *Range(reader, reader.root_offset(1)).field_values(),

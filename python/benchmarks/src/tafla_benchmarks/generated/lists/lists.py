@@ -15,7 +15,7 @@ class StringList:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[StringListFields]) -> memoryview:
@@ -64,7 +64,7 @@ class StringList:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (reader.get_strings(reader.root_offset(0)),)
 
 
@@ -86,7 +86,7 @@ class NameList:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[NameListFields]) -> memoryview:
@@ -137,7 +137,7 @@ class NameList:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (NameVector(reader, reader.root_offset(0)),)
 
 

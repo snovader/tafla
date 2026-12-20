@@ -30,6 +30,8 @@ float16, float32, float64 = structs.float16, structs.float32, structs.float64
 # doesn't hold the count's zeros as bytes too while they're copied.
 _ZERO_OFFSET = array("Q", [0])
 
+_DEFAULT_LAYOUT = TableLayout.DEFAULT
+
 
 class TableReader:
     """Reads a table within the supplied bytes, in the table layout it was
@@ -57,9 +59,7 @@ class TableReader:
 
     __size: OffsetSize
 
-    def __init__(
-        self, bytes: Buffer, layout: TableLayout = TableLayout.DEFAULT
-    ) -> None:
+    def __init__(self, bytes: Buffer, layout: TableLayout = _DEFAULT_LAYOUT) -> None:
         """Reads ``bytes`` in ``layout``, which must be the layout that the
         table was written in.
 
@@ -81,7 +81,15 @@ class TableReader:
         # former setters used, took a quarter of the constructor's time:
         # 0.32 µs rather than 0.24 µs.
         self.__layout = layout
-        # The offset size, the width of offsets, lengths and header slots
+
+        # The common layout needs neither a header nor a lookup of the
+        # Struct for its 32-bit offsets.
+        if layout is _DEFAULT_LAYOUT:
+            self.__size = SIZEOF_32
+            self.__size_struct = uint32
+            self.__header_size = 0
+            return
+
         self.__size = size = layout.offset_size()
         self.__size_struct = OFFSET_STRUCTS[size]
         # The byte length of the header slots before the root's field offsets

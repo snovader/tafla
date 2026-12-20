@@ -117,6 +117,8 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The pure-Python `TableReader` uses the known offset size and header
+  size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in
   the native and the pure-Python classes: `get_size()` and `get_version()` are
   `size()` and `version()`, and `get_vector()`, which returns each item's
