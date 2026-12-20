@@ -216,8 +216,8 @@ const TWO_BYTE_UNIT = 0x100;
  */
 const BYTE_LENGTH_STRING = 256;
 
-/** The bytes that `utf8LengthByEncoding()` encodes a string into */
-const scratch = new Uint8Array(4096);
+/** Allocated on the first length that needs `TextEncoder.encodeInto()` */
+let scratch: Uint8Array | undefined;
 
 export function encode(string: string): Uint8Array {
     return encoder.encode(string);
@@ -769,6 +769,7 @@ function utf8LengthByEncoding(string: string): number {
         return bufferByteLength(string, 'utf8');
     }
 
+    scratch ??= new Uint8Array(4096);
     let { read, written } = encoder.encodeInto(string, scratch);
     let length = written;
 

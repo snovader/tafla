@@ -31,8 +31,8 @@ import type { OffsetSize } from './types.ts';
  */
 export const MAX_STRING_SCRATCH_BYTES = 0x1_0000;
 
-/** The length that the scratch starts with, and doubles from */
-const INITIAL_BYTES = 4096;
+/** Enough for short records without reserving several KiB on import */
+const INITIAL_BYTES = 256;
 
 /** The most bytes of UTF-8 that a UTF-16 code unit takes */
 const MAX_UNIT_BYTES = 3;
