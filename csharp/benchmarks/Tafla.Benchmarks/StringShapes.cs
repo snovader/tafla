@@ -46,10 +46,12 @@ internal static class StringShapes
     /// <item>42 and 43 chars of ASCII: protobuf encodes a string of up to 42 chars, 128 bytes at 3 a
     /// char, straight into its buffer, and counts the UTF-8 of a longer one again before it writes
     /// it, as Java's suite has them.</item>
-    /// <item>32 and 33 chars of ASCII: <see cref="TableReader.GetString"/> checks longer strings
-    /// for ASCII and widens it into the string.</item>
-    /// <item>42 and 43 chars of 3 bytes, 126 and 129 bytes: other UTF-8 decodes on the stack up to
-    /// 128 bytes and into the thread's chars up to 1,024 bytes.</item>
+    /// <item>128 and 129 chars of ASCII, and 42 and 43 chars of 3 bytes, 126 and 129 bytes:
+    /// <see cref="TableReader.GetString"/> decodes UTF-8 that isn't ASCII into chars on the stack up
+    /// to 128 bytes, and a longer string, ASCII or not, in a method of its own, into the thread's
+    /// chars up to 1,024 bytes if it isn't ASCII. The TypeScript suite's 32 and 33 chars of ASCII
+    /// sit either side of the length from which it checks for ASCII first, and widens it into the
+    /// string.</item>
     /// <item>1,024 and 1,025 chars of ASCII, and 341 and 342 chars of 3 bytes, 1,023 and 1,026 bytes:
     /// <see cref="TableReader.GetString"/> decodes a string of more than 1,024 bytes that isn't ASCII
     /// by counting the chars after its ASCII and decoding them into the string, and checks ASCII 1,024
