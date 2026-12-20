@@ -19,7 +19,7 @@ class Record:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[RecordFields]) -> bytes:
@@ -357,7 +357,7 @@ class ItemList:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[ItemListFields]) -> memoryview:
@@ -411,7 +411,7 @@ class ItemList:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (ItemVector(reader, reader.root_offset(0)),)
 
 
@@ -673,7 +673,7 @@ class Triples:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[TriplesFields]) -> memoryview:
@@ -718,7 +718,7 @@ class Triples:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (TripleArray(reader, reader.root_offset(0)),)
 
 

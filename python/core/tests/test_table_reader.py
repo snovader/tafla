@@ -11,7 +11,7 @@ from struct import calcsize, iter_unpack, pack, unpack
 from hypothesis import given
 from hypothesis.strategies import DrawFn, binary, composite, integers, sampled_from
 
-from tafla import SIZEOF_32, DecodeError, TableBuilder, TableReader
+from tafla import SIZEOF_32, DecodeError, TableBuilder, TableLayout, TableReader
 from tafla.types import IntTypeCode
 from tests.byte_order import big_endian_host
 from tests.descriptions import ARRAY_FIELDS
@@ -33,6 +33,21 @@ def strided_views(draw: DrawFn) -> memoryview:
 
 
 class TestTableReader(unittest.TestCase):
+    @given(binary())
+    def test_reads_the_same_table_with_an_implicit_or_explicit_default_layout(
+        self, value: bytes
+    ) -> None:
+        builder = TableBuilder(1)
+        builder.set_uint8_array(value)
+        data = builder.bytes()
+
+        for reader in (TableReader(data), TableReader(data, TableLayout())):
+            self.assertEqual(reader.size(), len(data))
+            self.assertEqual(reader.root_offset(0), SIZEOF_32)
+            self.assertEqual(bytes(reader.get_uint8_array(SIZEOF_32)), value)
+            with self.assertRaises(TypeError):
+                reader.version()
+
     @given(strided_views())
     def test_takes_bytes_only_when_theyre_c_contiguous(self, view: memoryview) -> None:
         """Reads return views of the bytes, which a copy of them wouldn't be"""

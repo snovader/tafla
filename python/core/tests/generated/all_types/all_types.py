@@ -114,7 +114,7 @@ class Scalars:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[ScalarsFields]) -> bytes:
@@ -325,7 +325,7 @@ class Arrays:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[ArraysFields]) -> memoryview:
@@ -470,7 +470,7 @@ class Arrays:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (
             reader.get_int8_array(reader.root_offset(0)),
             reader.get_uint8_array(reader.root_offset(1)),
@@ -529,7 +529,7 @@ class Nested:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[NestedFields]) -> memoryview:
@@ -589,7 +589,7 @@ class Nested:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         label = reader.get_string(reader.root_offset(0))
         outer = reader.root_offset(1)
         count = reader.get_uint32(reader.field_offset(outer, 0))
@@ -1010,7 +1010,7 @@ class Reserved:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[ReservedFields]) -> memoryview:
@@ -1051,7 +1051,7 @@ class Reserved:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (*Keywords(reader, reader.root_offset(0)).field_values(),)
 
 
@@ -1075,7 +1075,7 @@ class StringVectors:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[StringVectorsFields]) -> memoryview:
@@ -1134,7 +1134,7 @@ class StringVectors:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         id = reader.get_uint32(reader.root_offset(0))
         tags = reader.get_strings(reader.root_offset(1))
         labels = reader.root_offset(2)
@@ -1444,7 +1444,7 @@ class Structs:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[StructsFields]) -> memoryview:
@@ -1556,7 +1556,7 @@ class Structs:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         packed = Packed.read(reader.get_struct(reader.root_offset(0), Packed.SIZE))
         documented = DocumentedArray(reader, reader.root_offset(1))
         segment = Segment.read(reader.get_struct(reader.root_offset(2), Segment.SIZE))
@@ -2602,7 +2602,7 @@ class Enums:
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
-        self._reader = TableReader(data, self._LAYOUT)
+        self._reader = TableReader(data)
 
     @classmethod
     def serialize(cls, **fields: Unpack[EnumsFields]) -> memoryview:
@@ -2774,7 +2774,7 @@ class Enums:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
         bytes that the getters can't read.
         """
-        reader = TableReader(data, cls._LAYOUT)
+        reader = TableReader(data)
         return (
             reader.get_uint8(reader.root_offset(0)),
             reader.get_uint8_array(reader.root_offset(1)),

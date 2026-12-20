@@ -437,7 +437,7 @@ fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
             &["Raises `TypeError` if `data` isn't C-contiguous.".to_owned()],
         );
     }
-    writer.line("self._reader = TableReader(data, self._LAYOUT)");
+    writer.line(format!("self._reader = {}", table_reader(layout, "self")));
     if layout.version.is_some() {
         writer.blank();
         writer.line("version = self._reader.version()");
@@ -510,7 +510,7 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
         decode_error_docs(layout).to_owned(),
     ];
     docstring(writer, &docs);
-    writer.line("reader = TableReader(data, cls._LAYOUT)");
+    writer.line(format!("reader = {}", table_reader(layout, "cls")));
     if layout.version.is_some() {
         writer.line("version = reader.version()");
         version_check(writer, layout, "cls");
@@ -3581,8 +3581,23 @@ fn docstring(writer: &mut CodeWriter, docs: &[String]) {
     }
 }
 
+/// A `TableReader` of `data` in a message's layout, which `owner`, `self` or
+/// `cls`, holds as `_LAYOUT`. The default layout is the reader's own
+/// default, so the call leaves it out.
+fn table_reader(layout: Layout, owner: &str) -> String {
+    if layout.is_default() {
+        "TableReader(data)".to_owned()
+    } else {
+        format!("TableReader(data, {owner}._LAYOUT)")
+    }
+}
+
 /// The layout of a message, whose version is the class's `FORMAT_VERSION`
 fn layout_expression(layout: Layout) -> Expr {
+    if layout.is_default() {
+        return text("TableLayout.DEFAULT");
+    }
+
     let mut arguments = Vec::new();
     if layout.sized {
         arguments.push(text("sized=True"));
@@ -3597,11 +3612,7 @@ fn layout_expression(layout: Layout) -> Expr {
         )));
     }
 
-    if arguments.is_empty() {
-        text("TableLayout.DEFAULT")
-    } else {
-        call("TableLayout", arguments)
-    }
+    call("TableLayout", arguments)
 }
 
 fn identifier(name: &str) -> String {

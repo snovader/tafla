@@ -85,6 +85,12 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Whether a reader can use the default layout, with no header and
+    /// 32-bit offsets
+    pub fn is_default(&self) -> bool {
+        self.header_slots() == 0 && self.offset_type == OffsetType::Uint32
+    }
+
     /// The versions that the message's reader reads, from the first to its
     /// own, when it has a version
     pub fn versions(&self) -> Option<(u32, u32)> {

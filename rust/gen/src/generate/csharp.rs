@@ -426,7 +426,7 @@ impl Generator<'_> {
         let reader = self.runtime_type("TableReader");
         // The one-argument constructor lets the JIT see the default layout
         // when it inlines a getter, including the offset width.
-        if layout.header_slots() == 0 && layout.offset_type == OffsetType::Uint32 {
+        if layout.is_default() {
             writer.line(format!("_reader = new {reader}(bytes);"));
         } else {
             writer.line(format!("_reader = new {reader}(bytes, TableLayout);"));

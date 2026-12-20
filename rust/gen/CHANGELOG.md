@@ -274,6 +274,8 @@ first commits, for code built from its source before the release.
   tables up to 128 bytes each. Larger and variable-size tables still
   use the per-item writer. The new code needs the runtime with
   `ReserveFixedVector()`.
+- Python message constructors and `read_values()` omit the layout argument
+  to `TableReader` for messages with 32-bit offsets and no header.
 - C# readers use the default `TableReader` constructor for messages with
   `uint32` offsets and no length or version in their header.
 - The C# that tafla-gen generates for a message with strings of its own
