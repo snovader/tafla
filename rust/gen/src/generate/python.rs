@@ -437,11 +437,7 @@ fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
             &["Raises `TypeError` if `data` isn't C-contiguous.".to_owned()],
         );
     }
-    writer.line(if layout.is_default() {
-        "self._reader = TableReader(data)"
-    } else {
-        "self._reader = TableReader(data, self._LAYOUT)"
-    });
+    writer.line(format!("self._reader = {}", table_reader(layout, "self")));
     if layout.version.is_some() {
         writer.blank();
         writer.line("version = self._reader.version()");
@@ -514,11 +510,7 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
         decode_error_docs(layout).to_owned(),
     ];
     docstring(writer, &docs);
-    writer.line(if layout.is_default() {
-        "reader = TableReader(data)"
-    } else {
-        "reader = TableReader(data, cls._LAYOUT)"
-    });
+    writer.line(format!("reader = {}", table_reader(layout, "cls")));
     if layout.version.is_some() {
         writer.line("version = reader.version()");
         version_check(writer, layout, "cls");
@@ -3586,6 +3578,17 @@ fn docstring(writer: &mut CodeWriter, docs: &[String]) {
             }
             writer.line("\"\"\"");
         }
+    }
+}
+
+/// A `TableReader` of `data` in a message's layout, which `owner`, `self` or
+/// `cls`, holds as `_LAYOUT`. The default layout is the reader's own
+/// default, so the call leaves it out.
+fn table_reader(layout: Layout, owner: &str) -> String {
+    if layout.is_default() {
+        "TableReader(data)".to_owned()
+    } else {
+        format!("TableReader(data, {owner}._LAYOUT)")
     }
 }
 
