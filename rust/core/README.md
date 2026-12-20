@@ -36,10 +36,13 @@ if version != FORMAT_VERSION {
 let latitude = reader.get_f64(reader.root_offset(0)?)?;
 let time_zone = reader.get_str(reader.root_offset(1)?)?;
 let table = reader.root_offset(2)?;
+let times = reader.get_u32_array(reader.field_offset(table, 0)?)?;
 let read = reader.get_f32_array(reader.field_offset(table, 1)?)?;
+let rows: Vec<_> = times.values().zip(read.values()).collect();
 
 assert_eq!((latitude, time_zone), (59.3293, "Europe/Stockholm"));
 assert_eq!(read.to_vec(), values);
+assert_eq!(rows, [(0, 21.75), (86_400, 18.5)]);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
@@ -208,7 +211,10 @@ repository's conformance suite, which covers the whole format.
   `to_cow()` falls back to a copy otherwise. `TableBuilder` aligns arrays
   from the table's start, so they're aligned in memory when the table is, as
   a `Vec<u8>` from the system allocator typically is but isn't guaranteed to
-  be. Byte arrays, strings, structs and vector items are always slices.
+  be. To collect transformed elements or combine columns, use `values()`
+  with `map` or `zip`, as in the example above. It reads the same elements
+  as `iter()` and lets the standard library specialize collection. Byte
+  arrays, strings, structs and vector items are always slices.
 - **Vectors of strings are read a string at a time or whole.**
   `get_str_vector()` returns a `StringVector`, whose `get()` reads one
   string from its end and the end of the one before it, without reading the

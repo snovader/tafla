@@ -42,10 +42,26 @@ impl<'a, T: Element> ArrayView<'a, T> {
             .map(|&bytes| T::from_le(bytes))
     }
 
+    /// Reads the elements as an [`Iter`]. To collect a transformation of
+    /// them, see [`ArrayView::values()`].
     pub fn iter(&self) -> Iter<'a, T> {
         Iter {
             chunks: T::chunks(self.bytes).iter(),
         }
+    }
+
+    /// Reads the same elements as [`ArrayView::iter()`] through a slice
+    /// iterator. Prefer this when collecting a `map` or `zip` into a `Vec`.
+    /// The iterator borrows the table's bytes and can outlive the view.
+    // The slice iterator's map preserves TrustedLen, which Iter can't
+    // implement on stable Rust. This lets collect omit a capacity check
+    // per element even after combining several arrays.
+    #[inline]
+    pub fn values(
+        &self,
+    ) -> impl ExactSizeIterator<Item = T> + DoubleEndedIterator + FusedIterator + Clone + use<'a, T>
+    {
+        T::chunks(self.bytes).iter().map(|&bytes| T::from_le(bytes))
     }
 
     /// Returns the elements in place, or `None` when they aren't aligned to
@@ -56,17 +72,10 @@ impl<'a, T: Element> ArrayView<'a, T> {
     }
 
     /// Copies the elements, in the host's byte order
-    // It maps the iterator of the elements' bytes, which is `TrustedLen`
-    // where `Iter` can't be, so that `collect()` allocates once and LLVM
-    // turns the loop into a memcpy on little-endian hosts, at any alignment,
-    // and into one loop of byte swaps on big-endian hosts. Collecting from
-    // `Iter` pushed one element at a time, with a capacity check each: it
-    // took 8.3 µs for 27,028 floats, against 1.9 µs to copy them.
+    // LLVM turns the loop into a memcpy on little-endian hosts at any
+    // alignment, and into one loop of byte swaps on big-endian hosts.
     pub fn to_vec(&self) -> Vec<T> {
-        T::chunks(self.bytes)
-            .iter()
-            .map(|&bytes| T::from_le(bytes))
-            .collect()
+        self.values().collect()
     }
 
     /// Returns the elements in place when [`ArrayView::as_slice()`] can, and
