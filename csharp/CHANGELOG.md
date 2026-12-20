@@ -169,8 +169,10 @@ commits, for code built from its source before the release.
   in `tests/fixed_vectors`, in place of `tests/vectors.tafla`, and checks
   items of 32 and 33 bytes too. Its optional vectors hold other items than
   the required ones, and its `Pair` keeps the case of 264 bytes of items,
-  just past the 256 from which the serializers share loops. The runtime and
-  the generated code are unchanged.
+  just past the 256 from which the serializers share loops. Its vectors are
+  `OptionalItems` and `RequiredItems`, names long enough that tafla-gen's
+  Rust test checks a call wider than rustfmt's `fn_call_width`. The runtime
+  and the generated code are unchanged.
 
 - The 129-byte table of `rust/gen/tests/fixed_vectors.tafla` is
   `Past128ByteItemLimit`, a name long enough that tafla-gen's Rust test

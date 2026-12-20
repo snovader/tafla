@@ -233,12 +233,12 @@ func (Pair) layout() tafla.TableLayout {
 	return tafla.TableLayout{}
 }
 
-// Optional views the vector's items, reading each one when it's asked for. It
-// returns the zero value and false when the table doesn't hold it. It fails
+// OptionalItems views the vector's items, reading each one when it's asked for.
+// It returns the zero value and false when the table doesn't hold it. It fails
 // with a [*tafla.DecodeError] if the field, or the vector's count or the ends
 // of its items, lie outside the bytes. An item fails with one when it's read if
 // its own bytes are corrupt.
-func (t Pair) Optional() (At128Vector, bool, error) {
+func (t Pair) OptionalItems() (At128Vector, bool, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
@@ -255,11 +255,11 @@ func (t Pair) Optional() (At128Vector, bool, error) {
 	return At128Vector{vector: vector}, true, nil
 }
 
-// Required views the vector's items, reading each one when it's asked for. It
-// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
-// ends of its items, lie outside the bytes. An item fails with one when it's
-// read if its own bytes are corrupt.
-func (t Pair) Required() (At128Vector, error) {
+// RequiredItems views the vector's items, reading each one when it's asked for.
+// It fails with a [*tafla.DecodeError] if the field, or the vector's count or
+// the ends of its items, lie outside the bytes. An item fails with one when
+// it's read if its own bytes are corrupt.
+func (t Pair) RequiredItems() (At128Vector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
 	if err != nil {
@@ -271,8 +271,8 @@ func (t Pair) Required() (At128Vector, error) {
 
 // PairFields are the fields of a [Pair], to write.
 type PairFields struct {
-	Optional tafla.Optional[[]At128Fields]
-	Required []At128Fields
+	OptionalItems tafla.Optional[[]At128Fields]
+	RequiredItems []At128Fields
 }
 
 // MarshalBinary writes a [Pair] with every field but the absent optional ones,
@@ -290,18 +290,18 @@ func (f PairFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if value, ok := f.Optional.Get(); ok {
+	if value, ok := f.OptionalItems.Get(); ok {
 		sizer.AddVector(len(value))
 		sizer.AddTableBytes(len(value), 128)
 	}
-	sizer.AddVector(len(f.Required))
-	sizer.AddTableBytes(len(f.Required), 128)
+	sizer.AddVector(len(f.RequiredItems))
+	sizer.AddTableBytes(len(f.RequiredItems), 128)
 
 	writer, err := sizer.AppendWriter(bytes)
 	if err != nil {
 		return nil, err
 	}
-	if value, ok := f.Optional.Get(); ok {
+	if value, ok := f.OptionalItems.Get(); ok {
 		vector := writer.SetVector(0, len(value))
 		for item := range value {
 			value[item].put(writer.ReserveTableBytes(128))
@@ -310,9 +310,9 @@ func (f PairFields) AppendBinary(bytes []byte) ([]byte, error) {
 	} else {
 		writer.SetAbsent(0)
 	}
-	vector := writer.SetVector(1, len(f.Required))
-	for item := range f.Required {
-		f.Required[item].put(writer.ReserveTableBytes(128))
+	vector := writer.SetVector(1, len(f.RequiredItems))
+	for item := range f.RequiredItems {
+		f.RequiredItems[item].put(writer.ReserveTableBytes(128))
 		writer.SetItemEnd(vector, item)
 	}
 

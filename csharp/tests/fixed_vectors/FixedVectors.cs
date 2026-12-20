@@ -346,14 +346,14 @@ public readonly ref struct Pair
 
     /// <summary>
     /// <para>
-    /// Empty when the table doesn't hold it, as <see cref="HasOptional"/> tells.
+    /// Empty when the table doesn't hold it, as <see cref="HasOptionalItems"/> tells.
     /// </para>
     /// <para>
     /// Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
     /// </para>
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public At128Vector Optional
+    public At128Vector OptionalItems
     {
         get
         {
@@ -367,45 +367,45 @@ public readonly ref struct Pair
         }
     }
 
-    /// <summary>Whether the table holds <see cref="Optional"/>.</summary>
-    public bool HasOptional => _reader.RootOffset(0) != 0;
+    /// <summary>Whether the table holds <see cref="OptionalItems"/>.</summary>
+    public bool HasOptionalItems => _reader.RootOffset(0) != 0;
 
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
-    public At128Vector Required => new(_reader.GetVector(_reader.RootOffset(1)));
+    public At128Vector RequiredItems => new(_reader.GetVector(_reader.RootOffset(1)));
 }
 
 /// <summary>The fields of a <see cref="Pair"/>, to write.</summary>
 public readonly record struct PairFields
 {
     /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
-    public global::System.ReadOnlyMemory<At128Fields>? Optional { get; init; }
+    public global::System.ReadOnlyMemory<At128Fields>? OptionalItems { get; init; }
 
-    public required global::System.ReadOnlyMemory<At128Fields> Required { get; init; }
+    public required global::System.ReadOnlyMemory<At128Fields> RequiredItems { get; init; }
 
     /// <summary>Writes a <see cref="Pair"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
-        if (Optional is not null)
+        if (OptionalItems is not null)
         {
-            sizer.AddVector(Optional.GetValueOrDefault().Length);
-            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+            sizer.AddVector(OptionalItems.GetValueOrDefault().Length);
+            sizer.AddTableBytes(OptionalItems.GetValueOrDefault().Length, size: 128);
         }
-        sizer.AddVector(Required.Length);
-        sizer.AddTableBytes(Required.Length, size: 128);
+        sizer.AddVector(RequiredItems.Length);
+        sizer.AddTableBytes(RequiredItems.Length, size: 128);
 
         var writer = sizer.CreateWriter();
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return writer.Bytes;
     }
@@ -422,24 +422,24 @@ public readonly record struct PairFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Pair.TableLayout);
-        if (Optional is not null)
+        if (OptionalItems is not null)
         {
-            sizer.AddVector(Optional.GetValueOrDefault().Length);
-            sizer.AddTableBytes(Optional.GetValueOrDefault().Length, size: 128);
+            sizer.AddVector(OptionalItems.GetValueOrDefault().Length);
+            sizer.AddTableBytes(OptionalItems.GetValueOrDefault().Length, size: 128);
         }
-        sizer.AddVector(Required.Length);
-        sizer.AddTableBytes(Required.Length, size: 128);
+        sizer.AddVector(RequiredItems.Length);
+        sizer.AddTableBytes(RequiredItems.Length, size: 128);
 
         var writer = sizer.CreateWriter(bytes);
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return writer.ByteLength;
     }
@@ -465,7 +465,10 @@ public readonly record struct PairFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
-        var room = 16L + (Optional is null ? 0 : 132L * Optional.GetValueOrDefault().Length) + 132L * Required.Length;
+        var room =
+            16L
+            + (OptionalItems is null ? 0 : 132L * OptionalItems.GetValueOrDefault().Length)
+            + 132L * RequiredItems.Length;
         if (room > global::Tafla.BufferWriterTable.MaxRoom)
         {
             // A message whose room is more than an array's is written into new bytes, and copied
@@ -474,15 +477,15 @@ public readonly record struct PairFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(2, Pair.TableLayout);
-        if (Optional is null)
+        if (OptionalItems is null)
         {
             writer.SetAbsent(0);
         }
         else
         {
-            WriteTo(ref writer, 0, Optional.GetValueOrDefault().Span);
+            WriteTo(ref writer, 0, OptionalItems.GetValueOrDefault().Span);
         }
-        WriteTo(ref writer, 1, Required.Span);
+        WriteTo(ref writer, 1, RequiredItems.Span);
 
         return table.Finish(in writer, 2, Pair.TableLayout);
     }

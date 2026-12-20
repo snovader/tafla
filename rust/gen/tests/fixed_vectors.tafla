@@ -8,7 +8,9 @@
 // present but empty, with a count, where an absent one has none.
 // C#'s serializers share one loop per item type from 256 bytes of items of
 // up to 128 bytes and their offsets, which Batch's 373 pass by far. Pair's
-// two vectors take 264, just past it.
+// two vectors take 264, just past it. The arguments of the Rust call that
+// writes required_items are wider than rustfmt's fn_call_width, 60 columns,
+// so rustfmt overflows its closure into a block.
 message Batch {
     optional32: [At32]?;
     at32: [At32];
@@ -19,8 +21,8 @@ message Batch {
 }
 
 message Pair {
-    optional: [At128]?;
-    required: [At128];
+    optional_items: [At128]?;
+    required_items: [At128];
 }
 
 table At32 {
