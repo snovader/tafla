@@ -100,7 +100,8 @@ impl CodeWriter {
         expression.write_flat(&mut self.output);
 
         let flat = &self.output[body..];
-        if let Some(lines) = style.broken(prefix, expression, flat, suffix, width) {
+        if !style.fits(prefix, expression, flat, suffix, width) {
+            let lines = style.wrap(prefix, expression, flat, suffix, width);
             self.output.truncate(start);
             self.lines(&lines);
             return;
@@ -184,6 +185,11 @@ fn write_object_entry(output: &mut String, key: &str, value: &str) {
     }
 }
 
+/// The arguments between the parentheses of an already flattened call
+fn flat_arguments<'a>(callee: &str, flat: &'a str) -> &'a str {
+    &flat[callee.len() + 1..flat.len() - 1]
+}
+
 /// How a language's formatter breaks calls that don't fit
 pub struct Style {
     pub width: usize,
@@ -201,32 +207,40 @@ pub struct Style {
 impl Style {
     fn render(&self, prefix: &str, expression: &Expr, suffix: &str, width: usize) -> Vec<String> {
         let flat = expression.flat();
-        self.broken(prefix, expression, &flat, suffix, width)
-            .unwrap_or_else(|| vec![format!("{prefix}{flat}{suffix}")])
+        if self.fits(prefix, expression, &flat, suffix, width) {
+            return vec![format!("{prefix}{flat}{suffix}")];
+        }
+        self.wrap(prefix, expression, &flat, suffix, width)
     }
 
-    /// The lines to use in place of a single line, if it needs breaking
-    fn broken(
+    fn fits(
         &self,
         prefix: &str,
         expression: &Expr,
         flat: &str,
         suffix: &str,
         width: usize,
-    ) -> Option<Vec<String>> {
-        // The flat call already contains the arguments between its parentheses.
-        let flat_arguments = |callee: &str| &flat[callee.len() + 1..flat.len() - 1];
-        let arguments_fit = match (expression, self.max_arguments_width) {
-            (Expr::Call(callee, _), Some(max)) => flat_arguments(callee).len() <= max,
-            _ => true,
-        };
-        if prefix.len() + flat.len() + suffix.len() <= width && arguments_fit {
-            return None;
+    ) -> bool {
+        if prefix.len() + flat.len() + suffix.len() > width {
+            return false;
         }
+        match (expression, self.max_arguments_width) {
+            (Expr::Call(callee, _), Some(max)) => flat_arguments(callee, flat).len() <= max,
+            _ => true,
+        }
+    }
 
+    fn wrap(
+        &self,
+        prefix: &str,
+        expression: &Expr,
+        flat: &str,
+        suffix: &str,
+        width: usize,
+    ) -> Vec<String> {
         let inner = width.saturating_sub(self.indent.len());
         match expression {
-            Expr::Text(_) => None,
+            Expr::Text(_) => vec![format!("{prefix}{flat}{suffix}")],
             Expr::Object(entries) => {
                 let mut lines = vec![format!("{prefix}{{")];
                 for (index, (key, value)) in entries.iter().enumerate() {
@@ -240,21 +254,21 @@ impl Style {
                     lines.push(line);
                 }
                 lines.push(format!("}}{suffix}"));
-                Some(lines)
+                lines
             }
             Expr::Call(callee, arguments) => {
                 // Hug a lone object, as Prettier and oxfmt do
                 if let [Expr::Object(_)] = arguments.as_slice() {
-                    return Some(self.render(
+                    return self.render(
                         &format!("{prefix}{callee}("),
                         &arguments[0],
                         &format!("){suffix}"),
                         width,
-                    ));
+                    );
                 }
 
                 let mut lines = vec![format!("{prefix}{callee}(")];
-                let joined = flat_arguments(callee);
+                let joined = flat_arguments(callee, flat);
 
                 if self.hug_arguments && (arguments.len() == 1 || joined.len() <= inner) {
                     if arguments.len() == 1 {
@@ -274,7 +288,7 @@ impl Style {
                 }
 
                 lines.push(format!("){suffix}"));
-                Some(lines)
+                lines
             }
         }
     }
