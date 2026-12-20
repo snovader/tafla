@@ -90,8 +90,8 @@ public class FixedVectorTests
         var optional = Rows.Select(ToAt128).ToArray();
         var fields = new PairFields
         {
-            Optional = optionalCount is int count ? optional.AsMemory(0, count) : (ReadOnlyMemory<At128Fields>?)null,
-            Required = Reversed.Select(ToAt128).ToArray()
+            OptionalItems = optionalCount is int count ? optional.AsMemory(0, count) : (ReadOnlyMemory<At128Fields>?)null,
+            RequiredItems = Reversed.Select(ToAt128).ToArray()
         };
 
         var builder = new TableBuilder(2);
@@ -99,17 +99,17 @@ public class FixedVectorTests
         SetRows(builder, Reversed, Reversed.Length, 1, SetAt128);
 
         var pair = new Pair(AssertWrites(builder.ToArray(), fields.Serialize, fields.SerializeInto, fields.SerializeTo));
-        Assert.Equal(optionalCount.HasValue, pair.HasOptional);
-        Assert.Equal(optionalCount ?? 0, pair.Optional.Count);
-        Assert.Equal(Reversed.Length, pair.Required.Count);
-        for (var i = 0; i < pair.Optional.Count; i++)
+        Assert.Equal(optionalCount.HasValue, pair.HasOptionalItems);
+        Assert.Equal(optionalCount ?? 0, pair.OptionalItems.Count);
+        Assert.Equal(Reversed.Length, pair.RequiredItems.Count);
+        for (var i = 0; i < pair.OptionalItems.Count; i++)
         {
-            Assert.Equal(new Block(Rows[i]), pair.Optional[i].Value);
+            Assert.Equal(new Block(Rows[i]), pair.OptionalItems[i].Value);
         }
 
         for (var i = 0; i < Reversed.Length; i++)
         {
-            Assert.Equal(new Block(Reversed[i]), pair.Required[i].Value);
+            Assert.Equal(new Block(Reversed[i]), pair.RequiredItems[i].Value);
         }
     }
 
