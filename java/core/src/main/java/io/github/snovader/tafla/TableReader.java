@@ -19,8 +19,6 @@ import java.util.*;
  */
 public final class TableReader {
     private final byte[] bytes;
-    /** A little-endian view of the bytes, which the array, struct and element views slice */
-    private final ByteBuffer view;
 
     private final boolean sized;
     private final boolean versioned;
@@ -34,8 +32,7 @@ public final class TableReader {
     }
 
     public TableReader(byte[] bytes, TableLayout layout) {
-        this.bytes = bytes;
-        this.view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        this.bytes = Objects.requireNonNull(bytes);
 
         this.sized = layout.isSized();
         this.versioned = layout.isVersioned();
@@ -384,7 +381,8 @@ public final class TableReader {
      */
     private ByteBuffer readOnlyView(int position, int byteLength) {
         // A slice and a read-only buffer are big-endian, whatever their source's order
-        return view.slice(position, byteLength).asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        return ByteBuffer.wrap(bytes).slice(position, byteLength)
+            .asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**
@@ -408,7 +406,7 @@ public final class TableReader {
      * {@code position}}
      */
     private ByteBuffer elementsAt(int position, int byteLength) {
-        return view.slice(position + offsetSize, byteLength).order(ByteOrder.LITTLE_ENDIAN);
+        return ByteBuffer.wrap(bytes).slice(position + offsetSize, byteLength).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**
