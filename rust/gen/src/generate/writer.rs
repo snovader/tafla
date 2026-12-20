@@ -19,12 +19,16 @@ impl CodeWriter {
     pub fn line(&mut self, text: impl AsRef<str>) {
         let text = text.as_ref();
         if !text.is_empty() {
-            for _ in 0..self.depth {
-                self.output.push_str(self.indent);
-            }
+            self.write_indent();
             self.output.push_str(text);
         }
         self.output.push('\n');
+    }
+
+    fn write_indent(&mut self) {
+        for _ in 0..self.depth {
+            self.output.push_str(self.indent);
+        }
     }
 
     /// An empty line, unless the last line is empty or opened a block
@@ -84,9 +88,30 @@ impl CodeWriter {
     /// Writes `prefix` + `expression` + `suffix`, broken over lines when it
     /// doesn't fit
     pub fn statement(&mut self, style: &Style, prefix: &str, expression: &Expr, suffix: &str) {
-        let width = style.width - self.depth * self.indent.len();
-        let lines = style.render(prefix, expression, suffix, width);
-        self.lines(&lines);
+        let width = style.width.saturating_sub(self.indentation());
+
+        // Most statements fit. Write the flat form straight into the
+        // output and reuse it to decide where to wrap the others.
+        let start = self.output.len();
+        self.write_indent();
+        let content = self.output.len();
+        self.output.push_str(prefix);
+        let body = self.output.len();
+        expression.write_flat(&mut self.output);
+
+        let flat = &self.output[body..];
+        if let Some(lines) = style.broken(prefix, expression, flat, suffix, width) {
+            self.output.truncate(start);
+            self.lines(&lines);
+            return;
+        }
+
+        self.output.push_str(suffix);
+        if self.output.len() == content {
+            // Like line(), leave an empty line unindented.
+            self.output.truncate(start);
+        }
+        self.output.push('\n');
     }
 
     pub fn finish(mut self) -> String {
@@ -176,6 +201,19 @@ pub struct Style {
 impl Style {
     fn render(&self, prefix: &str, expression: &Expr, suffix: &str, width: usize) -> Vec<String> {
         let flat = expression.flat();
+        self.broken(prefix, expression, &flat, suffix, width)
+            .unwrap_or_else(|| vec![format!("{prefix}{flat}{suffix}")])
+    }
+
+    /// The lines to use in place of a single line, if it needs breaking
+    fn broken(
+        &self,
+        prefix: &str,
+        expression: &Expr,
+        flat: &str,
+        suffix: &str,
+        width: usize,
+    ) -> Option<Vec<String>> {
         // The flat call already contains the arguments between its parentheses.
         let flat_arguments = |callee: &str| &flat[callee.len() + 1..flat.len() - 1];
         let arguments_fit = match (expression, self.max_arguments_width) {
@@ -183,12 +221,12 @@ impl Style {
             _ => true,
         };
         if prefix.len() + flat.len() + suffix.len() <= width && arguments_fit {
-            return vec![format!("{prefix}{flat}{suffix}")];
+            return None;
         }
 
         let inner = width.saturating_sub(self.indent.len());
         match expression {
-            Expr::Text(_) => vec![format!("{prefix}{flat}{suffix}")],
+            Expr::Text(_) => None,
             Expr::Object(entries) => {
                 let mut lines = vec![format!("{prefix}{{")];
                 for (index, (key, value)) in entries.iter().enumerate() {
@@ -202,17 +240,17 @@ impl Style {
                     lines.push(line);
                 }
                 lines.push(format!("}}{suffix}"));
-                lines
+                Some(lines)
             }
             Expr::Call(callee, arguments) => {
                 // Hug a lone object, as Prettier and oxfmt do
                 if let [Expr::Object(_)] = arguments.as_slice() {
-                    return self.render(
+                    return Some(self.render(
                         &format!("{prefix}{callee}("),
                         &arguments[0],
                         &format!("){suffix}"),
                         width,
-                    );
+                    ));
                 }
 
                 let mut lines = vec![format!("{prefix}{callee}(")];
@@ -236,7 +274,7 @@ impl Style {
                 }
 
                 lines.push(format!("){suffix}"));
-                lines
+                Some(lines)
             }
         }
     }
