@@ -19,8 +19,7 @@ namespace tafla::test {
 TableSizer sizer_of(const Table& table);
 
 /// Sizes and writes the table. The tables nested in it are written in place,
-/// so they must have no header and its offset type, as `nested_in_place()`
-/// makes them.
+/// so they must have no header. Each keeps its own offset type.
 Bytes write(const Table& table);
 
 /// Sizes the table `sized`, and writes the fields of `written` into the bytes
@@ -39,9 +38,8 @@ Bytes write_unchecked(const Table& table);
 /// unchecked writer
 std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> bytes);
 
-/// The table with every table nested in it made one that a `TableWriter`
-/// writes in place: from its builder, without a header, and with the root's
-/// offset type
+/// The table with every nested table set from a builder, without a header
+/// and with the root's offset type
 Table nested_in_place(const Table& table);
 
 /// Adds the field to the sizer, with what decides its length

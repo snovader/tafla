@@ -59,6 +59,11 @@ public:
     /// An empty vector
     constexpr Vector() noexcept = default;
 
+    /// The offset type of the parent, which writes the count and ends
+    [[nodiscard]] constexpr OffsetType offset_type() const noexcept {
+        return offset_type_;
+    }
+
     /// The number of items
     [[nodiscard]] constexpr std::size_t size() const noexcept {
         return size_;

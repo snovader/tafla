@@ -225,7 +225,7 @@ public class AbsentFieldsTests
             return field switch
             {
                 TableField nested => nested with { Nested = nested.Nested with { Table = Within(nested.Nested.Table) } },
-                VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(item => item with { Table = Within(item.Table) }))),
+                VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(item => item with { Table = Within(item.Table) })) },
                 _ => field,
             };
         }

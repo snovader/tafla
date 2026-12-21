@@ -19,6 +19,13 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- A nested table takes `offset_type: uint8`, `uint16` or `uint32`, with
+  `uint32` still the default. Messages and tables of any offset type can
+  nest it. The parent writes a vector's count and ends, and each table
+  must fit its own offset type.
+- `pages: [Page] (aligned)` aligns each page so its arrays can be read in
+  place when the message is aligned. Vectors without `aligned` keep their
+  bytes. These features need the matching runtime changes in this release.
 - Optional fields, `name: string?`, which a writer may leave out, and fields
   appended by a later version of a message or revision of a table,
   `label: string (since: 2)`, whose getters return `undefined` for a table

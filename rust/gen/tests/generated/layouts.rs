@@ -6,16 +6,20 @@
 mod generated;
 
 use generated::{
+    Batch, BatchFields, Page, PageFields, PageVector, SmallBatch, SmallBatchFields,
     Uint8OffsetsVersioned, Uint8OffsetsVersionedFields, Uint16OffsetsSized,
     Uint16OffsetsSizedFields, Uint16OffsetsVersioned, Uint16OffsetsVersionedFields,
     Uint32OffsetsSized, Uint32OffsetsSizedFields,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
-use tafla::{OffsetType, TableLayout};
+use tafla::{Alignment, BuildError, DecodeError, OffsetType, TableLayout};
 
 use crate::messages::{Message, Versions};
-use crate::tables::{Header, Value, build, integers, strings_up_to, to_vec, written_as_built};
+use crate::tables::{
+    Fields, Header, Value, ViewOrder, build, float64s, integers, optional, strings_up_to, to_vec,
+    view_items, written_as_built,
+};
 
 /// The values of the fields that every message of the schema holds, which
 /// each message's generated fields borrow
@@ -166,4 +170,249 @@ fn every_layout_of_short_offsets_is_written_up_to_their_limit_and_fails_past_it(
         assert!(max - 1 <= longest, "{}: {longest} bytes", message.name);
         assert!(rejected, "{}", message.name);
     }
+}
+
+/// Page values for the message properties. The suite also nests pages
+/// within a page, which the example below writes from borrowed fields.
+#[derive(Clone, Debug)]
+pub struct OwnedPage {
+    values: Vec<f64>,
+    label: Option<String>,
+}
+
+impl<'a> From<&'a OwnedPage> for PageFields<'a> {
+    fn from(page: &'a OwnedPage) -> Self {
+        Self {
+            values: &page.values,
+            label: page.label.as_deref(),
+            children: None,
+        }
+    }
+}
+
+fn page() -> impl Strategy<Value = OwnedPage> {
+    (
+        vec(float64s(), 0..=8),
+        proptest::option::of(strings_up_to(16)),
+    )
+        .prop_map(|(values, label)| OwnedPage { values, label })
+}
+
+fn describe_page(page: &OwnedPage) -> Vec<Value> {
+    vec![
+        Value::f64_array(page.values.iter().copied()),
+        Value::optional(page.label.as_deref(), Value::string),
+        Value::Absent,
+    ]
+}
+
+fn pages(items: Vec<Vec<Value>>, alignment: Alignment) -> Value {
+    Value::Vector {
+        layout: UINT8,
+        alignment,
+        items,
+    }
+}
+
+fn read_page(page: &Page<'_>, order: ViewOrder) -> Fields {
+    vec![
+        page.values().map(|values| Value::f64_array(to_vec(values))),
+        page.label()
+            .map(|label| Value::optional(label, Value::string)),
+        page.children().and_then(|children| {
+            optional(children, |view| read_pages(view, order, Alignment::Eight))
+        }),
+    ]
+}
+
+fn read_pages(
+    view: PageVector<'_>,
+    order: ViewOrder,
+    alignment: Alignment,
+) -> Result<Value, DecodeError> {
+    let mut items = Vec::with_capacity(view.len());
+    for page in view_items!(view, order) {
+        let fields = read_page(&page?, order);
+        items.push(fields.into_iter().collect::<Result<_, _>>()?);
+    }
+    Ok(pages(items, alignment))
+}
+
+pub const BATCH: Message<(u8, Vec<OwnedPage>, u8)> = Message {
+    name: "Batch",
+    header: Header::new(UINT16.sized()),
+    versions: None,
+    fields: &["tag", "pages", "tail"],
+    strategy: || (any::<u8>(), vec(page(), 0..=8), any::<u8>()).boxed(),
+    serialize: |(tag, items, tail)| {
+        BatchFields {
+            tag: *tag,
+            pages: items,
+            tail: *tail,
+        }
+        .serialize()
+    },
+    describe: |(tag, items, tail)| {
+        vec![
+            Value::U8(*tag),
+            pages(items.iter().map(describe_page).collect(), Alignment::Eight),
+            Value::U8(*tail),
+        ]
+    },
+    read: |bytes, order| {
+        let batch = Batch::new(bytes);
+        Ok(vec![
+            batch.tag().map(Value::U8),
+            batch
+                .pages()
+                .and_then(|view| read_pages(view, order, Alignment::Eight)),
+            batch.tail().map(Value::U8),
+        ])
+    },
+};
+
+pub const SMALL_BATCH: Message<(OwnedPage, Vec<OwnedPage>)> = Message {
+    name: "SmallBatch",
+    header: Header::new(UINT8),
+    versions: None,
+    fields: &["first", "pages"],
+    strategy: || (page(), vec(page(), 0..=5)).boxed(),
+    serialize: |(first, items)| {
+        SmallBatchFields {
+            first: first.into(),
+            pages: items,
+        }
+        .serialize()
+    },
+    describe: |(first, items)| {
+        vec![
+            Value::Table {
+                layout: UINT8,
+                fields: describe_page(first),
+            },
+            pages(items.iter().map(describe_page).collect(), Alignment::One),
+        ]
+    },
+    read: |bytes, order| {
+        let batch = SmallBatch::new(bytes);
+        Ok(vec![
+            batch.first().and_then(|first| {
+                let fields = read_page(&first, order)
+                    .into_iter()
+                    .collect::<Result<_, _>>()?;
+                Ok(Value::Table {
+                    layout: UINT8,
+                    fields,
+                })
+            }),
+            batch
+                .pages()
+                .and_then(|view| read_pages(view, order, Alignment::One)),
+        ])
+    },
+};
+
+#[test]
+fn aligned_pages_have_the_suites_bytes_and_end_at_their_uint16_ends()
+-> Result<(), Box<dyn std::error::Error>> {
+    let children = [PageFields {
+        values: &[-2.0],
+        label: Some("bc"),
+        children: Some(&[]),
+    }];
+    let rows = [
+        PageFields {
+            values: &[1.5],
+            label: Some("a"),
+            children: Some(&[]),
+        },
+        PageFields {
+            values: &[],
+            label: Some(""),
+            children: Some(&children),
+        },
+    ];
+    let bytes = BatchFields {
+        tag: 7,
+        pages: &rows,
+        tail: 9,
+    }
+    .serialize()?;
+    assert_eq!(
+        bytes,
+        include_bytes!("../../../../conformance/valid/aligned-pages.bin")
+    );
+    let pages = Batch::new(&bytes).pages()?;
+    assert!(pages.get(0).unwrap()?.children()?.unwrap().is_empty());
+    let second = pages.get(1).unwrap()?;
+    let inner = second.children()?.unwrap().get(0).unwrap()?;
+    assert_eq!(inner.label()?, Some("bc"));
+
+    let cut = include_bytes!("../../../../conformance/invalid/aligned-page-cut-short.bin");
+    let pages = Batch::new(cut).pages()?;
+    assert!(pages.get(0).unwrap()?.values().is_err());
+    assert!(pages.iter().next().unwrap()?.values().is_err());
+    Ok(())
+}
+
+#[test]
+fn a_same_width_page_may_read_past_its_end() -> Result<(), Box<dyn std::error::Error>> {
+    let first = PageFields {
+        values: &[],
+        label: None,
+        children: None,
+    };
+    let rows = [PageFields {
+        values: &[1.5],
+        ..first
+    }];
+    let mut bytes = SmallBatchFields {
+        first,
+        pages: &rows,
+    }
+    .serialize()?;
+    let vector = usize::from(bytes[1]);
+    // The count and end, then eight bytes up to the array elements.
+    bytes[vector + 1] = 2 + 8;
+    let pages = SmallBatch::new(&bytes).pages()?;
+    let values = pages.get(0).unwrap()?.values()?;
+    assert_eq!(to_vec(values)[0].to_bits(), 1.5_f64.to_bits());
+    Ok(())
+}
+
+#[test]
+fn the_padding_after_a_full_page_counts_only_towards_its_parent() -> Result<(), BuildError> {
+    let text = "a".repeat(247);
+    let write = |length| {
+        let empty = PageFields {
+            values: &[],
+            label: None,
+            children: None,
+        };
+        let rows = [
+            PageFields {
+                label: Some(&text[..length]),
+                ..empty
+            },
+            empty,
+        ];
+        BatchFields {
+            tag: 7,
+            pages: &rows,
+            tail: 9,
+        }
+        .serialize()
+    };
+    // Two 16-bit ends and the count, the first item at 16, then a page
+    // of 255 bytes and one of padding, a page of eight bytes and the tail.
+    assert_eq!(write(246)?.len(), 16 + 256 + 8 + 1);
+    assert!(matches!(
+        write(247),
+        Err(BuildError::TooLong {
+            offset_type: OffsetType::Uint8,
+            length: 256,
+            ..
+        })
+    ));
+    Ok(())
 }

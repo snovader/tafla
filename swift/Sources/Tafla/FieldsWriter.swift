@@ -165,9 +165,12 @@ extension Field {
             writer.writeOffset(W.self, from: start, at: slot)
             var first = 0
             header.write(nestedIn: W.self, fields: shared, from: &first, to: &writer)
-        case .vector(let items):
+        case .vector(let items, let alignment):
+            if !items.isEmpty {
+                writer.writePadding(alignment, from: start, after: (items.count &+ 1) &* width)
+            }
             writer.writeOffset(W.self, from: start, at: slot)
-            writer.writeVector(W.self, items)
+            writer.writeVector(W.self, items, alignment: alignment)
         case .vectorInPlace(let count, _):
             writer.writeOffset(W.self, from: start, at: slot)
             writer.writeVector(W.self, count: count, following: fields, from: &next)
@@ -228,7 +231,9 @@ extension ByteWriter {
 
     /// Writes a vector's count, then each item followed by its end, counted
     /// from the vector's position, in the slots after the count
-    mutating func writeVector<W: FixedWidthInteger & UnsignedInteger>(_: W.Type, _ items: [NestedTable]) {
+    mutating func writeVector<W: FixedWidthInteger & UnsignedInteger>(
+        _: W.Type, _ items: [NestedTable], alignment: Alignment
+    ) {
         let vector = position
         let width = MemoryLayout<W>.size
 
@@ -237,15 +242,19 @@ extension ByteWriter {
         // check to convert
         writeSlot(W.self, UInt32(truncatingIfNeeded: items.count))
         let ends = reserve(items.count &* width)
+        let first = position
 
         for index in items.indices {
             items[index].write(to: &self)
+            if index + 1 < items.count {
+                writePadding(alignment, from: first, after: 0)
+            }
             writeSlot(W.self, UInt32(truncatingIfNeeded: position &- vector), at: ends &+ index &* width)
         }
     }
 
     /// Writes a vector of `count` tables recorded in place, as
-    /// ``writeVector(_:_:)`` writes their builders, from the fields from
+    /// ``writeVector(_:_:alignment:)`` writes their builders, from the fields from
     /// `next`: each item's `table` field and then its own. It's kept out of
     /// the writer of each table, which it would make too long to inline its
     /// fields' writes.

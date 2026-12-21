@@ -32,3 +32,23 @@ message Uint32OffsetsSized (sized, offset_type: uint32) {
     name: string;
     values: [uint16];
 }
+
+/// Pages with independently sized offsets, aligned even after a short tag
+message Batch (sized, offset_type: uint16) {
+    tag: uint8;
+    pages: [Page] (aligned);
+    tail: uint8;
+}
+
+/// The same page as a field and in a vector of its own offset type
+message SmallBatch (offset_type: uint8) {
+    first: Page;
+    pages: [Page];
+}
+
+/// A page of up to 255 bytes, including any children
+table Page (offset_type: uint8) {
+    values: [float64];
+    label: string? (since: 2);
+    children: [Page]? (aligned, since: 2);
+}

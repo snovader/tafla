@@ -15,7 +15,7 @@ enum Field: Sendable {
     /// A table nested from a builder, aligned to `alignment`, whose fields
     /// are those of the builder's array, which it shares
     case sharedTable(fields: [Field], TableHeader, alignment: Alignment)
-    case vector([NestedTable])
+    case vector([NestedTable], alignment: Alignment)
     /// A vector of `count` tables recorded in place, `length` bytes long with
     /// its count and the ends of its items, whose items follow it among its
     /// parent's fields, each a `table` field followed by its own
@@ -51,9 +51,9 @@ enum Field: Sendable {
         switch self {
         case .array(let values): values.alignment
         case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
-            .sharedTable(_, _, let alignment):
+            .sharedTable(_, _, let alignment), .vector(_, let alignment):
             alignment
-        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
+        case .scalar, .string, .structBytes, .vectorInPlace, .stringVector, .absent: .one
         }
     }
 
@@ -68,7 +68,9 @@ enum Field: Sendable {
         // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
         case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
-        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
+        case .vector(let items, let alignment):
+            items.isEmpty ? 0 : alignment.padding(at: offset &+ vectorBytes(count: items.count, width: Int(width)))
+        case .scalar, .string, .structBytes, .vectorInPlace, .stringVector, .absent: 0
         }
     }
 
@@ -91,15 +93,14 @@ enum Field: Sendable {
             return UInt64(bytes.count)
         case .table(let header, _), .sharedTable(_, let header, _):
             return UInt64(header.length)
-        case .vector(let items):
-            // What vectorBytes(count:width:) counts, the count and the end
-            // of each item, and then the items' lengths, as
-            // TableBuilder.setVector(count:fields:_:) adds them for a vector
-            // recorded in place, in one pass over the items
-            var length = width
-            for item in items {
-                let (sum, overflow) = length.addingReportingOverflow(width + item.length)
-                length = overflow ? .max : sum
+        case .vector(let items, let alignment):
+            // The first item is aligned by the padding before the count.
+            // Each later one starts after the preceding item's padded length.
+            var length = vectorBytes(count: items.count, width: Int(width))
+            for index in items.indices {
+                let size = items[index].length
+                let padding = index + 1 < items.count ? alignment.padding(at: size) : 0
+                length = saturating(length, plus: size + padding)
             }
             return length
         case .vectorInPlace(_, let length):

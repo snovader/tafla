@@ -64,7 +64,7 @@ type SizerParent struct {
 
 // NewTableSizer starts sizing a table of fields fields in layout, which its
 // readers must use too, and whose version its writer writes in the header
-// when it has one. Nested tables use the default layout. It fails with
+// when it has one. It fails with
 // VersionTooLarge or HeaderTooLong, as [NewTableBuilder] does, and panics,
 // as it does, if fields is negative.
 func NewTableSizer(fields int, layout TableLayout) (TableSizer, error) {
@@ -448,6 +448,7 @@ type TableWriter struct {
 // in, which [TableWriter.EndTable] takes back.
 type WriterParent struct {
 	table int
+	width int
 }
 
 // VectorPosition is the position of a vector that [TableWriter.SetVector]
@@ -530,7 +531,7 @@ func (w *TableWriter) Bytes() ([]byte, error) {
 // fields, after its parent's [TableWriter.SetTable] or
 // [TableWriter.SetVector].
 func (w *TableWriter) StartTable(fields int) WriterParent {
-	parent := WriterParent{table: w.table}
+	parent := WriterParent{table: w.table, width: w.width}
 
 	w.table = w.position
 	w.slots = w.position
@@ -539,10 +540,22 @@ func (w *TableWriter) StartTable(fields int) WriterParent {
 	return parent
 }
 
-// EndTable ends the fields of the table that [TableWriter.StartTable]
-// started.
+// StartTableWithOffsets starts a headerless nested table whose offsets,
+// counts and item ends use offsetType. Size it with a sizer of its layout
+// and add its checked length with [TableSizer.AddTableBytes].
+func (w *TableWriter) StartTableWithOffsets(fields int, offsetType OffsetType) WriterParent {
+	parent := WriterParent{table: w.table, width: w.width}
+	w.width = offsetType.Size()
+	w.table = w.position
+	w.slots = w.position
+	w.position += fields * w.width
+	return parent
+}
+
+// EndTable ends a nested table and restores its parent's offset type.
 func (w *TableWriter) EndTable(parent WriterParent) {
 	w.table = parent.table
+	w.width = parent.width
 	// Only the root starts at 0, and only its offsets follow a header
 	if parent.table == 0 {
 		w.slots = w.headerSize
@@ -830,6 +843,27 @@ func (w *TableWriter) SetVector(index, count int) VectorPosition {
 	return VectorPosition{position: position}
 }
 
+// SetVectorAligned writes a vector of tables like [TableWriter.SetVector],
+// with padding before its count so the first table starts at a multiple
+// of alignment. Size it with [TableSizer.AddVector] and [TableSizer.AddTable]
+// before each item, even the first one.
+func (w *TableWriter) SetVectorAligned(index, count int, alignment Alignment) VectorPosition {
+	if count > 0 && alignment != Align1 {
+		first := w.position - w.table + (count+1)*w.width
+		w.pad(int(alignment.padding(uint64(first))))
+	}
+	return w.SetVector(index, count)
+}
+
+// SetItemEndAligned includes any padding before the next item in this
+// item's end. Pass the count and alignment of [TableWriter.SetVectorAligned].
+func (w *TableWriter) SetItemEndAligned(vector VectorPosition, item, count int, alignment Alignment) {
+	if item+1 < count && alignment != Align1 {
+		w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	}
+	w.SetItemEnd(vector, item)
+}
+
 // ReserveFixedVector writes the offset and count of vector field index and
 // returns the bytes of its item ends and of its tables. The sizer added
 // them with [TableSizer.AddVector] and [TableSizer.AddTableBytes], count
@@ -965,9 +999,8 @@ func (w *TableWriter) putSlot(position int, value uint32) {
 }
 
 // putSlot writes value at position in bytes, in width bytes. It tests for
-// uint32 offsets first, the default layout's, which every nested table
-// recorded in place and most generated tables have, so that they take one
-// comparison rather than two.
+// uint32 offsets first, the default layout's, so the common case takes
+// one comparison.
 func putSlot(bytes []byte, position, width int, value uint32) {
 	if width == 4 {
 		binary.LittleEndian.PutUint32(bytes[position:], value)

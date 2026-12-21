@@ -390,10 +390,10 @@ fn describe_fields_of_both_versions(
         Value::U32(record.id),
         Value::optional(record.name.as_deref(), Value::string),
         Value::optional(record.values.clone(), Value::f64_array),
-        Value::optional(record.origin.as_ref(), |origin| Value::Table(point(origin))),
+        Value::optional(record.origin.as_ref(), |origin| Value::table(point(origin))),
         Value::optional(record.flag, Value::Bool),
         Value::optional(entries, |entries| {
-            Value::Vector(entries.iter().map(entry).collect())
+            Value::vector(entries.iter().map(entry).collect())
         }),
         Value::optional(record.total, Value::I64),
     ]
@@ -797,7 +797,7 @@ fn describe_fields_of_both_versions_measured(
         Value::optional(measured.flags.clone(), Value::BoolArray),
         Value::optional(measured.names.as_deref(), Value::strings),
         Value::optional(measured.detail.as_ref(), |detail_of| {
-            Value::Table(detail(detail_of))
+            Value::table(detail(detail_of))
         }),
     ]
 }

@@ -238,7 +238,8 @@ public sealed class Suite
                 return new TableField(ParseNested(field), alignment);
 
             case "vector":
-                return new VectorField(new Seq<Nested>(field.GetProperty("items").EnumerateArray().Select(ParseNested)));
+                var tables = new Seq<Nested>(field.GetProperty("items").EnumerateArray().Select(ParseNested));
+                return new VectorField(tables, field.TryGetProperty("alignment", out var align) ? align.GetInt32() : 1);
 
             case "absent":
                 return new Absent();

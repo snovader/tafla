@@ -92,8 +92,9 @@ then the fields in the order they were set:
   offset type, ``offset_type``: ``uint8``, ``uint16`` or ``uint32``, whose
   offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB.
-- Offsets count from the table's start. A table nested with ``set_table()`` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A field that the format lets be absent is left out with ``set_absent()``:
   its offset is 0, and it takes no bytes, nor padding. A reader of such a
   field compares its offset from ``root_offset()`` with 0, or one from
@@ -113,11 +114,16 @@ then the fields in the order they were set:
 - A struct is its scalars, one after another without padding, and isn't
   aligned. An array of structs starts with their count, and is padded so that
   the structs are aligned to the size of their largest scalar.
-- ``set_table()`` aligns a nested table to the largest alignment of its arrays
-  when given its builder, and to 4 bytes by default when given bytes.
+- ``set_table()`` aligns a nested builder to the largest alignment of its
+  arrays, nested tables and aligned vector items. For bytes, it uses 4 by
+  default.
 - A vector starts with its item count, then the end of each item, counted from
   the vector's start, and then the items. An item starts where the one before
-  it ends, so ``get_vector_offset()`` finds any item from two ends.
+  it ends, so ``get_vector_offset()`` finds any item from two ends. Read a
+  headerless item of its parent's offset type in place with ``field_offset()``.
+  For a different layout, pass the bytes from ``get_vector_item()`` and the
+  layout to a new ``TableReader``. ``set_vector(pages, alignment=8)`` aligns
+  each item to 8 from the table's start. The default is 1.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, one after another, without a count of its
   own. ``get_string_vector()`` returns a ``StringVector``, which reads each

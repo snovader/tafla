@@ -77,12 +77,15 @@ def table(fields: list[Description]) -> Description:
     }
 
 
-def vector(items: Iterable[list[Description]]) -> Description:
+def vector(
+    items: Iterable[list[Description]], offset_type: OffsetType = "uint32"
+) -> Description:
     """A vector of tables from their builders, as the generated code writes it"""
+    item_layout = layout(offset_type=offset_type)
     return {
         "type": "vector",
         "items": [
-            {"from": "builder", "table": {"layout": DEFAULT_LAYOUT, "fields": fields}}
+            {"from": "builder", "table": {"layout": item_layout, "fields": fields}}
             for fields in items
         ],
     }

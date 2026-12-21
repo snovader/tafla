@@ -84,7 +84,7 @@ struct ConformanceTests {
         for valid in presence.valid {
             #expect(try valid.table.bytes() == valid.bytes, "\(valid.name)")
             #expect(try valid.table.bytesInPlace() == valid.bytes, "\(valid.name) in place")
-            #expect(try valid.table.nestedInPlace().write() == valid.bytes, "\(valid.name) written")
+            #expect(try valid.table.write() == valid.bytes, "\(valid.name) written")
         }
     }
 

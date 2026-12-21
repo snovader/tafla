@@ -486,12 +486,15 @@ message_tests! {
         track => TRACK;
         label => LABEL;
         span => SPAN;
+        series => SERIES;
     }
     layouts {
         uint8_offsets_versioned => UINT8_OFFSETS_VERSIONED, versioned;
         uint16_offsets_sized => UINT16_OFFSETS_SIZED;
         uint16_offsets_versioned => UINT16_OFFSETS_VERSIONED, versioned;
         uint32_offsets_sized => UINT32_OFFSETS_SIZED;
+        batch => BATCH;
+        small_batch => SMALL_BATCH;
     }
     presence {
         record => RECORD, versioned;

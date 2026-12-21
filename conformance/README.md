@@ -115,7 +115,7 @@ Each field has a `type`:
 | `struct`                                              | `fields`: `{ "type", "value" }` for each scalar, as a scalar field     | `setStruct()`                  |
 | `struct[]`                                            | `fields`: the scalars' types, and `items`: each struct's values        | `setStructArray()`             |
 | `table`                                               | `from` and `table`, a nested table, and `alignment` when one is passed | `setTable()`                   |
-| `vector`                                              | `items`: `{ "from", "table" }` for each item                           | `setVector()`                  |
+| `vector`                                              | `items` of `{ "from", "table" }`, and an optional `alignment`           | `setVector()`                  |
 
 - A bool is the uint8 1 or 0, since the runtimes have no getters or setters
   of bools; the code that tafla-gen generates writes and reads them so. Its
@@ -146,8 +146,14 @@ Each field has a `type`:
 - `from` is `"builder"` for a nested table passed to `setTable()` or
   `setVector()` as its `TableBuilder`, and `"bytes"` for the bytes that the
   builder writes. They're written alike, except that `setTable()` aligns a
-  builder to the largest element size of its arrays and nested tables by
-  default, and bytes to 4.
+  builder to the largest alignment of its arrays, nested tables and aligned
+  vectors by default, and bytes to 4.
+- A vector's `alignment` is the alignment of all its items, 1 by default.
+  The parent supplies the width of the count and ends, and each item's
+  `layout` supplies the width of its fields' offsets. The first item's
+  padding precedes the count, and each later item's padding is part of the
+  previous end, as [the format](../SPEC.md#alignment-of-nested-tables)
+  describes. Even an empty vector contributes its alignment to a builder.
 
 Reading a field starts from its offset, from `rootOffset(index)` for a field of
 the root and `fieldOffset(position, index)` for a field of a nested table read
@@ -160,8 +166,10 @@ its parent, since its length isn't written. The suite only nests tables
 without a header with `setTable()`.
 
 A table read from its own bytes, the root or a vector item, has its header
-checked too: its version must equal `version`, and when it's sized, its size
-must equal its byte length. A vector must hold as many items as `items`.
+checked too. Its version must equal `version`. When it's sized, its size
+must equal its own byte length. For a non-final vector item, round that
+length up to the item alignment to get the distance to the next item.
+A vector must hold as many items as `items`.
 
 ### Equivalent cases
 
@@ -394,6 +402,9 @@ in its own tests.
 | Struct fields, unpadded, of every scalar type              | `structs` and the offset type cases                                                                 |
 | Arrays of structs of each alignment, empty too             | `struct-arrays` and the offset type cases                                                           |
 | Vectors of tables, empty, and of other layouts             | `vectors`, `vector-item-layouts` and the offset type cases                                          |
+| Aligned vectors, recursive items and sized items           | `aligned-pages`, `aligned-sized-items`, `aligned-page-cut-short`, `unaligned-pages`                   |
+| Three offset widths and the bounds of a nested field       | `mixed-width-readings`, `nested-range-cut-short`                                                       |
+| Missing fields in padding before a vector and an array     | `missing-fields-aligned-vector` in `presence/`                                                         |
 | Empty, multi-byte UTF-8 and leading U+FEFF strings         | `strings`                                                                                           |
 | Vectors of strings, empty, of empty strings, of one to four bytes a character, in nested tables and vector items, unpadded | `string-vectors` |
 | Vectors of strings with ends of 128 and more in `uint8` offsets, and `uint16` ends after both header slots | `string-vector-offset-type-uint8-full`, `string-vector-offset-type-uint16` |

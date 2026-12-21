@@ -561,6 +561,50 @@ Bytes nest_as_bytes(std::uint32_t depth, bool in_vector) {
     return table.to_bytes();
 }
 
+/// Each level writes two item ends and a scalar after returning from a
+/// child with another offset type. Only the first item needs padding.
+TEST(TableBuilder, RestoresTheParentAfterEachAlignedItemAtAnyDepth) {
+    const auto layout = [](std::uint32_t level) {
+        if (level == 0) {
+            return TableLayout().with_offset_type(OffsetType::uint8);
+        }
+        return TableLayout().with_offset_type(level % 2 == 0 ? OffsetType::uint32 : OffsetType::uint16);
+    };
+
+    constexpr std::uint32_t depth = 40;
+    TableBuilder child(1, layout(0));
+    child.set_uint8(7);
+    for (std::uint32_t level = 1; level <= depth; ++level) {
+        TableBuilder last(1, layout(level - 1));
+        last.set_uint8(9);
+        std::vector<NestedTable> items;
+        items.emplace_back(std::move(child));
+        items.emplace_back(last);
+
+        TableBuilder parent(2, layout(level));
+        parent.set_vector(std::move(items), Alignment::eight);
+        parent.set_uint32(level);
+        child = std::move(parent);
+    }
+
+    const auto bytes = child.to_bytes();
+    auto current = bytes.span();
+    for (std::uint32_t level = depth; level > 0; --level) {
+        const TableReader reader(current, layout(level));
+        EXPECT_EQ(reader.get_uint32(reader.root_offset(1)), level);
+        const auto items = reader.get_vector(reader.root_offset(0));
+        ASSERT_EQ(items.size(), 2U);
+        EXPECT_EQ((items.get(0).data() - current.data()) % 8, 0);
+        EXPECT_EQ((items.get(1).data() - current.data()) % 8, 0);
+
+        const TableReader last(items.get(1), layout(level - 1));
+        EXPECT_EQ(last.get_uint8(last.root_offset(0)), 9);
+        current = items.get(0);
+    }
+    const TableReader first(current, layout(0));
+    EXPECT_EQ(first.get_uint8(first.root_offset(0)), 7);
+}
+
 /// Tables nested in place, however deep, write what they write as bytes
 TEST(TableBuilder, WritesTablesNestedInPlaceAtAnyDepth) {
     constexpr std::uint32_t depth = 40;

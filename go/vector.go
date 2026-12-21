@@ -57,6 +57,24 @@ func (v Vector) GetInPlace(index int) ([]byte, error) {
 	return v.itemInPlace(start, end)
 }
 
+// GetTable returns item index for a headerless table of offsetType. It
+// reads in place when the offset types match and bounds the table by
+// its end otherwise. It fails as [Vector.Get] does.
+func (v Vector) GetTable(index int, offsetType OffsetType) ([]byte, error) {
+	if v.offsetType == offsetType {
+		return v.GetInPlace(index)
+	}
+	return v.Get(index)
+}
+
+// Tables iterates over the items as [Vector.GetTable] reads them.
+func (v Vector) Tables(offsetType OffsetType) iter.Seq2[[]byte, error] {
+	if v.offsetType == offsetType {
+		return v.ItemsInPlace()
+	}
+	return v.Items()
+}
+
 // Items returns an iterator over the items' bytes, as [Vector.Get] returns
 // them, which reads each item's end once. An item that fails doesn't keep
 // the others from being read.

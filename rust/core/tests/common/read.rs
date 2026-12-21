@@ -21,7 +21,7 @@
 //! start, and a table described with `missing` fields has its count of the
 //! fields that a reader of a later revision finds missing in its place.
 
-use tafla::{DecodeError, F16, TableLayout, TableReader};
+use tafla::{Alignment, DecodeError, F16, TableLayout, TableReader};
 
 use super::description::{Field, Layout, Nested, ScalarType, Table, struct_size, struct_types};
 
@@ -76,15 +76,19 @@ macro_rules! with_reader {
 /// its header, whose size must be the table's byte length when it's sized,
 /// and then its fields
 pub fn read_table(bytes: &[u8], table: &Table) -> Result<Table, ReadError> {
+    read_item(bytes, table, Alignment::One)
+}
+
+fn read_item(bytes: &[u8], table: &Table, end_alignment: Alignment) -> Result<Table, ReadError> {
     let layout = table.layout.unversioned();
 
     let (version, (fields, missing)) = if table.layout.versioned {
         let reader = Reader(TableReader::new(bytes, layout.with_version(0)));
-        reader.check_size(table.layout)?;
+        reader.check_size(table.layout, end_alignment)?;
         (Some(reader.0.version()?), reader.read_root(table)?)
     } else {
         let reader = Reader(TableReader::new(bytes, layout));
-        reader.check_size(table.layout)?;
+        reader.check_size(table.layout, end_alignment)?;
         (None, reader.read_root(table)?)
     };
 
@@ -120,11 +124,11 @@ pub fn read_field(
 struct Reader<'a, const V: bool>(TableReader<'a, V>);
 
 impl<const V: bool> Reader<'_, V> {
-    fn check_size(&self, layout: Layout) -> Result<(), ReadError> {
+    fn check_size(&self, layout: Layout, end_alignment: Alignment) -> Result<(), ReadError> {
         let length = self.0.bytes().len();
         if layout.sized {
             let size = self.0.size()?;
-            if size != length {
+            if size.checked_next_multiple_of(end_alignment.bytes()) != Some(length) {
                 return Err(ReadError::Size { size, length });
             }
         }
@@ -209,7 +213,9 @@ impl<const V: bool> Reader<'_, V> {
                 },
                 alignment: *alignment,
             },
-            Field::Vector(items) => Field::Vector(self.read_vector(position, items)?),
+            Field::Vector(items, alignment) => {
+                Field::Vector(self.read_vector(position, items, *alignment)?, *alignment)
+            }
             Field::StringVector(_) => Field::StringVector(self.read_strings(position)?),
         })
     }
@@ -255,7 +261,12 @@ impl<const V: bool> Reader<'_, V> {
 
     /// Reads a vector's items, after checking that finding each from its
     /// ends alone, and none past the last, finds what iterating finds
-    fn read_vector(&self, position: usize, items: &[Nested]) -> Result<Vec<Nested>, ReadError> {
+    fn read_vector(
+        &self,
+        position: usize,
+        items: &[Nested],
+        alignment: Alignment,
+    ) -> Result<Vec<Nested>, ReadError> {
         let vector = self.0.get_vector(position)?;
         let iterated: Vec<_> = vector.iter().collect();
         let in_place: Vec<_> = vector.iter_in_place().collect();
@@ -278,28 +289,30 @@ impl<const V: bool> Reader<'_, V> {
             });
         }
 
-        let read_item = |((bytes, in_place), item): ((&[u8], &[u8]), &Nested)| {
+        let mut read = Vec::with_capacity(items.len());
+        let slices = bytes.into_iter().zip(in_place);
+        for (index, ((bytes, in_place), item)) in slices.zip(items).enumerate() {
             let table = if self.reads_in_place(&item.table) {
                 // At its start, with a reader of its offset type, which is its
                 // parent's
                 let reader = TableReader::new(in_place, item.table.layout.unversioned());
                 Reader(reader).read_in_place(0, &item.table)?
             } else {
-                read_table(bytes, &item.table)?
+                let end_alignment = if index + 1 == items.len() {
+                    Alignment::One
+                } else {
+                    alignment
+                };
+                read_item(bytes, &item.table, end_alignment)?
             };
 
-            Ok(Nested {
+            read.push(Nested {
                 from: item.from,
                 table,
-            })
-        };
+            });
+        }
 
-        bytes
-            .into_iter()
-            .zip(in_place)
-            .zip(items)
-            .map(read_item)
-            .collect()
+        Ok(read)
     }
 
     /// Whether a nested table is read in place: it has no header, and its

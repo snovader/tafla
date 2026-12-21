@@ -134,7 +134,11 @@ sealed interface FieldDescription {
         }
     }
 
-    record VectorField(List<NestedTable> items) implements FieldDescription {
+    record VectorField(List<NestedTable> items, int alignment) implements FieldDescription {
+        public VectorField(List<NestedTable> items) {
+            this(items, 1);
+        }
+
         public VectorField {
             items = List.copyOf(items);
         }

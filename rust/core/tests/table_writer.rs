@@ -140,7 +140,7 @@ proptest! {
 
         let root = table(vec![
             Field::Table {
-                nested: nested(vec![Field::U8(1), Field::Vector(items), Field::U16(2)]),
+                nested: nested(vec![Field::U8(1), Field::Vector(items, Alignment::One), Field::U16(2)]),
                 alignment: None,
             },
             Field::U32(3),
@@ -326,13 +326,14 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
                 sizer.add_table_bytes(1, bytes.len());
                 nested.push(vec![bytes]);
             }
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items
                     .iter()
                     .map(|item| item.table.write())
                     .collect::<Result<Vec<_>, _>>()?;
                 sizer.add_vector(items.len());
                 for item in &items {
+                    sizer.add_table(*alignment);
                     sizer.add_table_bytes(1, item.len());
                 }
                 nested.push(items);
@@ -345,7 +346,7 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
     let mut nested = nested.iter();
     for (index, field) in table.fields.iter().enumerate() {
         match field {
-            Field::Table { .. } | Field::Vector(_) => {
+            Field::Table { .. } | Field::Vector(..) => {
                 let items = nested.next().expect("the bytes of each nested table");
                 write_items_whole(&mut writer, index, field, items);
             }
@@ -365,10 +366,11 @@ fn write_items_whole(writer: &mut TableWriter, index: usize, field: &Field, item
         return;
     }
 
-    let vector = writer.set_vector(index, items.len());
+    let alignment = field.alignment();
+    let vector = writer.set_vector_aligned(index, items.len(), alignment);
     for (item, bytes) in items.iter().enumerate() {
         writer.copy_table(bytes);
-        writer.set_item_end(vector, item);
+        writer.set_item_end_aligned(vector, item, alignment);
     }
 }
 
@@ -567,7 +569,10 @@ fn test_pads_a_struct_array_a_nested_table_and_a_vector_as_table_builder_counts_
                 nested: nested(vec![Field::F64Array(vec![6.0])]),
                 alignment: None,
             },
-            Field::Vector(vec![nested(vec![Field::String("🦀".to_owned())])]),
+            Field::Vector(
+                vec![nested(vec![Field::String("🦀".to_owned())])],
+                Alignment::One,
+            ),
         ],
         missing: None,
     };
@@ -612,7 +617,11 @@ fn test_names_the_last_root_field_and_the_whole_length_of_a_table_too_long() {
     let table = Table {
         layout: Layout::headerless(OffsetType::Uint8),
         version: None,
-        fields: vec![Field::U8(1), Field::Vector(vec![item; 3]), Field::U8(2)],
+        fields: vec![
+            Field::U8(1),
+            Field::Vector(vec![item; 3], Alignment::One),
+            Field::U8(2),
+        ],
         missing: None,
     };
 

@@ -15,6 +15,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.setVector(tables, alignment)` aligns each table in
+  a vector of builders or bytes. The parent stores the count, ends and
+  any padding. The existing overloads keep their unpadded layout.
+- `TableReader.withOffsetType()` and `forVectorItem()` read tables
+  whose offsets differ from their parent's, bounding a vector item by
+  its end while sharing the bytes.
 - `TableBuilder.setAbsent()`, its `Item`'s, and `TableWriter.setAbsent()`,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as

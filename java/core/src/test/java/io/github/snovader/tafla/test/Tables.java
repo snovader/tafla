@@ -49,7 +49,7 @@ final class Tables {
                 StructBytes.alignment(array.fields())
             );
             case TableField table -> setTable(builder, build(table.table()), table.from(), table.alignment());
-            case VectorField vector -> setVector(builder, vector.items());
+            case VectorField vector -> setVector(builder, vector);
             case StringVectorField vector -> builder.setStringVector(vector.values());
         }
     }
@@ -77,9 +77,10 @@ final class Tables {
         }
     }
 
-    private static void setVector(TableBuilder builder, List<NestedTable> items) {
+    private static void setVector(TableBuilder builder, VectorField vector) {
+        var items = vector.items();
         var builders = items.stream().map(item -> build(item.table())).toList();
-        setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER));
+        setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER), vector.alignment());
     }
 
     /**
@@ -88,11 +89,11 @@ final class Tables {
      * bytes, so a vector with bytes is set from every item's bytes, which a builder writes as its
      * parent would.
      */
-    static void setVector(TableBuilder builder, List<TableBuilder> items, boolean allBuilders) {
+    static void setVector(TableBuilder builder, List<TableBuilder> items, boolean allBuilders, int alignment) {
         if (allBuilders) {
-            builder.setVector(items);
+            builder.setVector(items, alignment);
         } else {
-            builder.setVector(items.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
+            builder.setVector(items.stream().map(TableBuilder::bytes).toArray(byte[][]::new), alignment);
         }
     }
 
@@ -156,7 +157,7 @@ final class Tables {
                 table.alignment()
             );
             case VectorField vector -> new VectorField(
-                vector.items().stream().map(item -> itemInPlace(item, offsetType)).toList()
+                vector.items().stream().map(item -> itemInPlace(item, offsetType)).toList(), vector.alignment()
             );
             default -> field;
         };
@@ -196,6 +197,7 @@ final class Tables {
             case VectorField vector -> {
                 sizer.addVector(vector.items().size());
                 for (var item : vector.items()) {
+                    sizer.addTable(vector.alignment());
                     addNested(sizer, item.table());
                 }
             }
@@ -238,7 +240,7 @@ final class Tables {
                 writer.setTable(index, alignmentOf(table));
                 writeNested(writer, table.table(), indices);
             }
-            case VectorField vector -> writeVector(writer, index, vector.items(), indices);
+            case VectorField vector -> writeVector(writer, index, vector, indices);
             case StringVectorField vector -> writer.setStringVector(index, vector.values());
         }
     }
@@ -246,13 +248,14 @@ final class Tables {
     private static void writeVector(
         TableWriter writer,
         int index,
-        List<NestedTable> items,
+        VectorField field,
         IntUnaryOperator indices
     ) {
-        var vector = writer.setVector(index, items.size());
+        var items = field.items();
+        var vector = writer.setVectorAligned(index, items.size(), field.alignment());
         for (int item = 0; item < items.size(); item++) {
             writeNested(writer, items.get(item).table(), indices);
-            writer.setItemEnd(vector, indices.applyAsInt(item));
+            writer.setItemEndAligned(vector, indices.applyAsInt(item), items.size(), field.alignment());
         }
     }
 
@@ -278,9 +281,11 @@ final class Tables {
 
         var alignment = 1;
         for (var nested : field.table().fields()) {
-            var fieldAlignment = nested instanceof TableField table
-                ? alignmentOf(table)
-                : arrayAlignment(nested).orElse(1);
+            var fieldAlignment = switch (nested) {
+                case TableField table -> alignmentOf(table);
+                case VectorField vector -> vector.alignment();
+                default -> arrayAlignment(nested).orElse(1);
+            };
             alignment = Math.max(alignment, fieldAlignment);
         }
 

@@ -83,7 +83,7 @@ fn errors_are_in_source_order() {
 }
 
 #[test]
-fn cycles_and_nested_offsets_are_checked_once_the_rest_is_valid() {
+fn cycles_are_checked_once_the_rest_is_valid() {
     // A cycle is only reported once every type resolves
     let source = "table Node { next: Node; other: Missing; }";
 

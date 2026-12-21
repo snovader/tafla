@@ -15,6 +15,7 @@ import (
 	"flag"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -140,6 +141,7 @@ var messages = []message{
 	unversioned[fixedfields.Track, fixedfields.TrackFields]("fixed_fields.Track", tafla.Uint32, false, fixedfields.NewTrack),
 	unversioned[fixedfields.Label, fixedfields.LabelFields]("fixed_fields.Label", tafla.Uint32, false, fixedfields.NewLabel),
 	unversioned[fixedfields.Span, fixedfields.SpanFields]("fixed_fields.Span", tafla.Uint32, false, fixedfields.NewSpan),
+	unversioned[fixedfields.Series, fixedfields.SeriesFields]("fixed_fields.Series", tafla.Uint16, false, fixedfields.NewSeries),
 }
 
 // structs are every struct of the example schemas, with their sizes and
@@ -662,4 +664,31 @@ func must[T any](value T, err error) T {
 	}
 
 	return value
+}
+
+func TestNestedRangeWithinReading(t *testing.T) {
+	fields := fixedfields.SeriesFields{Readings: []fixedfields.ReadingFields{
+		{Origin: fixedfields.Vec2{X: 1.5, Y: math.Float32frombits(1 << 31)}, Range: fixedfields.RangeFields{Start: 7, End: 42}},
+		{Origin: fixedfields.Vec2{X: -2, Y: 3}, Range: fixedfields.RangeFields{Start: 42, End: math.MaxUint32}},
+	}}
+	want := must(os.ReadFile(filepath.Join(tables.Conformance(), "valid", "mixed-width-readings.bin")))
+	if got := must(fields.MarshalBinary()); !bytes.Equal(got, want) {
+		t.Fatalf("wrote % x, want % x", got, want)
+	}
+
+	cut := must(os.ReadFile(filepath.Join(tables.Conformance(), "invalid", "nested-range-cut-short.bin")))
+	series := fixedfields.NewSeries(cut)
+	readings := must(series.Readings())
+	first := must(readings.Get(0))
+	interval := must(first.Range())
+	if got := must(interval.Start()); got != 7 {
+		t.Fatalf("start: %d", got)
+	}
+	var decodeError *tafla.DecodeError
+	if _, err := interval.End(); !errors.As(err, &decodeError) {
+		t.Fatalf("range past end of reading: %v", err)
+	}
+	if _, err := series.Fields(); !errors.As(err, &decodeError) {
+		t.Fatalf("fields past end of reading: %v", err)
+	}
 }

@@ -327,7 +327,8 @@ public struct TableSizer
     /// <summary>
     /// Adds a vector of <paramref name="count"/> tables: its count and the end of each item. The items'
     /// fields then follow, each item's between <see cref="StartTable"/> and <see cref="EndTable"/>.
-    /// Items aren't padded, as <see cref="TableBuilder.SetVector(ReadOnlySpan{NestedTable})"/> doesn't pad them.
+    /// For an aligned vector, call <see cref="AddTable"/> with the item alignment before each
+    /// item, including the first. The writer puts the first padding before the vector's count.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddVector(int count)

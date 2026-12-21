@@ -57,7 +57,7 @@ from tests.generated.descriptions import (
     typed_array,
     vector,
 )
-from tests.tables import FORMATS, Description, from_json
+from tests.tables import FORMATS, Description, OffsetType, from_json
 
 type Kinds = dict[type, dict[str, str]]
 """The scalar type of each field of a ``Fields`` TypedDict or a struct that's
@@ -139,7 +139,8 @@ class Reflection:
     """The fields of the generated types of one or more schemas, with the
     scalar types that ``kinds`` names"""
 
-    def __init__(self, kinds: Kinds) -> None:
+    def __init__(self, kinds: Kinds, item_offsets: dict[type, OffsetType]) -> None:
+        self._item_offsets = item_offsets
         self._kinds = kinds
         self.fields_of = cache(self._fields_of)
 
@@ -278,7 +279,10 @@ class Reflection:
             case Shape.TABLE:
                 return table(self.describe(field.type, value))
             case Shape.VECTOR:
-                return vector(self.describe(field.type, item) for item in value)
+                return vector(
+                    (self.describe(field.type, item) for item in value),
+                    self._item_offsets.get(field.type, "uint32"),
+                )
             case Shape.STRUCT:
                 return struct(self.describe_struct(field.type, value))
             case Shape.STRUCT_ARRAY:

@@ -216,17 +216,18 @@ func fieldRecordedInPlace(field tables.Field) tables.Field {
 		return value
 	case tables.Vector:
 		shortest := math.MaxInt
-		for _, item := range value {
+		for _, item := range value.Items {
 			shortest = min(shortest, len(item.Table.Fields))
 		}
 
-		items := make(tables.Vector, len(value))
-		for index, item := range value {
+		items := make([]tables.Nested, len(value.Items))
+		for index, item := range value.Items {
 			item.Table.Fields = item.Table.Fields[:shortest]
 			item.Table = recordedInPlace(item.Table)
 			items[index] = item
 		}
-		return items
+		value.Items = items
+		return value
 	default:
 		return field
 	}
@@ -753,13 +754,13 @@ func (l longField) field(units int) tables.Field {
 		}
 		return tables.StructArray{Types: []tables.ScalarType{tables.Uint16Type, tables.Uint8Type}, Items: items}
 	case longEmptyItems:
-		items := make(tables.Vector, units)
+		items := make([]tables.Nested, units)
 		for index := range items {
 			items[index] = nestedOf(tables.FromBytes, nil)
 		}
-		return items
+		return tables.Vector{Items: items}
 	case longItem:
-		return tables.Vector{nestedOf(tables.FromBuilder, bytesTable())}
+		return tables.Vector{Items: []tables.Nested{nestedOf(tables.FromBuilder, bytesTable())}}
 	case longNestedBytes:
 		return tables.TableField{Nested: nestedOf(tables.FromBytes, bytesTable())}
 	case longStrings:
@@ -921,6 +922,7 @@ func TestPanicsForANilOrInvalidNestedTableOrAlignment(t *testing.T) {
 	expectPanic(t, "a nil builder", func() { _ = builder.SetTable(nilBuilder) })
 	expectPanic(t, "a nil item", func() { _ = builder.SetVector(nil) })
 	expectPanic(t, "an alignment of 3", func() { _ = builder.SetTableAligned(tafla.TableBytes{}, 3) })
+	expectPanic(t, "an alignment of 0", func() { _ = builder.SetVectorAligned(0) })
 	expectPanic(t, "an alignment of 0", func() { _ = builder.SetStructArray(nil, 1, 0) })
 	expectPanic(t, "an offset type of 3", func() { tafla.TableLayout{}.WithOffsetType(3) })
 }

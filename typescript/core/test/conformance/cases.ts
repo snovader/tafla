@@ -463,6 +463,60 @@ const VALID_CASES: ValidCase[] = [
         ])
     ),
     validCase(
+        'aligned-pages',
+        'A sized uint16 table with a tag, two aligned uint8 pages and a tail byte. Their float64 arrays include an empty one. The second page holds another aligned page. The first page ends with an empty vector.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector(
+                    [
+                        fromBuilder(page([1.5], 'a', [])),
+                        fromBytes(
+                            page([], '', [fromBuilder(page([-2], 'bc', []))])
+                        )
+                    ],
+                    8
+                ),
+                scalar('uint8', 9)
+            ],
+            layout({ sized: true, offsetType: 'uint16' })
+        )
+    ),
+    validCase(
+        'aligned-sized-items',
+        'A sized table of 255 bytes, the limit of its uint8 offsets. Its end includes one more byte for the next table, which has no trailing padding. Even an empty aligned vector aligns its enclosing table to eight.',
+        table([
+            scalar('uint8', 3),
+            nested(
+                fromBuilder(
+                    table([
+                        vector(
+                            [
+                                fromBuilder(sizedString('a'.repeat(252))),
+                                fromBytes(sizedString(''))
+                            ],
+                            8
+                        )
+                    ])
+                )
+            ),
+            nested(fromBuilder(table([vector([], 8)])))
+        ])
+    ),
+    validCase(
+        'mixed-width-readings',
+        'A vector with uint16 ends, two items with uint8 offsets and a range with uint32 offsets inside each item.',
+        table(
+            [
+                vector([
+                    fromBuilder(reading(1.5, -0, 7, 42)),
+                    fromBytes(reading(-2, 3, 42, 0xffff_ffff))
+                ])
+            ],
+            layout({ offsetType: 'uint16' })
+        )
+    ),
+    validCase(
         'vector-item-layouts',
         "A vector of a table read in place and then tables of other layouts, which are read from their items' bytes: of uint16 offsets, which its builder writes and the vector copies; with a size and a version, written straight into the vector; and of uint8 offsets with both, from bytes",
         table([
@@ -559,6 +613,9 @@ export const SUITE: Suite = {
 function equivalentCases(): EquivalentCase[] {
     const bools = inspect('bools');
     const boolArrays = inspect('bool-arrays');
+    const pages = inspect('aligned-pages');
+    const count = pages.reader.rootOffset(1);
+    const tail = pages.reader.rootOffset(2);
 
     return [
         equivalentCase(
@@ -576,6 +633,18 @@ function equivalentCases(): EquivalentCase[] {
                 boolArrays.reader.rootOffset(0) + 4,
                 [0x02, 0x00, 0x80, 0xff]
             )
+        ),
+        equivalentCase(
+            'unaligned-pages',
+            'The padding byte before the vector of aligned-pages lies after it instead. Both items and the nested page start one byte earlier. The item ends still count from the vector.',
+            pages,
+            // The vector's two-byte offset follows the length and the tag's offset.
+            overwrite(4, [
+                ...littleEndian(count - 1, 2),
+                ...pages.bytes.subarray(6, count - 1),
+                ...pages.bytes.subarray(count, tail),
+                0
+            ])
         )
     ];
 }
@@ -594,6 +663,8 @@ function invalidCases(): InvalidCase[] {
     const nestedTables = inspect('nested-tables');
     const vectors = inspect('vectors');
     const itemLayouts = inspect('vector-item-layouts');
+    const pages = inspect('aligned-pages');
+    const readings = inspect('mixed-width-readings');
     const structs = inspect('structs');
     const structArrays = inspect('struct-arrays');
     const stringVectors = inspect('string-vectors');
@@ -777,6 +848,25 @@ function invalidCases(): InvalidCase[] {
             overwrite(strings.reader.rootOffset(3) + 4, [0xed, 0xa0, 0x80]),
             3,
             invalidUtf8(strings.reader.rootOffset(3))
+        ),
+        invalidCase(
+            'nested-range-cut-short',
+            'The first item ends just before the second uint32 of its nested range. Both tables must stay within the item.',
+            readings,
+            overwrite(
+                readings.reader.rootOffset(0) + 2,
+                littleEndian(6 + 22, 2)
+            ),
+            0,
+            outOfRange(12, 4, 12)
+        ),
+        invalidCase(
+            'aligned-page-cut-short',
+            'The first page ends at its array elements. Its offsets are narrower than its parent’s, so the array cannot read the float64 just beyond that end.',
+            pages,
+            overwrite(pages.reader.rootOffset(1) + 2, littleEndian(6 + 8, 2)),
+            1,
+            outOfRange(8, 8, 8)
         ),
         invalidCase(
             'vector-count-past-end',
@@ -2257,8 +2347,50 @@ function nested(
         : { type: 'table', from, alignment, table };
 }
 
-function vector(items: NestedTable[]): FieldDescription {
-    return { type: 'vector', items };
+/** A page from schemas/layouts.tafla with all its fields present */
+function page(
+    values: number[],
+    label: string,
+    items: NestedTable[]
+): TableDescription {
+    return table(
+        [array('float64', values), string(label), vector(items, 8)],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+/** One byte each for the table length, the offset and the string length */
+function sizedString(value: string): TableDescription {
+    return table([string(value)], layout({ sized: true, offsetType: 'uint8' }));
+}
+
+/** A reading from schemas/fixed_fields.tafla */
+function reading(
+    x: number,
+    y: number,
+    start: number,
+    end: number
+): TableDescription {
+    return table(
+        [
+            struct([
+                ['float32', x],
+                ['float32', y]
+            ]),
+            nested(
+                fromBuilder(
+                    table([scalar('uint32', start), scalar('uint32', end)])
+                )
+            )
+        ],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+function vector(items: NestedTable[], alignment?: Alignment): FieldDescription {
+    return alignment == null
+        ? { type: 'vector', items }
+        : { type: 'vector', items, alignment };
 }
 
 function fromBuilder(table: TableDescription): NestedTable {

@@ -177,6 +177,7 @@ public static class Write
         field switch
         {
             TableField table => Alignment(table),
+            VectorField vector => vector.Alignment,
             ArrayField array => array.Type.Size(),
             StructArray array => Scalars.StructAlignment(array.Types),
             _ => 1,
@@ -186,7 +187,7 @@ public static class Write
         field switch
         {
             TableField table => new TableField(InPlace(table.Nested, offsetType), table.Alignment),
-            VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType)))),
+            VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType))) },
             _ => field,
         };
 
@@ -248,6 +249,7 @@ public static class Write
                 sizer.AddVector(vector.Items.Count);
                 foreach (var item in vector.Items)
                 {
+                    sizer.AddTable(vector.Alignment);
                     AddNested(ref sizer, item.Table);
                 }
 
@@ -317,11 +319,11 @@ public static class Write
                 break;
 
             case VectorField vector:
-                var position = writer.SetVector(index, vector.Items.Count);
+                var position = writer.SetVectorAligned(index, vector.Items.Count, vector.Alignment);
                 for (var item = 0; item < vector.Items.Count; item++)
                 {
                     SetNested(ref writer, vector.Items[item].Table, indices);
-                    writer.SetItemEnd(position, indices(item));
+                    writer.SetItemEndAligned(position, indices(item), item + 1 < vector.Items.Count ? vector.Alignment : 1);
                 }
 
                 break;

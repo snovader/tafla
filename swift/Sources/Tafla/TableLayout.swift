@@ -71,8 +71,7 @@ public enum Alignment: Int, Sendable, Hashable, Comparable, CaseIterable {
 ///
 /// A format creates its layout once and passes it to both the `TableBuilder`
 /// that writes the table and the `TableReader` that reads it, so that the two
-/// can't disagree. Tables nested with `TableBuilder.setTable(_:alignment:)`
-/// have no header, as ``TableLayout/default`` has none.
+/// can't disagree. A nested table can have its own offset type.
 ///
 /// ```swift
 /// let layout = TableLayout(sized: true, version: 1)

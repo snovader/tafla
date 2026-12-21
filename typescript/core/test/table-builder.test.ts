@@ -883,7 +883,7 @@ function fieldNestedTheOtherWay(field: FieldDescription): FieldDescription {
 
         case 'vector':
             return {
-                type: 'vector',
+                ...field,
                 items: field.items.map(({ from, table }) => ({
                     from: from === 'builder' ? 'bytes' : 'builder',
                     table: nestedTheOtherWay(table)

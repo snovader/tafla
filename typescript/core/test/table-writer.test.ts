@@ -181,6 +181,7 @@ describe('tables longer than the offsets address', () => {
     const unpaddedFields = FIELDS.filter(
         field =>
             field.type !== 'table' &&
+            !(field.type === 'vector' && field.alignment != null) &&
             !(isArrayField(field) && ELEMENT_SIZES[elementTypeOf(field.type)] > 1) &&
             !(field.type === 'struct[]' && structAlignment(field.fields) > 1)
     ).map(field => nestedInPlace({ layout: UINT8_LAYOUT, fields: [field] }).fields[0]);
@@ -341,17 +342,21 @@ describe('counts and sizes', () => {
     it.prop([invalidCounts])(
         'should reject a count that is not a non-negative integer, and leave the sizer and writer as they were',
         count => {
+            const layout = TableLayout.create({ offsetType: 'uint8' });
             const sizer = new TableSizer(2);
             expect(() => sizer.addUint16Array(count)).toThrow(RangeError);
             expect(() => sizer.addStructArray(count, 2, 2)).toThrow(RangeError);
             expect(() => sizer.addVector(count)).toThrow(RangeError);
             expect(() => sizer.startTable(count)).toThrow(RangeError);
+            expect(() => sizer.startTableWithLayout(count, layout)).toThrow(RangeError);
             sizer.addUint16Array(1);
             sizer.addVector(0);
 
             const writer = sizer.writer();
             expect(() => writer.setVector(1, count)).toThrow(RangeError);
+            expect(() => writer.setVectorAligned(1, count, 8)).toThrow(RangeError);
             expect(() => writer.startTable(count)).toThrow(RangeError);
+            expect(() => writer.startTableWithLayout(count, layout)).toThrow(RangeError);
             writer.setUint16Array(0, [7]);
             writer.setVector(1, 0);
 
@@ -431,6 +436,20 @@ const ALIGNED_KINDS: FieldKind[] = [
             writer.endTable(writer.startTable(0));
         },
         build: builder => builder.setTable(new TableBuilder(0), 8)
+    },
+    {
+        name: 'vector',
+        add: sizer => {
+            sizer.addVector(1);
+            sizer.addTable(8);
+            sizer.endTable(sizer.startTable(0));
+        },
+        set: (writer, index) => {
+            const vector = writer.setVectorAligned(index, 1, 8);
+            writer.endTable(writer.startTable(0));
+            writer.setItemEndAligned(vector, 0, 1, 8);
+        },
+        build: builder => builder.setVector([new TableBuilder(0)], 8)
     }
 ];
 
@@ -473,6 +492,7 @@ describe('alignments', () => {
             expect(() => new TableSizer(1).addStructArray(1, 4, invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setTable(new Uint8Array(0), invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setStructArray(STRUCT, 4, invalid)).toThrow(error);
+            expect(() => new TableBuilder(1).setVector([], invalid)).toThrow(error);
         }
     );
 
@@ -485,6 +505,8 @@ describe('alignments', () => {
             writeAround(kind, writer => {
                 if (kind.name === 'table') {
                     expect(() => writer.setTable(1, invalid)).toThrow(error);
+                } else if (kind.name === 'vector') {
+                    expect(() => writer.setVectorAligned(1, 0, invalid)).toThrow(error);
                 } else {
                     expect(() => writer.setStructArray(1, STRUCT, STRUCT.length, invalid)).toThrow(
                         error

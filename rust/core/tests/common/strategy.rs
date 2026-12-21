@@ -82,9 +82,9 @@ fn with_absences(mut table: Table, absences: &mut impl Iterator<Item = bool>) ->
                 nested: within(nested, absences),
                 alignment,
             },
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items.into_iter().map(|item| within(item, absences));
-                Field::Vector(items.collect())
+                Field::Vector(items.collect(), alignment)
             }
             field => field,
         });
@@ -459,7 +459,7 @@ fn vector(depth: u32, small: bool, values: &Values) -> impl Strategy<Value = Fie
     let items = 0..=Limits::of(small).items;
     let item = nested(layout().boxed(), depth, small, values);
 
-    vec(item, items).prop_map(Field::Vector)
+    (vec(item, items), alignment()).prop_map(|(items, alignment)| Field::Vector(items, alignment))
 }
 
 fn nested(
@@ -545,11 +545,11 @@ fn longest(field: &Field, width: u64) -> u64 {
             alignment - 1 + width + items.len() as u64 * size
         }
         Field::Table { nested, .. } => 7 + longest_table(&nested.table),
-        Field::Vector(items) => {
+        Field::Vector(items, alignment) => {
             let items = items.iter();
             width
                 + items
-                    .map(|item| width + longest_table(&item.table))
+                    .map(|item| width + (alignment.bytes() - 1) as u64 + longest_table(&item.table))
                     .sum::<u64>()
         }
         Field::StringVector(strings) => {

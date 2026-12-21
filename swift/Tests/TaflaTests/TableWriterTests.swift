@@ -80,7 +80,7 @@ struct TableWriterTests {
         // uint8 after it a byte longer
         var nested = try TableSizer(fields: 2, layout: TableLayout(offsetType: .uint8))
         nested.addTable(alignment: .one)
-        nested.add(nested: Table(layout: .default, fields: [.uint8Array(Array(repeating: 7, count: 252))]))
+        nested.add(nested: Table(layout: table.layout, fields: [.uint8Array(Array(repeating: 7, count: 252))]))
         nested.addUInt8()
         #expect(throws: BuildError.tooLong(index: 1, length: 2 + 1 + 1 + 252 + 1, offsetType: .uint8)) {
             try nested.byteLength

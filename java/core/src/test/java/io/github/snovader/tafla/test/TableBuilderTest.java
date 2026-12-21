@@ -589,6 +589,30 @@ public class TableBuilderTest {
         assertEquals(expected.length - nested, reader.getUint32(nested));
     }
 
+    @Example
+    void a_deep_vector_restores_its_own_offsets_after_each_item() throws Exception {
+        var narrow = TableLayout.builder().offsetType(OffsetType.UINT16).build();
+        var child = new TableBuilder(0);
+        var expected = new byte[0];
+
+        for (int i = 0; i < 80; i++) {
+            var layout = i % 2 == 0 ? narrow : TableLayout.DEFAULT;
+            var sibling = new TableBuilder(0, layout);
+
+            var parent = new TableBuilder(2, layout);
+            parent.setVector(List.of(child, sibling), 8);
+            parent.setString("after");
+
+            var fromBytes = new TableBuilder(2, layout);
+            fromBytes.setVector(new byte[][] {expected, new byte[0]}, 8);
+            fromBytes.setString("after");
+            expected = fromBytes.bytes();
+            child = parent;
+        }
+
+        assertArrayEquals(expected, onStack(SMALL_STACK, child::bytes));
+    }
+
     /**
      * A table nested about as deep as tables are written by recursion writes the same parent from
      * its builder, with the tables that it nests from builders or in place, as from its bytes,
@@ -890,16 +914,14 @@ public class TableBuilderTest {
         @ForAll @IntRange(max = 7) int before
     ) {
         var bytes = Tables.build(table).bytes();
-        // Of the table's offset type when the parent fits in it, so that a builder without a header
-        // is written in place, and otherwise of uint32 offsets
+        // Use the child's offset type when the parent fits in it.
         var offsetType = table.layout().offsetType();
         if (longestParent(offsetType, before, bytes.length) > offsetType.maxValue()) {
             offsetType = OffsetType.UINT32;
         }
         var layout = TableLayout.builder().offsetType(offsetType).build();
 
-        // A fresh builder is written in place unless its layout has a header or another offset
-        // type, and a written one is copied
+        // A fresh builder is written in place unless its layout has a header.
         var fresh = parentOf(Tables.build(table), before, layout);
         var written = Tables.build(table);
         written.bytes();
@@ -985,6 +1007,8 @@ public class TableBuilderTest {
 
         assertThrows(IllegalArgumentException.class, () -> builder.setTable(new byte[0], alignment));
         assertThrows(IllegalArgumentException.class, () -> builder.setTable(new TableBuilder(0), alignment));
+        assertThrows(IllegalArgumentException.class, () -> builder.setVector(List.of(), alignment));
+        assertThrows(IllegalArgumentException.class, () -> builder.setVector(new byte[0][], alignment));
         assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[0], 1, alignment));
     }
 

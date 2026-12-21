@@ -371,8 +371,9 @@ rc::Gen<Field> nested_table(OffsetType parent, unsigned depth, bool small) {
 
 /// Vectors of tables of any layout, from their builders or bytes
 rc::Gen<Field> vector(unsigned depth, bool small) {
-    return rc::gen::map(vectors(Limits::of(small).items, nested(layout(), depth, small)),
-                        [](std::vector<Nested> items) { return Field{VectorField{std::move(items)}}; });
+    return rc::gen::map(
+        rc::gen::construct<VectorField>(vectors(Limits::of(small).items, nested(layout(), depth, small)), alignment()),
+        [](VectorField items) { return Field{std::move(items)}; });
 }
 
 /// Fields of every type, and tables nested `depth` deep
@@ -440,7 +441,7 @@ std::uint64_t longest(const Field& field, std::uint64_t width) {
             } else if constexpr (std::is_same_v<T, VectorField>) {
                 std::uint64_t length = width;
                 for (const auto& item : value.items) {
-                    length += width + longest_table(item.table);
+                    length += width + alignment_bytes(value.alignment) - 1 + longest_table(item.table);
                 }
                 return length;
             } else if constexpr (std::is_same_v<T, StringVectorField>) {

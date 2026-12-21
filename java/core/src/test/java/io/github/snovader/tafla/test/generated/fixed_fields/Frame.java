@@ -51,7 +51,7 @@ public final class Frame {
     }
 
     public Vec2 origin() {
-        return Vec2.read(reader.bytes(), reader.fieldOffset(position, 0));
+        return Vec2.readUnchecked(reader.getStruct(reader.fieldOffset(position, 0), Vec2.SIZE), 0);
     }
 
     public Range range() {

@@ -78,6 +78,18 @@ public struct Vector: ~Escapable {
         return bytes.extracting(unchecked: Range(uncheckedBounds: (start, bytes.byteCount)))
     }
 
+    /// The bytes of a headerless table shared between vectors with
+    /// different offset types. Reads it in place only for matching offsets.
+    @inlinable
+    @inline(__always)
+    @_lifetime(copy self)
+    public func item(at index: Int, offsetType: OffsetType) throws(DecodeError) -> RawSpan {
+        if offsetType == self.offsetType {
+            return try itemInPlace(at: index)
+        }
+        return try item(at: index)
+    }
+
     /// Where item `index` starts and ends in the bytes, which it lies within:
     /// its start is at most its end, which is at most the bytes' length
     @inlinable

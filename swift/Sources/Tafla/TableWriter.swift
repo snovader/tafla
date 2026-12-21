@@ -50,7 +50,7 @@ public struct TableWriter: ~Copyable {
     @usableFromInline
     let headerSize: Int
     @usableFromInline
-    let offsetType: OffsetType
+    var offsetType: OffsetType
     /// The first error of an array of structs given bytes that aren't whole
     /// structs
     @usableFromInline
@@ -98,7 +98,15 @@ public struct TableWriter: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func startTable(fields: Int) -> WriterParent {
-        let parent = WriterParent(table: table)
+        startTable(fields: fields, offsetType: offsetType)
+    }
+
+    /// Starts a nested table with the offsets its sizer counted.
+    @inlinable
+    @inline(__always)
+    public mutating func startTable(fields: Int, offsetType: OffsetType) -> WriterParent {
+        let parent = WriterParent(table: table, offsetType: self.offsetType)
+        self.offsetType = offsetType
 
         table = output.position
         slots = output.position
@@ -117,6 +125,7 @@ public struct TableWriter: ~Copyable {
     @inlinable
     @inline(__always)
     public mutating func endTable(_ parent: WriterParent) {
+        offsetType = parent.offsetType
         table = parent.table
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent.table == 0 ? headerSize : parent.table
@@ -398,6 +407,29 @@ public struct TableWriter: ~Copyable {
         return VectorPosition(position: position)
     }
 
+    /// Pads before the count to align the first item, if any, then writes
+    /// the vector's offset and count as ``setVector(_:count:)`` does.
+    @inlinable
+    @inline(__always)
+    public mutating func setVector(_ index: Int, count: Int, alignment: Alignment) -> VectorPosition {
+        if count > 0 {
+            let header = (count &+ 1) &* offsetType.size
+            let offset = UInt64(truncatingIfNeeded: output.position &- table &+ header)
+            output.writePadding(Int(alignment.padding(at: offset)))
+        }
+        return setVector(index, count: count)
+    }
+
+    /// Writes the item's end including padding before the next item, if any.
+    @inlinable
+    @inline(__always)
+    public mutating func setItemEnd(_ vector: VectorPosition, item: Int, count: Int, alignment: Alignment) {
+        if item &+ 1 < count {
+            output.writePadding(Int(alignment.padding(at: UInt64(output.position &- table))))
+        }
+        setItemEnd(vector, item: item)
+    }
+
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
     @inline(__always)
@@ -529,10 +561,13 @@ public struct StructWriter: ~Escapable {
 public struct WriterParent: Sendable {
     @usableFromInline
     let table: Int
+    @usableFromInline
+    let offsetType: OffsetType
 
     @inlinable
-    init(table: Int) {
+    init(table: Int, offsetType: OffsetType) {
         self.table = table
+        self.offsetType = offsetType
     }
 }
 

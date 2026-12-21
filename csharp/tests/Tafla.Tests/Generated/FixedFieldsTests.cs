@@ -15,9 +15,9 @@ public class FixedFieldsTests
 {
     private static readonly Layout TinyLayout = new(true, false, OffsetType.UInt8);
     private static readonly Layout TaggedLayout = new(true, true, OffsetType.UInt8);
-    private static readonly Layout HeaderLayout = new(false, false, OffsetType.UInt8);
+    private static readonly Layout Uint8Layout = new(false, false, OffsetType.UInt8);
     private static readonly Layout PixelLayout = new(true, true, OffsetType.UInt16);
-    private static readonly Layout StripLayout = new(false, false, OffsetType.UInt16);
+    private static readonly Layout Uint16Layout = new(false, false, OffsetType.UInt16);
     private static readonly Layout BoxLayout = new(false, true, OffsetType.UInt32);
 
     private static readonly Gen<FixedFields.Vec2> Vec2s = Gen.Select(Float32s, Float32s, (x, y) => new FixedFields.Vec2 { X = x, Y = y });
@@ -26,6 +26,12 @@ public class FixedFieldsTests
         UInt32s,
         UInt32s,
         (start, end) => new FixedFields.RangeFields { Start = start, End = end }
+    );
+
+    private static readonly Gen<FixedFields.ReadingFields> Readings = Gen.Select(
+        Vec2s,
+        Ranges,
+        (origin, range) => new FixedFields.ReadingFields { Origin = origin, Range = range }
     );
 
     private static readonly Gen<FixedFields.FrameFields> Frames = Gen.Select(
@@ -76,14 +82,14 @@ public class FixedFieldsTests
                 ArraysOf(UInt8s),
                 (kind, length, values) => new FixedFields.HeaderFields { Kind = kind, Length = length, Values = values }
             ),
-            fields => Message(HeaderLayout, Of(fields.Kind), Of(fields.Length), Of(fields.Values.Span)),
+            fields => Message(Uint8Layout, Of(fields.Kind), Of(fields.Length), Of(fields.Values.Span)),
             fields => fields.Serialize(),
             (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
                 var header = new FixedFields.Header(bytes);
-                return Message(HeaderLayout, Of(header.Kind), Of(header.Length), Of(header.Values));
+                return Message(Uint8Layout, Of(header.Kind), Of(header.Length), Of(header.Values));
             }
         ),
         new GeneratedMessage<FixedFields.PixelFields>(
@@ -107,14 +113,14 @@ public class FixedFieldsTests
                 ArraysOf(UInt16s),
                 (id, origin, values) => new FixedFields.StripFields { Id = id, Origin = origin, Values = values }
             ),
-            fields => Message(StripLayout, Of(fields.Id), Describe(fields.Origin), Of(fields.Values.Span)),
+            fields => Message(Uint16Layout, Of(fields.Id), Describe(fields.Origin), Of(fields.Values.Span)),
             fields => fields.Serialize(),
             (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
                 var strip = new FixedFields.Strip(bytes);
-                return Message(StripLayout, Of(strip.Id), Describe(strip.Origin), Of(strip.Values));
+                return Message(Uint16Layout, Of(strip.Id), Describe(strip.Origin), Of(strip.Values));
             }
         ),
         new GeneratedMessage<FixedFields.BoxFields>(
@@ -219,7 +225,34 @@ public class FixedFieldsTests
                 );
             }
         ),
+        new GeneratedMessage<FixedFields.SeriesFields>(
+            "fixed_fields.Series",
+            ArraysOf(Readings, 8)
+                .Select(readings => new FixedFields.SeriesFields { Readings = readings }),
+            fields => Message(Uint16Layout, Vector(fields.Readings.ToArray().Select(Describe))),
+            fields => fields.Serialize(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
+            (fields, bytes) => fields.SerializeInto(bytes),
+            bytes => Message(Uint16Layout, Vector(DescribeReadings(new FixedFields.Series(bytes).Readings)))
+        ),
     ];
+
+    [Fact]
+    public void TheEndOfAReadingAlsoBoundsItsNestedRange()
+    {
+        FixedFields.ReadingFields[] readings =
+        [
+            new() { Origin = new() { X = 1.5f, Y = -0.0f }, Range = new() { Start = 7, End = 42 } },
+            new() { Origin = new() { X = -2, Y = 3 }, Range = new() { Start = 42, End = uint.MaxValue } },
+        ];
+        var bytes = new FixedFields.SeriesFields { Readings = readings }.Serialize();
+        Assert.Equal(Suite.Instance.Valid.Single(item => item.Name == "mixed-width-readings").Bytes, bytes);
+
+        var cut = Suite.Instance.Invalid.Single(item => item.Name == "nested-range-cut-short").Bytes;
+        Assert.Equal(7U, new FixedFields.Series(cut).Readings[0].Range.Start);
+        Assert.Throws<DecodeException>(() => new FixedFields.Series(cut).Readings[0].Range.End);
+        Assert.Throws<DecodeException>(() => DescribeReadings(new FixedFields.Series(cut).Readings));
+    }
 
     /// <summary>
     /// The struct of 256 bytes takes the message past the 255 bytes that its offsets address, whatever
@@ -276,6 +309,21 @@ public class FixedFieldsTests
         foreach (var range in ranges)
         {
             described.Add(Describe(range));
+        }
+
+        return described;
+    }
+
+    private static TableField Describe(FixedFields.ReadingFields reading) =>
+        new(new Nested(Source.Builder, Message(Uint8Layout, Describe(reading.Origin), Describe(reading.Range))), null);
+
+    private static List<TableField> DescribeReadings(FixedFields.ReadingVector readings)
+    {
+        var described = new List<TableField>();
+        foreach (var reading in readings)
+        {
+            var fields = Message(Uint8Layout, Describe(reading.Origin), Describe(reading.Range));
+            described.Add(new TableField(new Nested(Source.Builder, fields), null));
         }
 
         return described;

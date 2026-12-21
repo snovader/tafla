@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
+import { DecodeError } from 'tafla';
+import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { buildTable } from '../conformance/tables.ts';
 import { message, scalar, struct } from './descriptions.ts';
 import { SCHEMAS } from './schemas.ts';
@@ -39,6 +42,33 @@ function classOf(write: () => Uint8Array): Uint8Array | string {
 
 describe('TypeScript', () => {
     const fixed = SCHEMAS.fixed_fields.TypeScript;
+
+    it('should keep the nested range within each mixed-width item', async () => {
+        const readings = [
+            { origin: ORIGIN, range: { start: 7, end: 42 } },
+            { origin: { x: -2, y: 3 }, range: { start: 42, end: 0xffff_ffff } }
+        ];
+        const valid = new URL('valid/mixed-width-readings.bin', SUITE_DIRECTORY);
+        const invalid = new URL('invalid/nested-range-cut-short.bin', SUITE_DIRECTORY);
+        const bytes = fixed.Series.serialize({ readings });
+        expect(bytes).toStrictEqual(new Uint8Array(await readFile(valid)));
+        const series = new fixed.Series(bytes);
+        expect(series.fields()).toStrictEqual({ readings });
+        expect(Object.is(series.readings().get(0).origin().y(), -0)).toBe(true);
+
+        const cut = new fixed.Series(await readFile(invalid));
+        const first = cut.readings().get(0);
+        expect(first.range().start()).toBe(7);
+        expect(() => first.range().end()).toThrow(DecodeError);
+        expect(() => first.fields()).toThrow(DecodeError);
+        expect(() => cut.fields()).toThrow(DecodeError);
+
+        // A shorter item leaves its struct incomplete, then its first slot.
+        bytes[4] = 6 + 9;
+        expect(() => series.readings().get(0).origin()).toThrow(DecodeError);
+        bytes[4] = 6;
+        expect(() => series.readings().get(0).range()).toThrow(DecodeError);
+    });
 
     it('should write a Tagged of 255 bytes, and throw the sizer’s BuildError for one more byte of label', () => {
         // The header, offsets, fields and length take 18 of the 255 bytes

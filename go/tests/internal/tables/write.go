@@ -147,8 +147,9 @@ func Add(sizer *tafla.TableSizer, field Field) {
 		sizer.AddTable(FieldAlignment(value))
 		value.Nested.Table.addNested(sizer)
 	case Vector:
-		sizer.AddVector(len(value))
-		for _, item := range value {
+		sizer.AddVector(len(value.Items))
+		for _, item := range value.Items {
+			sizer.AddTable(value.ItemAlignment())
 			item.Table.addNested(sizer)
 		}
 	default:
@@ -225,10 +226,10 @@ func Write(writer *tafla.TableWriter, index int, field Field) {
 		writer.SetTable(index, FieldAlignment(value))
 		value.Nested.Table.writeNested(writer)
 	case Vector:
-		vector := writer.SetVector(index, len(value))
-		for item, nested := range value {
+		vector := writer.SetVectorAligned(index, len(value.Items), value.ItemAlignment())
+		for item, nested := range value.Items {
 			nested.Table.writeNested(writer)
-			writer.SetItemEnd(vector, item)
+			writer.SetItemEndAligned(vector, item, len(value.Items), value.ItemAlignment())
 		}
 	default:
 		panic("unknown field")
@@ -256,6 +257,8 @@ func FieldAlignment(field Field) tafla.Alignment {
 			return tafla.Align4
 		}
 		return value.Nested.Table.Alignment()
+	case Vector:
+		return value.ItemAlignment()
 	default:
 		// Arrays of bytes and of bools, and the fields that aren't padded
 		return tafla.Align1
@@ -278,11 +281,12 @@ func nestedInPlace(field Field, layout Layout) Field {
 	case TableField:
 		return TableField{Nested: inPlace(value.Nested), Alignment: value.Alignment}
 	case Vector:
-		items := make(Vector, len(value))
-		for index, item := range value {
+		items := make([]Nested, len(value.Items))
+		for index, item := range value.Items {
 			items[index] = inPlace(item)
 		}
-		return items
+		value.Items = items
+		return value
 	default:
 		return field
 	}

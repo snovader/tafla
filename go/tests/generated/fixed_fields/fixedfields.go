@@ -2211,3 +2211,319 @@ func (f OverflowFields) AppendBinary(bytes []byte) ([]byte, error) {
 
 	return writer.Bytes()
 }
+
+// The vector's count and ends are two bytes, each reading's offsets one
+// and its nested range's four
+type Series struct {
+	bytes []byte
+}
+
+// NewSeries reads a [Series] from bytes, which it keeps rather than copying
+// them.
+func NewSeries(bytes []byte) Series {
+	return Series{bytes: bytes}
+}
+
+// layout returns the layout of a [Series], which its getters read it in
+func (Series) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+}
+
+// Readings views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t Series) Readings() (ReadingVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return ReadingVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return ReadingVector{vector: vector}, err
+}
+
+// Fields reads every field of a [Series] at once, into the [SeriesFields] that
+// it's written from, as its getters read them, and its nested tables and the
+// items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Series) Fields() (SeriesFields, error) {
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
+
+		table := t.bytes
+		if len(table) < 2 {
+			goto checked
+		}
+
+		position := int(binary.LittleEndian.Uint16(table))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value1 []ReadingFields
+		vector1, err := reader.GetVector(position)
+		if err != nil {
+			goto checked
+		}
+		items1 := table[position:]
+		value1 = make([]ReadingFields, vector1.Len())
+		start1 := 2 * (len(value1) + 1)
+		for index1 := range value1 {
+			end := int(binary.LittleEndian.Uint16(items1[2*index1+2:]))
+			if end < start1 || end > len(items1) {
+				goto checked
+			}
+			table1 := items1[start1:end:end]
+			start1 = end
+			item1 := &value1[index1]
+			if len(table1) < 2 {
+				goto checked
+			}
+
+			position = int(table1[0])
+			if position < 0 || position > len(table1)-8 {
+				goto checked
+			}
+			item1.Origin = readVec2(table1[position:])
+
+			position = int(table1[1])
+			if position < 0 || position > len(table1)-8 {
+				goto checked
+			}
+			table2 := table1[position:]
+
+			position = int(binary.LittleEndian.Uint32(table2))
+			if position < 0 || position > len(table2)-4 {
+				goto checked
+			}
+			item1.Range.Start = binary.LittleEndian.Uint32(table2[position:])
+
+			position = int(binary.LittleEndian.Uint32(table2[4:]))
+			if position < 0 || position > len(table2)-4 {
+				goto checked
+			}
+			item1.Range.End = binary.LittleEndian.Uint32(table2[position:])
+		}
+
+		return SeriesFields{
+			Readings: value1,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [Series] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t *Series) checkedFields() (SeriesFields, error) {
+	var fields SeriesFields
+	var err error
+
+	value0, err := t.Readings()
+	if err != nil {
+		return SeriesFields{}, err
+	}
+	fields.Readings = make([]ReadingFields, 0, value0.Len())
+	for table, err := range value0.All() {
+		if err != nil {
+			return SeriesFields{}, err
+		}
+		item, err := table.Fields()
+		if err != nil {
+			return SeriesFields{}, err
+		}
+		fields.Readings = append(fields.Readings, item)
+	}
+
+	return fields, nil
+}
+
+// SeriesFields are the fields of a [Series], to write.
+type SeriesFields struct {
+	Readings []ReadingFields
+}
+
+// MarshalBinary writes a [Series] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint16, addresses.
+func (f SeriesFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Series] with every field to bytes, as
+// [SeriesFields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f SeriesFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(1, Series{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddVector(len(f.Readings))
+	sizer.AddTableBytes(len(f.Readings), 26)
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	ends0, tables0 := writer.ReserveFixedVector(0, len(f.Readings), 26)
+	first0 := len(ends0) + 2
+	for item := range f.Readings {
+		start := item * 26
+		end := start + 26
+		f.Readings[item].put(tables0[start:end:end])
+		slot := item * 2
+		binary.LittleEndian.PutUint16(ends0[slot:slot+2:slot+2], uint16(first0+end))
+	}
+
+	return writer.Bytes()
+}
+
+type Reading struct {
+	bytes    []byte
+	position int
+}
+
+// Origin fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Reading) Origin() (Vec2, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return Vec2{}, err
+	}
+	bytes, err := reader.GetStruct(position, 8)
+	if err != nil {
+		return Vec2{}, err
+	}
+	return readVec2(bytes), nil
+}
+
+// Range fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Reading) Range() (Range, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 1)
+	if err != nil {
+		return Range{}, err
+	}
+	return Range{bytes: t.bytes, position: position}, nil
+}
+
+// Fields reads every field of a [Reading] at once, into the [ReadingFields]
+// that it's written from, as its getters read them, and its nested tables and
+// the items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Reading) Fields() (ReadingFields, error) {
+	{
+		if t.position < 0 || t.position > len(t.bytes)-2 {
+			goto checked
+		}
+		table := t.bytes[t.position:]
+
+		position := int(table[0])
+		if position < 0 || position > len(table)-8 {
+			goto checked
+		}
+		value1 := readVec2(table[position:])
+
+		position = int(table[1])
+		if position < 0 || position > len(table)-8 {
+			goto checked
+		}
+		table1 := table[position:]
+
+		position = int(binary.LittleEndian.Uint32(table1))
+		if position < 0 || position > len(table1)-4 {
+			goto checked
+		}
+		value2 := binary.LittleEndian.Uint32(table1[position:])
+
+		position = int(binary.LittleEndian.Uint32(table1[4:]))
+		if position < 0 || position > len(table1)-4 {
+			goto checked
+		}
+		value3 := binary.LittleEndian.Uint32(table1[position:])
+
+		return ReadingFields{
+			Origin: value1,
+			Range: RangeFields{
+				Start: value2,
+				End:   value3,
+			},
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [Reading] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Reading) checkedFields() (ReadingFields, error) {
+	var fields ReadingFields
+	var err error
+
+	if fields.Origin, err = t.Origin(); err != nil {
+		return ReadingFields{}, err
+	}
+
+	value1, err := t.Range()
+	if err != nil {
+		return ReadingFields{}, err
+	}
+	if fields.Range, err = value1.checkedFields(); err != nil {
+		return ReadingFields{}, err
+	}
+
+	return fields, nil
+}
+
+// ReadingFields are the fields of a [Reading], to write.
+type ReadingFields struct {
+	Origin Vec2
+	Range  RangeFields
+}
+
+// put writes a [Reading] whole, its offsets and its fields, into the start of
+// bytes, which hold at least its 26 bytes, where its parent's writer reserved
+// them
+func (f *ReadingFields) put(bytes []byte) {
+	_ = bytes[25]
+	bytes[0] = 2
+	bytes[1] = 10
+	f.Origin.put(bytes[2:])
+	f.Range.put(bytes[10:])
+}
+
+// ReadingVector is a vector of [Reading]s, which reads each item when it's
+// asked for.
+type ReadingVector struct {
+	vector tafla.Vector
+}
+
+// Len returns the number of items.
+func (v ReadingVector) Len() int {
+	return v.vector.Len()
+}
+
+// Get reads item index, without reading the others. It fails with a
+// [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
+// is out of range, as indexing a slice does.
+func (v ReadingVector) Get(index int) (Reading, error) {
+	bytes, err := v.vector.Get(index)
+	return Reading{bytes: bytes}, err
+}
+
+// All returns an iterator over the items, which reads each item's end once. An
+// item that fails doesn't keep the others from being read.
+func (v ReadingVector) All() iter.Seq2[Reading, error] {
+	return func(yield func(Reading, error) bool) {
+		v.vector.Items()(func(bytes []byte, err error) bool {
+			return yield(Reading{bytes: bytes}, err)
+		})
+	}
+}

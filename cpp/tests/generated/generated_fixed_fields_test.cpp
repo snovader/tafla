@@ -11,12 +11,14 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "common/build.hpp"
+#include "common/cases.hpp"
 #include "common/given_bytes.hpp"
 #include "common/values.hpp"
 #include "fixed_fields_messages.hpp"
@@ -37,6 +39,23 @@ INSTANTIATE_TYPED_TEST_SUITE_P(FixedFields, GeneratedStruct, FixedFieldsStructs:
 
 TEST(GeneratedFixedFields, ListsEveryMessageAndStruct) {
     expect_lists_every_message_and_struct<FixedFieldsMessages, FixedFieldsStructs>("fixed_fields", {"Overflow"});
+}
+
+TEST(GeneratedFixedFields, TheEndOfAReadingAlsoBoundsItsNestedRange) {
+    const std::array readings{
+        ReadingFields{.origin = {1.5F, -0.0F}, .range = {7, 42}},
+        ReadingFields{.origin = {-2.0F, 3.0F}, .range = {42, 0xffffffffU}},
+    };
+    const SeriesFields fields{.readings = readings};
+    EXPECT_EQ(fields.serialize().to_vector(), read_file(conformance_directory() / "valid/mixed-width-readings.bin"));
+
+    const auto bytes = read_file(conformance_directory() / "invalid/nested-range-cut-short.bin");
+    for (auto way : kWays) {
+        const auto first = items_of(Series(bytes).readings(), way).front();
+        const auto range = first.range();
+        EXPECT_EQ(range.start(), 7U);
+        EXPECT_THROW(static_cast<void>(range.end()), DecodeError);
+    }
 }
 
 /// A table of only fixed fields writes, at any address, the `SIZE` bytes that

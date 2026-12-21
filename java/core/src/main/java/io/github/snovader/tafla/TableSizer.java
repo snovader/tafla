@@ -37,7 +37,7 @@ public final class TableSizer {
     private final TableLayout layout;
     private final int fields;
     /** The offset size, the width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     /** The table's length so far, which is where the next field goes */
     private long position;
     /** The start of the table being sized, which arrays are aligned from */
@@ -154,7 +154,11 @@ public final class TableSizer {
      * @throws IllegalArgumentException if {@code fields} is negative
      */
     public long startTable(int fields) {
-        var offsets = (long) checkCount(fields) * offsetSize;
+        return startNested(fields, offsetSize);
+    }
+
+    private long startNested(int fields, int width) {
+        var offsets = (long) checkCount(fields) * width;
 
         var parent = table;
         table = position;
@@ -166,6 +170,48 @@ public final class TableSizer {
     /** Ends the fields of the table that {@link #startTable} started */
     public void endTable(long parent) {
         table = parent;
+    }
+
+    /**
+     * The parent to return to, and the child whose length is checked before returning.
+     *
+     * @param table the position of the parent table
+     * @param offsetSize the parent's offset size in bytes
+     * @param childType the nested table's offset type
+     * @param fields the number of fields in the nested table
+     */
+    public record Parent(long table, int offsetSize, OffsetType childType, int fields) {}
+
+    /**
+     * Starts a nested table with its own offsets.
+     *
+     * @param fields the number of fields in the nested table
+     * @param type the nested table's offset type
+     * @return the state to pass to {@link #endTableWithOffsets}
+     */
+    public Parent startTableWithOffsets(int fields, OffsetType type) {
+        var parent = new Parent(table, offsetSize, type, fields);
+        startNested(fields, type.size());
+        offsetSize = type.size();
+
+        return parent;
+    }
+
+    /**
+     * Ends the nested table, before any padding in its parent.
+     *
+     * @param parent the state returned when the table started
+     * @throws BuildException if the table is too long for its offsets
+     */
+    public void endTableWithOffsets(Parent parent) {
+        var length = position - table;
+        var maxLength = Math.min(parent.childType().maxValue(), TableLayout.MAX_ARRAY_LENGTH);
+        if (length > maxLength) {
+            throw BuildException.tableTooLong(parent.fields(), length, parent.childType(), maxLength);
+        }
+
+        offsetSize = parent.offsetSize();
+        endTable(parent.table());
     }
 
     public void addInt8() {

@@ -51,7 +51,7 @@ public final class Step {
     }
 
     public Mark mark() {
-        return Mark.read(reader.bytes(), reader.fieldOffset(position, 1));
+        return Mark.readUnchecked(reader.getStruct(reader.fieldOffset(position, 1), Mark.SIZE), 0);
     }
 
     public String name() {

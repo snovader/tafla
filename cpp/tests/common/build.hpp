@@ -140,7 +140,7 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 }
             } else {
                 static_assert(std::is_same_v<T, VectorField>);
-                if (records_in_place(value.items, in_place)) {
+                if (value.alignment == Alignment::one && records_in_place(value.items, in_place)) {
                     const auto fields = value.items.empty() ? 0 : value.items.front().table.fields.size();
                     target.set_vector(value.items.size(), fields, [&](std::size_t index, TableBuilder::Item& item) {
                         for (const auto& nested : value.items[index].table.fields) {
@@ -155,7 +155,7 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 for (const auto& item : value.items) {
                     items.push_back(build_nested(item));
                 }
-                target.set_vector(std::move(items));
+                target.set_vector(std::move(items), value.alignment);
             }
         },
         field.value);

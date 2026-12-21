@@ -329,6 +329,33 @@ struct Span : FixedFieldsMessage<fixed_fields::Span, fixed_fields::SpanFields> {
     }
 };
 
+struct Series : FixedFieldsMessage<fixed_fields::Series, fixed_fields::SeriesFields> {
+    static constexpr std::string_view kName = "Series";
+
+    static auto values() {
+        return values::arrays(rc::gen::construct<fixed_fields::ReadingFields>(Vec2::values(), ranges()), 8);
+    }
+
+    template <class Use>
+    static void with_fields(const std::vector<fixed_fields::ReadingFields>& values, Use use) {
+        use(Fields{.readings = values});
+    }
+
+    static std::vector<Field> describe(const Fields& fields) {
+        const auto describe_reading = [](const fixed_fields::ReadingFields& reading) -> std::vector<Field> {
+            return {struct_field<Vec2>(reading.origin), nested(describe_range(reading.range))};
+        };
+        return {vector_field(fields.readings, describe_reading, OffsetType::uint8)};
+    }
+
+    static std::vector<Field> read(const Reader& series, Items way) {
+        const auto read_reading = [](const fixed_fields::Reading& reading) -> std::vector<Field> {
+            return {struct_field<Vec2>(reading.origin()), nested(read_range(reading.range()))};
+        };
+        return {vector_field(items_of(series.readings(), way), read_reading, OffsetType::uint8)};
+    }
+};
+
 /// A message whose fixed fields alone are too long for its offsets, which
 /// isn't in the list, since it can't be written: it has tests of its own
 struct Overflow : FixedFieldsMessage<fixed_fields::Overflow, fixed_fields::OverflowFields> {
@@ -354,7 +381,8 @@ namespace tafla::test {
 using FixedFieldsMessages =
     List<fixed_fields_messages::Tiny, fixed_fields_messages::Tagged, fixed_fields_messages::Header,
          fixed_fields_messages::Pixel, fixed_fields_messages::Strip, fixed_fields_messages::Box,
-         fixed_fields_messages::Track, fixed_fields_messages::Label, fixed_fields_messages::Span>;
+         fixed_fields_messages::Track, fixed_fields_messages::Label, fixed_fields_messages::Span,
+         fixed_fields_messages::Series>;
 
 using FixedFieldsStructs = List<fixed_fields_messages::Vec2, fixed_fields_messages::Quad, fixed_fields_messages::Block>;
 

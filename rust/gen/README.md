@@ -39,10 +39,11 @@ A schema declares messages, tables, structs and enums, in any order:
   it: `sized` puts the table's length in its header, `version: <n>` puts a
   version there, which readers check, and `offset_type: uint8`, `uint16` or
   `uint32`, the default, sets the offset type, the unsigned integer type of
-  its offsets and lengths, which limits the table to 255 bytes, 64 KiB or
-  4 GiB.
+  its offsets and lengths, which limits the table to 255, 65,535 or
+  4,294,967,295 bytes.
 - A **table** is nested in a message or another table, as a field of its type
-  or in a vector of them. It has no header, and the offset type `uint32`.
+  or in a vector of them. It has no header. Its `offset_type` defaults to
+  `uint32`, independently of the table or message that holds it.
 - A **struct** holds scalars and other structs at fixed offsets, without a
   header, offsets or padding. It's read and written on its own, such as the
   frames of a stream, and tables hold it in place, like a scalar, and in
@@ -225,6 +226,54 @@ enum        = doc* "enum" NAME ":" NAME "{" value* "}"
 value       = doc* NAME "=" "-"? INTEGER ";"
 ```
 
+### Choosing offsets and alignment
+
+```text
+message Batch (sized, offset_type: uint16) {
+    tag: uint8;
+    pages: [Page] (aligned);
+    tail: uint8;
+}
+
+table Page (offset_type: uint8) {
+    values: [float64];
+    label: string? (since: 2);
+    children: [Page]? (aligned, since: 2);
+}
+```
+
+In this example from `schemas/layouts.tafla`, the batch has two-byte
+offsets, including its length, the number of pages and the ends of the
+pages. Every page has one-byte offsets, including the lengths of its array
+and string and the count and ends of its children. The same page nested
+in a message of another offset type has the same bytes. Each page must
+fit in 255 bytes, including all its children. The batch with all its pages
+must fit in 65,535 bytes. Leave room for fields added in later revisions.
+Changing an offset type requires readers and writers to agree on a new
+layout.
+
+Choose a struct array for fixed rows that don't need their own revisions,
+optional fields or variable-length values. A struct has neither field
+offsets nor an end per item. For rows that do need them, choosing the
+offset type of the row separately lets a large message hold many small
+tables. No reader has to discover their width from the bytes.
+
+By default, the items of a vector follow one another without padding.
+Use `(aligned)` when the message starts at a known alignment and a consumer
+needs typed slices of the arrays in each item. It aligns the pages above
+to 8, including pages with an empty array, whatever the lengths of the
+labels. It counts even arrays that may be absent, tables nested as fields
+and further aligned vectors. A vector of tables without any such arrays
+needs no padding. See the format's
+[alignment rules](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables).
+
+Alignment costs up to seven bytes per item. It can save a copy when a
+getter returns typed storage, at the cost of retaining the message while
+a borrowed slice lives. Views that read one element at a time can already
+read unaligned bytes. If a transport shifts the whole message, even the
+aligned pages can need copies. A sized message's length doesn't include
+padding to align the next message in a stream.
+
 ### Rules
 
 The checker rejects a schema that breaks a rule, since tafla couldn't write
@@ -274,12 +323,16 @@ or read its tables, or a target couldn't generate its code:
   beside the enum, `<Enum><Value>` in `PascalCase`, such as `PriorityHigh`
   for `high` of `Priority`, where a declaration, a function or constant of
   the generated Go, or a value of another enum takes it.
-- Only messages have attributes, each at most once.
+- Each attribute can occur at most once on a declaration or field.
+  A table takes only `offset_type`, with the same choices as a message.
+  Structs have no attributes.
 - A message's attributes are `sized`, `version: INTEGER`, `since: INTEGER`
   and `offset_type: NAME`, where the name is `uint8`, `uint16` or `uint32`.
   `since` is the first version that the reader reads, and needs a `version`
   no earlier than it.
-- A field's only attribute is `since: INTEGER`, the version of its message
+- A vector of tables takes `aligned`, without a value. A vector of strings
+  always stores its strings back to back.
+- A field can take `since: INTEGER`, the version of its message
   that added it, after the message's `since` and up to its `version`, or the
   revision of a table or a message without a version, from 2. Every field
   after one with `since` has one too, no earlier, so that versions only
@@ -297,9 +350,6 @@ or read its tables, or a target couldn't generate its code:
   `uint16` and 4,294,967,295 for `uint32`.
 - Messages can't be nested; declare a table to nest it.
 - A table can't contain itself, except in a vector, which can be empty.
-- A message of the offset type `uint8` or `uint16` can't nest tables, since
-  readers read a nested table's offsets as of its message's offset type, and
-  tables have `uint32` offsets.
 - Structs hold scalars and structs only, and a struct can't contain itself,
   even within another struct.
 - A definition's fields fit in a Java constructor, which takes at most 254
@@ -519,18 +569,18 @@ a field that may be missing isn't read whole, as
 A table's getter of a vector or an array of structs returns a view of its
 items, which reads an item only when it's asked for, as [Views](#views)
 describes, and a caller that wants every item at once collects the view, as
-with `iter().collect()` in Rust or `to_vector()` in C++. Every target reads a
-vector's tables in place, within the message's bytes, as `SPEC.md` describes,
-so that it reads the same fields from the same bytes as the others, even
-where a corrupted item's offsets lead past its end. Each struct writes an
-array of them with `serializeArray()`, `serialize_array()` or
-`array_to_bytes()`.
+with `iter().collect()` in Rust or `to_vector()` in C++. Every target uses the
+[same bounds](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+for a vector's items, even where a corrupted item's offsets lead past its
+end. Each struct writes an array of them with `serializeArray()`,
+`serialize_array()` or `array_to_bytes()`.
 
 In TypeScript and JavaScript, `fields()` reads every field of a message or a
 table at once into the `<Name>Fields` that it's written from, nested tables
-and the items of its vectors and arrays of structs included, without a reader
-for each, which a nested table's static `read(reader, position)` reads. A
-view's `fields()` reads every item's, and a struct's static
+and the items of its vectors and arrays of structs included. A nested
+table's static `read()` can read fixed fields directly from the parent's
+reader, even across a change of offset type, by checking them against
+the end of the item. A view's `fields()` reads every item's, and a struct's static
 `read(bytes, offset)` reads its fields without creating it. One call reads
 each nested table once, and allocates in proportion to the bytes: a table has
 `fields()` only when its vectors hold tables of scalars, structs and such
@@ -598,11 +648,13 @@ A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code
 declares for each table that a vector holds and each struct that an array
 holds. The field's getter returns it. A view finds item `i` without reading the
-others: a vector's from the ends of that item and the one before it, with the
-runtime's `getVectorOffset()`, `getVectorItemOffset()` and the count that the
-view read in Java, TypeScript and JavaScript, `Vector::get_in_place()` in
-Rust or `Vector.GetInPlace()` in Go, and an array's at `i` times its struct's
-size. When it's made, it checks that the bytes hold the vector's count and an
+others. In an array the item starts at `i` times its struct's size. In a
+vector the count and the ends give the item's start and end. A table with
+its parent's offset type reads in place within its parent's bytes. With a
+different offset type, its reads, including those of any nested tables, stop
+at the item's end. The same view can serve both kinds of parent.
+
+When it's made, it checks that the bytes hold the vector's count and an
 end for each item, or the array's structs, so that its length is never more
 than the bytes can hold. It reads each item when it's asked for, which fails
 with the decode error if the item's bytes are corrupt. So a getter that

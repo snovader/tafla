@@ -198,6 +198,9 @@ pub fn field_of(field: &Value) -> Field {
                 .iter()
                 .map(nested_of)
                 .collect(),
+            field["alignment"]
+                .as_u64()
+                .map_or(Alignment::One, alignment_of),
         ),
         "string[]" => Field::StringVector(elements(value, |string| {
             string.as_str().unwrap().to_owned()

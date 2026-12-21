@@ -89,7 +89,7 @@ final class InPlaceTables {
             case TableField nested -> setTable(item, nested);
             case VectorField vector when recordsInPlace(vector, offsetType) ->
                 setVector(item::setVector, vector.items(), offsetType);
-            case VectorField vector -> setVector(item, vector.items());
+            case VectorField vector -> setVector(item, vector);
             case StringVectorField vector -> item.setStringVector(vector.values());
         }
     }
@@ -118,13 +118,14 @@ final class InPlaceTables {
     }
 
     /** Sets a vector that isn't recorded in place on the item, as {@link Tables#setField} does */
-    private static void setVector(TableBuilder.Item item, List<NestedTable> items) {
+    private static void setVector(TableBuilder.Item item, VectorField vector) {
+        var items = vector.items();
         var builders = items.stream().map(nested -> Tables.build(nested.table())).toList();
 
         if (items.stream().allMatch(nested -> nested.from() == Source.BUILDER)) {
-            item.setVector(builders);
+            item.setVector(builders, vector.alignment());
         } else {
-            item.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
+            item.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new), vector.alignment());
         }
     }
 
@@ -175,7 +176,7 @@ final class InPlaceTables {
     /** {@return whether the vector's items are each recorded in place, and hold as many fields} */
     private static boolean recordsInPlace(VectorField vector, OffsetType offsetType) {
         var items = vector.items();
-        return items.stream().allMatch(item ->
+        return vector.alignment() == 1 && items.stream().allMatch(item ->
             recordsInPlace(item.from(), item.table(), offsetType)
                 && item.table().fields().size() == items.getFirst().table().fields().size()
         );

@@ -127,7 +127,8 @@ func TestValuesAreLittleEndian(t *testing.T) {
 				continue
 			}
 
-			items, ok := field.field.(tables.Vector)
+			vector, ok := field.field.(tables.Vector)
+			items := vector.Items
 			if !ok {
 				continue
 			}
@@ -136,8 +137,19 @@ func TestValuesAreLittleEndian(t *testing.T) {
 			}
 
 			end := (len(items) + 1) * width
+			align := vector.ItemAlignment().Bytes()
 			for index, item := range items {
+				if (field.position+end)%align != 0 {
+					t.Fatalf("item %d starts at %d, unaligned for %d", index, field.position+end, align)
+				}
 				end += len(must(item.Table.Bytes()))
+				if index+1 < len(items) {
+					pad := -(field.position + end) & (align - 1)
+					if !bytes.Equal(bytesOf[end:end+pad], make([]byte, pad)) {
+						t.Fatalf("nonzero padding after item %d", index)
+					}
+					end += pad
+				}
 
 				slot := bytesOf[(index+1)*width : (index+2)*width]
 				if !bytes.Equal(slot, slotBytes(end, width)) {
@@ -259,8 +271,9 @@ func findTables(bytes []byte, table tables.Table, ownBytes []byte, found *[]tabl
 			length = findNested(bytes, position, field.Nested, found)
 		case tables.Vector:
 			// The items follow the count and the ends
-			end := position + (len(field)+1)*width
-			for _, item := range field {
+			end := position + (len(field.Items)+1)*width
+			for _, item := range field.Items {
+				end += -end & (field.ItemAlignment().Bytes() - 1)
 				end += findNested(bytes, end, item, found)
 			}
 			length = end - position
@@ -405,6 +418,12 @@ func padding(field tables.Field, end, width int) int {
 		start += width
 	}
 
+	if v, ok := field.(tables.Vector); ok {
+		if len(v.Items) == 0 {
+			return 0
+		}
+		start += (len(v.Items) + 1) * width
+	}
 	alignment := alignmentOf(field)
 	return (alignment - start%alignment) % alignment
 }
@@ -417,6 +436,9 @@ func alignmentOf(field tables.Field) int {
 		return value.alignment
 	}
 
+	if v, ok := field.(tables.Vector); ok {
+		return v.ItemAlignment().Bytes()
+	}
 	nested, ok := field.(tables.TableField)
 	switch {
 	case !ok:

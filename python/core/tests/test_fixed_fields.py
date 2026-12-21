@@ -19,7 +19,14 @@ from hypothesis.strategies import (
     tuples,
 )
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    BuildError,
+    DecodeError,
+    FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 from tests.descriptions import (
     MAX_FIELDS,
     SCALAR_FIELDS,
@@ -573,6 +580,98 @@ class TestVectorTables(unittest.TestCase):
                     iterated(partial(iterate_vector_fields, reader, fields)),
                     iterated(partial(iterate_each_item, reader, fields)),
                 )
+
+    @given(
+        fixed_tables(),
+        integers(0, 4),
+        sampled_from(OFFSET_TYPES),
+        sampled_from(OFFSET_TYPES),
+        corruptions,
+    )
+    def test_bulk_calls_respect_the_items_own_offsets_and_ends(
+        self,
+        table: Description,
+        count: int,
+        parent_type: OffsetType,
+        item_type: OffsetType,
+        corruption: Truncation | Overwrite,
+    ) -> None:
+        layout = TableLayout(offset_type=parent_type)
+        item_layout = TableLayout(offset_type=item_type)
+        item = nested_in_place(table)
+        length = len(item["fields"])
+        fields = fixed_fields(item, length, item_layout)
+        values = item_values(item)
+        items = [values] * count
+        has_string = item["fields"][-1]["type"] == "string"
+
+        def individual() -> memoryview[int]:
+            writer = TableWriter(1, layout)
+            vector = writer.set_vector(0, count)
+            for index in range(count):
+                parent = writer.start_table_with_layout(length, item_layout)
+                if has_string:
+                    writer.set_fields(fields, values[:-1], values[-1])
+                else:
+                    writer.set_fields(fields, values)
+                writer.end_table_with_layout(parent)
+                writer.set_item_end(vector, index)
+
+            return writer.bytes()
+
+        written = outcome(partial(write_vector_tables, layout, fields, items))
+        self.assertEqual(written, outcome(individual))
+        if not isinstance(written, bytes):
+            return
+
+        def each(reader: TableReader) -> object:
+            position = reader.root_offset(0)
+            if parent_type == item_type:
+                return read_each_item(reader, fields, position)
+
+            results = []
+            for part in reader.get_vector_item_bytes(position):
+                values = TableReader(part, item_layout).get_fields(0, fields)
+                if values is None:
+                    return None
+                results.append(values)
+            return results
+
+        for data in [written, corruption.apply(written)]:
+            reader = TableReader(data, layout)
+            self.assertEqual(
+                read_outcome(partial(read_vector_fields, reader, fields)),
+                read_outcome(partial(each, reader)),
+            )
+
+    def test_a_string_or_its_length_cut_short_falls_back_by_item_index(self) -> None:
+        fields = FixedFields(
+            2, "h", string=True, layout=TableLayout(offset_type="uint8")
+        )
+        data = bytearray(
+            write_vector_tables(TableLayout.DEFAULT, fields, [(1, "a"), (2, "bc")])
+        )
+        # The second item starts at 22, after a first item of six bytes.
+        # Its two offsets, scalar and string length take five bytes.
+        for remaining in (0, 4, 5, 6):
+            data[12:16] = (18 + remaining).to_bytes(4, "little")
+            reader = TableReader(data)
+            self.assertIsNone(reader.get_vector_fields(4, fields))
+            items = reader.iter_vector_fields(4, fields, _read_by_hand, by_index=True)
+            self.assertEqual(list(items), [(1, "a"), ("read", 1)])
+
+    def test_a_fixed_item_must_fit_even_when_its_vector_has_wider_offsets(self) -> None:
+        fields = FixedFields(
+            2, "h", string=True, layout=TableLayout(offset_type="uint8")
+        )
+        for length in (250, 251, 256):
+            values = [(1, "x" * length)]
+            if length == 250:
+                data = write_vector_tables(TableLayout.DEFAULT, fields, values)
+                self.assertEqual(read_vector_fields(TableReader(data), fields), values)
+            else:
+                with self.assertRaises(BuildError):
+                    write_vector_tables(TableLayout.DEFAULT, fields, values)
 
     @given(binary(max_size=64), integers(-4, 70), sampled_from(OFFSET_TYPES))
     def test_reads_a_vector_of_arbitrary_bytes_as_each_item_alone(

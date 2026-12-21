@@ -32,7 +32,7 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
  * The header and offset type of a table. A format creates its layout once
  * and passes it to both the `TableBuilder` that writes the table and the
  * `TableReader` that reads it, so that the two can't disagree. Nested tables
- * use {@link TableLayout.DEFAULT}.
+ * have their own offset type and usually no header.
  *
  * A layout with a version is the layout of that version of the format: its
  * writers write the version, and its readers read tables of any version,
@@ -283,8 +283,9 @@ export function assertAlignment(alignment: ElementSize): void {
  * `alignment`, which is 1, 2, 4 or 8
  */
 export function padding(offset: number, alignment: ElementSize): number {
-    const remainder = offset % alignment;
-    return remainder === 0 ? 0 : alignment - remainder;
+    // Only the low three bits matter, even past 2^31. A remainder by the
+    // vector's alignment costs a division per item when it isn't constant.
+    return -offset & (alignment - 1);
 }
 
 /**

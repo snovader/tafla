@@ -106,13 +106,16 @@ std::size_t default_alignment(const Nested& nested) {
 
 /// The multiple of bytes from the start of its table that a field starts at,
 /// after its count when it's an array: an array's alignment, a nested table's
-/// alignment, and 1 for any other
+/// alignment, a vector's item alignment, and 1 for any other
 std::size_t alignment_of(const Field& field) {
     if (const auto value = value_of(field); value && value->array) {
         return value->alignment;
     }
     if (const auto* table = std::get_if<TableField>(&field.value)) {
         return table->alignment ? alignment_bytes(*table->alignment) : default_alignment(table->nested);
+    }
+    if (const auto* vector = std::get_if<VectorField>(&field.value)) {
+        return alignment_bytes(vector->alignment);
     }
     return 1;
 }
@@ -121,7 +124,13 @@ std::size_t alignment_of(const Field& field) {
 /// array's elements, after its count, and a nested table's start
 std::size_t padding_of(const Field& field, std::size_t end, std::size_t width) {
     const auto value = value_of(field);
-    const std::size_t start = value && value->array ? end + width : end;
+    std::size_t start = value && value->array ? end + width : end;
+    if (const auto* vector = std::get_if<VectorField>(&field.value)) {
+        if (vector->items.empty()) {
+            return 0;
+        }
+        start += (vector->items.size() + 1) * width;
+    }
     const std::size_t alignment = alignment_of(field);
     return (alignment - start % alignment) % alignment;
 }
@@ -214,7 +223,9 @@ void find_tables(std::span<const std::uint8_t> bytes, const Table& table,
         } else if (const auto* vector = std::get_if<VectorField>(&field.value)) {
             // The items follow the count and the ends
             auto end = position + (vector->items.size() + 1) * width;
+            const auto alignment = alignment_bytes(vector->alignment);
             for (const auto& item : vector->items) {
+                end += (alignment - end % alignment) % alignment;
                 end += find_nested(bytes, end, item, tables);
             }
             length = end - position;
@@ -327,7 +338,14 @@ RC_GTEST_PROP(Format, ValuesAreLittleEndian, ()) {
 
                 auto end = (vector->items.size() + 1) * width;
                 for (std::size_t index = 0; index < vector->items.size(); ++index) {
+                    const auto alignment = alignment_bytes(vector->alignment);
+                    RC_ASSERT((field.position + end) % alignment == 0);
                     end += to_bytes(vector->items[index].table).size();
+                    if (index + 1 < vector->items.size()) {
+                        const auto padding = (alignment - (field.position + end) % alignment) % alignment;
+                        RC_ASSERT(range(value, end, end + padding) == std::vector<std::uint8_t>(padding));
+                        end += padding;
+                    }
 
                     const auto position = (index + 1) * width;
                     RC_ASSERT(range(value, position, position + width) == slot_bytes(end, width));

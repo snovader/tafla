@@ -24,8 +24,7 @@ extension Table {
 
     /// Sizes the table, and writes the fields of `written`, or its own, into
     /// the bytes that it sized. The tables nested in them are written in
-    /// place, so they must have no header and the root's offset type, as
-    /// `nestedInPlace()` makes them.
+    /// place, so they must have no header. Each keeps its own offset type.
     func write(as written: Table? = nil) throws(BuildError) -> [UInt8] {
         let fields = (written ?? self).fields
 
@@ -36,9 +35,8 @@ extension Table {
         }
     }
 
-    /// The table with every table nested in it made one that a `TableWriter`
-    /// writes in place: from its builder, without a header, and with the
-    /// root's offset type
+    /// The table with every nested table set from a builder, without a
+    /// header and with the root's offset type
     func nestedInPlace() -> Table {
         let layout = headerless(layout.offsetType)
         return Table(
@@ -57,7 +55,7 @@ extension Field {
 
         switch self {
         case .table(let nested, let alignment): return .table(inPlace(nested), alignment: alignment)
-        case .vector(let items): return .vector(items.map(inPlace))
+        case .vector(let items, let alignment): return .vector(items.map(inPlace), alignment: alignment)
         default: return self
         }
     }
@@ -109,9 +107,10 @@ extension TableSizer {
         case .table(let nested, _):
             addTable(alignment: field.tableAlignment)
             add(nested: nested.table)
-        case .vector(let items):
+        case .vector(let items, let alignment):
             addVector(count: items.count)
             for item in items {
+                addTable(alignment: alignment)
                 add(nested: item.table)
             }
         case .stringVector(let utf8): addStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
@@ -120,7 +119,7 @@ extension TableSizer {
 
     /// Adds the fields of a nested table or vector item
     mutating func add(nested table: Table) {
-        let parent = startTable(fields: table.fields.count)
+        let parent = startTable(fields: table.fields.count, offsetType: table.layout.offsetType)
         for field in table.fields {
             add(field)
         }
@@ -169,11 +168,11 @@ extension TableWriter {
         case .table(let nested, _):
             setTable(index, alignment: field.tableAlignment)
             write(nested: nested.table)
-        case .vector(let items):
-            let vector = setVector(index, count: items.count)
+        case .vector(let items, let alignment):
+            let vector = setVector(index, count: items.count, alignment: alignment)
             for (item, nested) in items.enumerated() {
                 write(nested: nested.table)
-                setItemEnd(vector, item: item)
+                setItemEnd(vector, item: item, count: items.count, alignment: alignment)
             }
         case .stringVector(let utf8): setStringVector(index, utf8.map { String(decoding: $0, as: UTF8.self) })
         }
@@ -181,7 +180,7 @@ extension TableWriter {
 
     /// Writes the fields of a nested table or vector item
     mutating func write(nested table: Table) {
-        let parent = startTable(fields: table.fields.count)
+        let parent = startTable(fields: table.fields.count, offsetType: table.layout.offsetType)
         for (index, field) in table.fields.enumerated() {
             set(index, field)
         }

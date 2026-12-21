@@ -14,6 +14,12 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.SetVector(items, alignment)` aligns each table in a
+  vector. Padding counts towards the parent. `SetVector(items)` keeps
+  its unpadded layout.
+- `Vector.GetTable()` and `Tables()` return the bytes of a headerless
+  table in place for the parent's offset type and up to the item's end
+  for a different one.
 - `TableWriter.ReserveFixedVector()` writes a vector's count and
   reserves its ends and its fixed-size tables in two spans.
 - `TableBuilder.WrittenBytes()` returns a read-only span over the finished

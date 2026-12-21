@@ -73,8 +73,9 @@ and then the fields in the order they were set:
   `UInt32`, to as long as a .NET array can be, `Array.MaxLength` bytes, about
   2 GiB rather than the offsets' 4 GiB. The default `TableLayout` has no
   header and `UInt32` offsets, and `OffsetType.UInt32` is 0 so that it does.
-- Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -88,6 +89,10 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  `Vector.GetTable(i, offsetType)` chooses between these bytes and
+  `Get(i)`'s for a headerless item with another offset type.
+  `SetVector(pages, alignment: 8)` aligns each item to 8 from the table's
+  start. By default items follow each other without padding.
 - A vector of strings is a vector whose items are strings' UTF-8, without a
   count of their own, one after another without padding, so a
   `StringVector`'s indexer finds any string from two ends too. It takes each
@@ -225,8 +230,8 @@ so its setters throw as that builder's would. A table recorded in place has
 no header and its parent's offset type, and is padded as `SetTable()` pads a
 builder, to the largest alignment of its arrays and nested tables. That's
 known once its fields are set, so a table that needs padding is moved by those
-few bytes once `fill` returns. A vector's items aren't padded, so they're
-never moved.
+few bytes once `fill` returns. Items set through `fill` follow one another
+without padding, so they're never moved.
 
 `TableBuilder.Item` is a `ref struct`, valid only while `fill` runs, which
 keeps a lambda from capturing it. The builder is used only through it

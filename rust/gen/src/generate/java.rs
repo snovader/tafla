@@ -14,8 +14,8 @@ use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_sp
 use super::{GeneratedFile, JavaPackage, Options};
 use crate::check::{MAX_JAVA_PARAMETER_SLOTS, java_parameter_slots};
 use crate::model::{
-    Added, Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, OffsetType, Presence,
-    Scalar, ScalarValue, Schema,
+    Added, Definition, Enum, EnumValue, Field, FieldType, ItemBounds, Kind, Layout, OffsetType,
+    Presence, Scalar, ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -89,11 +89,11 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
         let mut writer = start();
         match definition.kind {
             Kind::Message(layout) => {
-                imports(&mut writer, runtime, schema, definition, Some(layout));
+                imports(&mut writer, runtime, schema, index, Some(layout));
                 message(&mut writer, schema, definition, layout);
             }
-            Kind::Table => {
-                imports(&mut writer, runtime, schema, definition, None);
+            Kind::Table(_) => {
+                imports(&mut writer, runtime, schema, index, None);
                 table(&mut writer, schema, index);
             }
             Kind::Struct(_) => {
@@ -118,7 +118,7 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
             let view = if definition.is_struct() {
                 struct_array_view(&mut writer, runtime, definition)
             } else {
-                vector_view(&mut writer, runtime, definition)
+                vector_view(&mut writer, runtime, definition, schema.item_bounds(index))
             };
             files.push(file(&view, writer.finish()));
         }
@@ -199,7 +199,12 @@ fn enum_value(value: &EnumValue) -> (String, Vec<String>) {
 /// The view of a vector of a table, a lazy `List` whose `get()` reads an
 /// item from its end and the end of the item before it, checked against the
 /// count that the view read once, and returns the view's class name
-fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) -> String {
+fn vector_view(
+    writer: &mut CodeWriter,
+    runtime: &str,
+    definition: &Definition,
+    bounds: ItemBounds,
+) -> String {
     let table = &definition.name;
     let name = format!("{table}Vector");
 
@@ -244,13 +249,21 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
     ]));
     writer.line("@Override");
     writer.open(format!("public {table} get(int index) {{"));
-    writer.line(format!(
-        "return new {table}(reader, reader.getVectorItemOffset(position, size, index));"
-    ));
+    if bounds == ItemBounds::InPlace {
+        writer.line(format!(
+            "return new {table}(reader, reader.getVectorItemOffset(position, size, index));"
+        ));
+    } else {
+        writer.line("var item = reader.getVectorItemOffset(position, size, index);");
+        writer.line("var end = reader.getVectorItemEnd(position, index, item);");
+        writer.line(format!(
+            "return new {table}(reader.forVectorItem({table}.OFFSETS, end), item);"
+        ));
+    }
     writer.close("}");
     writer.blank();
 
-    vector_iterator(writer, table);
+    vector_iterator(writer, table, bounds);
     writer.close("}");
 
     name
@@ -259,7 +272,7 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
 /// A vector view's `iterator()`, which carries each item's end to the next
 /// item as its start, so that it reads one end for each item, where `get()`
 /// reads two
-fn vector_iterator(writer: &mut CodeWriter, table: &str) {
+fn vector_iterator(writer: &mut CodeWriter, table: &str, bounds: ItemBounds) {
     writer.lines(&javadoc(&[
         "{@return an iterator of the items in order}, which reads each item's end once, as the"
             .to_owned(),
@@ -297,7 +310,13 @@ fn vector_iterator(writer: &mut CodeWriter, table: &str) {
     writer.line("var item = start;");
     writer.line("start = reader.getVectorItemEnd(position, index++, item);");
     writer.blank();
-    writer.line(format!("return new {table}(reader, item);"));
+    if bounds == ItemBounds::InPlace {
+        writer.line(format!("return new {table}(reader, item);"));
+    } else {
+        writer.line(format!(
+            "return new {table}(reader.forVectorItem({table}.OFFSETS, start), item);"
+        ));
+    }
     writer.close("}");
     writer.close("};");
     writer.close("}");
@@ -373,9 +392,10 @@ fn imports(
     writer: &mut CodeWriter,
     runtime: &str,
     schema: &Schema,
-    definition: &Definition,
+    index: usize,
     layout: Option<Layout>,
 ) {
+    let definition = schema.definition(index);
     let has = |predicate: fn(FieldType) -> bool| {
         definition
             .fields
@@ -399,7 +419,9 @@ fn imports(
     if has_view || layout.is_some_and(|layout| layout.version.is_some()) {
         names.push("DecodeException");
     }
-    if layout.is_some_and(|layout| layout.offset_type != OffsetType::Uint32) {
+    if schema.changes_offsets(index)
+        || layout.is_some_and(|layout| layout.offset_type != OffsetType::Uint32)
+    {
         names.push("OffsetType");
     }
     // The getter of a vector of strings returns the runtime's view
@@ -751,6 +773,12 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
         "public static final int ALIGNMENT = {};",
         schema.table_alignment(index)
     ));
+    if schema.changes_offsets(index) {
+        let offsets = definition.offset_type().name().to_ascii_uppercase();
+        writer.line(format!(
+            "static final OffsetType OFFSETS = OffsetType.{offsets};"
+        ));
+    }
     writer.blank();
     writer.line("private final TableReader reader;");
     writer.line("private final int position;");
@@ -761,7 +789,7 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
     writer.close("}");
     writer.blank();
 
-    nested_size_and_write(writer, schema, definition);
+    nested_size_and_write(writer, schema, index);
     getters(writer, schema, definition, false);
     writer.blank();
     fields_record(writer, schema, definition);
@@ -769,9 +797,18 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
 }
 
 /// The static methods with which a parent sizes and writes a nested table
-fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
+fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+    let definition = schema.definition(index);
     let name = &definition.name;
     let fields = definition.fields.len();
+    let (start, end) = if schema.changes_offsets(index) {
+        (
+            format!("startTableWithOffsets({fields}, OFFSETS)"),
+            "endTableWithOffsets",
+        )
+    } else {
+        (format!("startTable({fields})"), "endTable")
+    };
 
     writer.lines(&javadoc(&[
         format!(
@@ -781,9 +818,9 @@ fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, definition: &
         "vector that holds it".to_owned(),
     ]));
     writer.open("public static void size(TableSizer sizer, Fields fields) {");
-    writer.line(format!("var parent = sizer.startTable({fields});"));
+    writer.line(format!("var parent = sizer.{start};"));
     sizes(writer, schema, definition);
-    writer.line("sizer.endTable(parent);");
+    writer.line(format!("sizer.{end}(parent);"));
     writer.close("}");
     writer.blank();
 
@@ -795,9 +832,9 @@ fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, definition: &
         "field or vector that holds it".to_owned(),
     ]));
     writer.open("public static void write(TableWriter writer, Fields fields) {");
-    writer.line(format!("var parent = writer.startTable({fields});"));
+    writer.line(format!("var parent = writer.{start};"));
     writes(writer, schema, definition);
-    writer.line("writer.endTable(parent);");
+    writer.line(format!("writer.{end}(parent);"));
     writer.close("}");
 }
 
@@ -1152,6 +1189,9 @@ fn size(writer: &mut CodeWriter, schema: &Schema, field: &Field) {
             let table = &schema.definition(index).name;
             writer.line(format!("sizer.addVector({value}.size());"));
             writer.open(format!("for (var item : {value}) {{"));
+            if let Some(alignment) = schema.item_alignment(field) {
+                writer.line(format!("sizer.addTable({alignment});"));
+            }
             writer.line(format!("{table}.size(sizer, item);"));
             writer.close("}");
             return;
@@ -1238,21 +1278,36 @@ fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field) 
             let table = &schema.definition(table_index).name;
             let vector = format!("vector{index}");
             let written = format!("written{index}");
-            writer.statement(
-                &STYLE,
-                &format!("var {vector} = "),
-                &call(
+            let alignment = schema.item_alignment(field);
+            let start = if let Some(alignment) = alignment {
+                writer.line(format!("var count{index} = {value}.size();"));
+                call(
+                    "writer.setVectorAligned",
+                    vec![
+                        position,
+                        text(format!("count{index}")),
+                        text(alignment.to_string()),
+                    ],
+                )
+            } else {
+                call(
                     "writer.setVector",
                     vec![position, text(format!("{value}.size()"))],
-                ),
-                ";",
-            );
+                )
+            };
+            writer.statement(&STYLE, &format!("var {vector} = "), &start, ";");
             // Iterated rather than indexed, since get() of a List without
             // random access, such as a LinkedList, walks the list
             writer.line(format!("var {written} = 0;"));
             writer.open(format!("for (var item : {value}) {{"));
             writer.line(format!("{table}.write(writer, item);"));
-            writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
+            if let Some(alignment) = alignment {
+                writer.line(format!(
+                    "writer.setItemEndAligned({vector}, {written}++, count{index}, {alignment});"
+                ));
+            } else {
+                writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
+            }
             writer.close("}");
             return;
         }
@@ -1311,7 +1366,7 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
             &offset,
             missing,
         );
-        read(writer, schema, field, &read_offset);
+        read(writer, schema, definition, field, &read_offset);
         writer.close("}");
 
         if let FieldType::Array(scalar) = field.field_type {
@@ -1324,7 +1379,13 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
 }
 
 /// The statement that returns a field's value from its position, `offset`
-fn read(writer: &mut CodeWriter, schema: &Schema, field: &Field, offset: &str) {
+fn read(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    parent: &Definition,
+    field: &Field,
+    offset: &str,
+) {
     match field.field_type {
         // The runtime's view, which reads each string when it's asked for, as
         // the views of vectors of tables read their items
@@ -1354,9 +1415,19 @@ fn read(writer: &mut CodeWriter, schema: &Schema, field: &Field, offset: &str) {
         FieldType::String => writer.line(format!("return reader.getString({offset});")),
         FieldType::Struct(index) => {
             let structure = &schema.definition(index).name;
-            writer.line(format!(
-                "return {structure}.read(reader.bytes(), {offset});"
-            ));
+            if parent.is_table() {
+                // A table can be within a vector item that ends before the backing array.
+                let view = call(
+                    "reader.getStruct",
+                    vec![text(offset), text(format!("{structure}.SIZE"))],
+                );
+                let read = call(format!("{structure}.readUnchecked"), vec![view, text("0")]);
+                writer.statement(&STYLE, "return ", &read, ";");
+            } else {
+                writer.line(format!(
+                    "return {structure}.read(reader.bytes(), {offset});"
+                ));
+            }
         }
         // The view, which reads each item when it's asked for, so that a
         // reader of some items doesn't read the others, and C2's escape
@@ -1369,8 +1440,18 @@ fn read(writer: &mut CodeWriter, schema: &Schema, field: &Field, offset: &str) {
             ));
         }
         FieldType::Table(table) => {
-            let table = &schema.definition(table).name;
-            writer.line(format!("return new {table}(reader, {offset});"));
+            let nested = schema.definition(table);
+            let table = &nested.name;
+            if parent.offset_type() == nested.offset_type() {
+                writer.line(format!("return new {table}(reader, {offset});"));
+            } else {
+                let reader = call(
+                    "reader.withOffsetType",
+                    vec![text(format!("{table}.OFFSETS"))],
+                );
+                let read = call(format!("new {table}"), vec![reader, text(offset)]);
+                writer.statement(&STYLE, "return ", &read, ";");
+            }
         }
     }
 }

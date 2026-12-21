@@ -16,12 +16,12 @@ use std::fmt::Display;
 use std::ops::Range;
 
 use super::fixed::{FixedPrefix, FixedSizes};
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, Expr, Style, call, closure, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
+    ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's crate, unless [`Options::runtime`] names another
@@ -112,7 +112,7 @@ pub fn generate(
         writer.blank();
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
             Kind::Struct(_) => generator.structure(&mut writer, definition),
         }
         if !definition.is_struct() {
@@ -127,7 +127,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, definition);
             } else {
-                vector_view(&mut writer, definition);
+                vector_view(&mut writer, definition, schema.item_bounds(index));
             }
         }
     }
@@ -177,9 +177,7 @@ impl Generator<'_> {
         let has_messages = definitions
             .iter()
             .any(|definition| matches!(definition.kind, Kind::Message(_)));
-        let has_nested = definitions
-            .iter()
-            .any(|definition| definition.kind == Kind::Table);
+        let has_nested = definitions.iter().any(Definition::is_table);
         // Whole messages are written without a sizer, into a writer's bytes
         let has_whole = self.wholes.iter().any(Option::is_some);
         let has_sized = definitions
@@ -197,9 +195,7 @@ impl Generator<'_> {
                 )
             });
         let has_offset_type = definitions.iter().any(|definition| {
-            definition
-                .layout()
-                .is_some_and(|layout| layout.offset_type != OffsetType::Uint32)
+            !definition.is_struct() && definition.offset_type() != OffsetType::Uint32
         });
         let has_structs = definitions.iter().any(Definition::is_struct);
         let has_vector = definitions
@@ -219,7 +215,7 @@ impl Generator<'_> {
         if has_array_view {
             names.push("ArrayView");
         }
-        if has_messages {
+        if has_messages || (0..definitions.len()).any(|index| self.fixed.checks_lengths(index)) {
             names.push("BuildError");
         }
         names.push("DecodeError");
@@ -283,7 +279,7 @@ impl Generator<'_> {
         definitions.any(|(index, definition)| {
             let inline = match definition.kind {
                 Kind::Message(_) => self.wholes[index].is_some(),
-                Kind::Table => self.fixed.table(index).is_some(),
+                Kind::Table(_) => self.fixed.table(index).is_some(),
                 Kind::Struct(_) => true,
             };
             let mut types = definition.fields.iter().map(|field| field.field_type);
@@ -387,6 +383,10 @@ impl Generator<'_> {
         writer.blank();
 
         open_reader_impl(writer, definition);
+        if definition.offset_type() != OffsetType::Uint32 {
+            layout_constant(writer, Layout::nested(definition.offset_type()), "");
+            writer.blank();
+        }
         rust_doc(
             writer,
             &[
@@ -649,7 +649,7 @@ impl Generator<'_> {
             }
             match definition.kind {
                 Kind::Message(layout) => self.serialize(writer, index, layout, &generic),
-                Kind::Table => {
+                Kind::Table(_) => {
                     self.alignment(writer, index);
                     writer.blank();
                     self.size_and_write(writer, index, &generic);
@@ -662,7 +662,7 @@ impl Generator<'_> {
 
         // The alignment doesn't depend on the items' types, so it's the
         // default's, which `<Name>Fields::ALIGNMENT` finds without them
-        if definition.kind == Kind::Table {
+        if definition.is_table() {
             writer.open(format!("impl {name}Fields<'_> {{"));
             self.alignment(writer, index);
             writer.close("}");
@@ -686,7 +686,7 @@ impl Generator<'_> {
         writer.indent();
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, index, layout, &generic),
-            Kind::Table => self.size_and_write(writer, index, &generic),
+            Kind::Table(_) => self.size_and_write(writer, index, &generic),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -793,8 +793,12 @@ impl Generator<'_> {
         docs.extend(error_doc(
             "a [`BuildError`]",
             &format!(
-                "if it's longer than its offset type, `{}`, addresses",
-                layout.offset_type.name()
+                "if it's {}",
+                length_error(
+                    definition,
+                    &self.fixed,
+                    &format!("`{}`", layout.offset_type.name())
+                )
             ),
         ));
         rust_doc(writer, &docs);
@@ -877,13 +881,51 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        let checked = self.fixed.checks_lengths(index);
+        if checked {
+            rust_doc(
+                writer,
+                &[
+                    "",
+                    "# Errors",
+                    "",
+                    "Returns a [`BuildError`] if a nested table exceeds its offset type.",
+                ]
+                .map(str::to_owned),
+            );
+        }
         if !sized_by_values {
             writer.line("#[allow(clippy::unused_self)]");
         }
-        writer.open("pub fn size(&self, sizer: &mut TableSizer) {");
-        writer.line(format!("let parent = sizer.start_table({fields});"));
-        self.sizes(writer, definition, generic, "sizer");
-        writer.line("sizer.end_table(parent);");
+
+        let changes = self.schema.changes_offsets(index);
+        let argument = if changes { "parent" } else { "sizer" };
+        let result = if checked {
+            " -> Result<(), BuildError>"
+        } else {
+            ""
+        };
+        writer.open(format!(
+            "pub fn size(&self, {argument}: &mut TableSizer){result} {{"
+        ));
+        if changes {
+            let layout = if definition.offset_type() == OffsetType::Uint32 {
+                "TableLayout::DEFAULT".to_owned()
+            } else {
+                format!("{name}::LAYOUT")
+            };
+            let sizer = call("TableSizer::new", vec![text(&fields), text(layout)]);
+            writer.statement(&STYLE, "let mut sizer = ", &sizer, "?;");
+            self.sizes(writer, definition, generic, "&mut sizer");
+            writer.line("parent.add_table_bytes(1, sizer.byte_length()?);");
+        } else {
+            writer.line(format!("let parent = sizer.start_table({fields});"));
+            self.sizes(writer, definition, generic, "sizer");
+            writer.line("sizer.end_table(parent);");
+        }
+        if checked {
+            writer.line("Ok(())");
+        }
         writer.close("}");
         writer.blank();
 
@@ -895,7 +937,16 @@ impl Generator<'_> {
             )],
         );
         writer.open("pub fn write(&self, writer: &mut TableWriter) {");
-        writer.line(format!("let parent = writer.start_table({fields});"));
+        if changes {
+            let offsets = text(format!("OffsetType::{:?}", definition.offset_type()));
+            let start = call(
+                "writer.start_table_with_offsets",
+                vec![text(fields), offsets],
+            );
+            writer.statement(&STYLE, "let parent = ", &start, ";");
+        } else {
+            writer.line(format!("let parent = writer.start_table({fields});"));
+        }
         self.writes(writer, definition, generic, "writer");
         writer.line("writer.end_table(parent);");
         writer.close("}");
@@ -974,10 +1025,11 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
+        let width_type = offset_type_name(definition.offset_type());
         for (index, &position) in prefix.positions().iter().enumerate() {
             let slot = prefix.slot(index);
             writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{}_u32.to_le_bytes());",
+                "bytes[{}..{}].copy_from_slice(&{}_{width_type}.to_le_bytes());",
                 integer(&slot),
                 integer(&(slot + prefix.width())),
                 integer(&position)
@@ -1020,7 +1072,7 @@ impl Generator<'_> {
         for (field, generic) in definition.fields.iter().zip(generic) {
             let value = format!("self.{}", identifier(&field.name));
             if !field.optional {
-                self.size(writer, field.field_type, generic.as_ref(), &value, sizer);
+                self.size(writer, field, generic.as_ref(), &value, sizer);
                 continue;
             }
 
@@ -1038,7 +1090,7 @@ impl Generator<'_> {
                     option_of(field, &value)
                 ));
             }
-            self.size(writer, field.field_type, generic.as_ref(), "value", sizer);
+            self.size(writer, field, generic.as_ref(), "value", sizer);
             writer.close("}");
         }
     }
@@ -1047,12 +1099,12 @@ impl Generator<'_> {
     fn size(
         &self,
         writer: &mut CodeWriter,
-        field_type: FieldType,
+        field: &Field,
         generic: Option<&GenericField>,
         value: &str,
         sizer: &str,
     ) {
-        let (method, arguments) = match field_type {
+        let (method, arguments) = match field.field_type {
             FieldType::Scalar(scalar) => (format!("add_{}", method_type(scalar)), vec![]),
             FieldType::Array(scalar) => (
                 format!("add_{}_array", method_name(scalar)),
@@ -1086,7 +1138,11 @@ impl Generator<'_> {
                     &STYLE,
                     "",
                     &call(format!("{value}.size"), vec![text(sizer)]),
-                    ";",
+                    if self.fixed.checks_lengths(index) {
+                        "?;"
+                    } else {
+                        ";"
+                    },
                 );
                 return;
             }
@@ -1109,7 +1165,16 @@ impl Generator<'_> {
                 } else {
                     writer.open(format!("for fields in {value} {{"));
                 }
-                writer.line(format!("fields.size({sizer});"));
+                if let Some(alignment) = self.schema.item_alignment(field) {
+                    let variant = alignment_variant(alignment);
+                    writer.line(format!("sizer.add_table(Alignment::{variant});"));
+                }
+                let check = if self.fixed.checks_lengths(table) {
+                    "?"
+                } else {
+                    ""
+                };
+                writer.line(format!("fields.size({sizer}){check};"));
                 writer.close("}");
                 return;
             }
@@ -1224,28 +1289,8 @@ impl Generator<'_> {
                 )
             }
             FieldType::Vector(_) => {
-                let count = text(format!("{value}.len()"));
-                writer.statement(
-                    &STYLE,
-                    "let vector = ",
-                    &call("writer.set_vector", vec![position, count]),
-                    ";",
-                );
-                if let Some(generic) = generic {
-                    writer.open(format!(
-                        "for (index, item) in {value}.iter().enumerate() {{"
-                    ));
-                    writer.line(format!("let fields: {} = item.into();", generic.item));
-                    writer.line(format!("fields.write({table_writer});"));
-                    writer.line("writer.set_item_end(vector, index);");
-                } else {
-                    writer.open(format!(
-                        "for (item, fields) in {value}.iter().enumerate() {{"
-                    ));
-                    writer.line(format!("fields.write({table_writer});"));
-                    writer.line("writer.set_item_end(vector, item);");
-                }
-                writer.close("}");
+                let alignment = self.schema.item_alignment(field).map(alignment_variant);
+                write_vector(writer, position, generic, value, table_writer, alignment);
                 return;
             }
         };
@@ -1261,7 +1306,7 @@ impl Generator<'_> {
         // Each getter reads with a reader in the table's layout, a constant,
         // rather than one that the reader holds, so that its reads compile
         // for that layout's offset type wherever the reader is passed
-        let reader = if is_root {
+        let reader = if is_root || definition.offset_type() != OffsetType::Uint32 {
             "let reader = TableReader::new(self.bytes, Self::LAYOUT);"
         } else {
             "let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);"
@@ -1565,6 +1610,53 @@ impl Generator<'_> {
             FieldType::StringVector => "&'a [&'a str]".to_owned(),
         }
     }
+}
+
+/// Writes a vector of variable-length tables, aligning each before it is
+/// written and including the padding of the next one in this one's end.
+fn write_vector(
+    writer: &mut CodeWriter,
+    position: Expr,
+    generic: Option<&GenericField>,
+    value: &str,
+    table_writer: &str,
+    alignment: Option<&str>,
+) {
+    let count = text(format!("{value}.len()"));
+    let start = match alignment {
+        Some(align) => call(
+            "writer.set_vector_aligned",
+            vec![position, count, text(format!("Alignment::{align}"))],
+        ),
+        None => call("writer.set_vector", vec![position, count]),
+    };
+    writer.statement(&STYLE, "let vector = ", &start, ";");
+    let item = if let Some(generic) = generic {
+        writer.open(format!(
+            "for (index, item) in {value}.iter().enumerate() {{"
+        ));
+        writer.line(format!("let fields: {} = item.into();", generic.item));
+        "index"
+    } else {
+        writer.open(format!(
+            "for (item, fields) in {value}.iter().enumerate() {{"
+        ));
+        "item"
+    };
+    writer.line(format!("fields.write({table_writer});"));
+    let end = match alignment {
+        Some(align) => call(
+            "writer.set_item_end_aligned",
+            vec![
+                text("vector"),
+                text(item),
+                text(format!("Alignment::{align}")),
+            ],
+        ),
+        None => call("writer.set_item_end", vec![text("vector"), text(item)]),
+    };
+    writer.statement(&STYLE, "", &end, ";");
+    writer.close("}");
 }
 
 /// The expression of an optional field's `Option`, of the fields struct's
@@ -2080,7 +2172,7 @@ fn layout_constant(writer: &mut CodeWriter, layout: Layout, generics: &str) {
 
 /// The view of a vector of a table, which reads each item when it's asked
 /// for, from the item's end and the end of the item before it
-fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
+fn vector_view(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
     let table = &definition.name;
     let item = format!("Result<{table}<'a>, DecodeError>");
 
@@ -2113,7 +2205,32 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
         &["&self", "index: usize"],
         &format!("Option<{item}>"),
     );
-    writer.line("self.vector.get_in_place(index).map(Self::item)");
+    let offset_type = definition.offset_type();
+    let (get, iter, docs) = match bounds {
+        ItemBounds::InPlace => (
+            "get_in_place(index)".to_owned(),
+            "iter_in_place()".to_owned(),
+            "Reads an item in place, from its bytes and those after it in the message",
+        ),
+        ItemBounds::Bounded => (
+            "get(index)".to_owned(),
+            "iter()".to_owned(),
+            "Reads an item within its end",
+        ),
+        ItemBounds::ByOffsetType => (
+            format!("get_table(index, OffsetType::{offset_type:?})"),
+            format!("tables(OffsetType::{offset_type:?})"),
+            "Reads an item in place only when it has its parent's offset type",
+        ),
+    };
+    if bounds == ItemBounds::ByOffsetType {
+        writer.open("self.vector");
+        writer.line(format!(".{get}"));
+        writer.line(".map(Self::item)");
+        writer.dedent();
+    } else {
+        writer.line(format!("self.vector.{get}.map(Self::item)"));
+    }
     writer.close("}");
     writer.blank();
 
@@ -2127,14 +2244,11 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
         &["&self"],
         &format!("impl ExactSizeIterator<Item = {item}> + use<'a>"),
     );
-    writer.line("self.vector.iter_in_place().map(Self::item)");
+    writer.line(format!("self.vector.{iter}.map(Self::item)"));
     writer.close("}");
     writer.blank();
 
-    rust_doc(
-        writer,
-        &["Reads an item in place, from its bytes and those after it in the message".to_owned()],
-    );
+    rust_doc(writer, &[docs.to_owned()]);
     open_method(
         writer,
         "fn item",

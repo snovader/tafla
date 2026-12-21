@@ -97,6 +97,7 @@ type Target interface {
 	SetTable(table tafla.NestedTable) error
 	SetTableAligned(table tafla.NestedTable, alignment tafla.Alignment) error
 	SetVector(items ...tafla.NestedTable) error
+	SetVectorAligned(alignment tafla.Alignment, items ...tafla.NestedTable) error
 	SetTableFunc(fields int, fill func(table tafla.Item) error) error
 	SetVectorFunc(count, fields int, fill func(index int, item tafla.Item) error) error
 }
@@ -196,19 +197,22 @@ func set(target Target, field Field, inPlace func(Nested) bool) error {
 		}
 		return target.SetTable(table)
 	case Vector:
-		if inPlace != nil && value.allInPlace(inPlace) {
-			return target.SetVectorFunc(len(value), value.itemFields(), func(index int, item tafla.Item) error {
-				return setAll(item, value[index].Table.Fields, inPlace)
+		if value.Alignment == 0 && inPlace != nil && value.allInPlace(inPlace) {
+			return target.SetVectorFunc(len(value.Items), value.itemFields(), func(index int, item tafla.Item) error {
+				return setAll(item, value.Items[index].Table.Fields, inPlace)
 			})
 		}
 
-		items := make([]tafla.NestedTable, 0, len(value))
-		for _, nested := range value {
+		items := make([]tafla.NestedTable, 0, len(value.Items))
+		for _, nested := range value.Items {
 			item, err := nested.Build()
 			if err != nil {
 				return err
 			}
 			items = append(items, item)
+		}
+		if value.Alignment != 0 {
+			return target.SetVectorAligned(value.Alignment, items...)
 		}
 		return target.SetVector(items...)
 	default:
@@ -230,7 +234,7 @@ func setAll(target Target, fields []Field, inPlace func(Nested) bool) error {
 // allInPlace returns whether inPlace accepts each item, and they hold as
 // many fields, so that SetVectorFunc records them
 func (v Vector) allInPlace(inPlace func(Nested) bool) bool {
-	for _, item := range v {
+	for _, item := range v.Items {
 		if !inPlace(item) || len(item.Table.Fields) != v.itemFields() {
 			return false
 		}
@@ -242,11 +246,11 @@ func (v Vector) allInPlace(inPlace func(Nested) bool) bool {
 // itemFields returns the number of the first item's fields, or 0 for no
 // items
 func (v Vector) itemFields() int {
-	if len(v) == 0 {
+	if len(v.Items) == 0 {
 		return 0
 	}
 
-	return len(v[0].Table.Fields)
+	return len(v.Items[0].Table.Fields)
 }
 
 // Build builds the table to nest, as its builder or its bytes.

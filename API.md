@@ -51,7 +51,10 @@ and C++'s `sized()`, which return a sized layout.
 
 A vector's items are tables, and each is read either in place, with the reader
 of its parent, or from its own bytes, with a reader of its own layout, as
-`SPEC.md` describes.
+[`SPEC.md`](SPEC.md#reading-nested-tables) describes. The parent writes the
+count and ends in its own offset type. A headerless item of the same offset
+type reads in place. Otherwise the item's end limits all reads of its fields,
+including those of further nested tables.
 
 | Runtime    | Count                         | One item                                                                       | Every item                                                                                 | A view                             |
 | ---------- | ----------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -101,6 +104,37 @@ first.
   for its views' iterators, which read one end for each item. Python's
   `get_vector_fields()` and `iter_vector_fields()` read each item's values in
   one call, for its generated code.
+
+### Choosing an item's layout and alignment
+
+The generated code knows the offset types from the schema. For a table
+shared between different parents, the view can choose the right bounds for
+each parent. The following calls read a headerless item and write a vector
+of builders or bytes whose items start at multiples of 8 from the start of
+the parent.
+
+| Runtime    | Reading an item when its offsets may differ              | Aligning a vector                                |
+| ---------- | -------------------------------------------------------- | ------------------------------------------------ |
+| TypeScript | `getVectorItemReader(position, count, i, layout)`        | `setVector(items, 8)`                            |
+| Python     | `get_vector_item(position, count, i)` for a new reader   | `set_vector(items, alignment=8)`                 |
+| Java       | `forVectorItem(type, end)` at the item's position        | `setVector(items, 8)`                            |
+| Rust       | `get_table(i, offset_type)`, `tables(offset_type)`       | `set_vector_aligned(items, Alignment::Eight)`    |
+| Go         | `GetTable(i, offsetType)`, `Tables(offsetType)`          | `SetVectorAligned(tafla.Align8, items...)`       |
+| C++        | `TableVector<T, item_offset_size>`                       | `set_vector(std::move(items), Alignment::eight)` |
+| Swift      | `item(at: i, offsetType: offsetType)`                    | `setVector(items, alignment: .eight)`            |
+| C#         | `GetTable(i, offsetType)`, `Tables(offsetType)`          | `SetVector(items, alignment: 8)`                 |
+
+In Python, use `get_vector_item()` for a different offset type and
+`get_vector_item_offset()` with the parent reader for the same type.
+In Java, `getVectorItemEnd(position, i, start)` gives the exclusive end
+for `forVectorItem()`. The reader shares the array and its positions.
+
+By default, items follow each other without padding. Use alignment when a
+consumer needs typed slices and the message can start on that boundary in
+memory. Padding before the next item belongs to the preceding item's range.
+When rebuilding a vector from bytes, supply the tables without that padding.
+The [in-place callbacks](#building-tables-in-place) use their parent's offset
+type and write items back to back.
 
 ## Vectors of strings
 

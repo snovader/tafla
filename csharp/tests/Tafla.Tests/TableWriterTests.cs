@@ -604,6 +604,9 @@ public class TableWriterTests
         {
             () => writer.StartTable(-1),
             () => writer.SetVector(0, -1),
+            () => writer.StartTableWithOffsets(-1, OffsetType.UInt8),
+            () => writer.SetVectorAligned(0, -1, 8),
+            () => writer.SetVectorAligned(0, 0, 3),
             () => writer.ReserveFixedVector(0, -1, 0, out _),
             () => writer.ReserveFixedVector(0, 0, -1, out _),
             () => writer.ReserveStruct(0, -1),

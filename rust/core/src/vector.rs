@@ -104,6 +104,43 @@ impl<'a> Vector<'a> {
         Some(bounds.and_then(|(start, end)| self.item_in_place(start, end)))
     }
 
+    /// Reads a headerless table with `offset_type` offsets. Only a table
+    /// of the parent's offset type is read in place. This lets a single
+    /// generated view handle both kinds of parent.
+    ///
+    /// # Errors
+    ///
+    /// `Some(Err(_))` as [`Self::get()`] returns.
+    #[inline]
+    pub fn get_table(
+        &self,
+        index: usize,
+        offset_type: OffsetType,
+    ) -> Option<Result<&'a [u8], DecodeError>> {
+        if self.offset_type == offset_type {
+            self.get_in_place(index)
+        } else {
+            self.get(index)
+        }
+    }
+
+    /// Iterates over the tables that [`Self::get_table()`] reads, reading
+    /// each end once.
+    #[inline]
+    pub fn tables(
+        &self,
+        offset_type: OffsetType,
+    ) -> impl ExactSizeIterator<Item = Result<&'a [u8], DecodeError>> + use<'a> {
+        let vector = *self;
+        self.ends().map(move |(start, end)| {
+            if vector.offset_type == offset_type {
+                vector.item_in_place(start, end)
+            } else {
+                vector.item(start, end)
+            }
+        })
+    }
+
     /// Iterates over the items' bytes, as [`Vector::get()`] returns them,
     /// reading each item's end once
     pub const fn iter(&self) -> Items<'a> {
@@ -358,3 +395,5 @@ impl Iterator for Ends<'_> {
         (remaining, Some(remaining))
     }
 }
+
+impl ExactSizeIterator for Ends<'_> {}

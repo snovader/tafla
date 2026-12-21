@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableReader, type DecodeErrorDetail } from 'tafla';
+import { DecodeError, TableBuilder, TableLayout, TableReader, type DecodeErrorDetail } from 'tafla';
 
 // The conformance suite gives the kind and numbers of each decode error, and
 // these the class, its messages and what only JavaScript's numbers can be
@@ -68,7 +68,7 @@ const TABLE = (() => {
     builder.setString('🦀');
     builder.setStruct(Uint8Array.of(1, 2, 3, 4));
     builder.setStructArray(Uint8Array.of(1, 2, 3, 4), 2, 2);
-    builder.setVector([Uint8Array.of(5), Uint8Array.of(6, 7)]);
+    builder.setVector([Uint8Array.of(1, 5), Uint8Array.of(1, 7)]);
 
     return builder.bytes();
 })();
@@ -80,6 +80,8 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         table.rootOffset(index)
     );
     const count = table.getVectorLength(vector);
+    const item = table.getVectorItemOffset(vector, count, 1);
+    const layout = TableLayout.create({ offsetType: 'uint8' });
 
     return {
         'rootOffset()': () => reader.rootOffset(0),
@@ -95,6 +97,11 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorLength()': () => reader.getVectorLength(vector),
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
+        'getVectorItemBounds()': () => reader.getVectorItemBounds(vector, count, 1, 1),
+        'getVectorItemReader()': () =>
+            reader.getVectorItemReader(vector, count, 1, layout).rootOffset(0),
+        'getTableReader()': () => reader.getTableReader(item, layout).rootOffset(0),
+        'fieldOffsetWithin()': () => reader.fieldOffsetWithin(item, 0, 1, TABLE.length, 1),
         'getVectorOffsets()': () => reader.getVectorOffsets(vector),
         'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
     };

@@ -1,0 +1,15 @@
+table Page (offset_type: int8, version: 1) {
+    values: [float32];
+}
+
+table Label (offset_type: uint16, offset_type: uint32) {
+    name: string;
+}
+
+message Batch {
+    strings: [string] (aligned);
+    single: Page (aligned);
+    arrays: [uint16] (aligned);
+    pages: [Page] (aligned: 4);
+    labels: [Label] (aligned, aligned);
+}

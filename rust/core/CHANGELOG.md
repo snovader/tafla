@@ -14,6 +14,12 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder::set_vector_aligned(items, alignment)` aligns the start of
+  every table in a vector. Padding counts towards the parent's length.
+  `set_vector()` keeps its unpadded layout.
+- Headerless builders can write directly into parents of a different
+  offset type. `Vector::get_table()` selects the bytes for a headerless
+  item by its offset type.
 - `ArrayView::values()` reads the same elements as `iter()` through a
   slice iterator, for collecting transformed elements or combining arrays
   with `zip()`. The named `Iter` and both `IntoIterator` implementations

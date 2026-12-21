@@ -261,6 +261,12 @@ def _vector_item(
     test.assertEqual(among_every, found)
 
     item = _outcome(lambda: list(reader.get_vector_item_bytes(position)[index]))
+    one = _outcome(
+        lambda: list(
+            reader.get_vector_item(position, reader.get_vector_length(position), index)
+        )
+    )
+    test.assertEqual(one, item)
     if found[0] == "error":
         test.assertEqual(item, found)
     return item

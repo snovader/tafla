@@ -14,6 +14,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.setVector(items, alignment)` aligns each table in the vector.
+  Its default of 1 keeps the previous bytes. The parent stores the count, ends
+  and any padding.
+- A headerless builder can write directly into a parent of another offset type.
+  Generated readers can bound an item of a different offset type and its nested
+  fields by the item's end.
 - `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
   into the start of bytes that hold the most that its fields may take, without a
   sizer, and its `finish(layout)`, which writes the header and returns the view

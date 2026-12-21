@@ -1317,3 +1317,189 @@ impl OverflowFields {
         writer.into_bytes()
     }
 }
+
+/// The vector's count and ends are two bytes, each reading's offsets one
+/// and its nested range's four
+#[derive(Clone, Copy, Debug)]
+pub struct Series<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Series<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+
+    /// Reads a [`Series`] from `bytes`
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// A view of the items, which reads each [`Reading`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn readings(&self) -> Result<ReadingVector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        Ok(ReadingVector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+}
+
+/// The fields of a [`Series`], to write
+#[derive(Clone, Debug)]
+pub struct SeriesFields<'a, T = ReadingFields> {
+    /// [`ReadingFields`], or items of any type `T` whose reference converts into them
+    pub readings: &'a [T],
+}
+
+impl<'a, T> SeriesFields<'a, T>
+where
+    &'a T: Into<ReadingFields>,
+{
+    /// Writes a [`Series`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(1, Series::LAYOUT)?;
+        sizer.add_vector(self.readings.len());
+        sizer.add_table_bytes(self.readings.len(), ReadingFields::SIZE);
+
+        let mut writer = sizer.writer()?;
+        writer.set_fixed_vector(0, self.readings, |item| {
+            ReadingFields::to_bytes(&item.into())
+        });
+
+        writer.into_bytes()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Reading<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Reading<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    const fn new(bytes: &'a [u8], position: usize) -> Self {
+        Self { bytes, position }
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn origin(&self) -> Result<Vec2, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.field_offset(self.position, 0)?;
+        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+
+        Vec2::read(bytes)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn range(&self) -> Result<Range<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.field_offset(self.position, 1)?;
+        Ok(Range::new(self.bytes, position))
+    }
+}
+
+/// The fields of a [`Reading`], to write
+#[derive(Clone, Debug)]
+pub struct ReadingFields {
+    pub origin: Vec2,
+    pub range: RangeFields,
+}
+
+impl ReadingFields {
+    /// The alignment that a parent pads a [`Reading`] to: the largest alignment of its
+    /// arrays and nested tables, or 1
+    pub const ALIGNMENT: Alignment = Alignment::One;
+
+    /// The byte length of a [`Reading`]: its offsets and its fields, whose sizes the
+    /// schema fixes, so that its parent writes it whole
+    pub const SIZE: usize = 26;
+
+    /// Adds a [`Reading`] to its parent's sizer, after the field or vector that holds it
+    #[allow(clippy::unused_self)]
+    pub fn size(&self, sizer: &mut TableSizer) {
+        sizer.add_table_bytes(1, Self::SIZE);
+    }
+
+    /// Writes a [`Reading`] where its parent's writer is, after the field or vector that holds it
+    pub fn write(&self, writer: &mut TableWriter) {
+        writer.copy_table(&self.to_bytes());
+    }
+
+    /// The bytes of a [`Reading`], as its parent holds it: its offsets, and then its
+    /// fields at them
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; 26] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0..1].copy_from_slice(&2_u8.to_le_bytes());
+        bytes[1..2].copy_from_slice(&10_u8.to_le_bytes());
+        bytes[2..10].copy_from_slice(&self.origin.to_bytes());
+        bytes[10..26].copy_from_slice(&self.range.to_bytes());
+
+        bytes
+    }
+}
+
+impl From<&Self> for ReadingFields {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
+/// A vector of [`Reading`]s, which reads each item when it's asked for
+#[derive(Clone, Copy, Debug)]
+pub struct ReadingVector<'a> {
+    vector: Vector<'a>,
+}
+
+impl<'a> ReadingVector<'a> {
+    /// The number of items
+    pub const fn len(&self) -> usize {
+        self.vector.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.vector.is_empty()
+    }
+
+    /// Reads item `index`, without reading the others, or returns `None` past the end
+    ///
+    /// # Errors
+    ///
+    /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
+    pub fn get(&self, index: usize) -> Option<Result<Reading<'a>, DecodeError>> {
+        self.vector.get(index).map(Self::item)
+    }
+
+    /// Iterates over the items, reading each item's end once
+    pub fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Result<Reading<'a>, DecodeError>> + use<'a> {
+        self.vector.iter().map(Self::item)
+    }
+
+    /// Reads an item within its end
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Reading<'a>, DecodeError> {
+        Ok(Reading::new(bytes?, 0))
+    }
+}

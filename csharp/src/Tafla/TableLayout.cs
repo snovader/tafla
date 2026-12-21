@@ -11,7 +11,7 @@ namespace Tafla;
 /// </summary>
 /// <remarks>
 /// The default layout, <see cref="Default"/>, has no header slots and the offset type
-/// <see cref="OffsetType.UInt32"/>. Nested tables use it.
+/// <see cref="OffsetType.UInt32"/>. A nested table can have its own offset type.
 /// </remarks>
 /// <example>
 /// <code>

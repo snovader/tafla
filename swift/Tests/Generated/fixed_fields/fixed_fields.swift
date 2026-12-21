@@ -263,7 +263,7 @@ public struct RangeFields: Hashable, Sendable {
 
     /// Adds a `Range` to its parent's sizer, after the field or vector that holds it
     public func add(to sizer: inout TableSizer) {
-        let parent = sizer.startTable(fields: 2)
+        let parent = sizer.startTable(fields: 2, offsetType: .uint32)
         sizer.addUInt32()
         sizer.addUInt32()
         sizer.endTable(parent)
@@ -276,7 +276,7 @@ public struct RangeFields: Hashable, Sendable {
         @inline(__always)
     #endif
     public func write(to writer: inout TableWriter) {
-        let parent = writer.startTable(fields: 2)
+        let parent = writer.startTable(fields: 2, offsetType: .uint32)
         writer.setUInt32(0, self.start)
         writer.setUInt32(1, self.end)
         writer.endTable(parent)
@@ -1292,6 +1292,203 @@ public struct OverflowFields: Hashable, Sendable {
             writer.setUInt8(0, self.id)
             writer.setStruct(1)
             self.block.write(to: &writer)
+        }
+    }
+}
+
+/// The vector's count and ends are two bytes, each reading's offsets one
+/// and its nested range's four
+@frozen
+public struct Series: ~Escapable {
+    /// The layout that a `Series` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(offsetType: .uint16) }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `Series` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// A view of the items, which reads each `Reading` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var readings: ReadingVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return try ReadingVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `Series`, to write
+public struct SeriesFields: Hashable, Sendable {
+    public var readings: [ReadingFields]
+
+    public init(readings: [ReadingFields]) {
+        self.readings = readings
+    }
+
+    /// Writes a `Series` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint16`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 1, layout: Series.layout)
+        sizer.addVector(count: self.readings.count, tableSize: 26)
+
+        return try sizer.bytes { writer in
+            let vector0 = writer.setVector(0, count: self.readings.count)
+            for (index, item) in self.readings.enumerated() {
+                item.write(to: writer.writeStruct(size: 26), at: 0)
+                writer.setItemEnd(vector0, item: index)
+            }
+        }
+    }
+}
+
+@frozen
+public struct Reading: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the table's bytes, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: TableLayout(offsetType: .uint8)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var origin: Vec2 {
+        get throws(DecodeError) {
+            let field = try _reader.fieldOffset(0, inTableAt: _position)
+            return try Vec2(_reader.struct(at: field, size: Vec2.size), at: 0)
+        }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var range: Range {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.fieldOffset(1, inTableAt: _position)
+            return Range(bytes: _bytes, position: field)
+        }
+    }
+}
+
+/// The fields of a `Reading`, to write
+public struct ReadingFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Reading` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var origin: Vec2
+    public var range: RangeFields
+
+    public init(origin: Vec2, range: RangeFields) {
+        self.origin = origin
+        self.range = range
+    }
+
+    /// Adds a `Reading` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+        sizer.addStruct(size: Vec2.size)
+        sizer.addTable(alignment: RangeFields.alignment)
+        self.range.add(to: &sizer)
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Reading` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 2, offsetType: .uint8)
+        writer.setStruct(0)
+        self.origin.write(to: &writer)
+        writer.setTable(1, alignment: RangeFields.alignment)
+        self.range.write(to: &writer)
+        writer.endTable(parent)
+    }
+
+    /// Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt8(2), at: offset)
+        bytes.store(UInt8(10), at: offset + 1)
+        self.origin.write(to: bytes, at: offset + 2)
+        self.range.write(to: bytes, at: offset + 10)
+    }
+}
+
+/// A vector of `Reading`s, which reads each item when it's asked for
+@frozen
+public struct ReadingVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public subscript(index: Int) -> Reading {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try Reading(bytes: vector.item(at: index), position: 0)
         }
     }
 }

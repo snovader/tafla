@@ -1,3 +1,4 @@
+import GeneratedFixedFields
 import Tafla
 import Testing
 
@@ -224,7 +225,8 @@ extension TableBuilder {
         case let items as [Any]:
             var tables: [NestedTable] = []
             for item in items {
-                tables.append(.builder(try builder(of: item, layout: .default)))
+                let layout: TableLayout = item is ReadingFields ? TableLayout(offsetType: .uint8) : .default
+                tables.append(.builder(try builder(of: item, layout: layout)))
             }
             try setVector(tables)
         default:

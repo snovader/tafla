@@ -70,11 +70,15 @@ struct FormatTests {
                 switch field.field {
                 case .table:
                     continue
-                case .vector(let items):
+                case .vector(let items, let alignment):
                     var expected = littleEndianSlot(items.count, table.width)
                     var end = (items.count + 1) * table.width
-                    for item in items {
-                        end += try item.table.bytes().count
+                    for (index, item) in items.enumerated() {
+                        let size = try item.table.bytes().count
+                        end += size
+                        if index + 1 < items.count {
+                            end += (alignment.bytes - size % alignment.bytes) % alignment.bytes
+                        }
                         expected += littleEndianSlot(end, table.width)
                     }
                     #expect(Array(bytes[field.position..<field.position + expected.count]) == expected)
@@ -172,11 +176,14 @@ func tablesIn(_ bytes: [UInt8], _ table: Table, at start: Int, length: Int) thro
             found.fields.append(
                 FieldIn(field: field, position: position, length: length, nestedAlignment: nestedAlignment))
             nested += try tablesIn(bytes, table.table, at: position, length: length)
-        case .vector(let items):
+        case .vector(let items, let alignment):
             var itemStart = position + (items.count + 1) * width
             for (index, item) in items.enumerated() {
                 let itemEnd = position + slot(bytes, at: position + (index + 1) * width, width)
-                nested += try tablesIn(bytes, item.table, at: itemStart, length: itemEnd - itemStart)
+                let size = try item.table.bytes().count
+                #expect((itemStart - start) % alignment.bytes == 0)
+                #expect(bytes[itemStart + size..<itemEnd].allSatisfy { $0 == 0 })
+                nested += try tablesIn(bytes, item.table, at: itemStart, length: size)
                 itemStart = itemEnd
             }
             found.fields.append(FieldIn(field: field, position: position, length: itemStart - position))
@@ -200,6 +207,9 @@ func defaultAlignment(of nested: Nested) -> Alignment {
     return nested.table.fields.compactMap { field in
         if case .table(let table, let alignment) = field {
             return alignment ?? defaultAlignment(of: table)
+        }
+        if case .vector(_, let alignment) = field {
+            return alignment
         }
         return alignmentFromStart(field, nested: nil)
     }.max() ?? .one
@@ -236,6 +246,10 @@ func isArray(_ field: Field) -> Bool {
 /// table's start, which aligns an array's elements, after its count, and a
 /// nested table's start
 func paddingBefore(_ field: Field, nested: Alignment?, at offset: Int, width: Int) -> Int {
+    if case .vector(let items, let alignment) = field, !items.isEmpty {
+        let start = offset + (items.count + 1) * width
+        return (alignment.bytes - start % alignment.bytes) % alignment.bytes
+    }
     guard let alignment = alignmentFromStart(field, nested: nested) else {
         return 0
     }

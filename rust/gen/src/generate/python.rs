@@ -26,8 +26,8 @@ use super::prose::article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
-    ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
+    Scalar, ScalarValue, Schema,
 };
 
 /// The runtime's package, unless [`Options::runtime`] names another
@@ -97,7 +97,7 @@ pub fn generate(
         writer.blanks(2);
         match definition.kind {
             Kind::Message(layout) => message(&mut writer, schema, &missing, index, layout),
-            Kind::Table => table(&mut writer, schema, &missing, index),
+            Kind::Table(_) => table(&mut writer, schema, &missing, index),
             Kind::Struct(_) => structure(&mut writer, schema, definition),
         }
 
@@ -133,8 +133,8 @@ pub fn generate(
 fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     let has = |predicate: fn(&Definition) -> bool| schema.definitions.iter().any(predicate);
     let has_message = has(|definition| matches!(definition.kind, Kind::Message(_)));
-    let has_table = has(|definition| matches!(definition.kind, Kind::Message(_) | Kind::Table));
-    let has_nested = has(|definition| definition.kind == Kind::Table);
+    let has_table = has(|definition| matches!(definition.kind, Kind::Message(_) | Kind::Table(_)));
+    let has_nested = has(Definition::is_table);
     let has_struct = has(Definition::is_struct);
     let has_field = |predicate: fn(FieldType) -> bool| {
         schema
@@ -220,7 +220,7 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     if has_string_vector {
         runtime_names.push("StringVector");
     }
-    if has_message {
+    if has_message || (0..schema.definitions.len()).any(|index| schema.changes_offsets(index)) {
         runtime_names.push("TableLayout");
     }
     if has_table {
@@ -689,9 +689,16 @@ fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, inde
     );
     writer.blank();
 
+    let changes_offsets = schema.changes_offsets(index);
+    if changes_offsets {
+        let layout = Layout::nested(definition.offset_type());
+        writer.statement(&STYLE, "_LAYOUT: Final = ", &layout_expression(layout), "");
+        writer.blank();
+    }
     let fixed = fixed_fields(schema, index);
     if fixed > 0 {
-        let description = fixed_description(schema, definition, fixed, None);
+        let layout = changes_offsets.then_some("_LAYOUT");
+        let description = fixed_description(schema, definition, fixed, layout);
         writer.statement(&STYLE, "_FIXED_FIELDS: Final = ", &description, "");
         writer.blank();
     }
@@ -722,7 +729,7 @@ fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, inde
     );
     // A table whose fields are all fixed is written whole, without the
     // calls that start and end it
-    if fixed == definition.fields.len() {
+    if fixed == definition.fields.len() && !changes_offsets {
         set_fixed_fields(
             writer,
             schema,
@@ -732,15 +739,25 @@ fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, inde
             name,
         );
     } else {
-        writer.line(format!(
-            "parent = writer.start_table({})",
-            definition.fields.len()
-        ));
+        let fields = definition.fields.len();
+        if changes_offsets {
+            let start = call(
+                "writer.start_table_with_layout",
+                vec![text(fields.to_string()), text(format!("{name}._LAYOUT"))],
+            );
+            writer.statement(&STYLE, "parent = ", &start, "");
+        } else {
+            writer.line(format!("parent = writer.start_table({fields})"));
+        }
         if fixed > 0 {
             set_fixed_fields(writer, schema, definition, fixed, "writer.set_fields", name);
         }
         writes(writer, schema, definition, fixed);
-        writer.line("writer.end_table(parent)");
+        writer.line(if changes_offsets {
+            "writer.end_table_with_layout(parent)"
+        } else {
+            "writer.end_table(parent)"
+        });
     }
     writer.dedent();
 
@@ -1119,6 +1136,18 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
 
     view_length(writer);
 
+    vector_items(writer, definition, schema.item_bounds(index));
+
+    if !missing.holds(index) {
+        vector_readers(writer, schema, index);
+    }
+    writer.dedent();
+}
+
+/// Random and sequential reads. Only a table shared between vectors with
+/// different bounds needs to inspect the parent's offsets.
+fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
+    let table = &definition.name;
     writer.open(format!("def __getitem__(self, index: int) -> {table}:"));
     docstring(
         writer,
@@ -1134,16 +1163,26 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
     writer.line("index += self._length");
     writer.dedent();
     // The count that the constructor checked, rather than reading it again
-    writer.statement(
-        &STYLE,
-        "offset = ",
-        &call(
-            "self._reader.get_vector_item_offset",
-            vec![text("self._position"), text("self._length"), text("index")],
-        ),
-        "",
-    );
-    writer.line(format!("return {table}(self._reader, offset)"));
+    let size = definition.offset_type().size();
+    let arguments = vec![text("self._position"), text("self._length"), text("index")];
+    if bounds == ItemBounds::ByOffsetType {
+        writer.open(format!("if self._reader.offset_size() != {size}:"));
+    }
+    if bounds != ItemBounds::InPlace {
+        let item = call("self._reader.get_vector_item", arguments.clone());
+        writer.statement(&STYLE, "data = ", &item, "");
+        writer.line(format!(
+            "return {table}(TableReader(data, {table}._LAYOUT), 0)"
+        ));
+    }
+    if bounds == ItemBounds::ByOffsetType {
+        writer.dedent();
+    }
+    if bounds != ItemBounds::Bounded {
+        let offset = call("self._reader.get_vector_item_offset", arguments);
+        writer.statement(&STYLE, "offset = ", &offset, "");
+        writer.line(format!("return {table}(self._reader, offset)"));
+    }
     writer.dedent();
     writer.blank();
 
@@ -1158,13 +1197,25 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
         ],
     );
     writer.line("reader = self._reader");
-    writer.open("for offset in reader.get_vector_offsets(self._position):");
-    writer.line(format!("yield {table}(reader, offset)"));
-    writer.dedent();
-    writer.dedent();
-
-    if !missing.holds(index) {
-        vector_readers(writer, schema, index);
+    if bounds == ItemBounds::ByOffsetType {
+        writer.open(format!("if reader.offset_size() != {size}:"));
+    }
+    if bounds != ItemBounds::InPlace {
+        writer.open("for data in reader.get_vector_item_bytes(self._position):");
+        writer.line(format!(
+            "yield {table}(TableReader(data, {table}._LAYOUT), 0)"
+        ));
+        writer.dedent();
+    }
+    if bounds == ItemBounds::ByOffsetType {
+        writer.line("return");
+        writer.dedent();
+        writer.blank();
+    }
+    if bounds != ItemBounds::Bounded {
+        writer.open("for offset in reader.get_vector_offsets(self._position):");
+        writer.line(format!("yield {table}(reader, offset)"));
+        writer.dedent();
     }
     writer.dedent();
 }
@@ -1502,7 +1553,7 @@ fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, fir
         let key = identifier(&field.name);
         if !field.optional {
             let value = format!("fields[\"{key}\"]");
-            write(writer, schema, index, field.field_type, &value);
+            write(writer, schema, index, field, &value);
             continue;
         }
 
@@ -1513,22 +1564,16 @@ fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, fir
         writer.line(format!("writer.set_absent({index})"));
         writer.dedent();
         writer.open("else:");
-        write(writer, schema, index, field.field_type, "value");
+        write(writer, schema, index, field, "value");
         writer.dedent();
     }
 }
 
 /// The calls that write field `index` of a table, of `field_type`, from
 /// `value`
-fn write(
-    writer: &mut CodeWriter,
-    schema: &Schema,
-    index: usize,
-    field_type: FieldType,
-    value: &str,
-) {
+fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field, value: &str) {
     let position = text(index.to_string());
-    let (method, arguments) = match field_type {
+    let (method, arguments) = match field.field_type {
         FieldType::Scalar(Scalar::Bool) => (
             "set_uint8".to_owned(),
             vec![position, text(format!("1 if {value} else 0"))],
@@ -1570,26 +1615,33 @@ fn write(
             );
             return;
         }
-        FieldType::Vector(table_index)
-            if fixed_fields(schema, table_index) == schema.definition(table_index).fields.len() =>
-        {
+        FieldType::Vector(table_index) if is_fixed(schema, table_index) => {
             vector_tables(writer, schema, table_index, position, value);
             return;
         }
         FieldType::Vector(table_index) => {
             let table = &schema.definition(table_index).name;
-            writer.statement(
-                &STYLE,
-                "vector = ",
-                &call(
-                    "writer.set_vector",
-                    vec![position, text(format!("len({value})"))],
-                ),
-                "",
-            );
+            let count = call("len", vec![text(value)]);
+            let alignment = schema.item_alignment(field);
+            let start = if let Some(alignment) = alignment {
+                writer.statement(&STYLE, "count = ", &count, "");
+                call(
+                    "writer.set_vector_aligned",
+                    vec![position, text("count"), text(alignment.to_string())],
+                )
+            } else {
+                call("writer.set_vector", vec![position, count])
+            };
+            writer.statement(&STYLE, "vector = ", &start, "");
             writer.open(format!("for i, item in enumerate({value}):"));
             writer.line(format!("{table}.write(writer, item)"));
-            writer.line("writer.set_item_end(vector, i)");
+            if let Some(alignment) = alignment {
+                writer.line(format!(
+                    "writer.set_item_end_aligned(vector, i, count, {alignment})"
+                ));
+            } else {
+                writer.line("writer.set_item_end(vector, i)");
+            }
             writer.dedent();
             return;
         }
@@ -1652,7 +1704,7 @@ fn fixed_fields(schema: &Schema, index: usize) -> usize {
     let mut budget = MAX_FIXED_FIELDS;
     let mut packed = 0;
     for field in &definition.fields {
-        let Some(count) = fixed_count(schema, field, budget) else {
+        let Some(count) = fixed_count(schema, definition.offset_type(), field, budget) else {
             break;
         };
         budget -= count;
@@ -1666,7 +1718,7 @@ fn fixed_fields(schema: &Schema, index: usize) -> usize {
         packed += 1;
     }
 
-    let is_whole_table = definition.kind == Kind::Table && packed == definition.fields.len();
+    let is_whole_table = definition.is_table() && packed == definition.fields.len();
     if packed >= 2 || (is_whole_table && packed > 0) {
         packed
     } else {
@@ -1682,7 +1734,12 @@ fn fixed_fields(schema: &Schema, index: usize) -> usize {
 /// is, since writers write every field, and only readers check for it. Each
 /// step spends some of the budget or ends, so this ends soon, however tables
 /// nest.
-fn fixed_count(schema: &Schema, field: &Field, budget: usize) -> Option<usize> {
+fn fixed_count(
+    schema: &Schema,
+    offsets: OffsetType,
+    field: &Field,
+    budget: usize,
+) -> Option<usize> {
     if budget == 0 || field.optional {
         return None;
     }
@@ -1690,9 +1747,15 @@ fn fixed_count(schema: &Schema, field: &Field, budget: usize) -> Option<usize> {
     match field.field_type {
         FieldType::Scalar(_) | FieldType::Struct(_) => Some(1),
         FieldType::Table(index) => {
+            // FixedFields packs nested offsets with the containing table's width.
+            let table = schema.definition(index);
+            if table.offset_type() != offsets {
+                return None;
+            }
+
             let mut count = 1;
-            for field in &schema.definition(index).fields {
-                count += fixed_count(schema, field, budget - count)?;
+            for field in &table.fields {
+                count += fixed_count(schema, offsets, field, budget - count)?;
             }
             Some(count)
         }
@@ -2117,6 +2180,7 @@ impl<'a> Reads<'a> {
                     // read here, from its position, and any other by its
                     // reader, which reads those in one call
                     if !flat
+                        && definition.offset_type() == nested.offset_type()
                         && fixed_fields(schema, index) == 0
                         && nested.fields.len() <= self.budget
                     {
@@ -2133,8 +2197,16 @@ impl<'a> Reads<'a> {
                         continue;
                     }
 
-                    let reader = call(nested.name.clone(), vec![text("reader"), offset]);
-                    let read = call(format!("{}.{}", reader.flat(), self.form.method()), vec![]);
+                    let reader = nested_reader(definition, nested, "reader", offset);
+                    let receiver = if definition.offset_type() == nested.offset_type() {
+                        reader.flat()
+                    } else {
+                        self.hoist();
+                        let local = self.local(&key);
+                        self.statements.push((local.clone(), reader));
+                        local
+                    };
+                    let read = call(format!("{receiver}.{}", self.form.method()), vec![]);
                     let spliced = flat && self.form == Form::Values;
                     elements.push(self.value(key, read, true, spliced));
                     continue;
@@ -2213,8 +2285,7 @@ fn is_flat(schema: &Schema, index: usize) -> bool {
     fixed_fields(schema, index) == schema.definition(index).fields.len()
 }
 
-/// Whether the table at `index` has fields, which its `FixedFields`
-/// describes whole
+/// Whether a `FixedFields` describes the items of the vector whole
 fn is_fixed(schema: &Schema, index: usize) -> bool {
     fixed_fields(schema, index) > 0 && is_flat(schema, index)
 }
@@ -2762,16 +2833,19 @@ fn vector_iter_values(writer: &mut CodeWriter, schema: &Schema, index: usize) {
             ],
         );
         writer.line("reader = self._reader");
-        let read = call(
-            "reader.iter_vector_fields",
-            vec![
-                text("self._position"),
-                text(format!("{table}._FIXED_FIELDS")),
-                text(format!(
-                    "lambda offset: {table}(reader, offset).field_values()"
-                )),
-            ],
-        );
+        let mut arguments = vec![
+            text("self._position"),
+            text(format!("{table}._FIXED_FIELDS")),
+        ];
+        if schema.item_bounds(index) == ItemBounds::InPlace {
+            arguments.push(text(format!(
+                "lambda offset: {table}(reader, offset).field_values()"
+            )));
+        } else {
+            // The item's position alone doesn't tell the fallback where it ends.
+            arguments.extend([text("self.item_field_values"), text("by_index=True")]);
+        }
+        let read = call("reader.iter_vector_fields", arguments);
         writer.statement(&STYLE, "return ", &read, "");
     } else {
         docstring(
@@ -2809,7 +2883,7 @@ fn vector_item_values(writer: &mut CodeWriter, schema: &Schema, index: usize, va
             "for bytes that the item's getters can't read.".to_owned(),
         ],
     );
-    if is_fixed(schema, index) {
+    if is_fixed(schema, index) && schema.item_bounds(index) == ItemBounds::InPlace {
         writer.open("if index < 0:");
         writer.line("index += self._length");
         writer.dedent();
@@ -3385,8 +3459,8 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
                 writer.statement(&STYLE, "return ", &read, "");
             }
             FieldType::Table(index) => {
-                let table = &schema.definition(index).name;
-                let read = call(table.clone(), vec![text("self._reader"), offset]);
+                let read =
+                    nested_reader(definition, schema.definition(index), "self._reader", offset);
                 writer.statement(&STYLE, "return ", &read, "");
             }
             // The view of a vector, of strings or of tables, or of an array
@@ -3579,6 +3653,23 @@ fn docstring(writer: &mut CodeWriter, docs: &[String]) {
             writer.line("\"\"\"");
         }
     }
+}
+
+/// A field has no end of its own. Its reader shares the parent's bytes,
+/// with a new layout only when its offsets have another width.
+fn nested_reader(parent: &Definition, nested: &Definition, reader: &str, offset: Expr) -> Expr {
+    let source = if parent.offset_type() == nested.offset_type() {
+        text(reader)
+    } else {
+        call(
+            "TableReader",
+            vec![
+                text(format!("{reader}.bytes()")),
+                text(format!("{}._LAYOUT", nested.name)),
+            ],
+        )
+    };
+    call(nested.name.clone(), vec![source, offset])
 }
 
 /// A `TableReader` of `data` in a message's layout, which `owner`, `self` or

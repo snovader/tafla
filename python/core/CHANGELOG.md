@@ -14,6 +14,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.set_vector(items, alignment=...)` aligns each table in
+  the vector. The parent stores the count, ends and any padding. Omitting
+  `alignment` keeps the previous bytes.
+- The native and Python readers and writers support generated tables
+  whose offsets differ from their parent's, including bulk reads and
+  writes of fixed fields.
 - `TableBuilder.set_absent()` and `TableWriter.set_absent()`, natively too,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as
