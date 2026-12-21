@@ -1,5 +1,7 @@
 export {
-    fieldOffsetWithin,
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
     getTableReader,
     getVectorItemBounds,
     getVectorItemEnd,

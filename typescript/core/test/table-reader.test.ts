@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
     getVectorItemBounds,
     getVectorItemEnd,
     BuildError,
@@ -106,6 +109,33 @@ it.prop([ITEMS, OFFSET_TYPE, SLICES])(
     }
 );
 
+const FIELD_OFFSETS = { uint8: fieldOffset8, uint16: fieldOffset16, uint32: fieldOffset32 };
+
+it.prop([OFFSET_TYPE, SLICES])(
+    'should check both a field slot and its value against the end of a nested table',
+    (offsetType, slice) => {
+        const layout = TableLayout.create({ offsetType });
+        const child = new TableBuilder(2, layout);
+        child.setUint8(1);
+        child.setUint32(42);
+        const item = child.bytes();
+
+        const parent = new TableBuilder(1);
+        parent.setVector([item, item]);
+        const reader = new TableReader(sliceOf(parent.bytes(), slice));
+        const start = reader.getVectorItemOffset(reader.rootOffset(0), 2, 0);
+        const slots = start + 2 * layout.offsetSize();
+        const end = start + item.length;
+        const field = FIELD_OFFSETS[offsetType];
+
+        expect(reader.getUint32(field(reader, start, 1, end, 4))).toBe(42);
+        // A nested table checks only the slot until a field is read.
+        expect(field(reader, start, 1, slots)).toBe(slots + 1);
+        expect(() => field(reader, start, 1, slots - 1)).toThrow(DecodeError);
+        expect(() => field(reader, start, 1, end - 1, 4)).toThrow(DecodeError);
+    }
+);
+
 it.each([4, 7])('should reject a second vector end of %i outside the item range', end => {
     // The second item starts at 6. Its end, relative to the vector at 1,
     // must be 5 or 6.
@@ -145,6 +175,7 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
         end: expected[1]
     });
     expect(getVectorItemEnd(reader, vector, 1, expected[1])).toBe(bytes.length);
+    expect(fieldOffset32(reader, position, 0, bytes.length, 4)).toBe(vector);
     expect(reader.getVectorItemBytes(vector)).toStrictEqual([
         new Uint8Array([1]),
         new Uint8Array([2, 3])

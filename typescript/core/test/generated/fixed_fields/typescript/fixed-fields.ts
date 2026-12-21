@@ -5,7 +5,8 @@ import {
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,
-    fieldOffsetWithin,
+    fieldOffset8,
+    fieldOffset32,
     getVectorItemBounds,
     getVectorItemEnd,
     holdsScratchStrings,
@@ -421,12 +422,8 @@ export class Range {
         end: number
     ): RangeFields {
         return {
-            start: reader.getUint32(
-                fieldOffsetWithin(reader, position, 0, 4, end, 4)
-            ),
-            end: reader.getUint32(
-                fieldOffsetWithin(reader, position, 1, 4, end, 4)
-            )
+            start: reader.getUint32(fieldOffset32(reader, position, 0, end, 4)),
+            end: reader.getUint32(fieldOffset32(reader, position, 1, end, 4))
         };
     }
 
@@ -522,13 +519,13 @@ export class Range {
 
     start(): number {
         return this._reader.getUint32(
-            fieldOffsetWithin(this._reader, this._position, 0, 4, this._end, 4)
+            fieldOffset32(this._reader, this._position, 0, this._end, 4)
         );
     }
 
     end(): number {
         return this._reader.getUint32(
-            fieldOffsetWithin(this._reader, this._position, 1, 4, this._end, 4)
+            fieldOffset32(this._reader, this._position, 1, this._end, 4)
         );
     }
 
@@ -2050,11 +2047,11 @@ export class Reading {
         return {
             origin: Vec2.read(
                 reader.bytes(),
-                fieldOffsetWithin(reader, position, 0, 1, end, 8)
+                fieldOffset8(reader, position, 0, end, 8)
             ),
             range: Range.read(
                 reader,
-                fieldOffsetWithin(reader, position, 1, 1, end),
+                fieldOffset8(reader, position, 1, end),
                 end
             )
         };
@@ -2147,14 +2144,14 @@ export class Reading {
     origin(): Vec2 {
         return new Vec2(
             this._reader.bytes(),
-            fieldOffsetWithin(this._reader, this._position, 0, 1, this._end, 8)
+            fieldOffset8(this._reader, this._position, 0, this._end, 8)
         );
     }
 
     range(): Range {
         return new Range(
             this._reader,
-            fieldOffsetWithin(this._reader, this._position, 1, 1, this._end),
+            fieldOffset8(this._reader, this._position, 1, this._end),
             this._end
         );
     }

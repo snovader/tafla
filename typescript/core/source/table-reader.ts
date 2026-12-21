@@ -1290,43 +1290,88 @@ export function getVectorItemEnd(
 }
 
 /**
- * A field of a nested table with offsets of `width` bytes. Checks both
- * its slot and the `size` bytes of a scalar or struct against the end
- * returned by `getVectorItemBounds()`. Omit `size` for a table whose
- * own fields will be checked when they're read.
- *
- * Generated readers of fixed fields can share the parent's DataView.
- * Making a new view for each of 100 items took more time in Node 26
- * than reading all 300 scalars.
+ * The position of a field in a nested table with 8-bit offsets. Checks
+ * both its slot and the `size` bytes of a scalar or struct against the
+ * item end returned by `getVectorItemBounds()`. Omit `size` for a table
+ * whose fields will be checked when they're read.
  *
  * @throws {DecodeError} If the slot or value leaves the item.
  */
-export function fieldOffsetWithin(
+export function fieldOffset8(
     reader: TableReader,
     table: number,
     index: number,
-    width: OffsetSize,
     end: number,
     size?: number
 ): number {
-    const slot = table + index * width;
-    const view = reader.view();
-    try {
-        if (slot + width <= end) {
-            const position =
-                table +
-                (width === SIZEOF_8
-                    ? view.getUint8(slot)
-                    : width === SIZEOF_16
-                      ? view.getUint16(slot, true)
-                      : view.getUint32(slot, true));
+    return fieldOffsetWithin(
+        reader,
+        table,
+        index,
+        end,
+        size,
+        'getUint8',
+        SIZEOF_8
+    );
+}
 
-            if (size == null || position + size <= end) {
-                return position;
-            }
+/** Like {@link fieldOffset8} for a table with 16-bit offsets. */
+export function fieldOffset16(
+    reader: TableReader,
+    table: number,
+    index: number,
+    end: number,
+    size?: number
+): number {
+    return fieldOffsetWithin(
+        reader,
+        table,
+        index,
+        end,
+        size,
+        'getUint16',
+        SIZEOF_16
+    );
+}
+
+/** Like {@link fieldOffset8} for a table with 32-bit offsets. */
+export function fieldOffset32(
+    reader: TableReader,
+    table: number,
+    index: number,
+    end: number,
+    size?: number
+): number {
+    return fieldOffsetWithin(
+        reader,
+        table,
+        index,
+        end,
+        size,
+        'getUint32',
+        SIZEOF_32
+    );
+}
+
+// Fixed fields can share the parent's view. Inline a getter of the
+// schema's offset width into each export so the bundler can omit the
+// others and a call site always reads the same type of slot.
+/* @inline */
+function fieldOffsetWithin(
+    reader: TableReader,
+    table: number,
+    index: number,
+    end: number,
+    size: number | undefined,
+    method: 'getUint8' | 'getUint16' | 'getUint32',
+    width: OffsetSize
+): number {
+    const slot = table + index * width;
+    if (slot + width <= end) {
+        const position = table + reader[method](slot);
+        if (size == null || position + size <= end) {
+            return position;
         }
-    } catch {
-        // The error path reads the slot again, as itemError() does
     }
 
     throw fieldError.at(reader, table, slot, width, end, size);

@@ -155,6 +155,8 @@ repository's first commits, for code built from its source before the release.
   run time. Regenerate code using either feature with the matching tafla-gen.
 - `TableReader.offsetSize()` gives the width of the reader's slots in bytes.
   `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
+  `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
+  table's field against the end of its item using the table's offset type.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

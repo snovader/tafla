@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'hypotes';
 import {
-    fieldOffsetWithin,
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
     getTableReader,
     getVectorItemBounds,
     getVectorItemEnd,
@@ -113,7 +115,10 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorItemReader()': () =>
             getVectorItemReader(reader, vector, count, 1, layout).rootOffset(0),
         'getTableReader()': () => getTableReader(reader, item, layout).rootOffset(0),
-        'fieldOffsetWithin()': () => fieldOffsetWithin(reader, item, 0, 1, TABLE.length, 1),
+        // The root's first offset fits in the first byte of its slot.
+        'fieldOffset8()': () => fieldOffset8(reader, item, 0, TABLE.length, 1),
+        'fieldOffset16()': () => fieldOffset16(reader, 0, 0, TABLE.length, 4),
+        'fieldOffset32()': () => fieldOffset32(reader, 0, 0, TABLE.length, 4),
         'getVectorOffsets()': () => reader.getVectorOffsets(vector),
         'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
     };

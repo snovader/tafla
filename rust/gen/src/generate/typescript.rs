@@ -739,14 +739,18 @@ impl Generator<'_> {
     /// Optional reads are separate imports so a default reader doesn't
     /// bring the code for other table layouts into a bundle.
     fn nested_reads(&self) -> impl Iterator<Item = String> {
-        let mut bounded_fields = false;
+        let mut field_widths = 0;
         let mut table_reader = false;
         let mut item_bounds = false;
         let mut item_end = false;
         let mut item_reader = false;
         for (index, definition) in self.schema.definitions.iter().enumerate() {
             let bounded = self.reads.bounded[index];
-            bounded_fields |= bounded && !definition.fields.is_empty();
+            if bounded {
+                // The three slot widths, 1, 2 and 4, are distinct bits.
+                field_widths |= definition.offset_type().size();
+            }
+
             if definition.is_table() && self.schema.is_item(index) {
                 item_end |= bounded;
                 if self.schema.item_bounds(index) != ItemBounds::InPlace {
@@ -761,8 +765,14 @@ impl Generator<'_> {
                 )
             });
         }
+
+        let fields = |width: OffsetType| {
+            (field_widths & width.size() != 0).then_some(bounded_field_reader(width))
+        };
         [
-            bounded_fields.then_some("fieldOffsetWithin"),
+            fields(OffsetType::Uint8),
+            fields(OffsetType::Uint16),
+            fields(OffsetType::Uint32),
             table_reader.then_some("getTableReader"),
             item_bounds.then_some("getVectorItemBounds"),
             item_end.then_some("getVectorItemEnd"),
@@ -1915,7 +1925,6 @@ impl Generator<'_> {
             text(reader),
             text(position),
             text(index.to_string()),
-            text(definition.offset_type().size().to_string()),
             text(end),
         ];
         let field = &definition.fields[index];
@@ -1931,7 +1940,7 @@ impl Generator<'_> {
             FieldType::Table(_) => {}
             _ => unreachable!("a bounded read holds fixed fields"),
         }
-        call("fieldOffsetWithin", arguments)
+        call(bounded_field_reader(definition.offset_type()), arguments)
     }
 
     /// A table of fixed fields can keep reading from its parent's view
@@ -4385,6 +4394,16 @@ fn struct_position(base: &str, offset: usize) -> Expr {
         text(base)
     } else {
         text(format!("{base} + {offset}"))
+    }
+}
+
+/// A bounded table shares its parent's reader, but the schema determines
+/// the width of its own slots, including in a table nested in another item.
+const fn bounded_field_reader(offset_type: OffsetType) -> &'static str {
+    match offset_type {
+        OffsetType::Uint8 => "fieldOffset8",
+        OffsetType::Uint16 => "fieldOffset16",
+        OffsetType::Uint32 => "fieldOffset32",
     }
 }
 

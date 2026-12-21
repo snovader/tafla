@@ -270,7 +270,8 @@ first commits, for code built from its source before the release.
   words, preserving the bytes and the reader's access to individual fields.
 - TypeScript and JavaScript import the runtime helpers for changes of
   offset type and aligned vectors only where needed. A vector of fixed
-  tables with explicit bounds reads all its fields in one pass. Use the
+  tables with explicit bounds reads all its fields in one pass. Each
+  table reads its offsets with the getter for its declared type. Use the
   matching TypeScript runtime when regenerating these schemas.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
