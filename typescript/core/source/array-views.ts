@@ -29,9 +29,7 @@ abstract class ScalarArrayView {
 
     protected elementOffset(index: number, size: ElementSize): number {
         if (!Number.isInteger(index) || index < 0 || index >= this._length) {
-            throw new RangeError(
-                `Element ${index} is outside the array of ${this._length}`
-            );
+            throw elementRangeError(index, this._length);
         }
 
         return this._start + size * index;
@@ -198,4 +196,9 @@ export class Float64View extends ScalarArrayView {
     get(index: number): number {
         return this._reader.getFloat64(this.elementOffset(index, SIZEOF_64));
     }
+}
+
+/** Keep the error message out of the bytecode that V8 inlines into get(). */
+function elementRangeError(index: number, length: number): RangeError {
+    return new RangeError(`Element ${index} is outside the array of ${length}`);
 }
