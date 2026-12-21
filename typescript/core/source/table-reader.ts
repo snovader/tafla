@@ -5,9 +5,14 @@ import {
     SIZEOF_32,
     SIZEOF_64
 } from './constants.ts';
-import { decode, decodeShortAscii, decodeShortUtf8 } from './encoding.ts';
+import {
+    decode,
+    decodeShortAscii,
+    decodeShortUtf8,
+    decodeString
+} from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
-import { invalidUtf8, outOfRange, DecodeError } from './errors.ts';
+import { outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
 import { StringVector } from './string-vector.ts';
 import type {
@@ -52,13 +57,10 @@ export class TableReader {
     /** The byte length of the header slots before the root's field offsets */
     declare private readonly _headerSize: number;
 
+    /** @throws {DecodeError} If the buffer is already detached. */
     constructor(bytes: Uint8Array, layout: TableLayout = TableLayout.DEFAULT) {
         this._bytes = bytes;
-        this._view = new DataView(
-            bytes.buffer,
-            bytes.byteOffset,
-            bytes.byteLength
-        );
+        this._view = readerView(bytes);
 
         this._sized = layout.isSized();
         this._versioned = layout.isVersioned();
@@ -422,17 +424,10 @@ export class TableReader {
         const length = this.#getSize(position);
         const byteOffset = this.#arrayOffset(position, length);
 
-        // A short ASCII string of more than 8 bytes is read a byte at a
-        // time, within the range that #arrayOffset() checked, and any other
-        // out of line. The loop is a function of its own, and so is
-        // #decodeString(), so that this one takes 103 bytes of bytecode
-        // rather than 250. In Node 26 and 27, V8 inlines #getSize(),
-        // #arrayOffset() and the loop into it, and #decodeString() once a
-        // string has needed it: 316–323 of the 920 bytes that it inlines
-        // into a function. It leaves this one a call in a reader of other
-        // fields too, such as the comparison suite's record, which would
-        // pass the 920 bytes with it, as it did when the decoder's call was
-        // here.
+        // #arrayOffset() checked the range. Keep the ASCII loop and the
+        // slower paths in separate functions so V8 can inline the loop
+        // here. Moving all decoding into one helper cost 5–7% reading
+        // records of 16 strings longer than 32 bytes on Node 26.
         const ascii = decodeShortAscii(
             this._bytes,
             position + this._size,
@@ -465,11 +460,7 @@ export class TableReader {
         }
 
         const bytes = new Uint8Array(this._view.buffer, byteOffset, length);
-        try {
-            return decode(bytes);
-        } catch (error) {
-            throw invalidUtf8(position, error);
-        }
+        return decodeString(bytes, position);
     }
 
     /**
@@ -997,11 +988,7 @@ export class TableReader {
             this._view.byteOffset + start,
             length
         );
-        try {
-            return decode(bytes);
-        } catch (error) {
-            throw invalidUtf8(start, error);
-        }
+        return decodeString(bytes, start);
     }
 
     /**
@@ -1144,6 +1131,19 @@ function nonAsciiFrom(string: string, from: number): number {
     const match = NON_ASCII.exec(string);
 
     return match === null ? string.length : match.index;
+}
+
+/** DataView throws a TypeError when the caller has already transferred the buffer. */
+function readerView(bytes: Uint8Array): DataView {
+    try {
+        return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    } catch (cause) {
+        // A detached slice reports zero offset and length. Even a view
+        // of zero bytes fails, as getStruct(0, 0) does after a transfer.
+        const error = outOfRange(0, 0, 0, { cause });
+        error.message = 'Cannot read from a detached buffer';
+        throw error;
+    }
 }
 
 /** Reads an offset of a layout whose offsets are narrower than uint32's */

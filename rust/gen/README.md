@@ -583,18 +583,31 @@ for a vector's items, even where a corrupted item's offsets lead past its
 end. Each struct writes an array of them with `serializeArray()`,
 `serialize_array()` or `array_to_bytes()`.
 
-In TypeScript and JavaScript, `fields()` reads every field of a message or a
-table at once into the `<Name>Fields` that it's written from, nested tables
-and the items of its vectors and arrays of structs included. A nested
-table's static `read()` can read fixed fields directly from the parent's
-reader, even across a change of offset type, by checking them against
-the end of the item. A view's `fields()` reads every item's, and a struct's static
-`read(bytes, offset)` reads its fields without creating it. One call reads
-each nested table once, and allocates in proportion to the bytes: a table has
-`fields()` only when its vectors hold tables of scalars, structs and such
-tables, since an item that holds a string, an array or a vector would read
-it again for each item that corrupted offsets point at it, and a vector of
-its own type, as a tree's, at itself. The view of an array of structs also
+In TypeScript and JavaScript, use `Message.read(bytes)` to read every field
+once. Keep a reader for repeated access or to read only some fields. Each
+static `read` returns the fields of its type from the given starting point.
+
+- `Message.read(bytes)` reads the root of a message that has `fields()`.
+  For one to eight required scalars and strings in the default layout it
+  reads the offsets and values directly. Other messages with `fields()`
+  delegate to `new Message(bytes).fields()`.
+- `Table.read(reader, position)` reads a nested table without constructing a
+  reader for it. For fixed tables whose offsets can differ from their
+  parent's, `Table.read(reader, position, end)` checks the fields against
+  the end of the item.
+- `Struct.read(bytes, offset)` reads a struct at a byte offset, zero by
+  default, without constructing the struct.
+
+The instance method `fields()` reads every field of a message or table into
+the `<Name>Fields` that it's written from, including nested tables and the
+items of its vectors and arrays of structs. A view's `fields()` reads every
+item's fields.
+
+One call reads each nested table once and allocates in proportion to the
+bytes. A table has `fields()` only when its vectors hold tables of scalars,
+structs and such tables. An item that holds a string, an array or a vector
+would read it again for each item that corrupted offsets point at it. A
+recursive vector could point back at itself. The view of an array of structs also
 has a getter of each field of its structs, such as `triples.value(i)`, which
 reads that field of struct `i` without creating the struct; one named after
 the view's own members, `length`, `get` or `fields`, takes a `_`. The view of

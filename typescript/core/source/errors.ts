@@ -90,14 +90,13 @@ function describeDecodeError(detail: DecodeErrorDetail): string {
 export function outOfRange(
     position: number,
     byteLength: number,
-    available: number
+    available: number,
+    options?: ErrorOptions
 ): DecodeError {
-    return new DecodeError({
-        kind: 'out-of-range',
-        position,
-        byteLength,
-        available
-    });
+    return new DecodeError(
+        { kind: 'out-of-range', position, byteLength, available },
+        options
+    );
 }
 
 /**

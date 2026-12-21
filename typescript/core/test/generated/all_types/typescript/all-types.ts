@@ -269,6 +269,15 @@ export class Scalars {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ScalarsFields {
+        return new Scalars(bytes).fields();
+    }
+
     int8(): number {
         return this._reader.getInt8(this._reader.rootOffset(0));
     }
@@ -494,6 +503,15 @@ export class Arrays {
         writer.setFloat16Array(11, fields.float16);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ArraysFields {
+        return new Arrays(bytes).fields();
     }
 
     int8(): Int8Array {
@@ -1292,6 +1310,15 @@ export class Reserved {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ReservedFields {
+        return new Reserved(bytes).fields();
+    }
+
     keywords(): Keywords {
         return new Keywords(this._reader, this._reader.rootOffset(0));
     }
@@ -1768,6 +1795,15 @@ export class NarrowStringVectors {
         writer.setUint8(1, fields.count);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): NarrowStringVectorsFields {
+        return new NarrowStringVectors(bytes).fields();
     }
 
     names(): StringVector {
@@ -2891,6 +2927,15 @@ export class Structs {
         Path.write(writer, fields.path);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): StructsFields {
+        return new Structs(bytes).fields();
     }
 
     /** A struct of every scalar type */

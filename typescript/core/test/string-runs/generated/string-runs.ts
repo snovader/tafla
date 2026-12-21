@@ -7,6 +7,9 @@ import {
     encodeScratchString,
     encodeScratchUtf8,
     holdsScratchStrings,
+    readFloat64,
+    readString,
+    readUint32,
     stringVectorRoom,
     takeStringScratch,
     utf8Length,
@@ -953,6 +956,19 @@ export class Labeled {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): LabeledFields {
+        return {
+            id: readUint32(bytes, readUint32(bytes, 0)),
+            weight: readFloat64(bytes, readUint32(bytes, 4)),
+            label: readString(bytes, readUint32(bytes, 8))
+        };
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -1093,6 +1109,15 @@ export class NarrowLabeled {
         table[15] = length2;
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): NarrowLabeledFields {
+        return new NarrowLabeled(bytes).fields();
     }
 
     id(): number {
@@ -1800,6 +1825,15 @@ export class ShortTags {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ShortTagsFields {
+        return new ShortTags(bytes).fields();
+    }
+
     tags(): StringVector {
         return new StringVector(this._reader, this._reader.rootOffset(0));
     }
@@ -1907,6 +1941,15 @@ export class NarrowTags {
         writer.setStringVector(0, fields.tags);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): NarrowTagsFields {
+        return new NarrowTags(bytes).fields();
     }
 
     tags(): StringVector {

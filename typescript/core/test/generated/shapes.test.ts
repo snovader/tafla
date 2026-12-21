@@ -33,6 +33,28 @@ const sampleBytes = (fields: object): Uint8Array => structBytes(SAMPLE, fields);
 describe.each(TARGETS)('%s', target => {
     const shapes = SCHEMAS.shapes[target];
 
+    it('should read the stored offsets even when the fields lie in another order', () => {
+        const point = { x: -0, y: 1.25, id: -1n, name: 'Å🦀' };
+        const bytes = shapes.Point.serialize(point);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const x = view.getUint32(0, true);
+        view.setUint32(0, view.getUint32(4, true), true);
+        view.setUint32(4, x, true);
+
+        const read = shapes.Point.read(bytes);
+        expect(read.x).toBe(point.y);
+        expect(read.y).toBe(-0);
+        expect(read).toEqual(new shapes.Point(bytes).fields());
+    });
+
+    it('should reject a buffer transferred before reading a message', () => {
+        const bytes = new Uint8Array(16);
+        bytes.buffer.transfer();
+
+        expect(() => shapes.Point.read(bytes)).toThrow(DecodeError);
+        expect(() => shapes.ItemList.read(bytes)).toThrow(DecodeError);
+    });
+
     describe('bytes of the caller', () => {
         it('should return a view that the next serializeInto() into the same bytes overwrites', () => {
             const first = { x: 1.5, y: 2.5, id: 1n, name: 'a' };

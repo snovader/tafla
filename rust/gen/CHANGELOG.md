@@ -165,6 +165,10 @@ first commits, for code built from its source before the release.
   getter's call for each field, except where a vector holds tables that
   allocate when they're read whole, so that what it allocates stays in
   proportion to the bytes. A field named `fields` is renamed `Fields_`.
+- Generated TypeScript and JavaScript messages with `fields()` also have
+  `read(bytes)`. A small message of required scalars and strings in the
+  default layout reads the stored offsets and values without making a
+  reader. Reading strings this way needs the runtime with `readString()`.
 - Generated TypeScript and JavaScript declare `fields()` on each message and
   table whose vectors hold tables of scalars, structs and such tables, which
   reads every field at once into the `<Name>Fields` that it's written from,

@@ -33,6 +33,8 @@ repository's first commits, for code built from its source before the release.
   strings may take. They're for the code that tafla-gen generates, whose
   `serializeInto()` writes forward when the caller's bytes have room, and may
   change with the generator.
+- `readString(bytes, offset)` reads a UTF-8 string prefixed with its byte length
+  as a little-endian uint32, with the same checks as `TableReader.getString()`.
 - The string scratch, bytes that the runtime keeps between calls, into which the
   code that tafla-gen generates encodes a message's strings once, so that a
   table's length follows from its strings as they're encoded, rather than from a
@@ -422,6 +424,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Constructing a `TableReader` with an already detached buffer throws a
+  `DecodeError` of kind `'out-of-range'`, with the original `TypeError` as its
+  `cause`.
 - `StringVector.toArray()` and `TableReader.getStrings()` now take time linear
   in the number of strings plus their UTF-8 bytes. Long lists of empty strings
   and lists with an invalid string near the end could take quadratic time, as

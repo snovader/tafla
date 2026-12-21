@@ -6,6 +6,7 @@ import {
     fieldOffset32,
     getVectorItemBounds,
     getVectorItemEnd,
+    readString as readStringAt,
     BuildError,
     DecodeError,
     TableBuilder,
@@ -282,6 +283,20 @@ describe('strings', () => {
         'should read any bytes as a fatal UTF-8 decoder reads them, or throw DecodeError where it throws',
         (bytes, offsetType, slice) => {
             expectDecoded(readString(bytes, offsetType, slice), bytes);
+        }
+    );
+
+    it.prop([fc.oneof(ASCII, UTF8, BYTES, ASCII_AND_A_BYTE), SLICES])(
+        'should read a uint32-prefixed string directly from a slice as a fatal UTF-8 decoder does',
+        (bytes, slice) => {
+            const builder = new TableBuilder(1);
+            builder.setUint8Array(bytes);
+            const table = sliceOf(builder.bytes(), slice);
+            const position = new TableReader(table).rootOffset(0);
+            expectDecoded(() => readStringAt(table, position), bytes);
+            expect(() => readStringAt(table.subarray(0, table.length - 1), position)).toThrow(
+                DecodeError
+            );
         }
     );
 

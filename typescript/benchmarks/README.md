@@ -97,14 +97,14 @@ tafla is timed twice, and both write the same bytes:
   each field with a getter, and the getters of the vector and of the array of
   structs return views of their items, which read each item when `get(i)` asks
   for it. Where the generated fields are the workload's output, it reads them
-  whole instead, without a reader for each struct: the record with `fields()`,
-  the array of structs with its view's `fields()`, and the fixed-size record
-  with the struct's static `read()`. It takes the workloads' inputs, as the
-  other codecs do, so it creates the generated fields of the document and of
-  each item of the vector in each call, as the protobufjs codec creates its
-  messages, and creates their outputs from the generated readers. The workloads'
-  items and records have the generated structs' fields already, so they're
-  passed as they are.
+  whole instead, without a reader for each struct: the record with
+  `Record.read(bytes)`, the array of structs with its view's `fields()`, and the
+  fixed-size record with the struct's static `read()`. It takes the workloads'
+  inputs, as the other codecs do, so it creates the generated fields of the
+  document and of each item of the vector in each call, as the protobufjs codec
+  creates its messages, and creates their outputs from the generated readers.
+  The workloads' items and records have the generated structs' fields already,
+  so they're passed as they are.
 
 After changing the shared schema, regenerate the code as `rust/gen/README.md`
 describes.

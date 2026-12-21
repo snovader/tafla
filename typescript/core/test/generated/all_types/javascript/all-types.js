@@ -303,6 +303,17 @@ export class Scalars {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {ScalarsFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Scalars(bytes).fields();
+    }
+
     /** @returns {number} */
     int8() {
         return this._reader.getInt8(this._reader.rootOffset(0));
@@ -551,6 +562,17 @@ export class Arrays {
         writer.setFloat16Array(11, fields.float16);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {ArraysFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Arrays(bytes).fields();
     }
 
     /** @returns {Int8Array} */
@@ -1521,6 +1543,17 @@ export class Reserved {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {ReservedFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Reserved(bytes).fields();
+    }
+
     /** @returns {Keywords} */
     keywords() {
         return new Keywords(this._reader, this._reader.rootOffset(0));
@@ -2062,6 +2095,17 @@ export class NarrowStringVectors {
         writer.setUint8(1, fields.count);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {NarrowStringVectorsFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new NarrowStringVectors(bytes).fields();
     }
 
     /** @returns {StringVector} */
@@ -3353,6 +3397,17 @@ export class Structs {
         Path.write(writer, fields.path);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {StructsFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Structs(bytes).fields();
     }
 
     /** @returns {Packed} A struct of every scalar type */
