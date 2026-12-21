@@ -76,6 +76,9 @@ const SHARED_VECTOR_BYTES: usize = 256;
 /// for, its `MaxRoom`, the most bytes of a .NET array
 const BUFFER_WRITER_MAX_ROOM: u64 = 0x7FFF_FFC7;
 
+/// Layout attributes and byte copies for arrays of structs
+const INTEROP: &str = "global::System.Runtime.InteropServices";
+
 /// The standard library's little-endian reads and writes of scalars
 const BINARY_PRIMITIVES: &str = "global::System.Buffers.Binary.BinaryPrimitives";
 
@@ -276,7 +279,7 @@ pub fn generate(
                 writer.blank();
                 generator.fields(&mut writer, index);
             }
-            Kind::Struct(_) => generator.structure(&mut writer, definition),
+            Kind::Struct(_) => generator.structure(&mut writer, definition, schema.is_item(index)),
         }
 
         if schema.is_item(index) {
@@ -2095,35 +2098,8 @@ impl Generator<'_> {
                 "{value}.Write(writer.ReserveStruct({index}, size: {}));",
                 self.struct_size(structure)
             ),
-            // Each struct is written straight into the table, rather than
-            // into bytes of their own that are then copied
             FieldType::StructArray(structure) => {
-                let size = self.struct_size(structure);
-                let alignment = self.schema.definition(structure).struct_layout().alignment;
-                writer.line(format!("var structs{index} = {value}.Span;"));
-                writer.statement(
-                    &STYLE,
-                    &format!("var bytes{index} = "),
-                    &call(
-                        "writer.ReserveStructArray",
-                        vec![
-                            text(index.to_string()),
-                            text(format!("structs{index}.Length")),
-                            text(format!("size: {size}")),
-                            text(format!("alignment: {alignment}")),
-                        ],
-                    ),
-                    ";",
-                );
-                writer.line(format!(
-                    "for (var index = 0; index < structs{index}.Length; index++)"
-                ));
-                writer.line("{");
-                writer.indent();
-                writer.line(format!(
-                    "structs{index}[index].Write(bytes{index}.Slice(index * {size}, {size}));"
-                ));
-                writer.close("}");
+                write_struct_array(writer, self.schema.definition(structure), index, value);
                 return;
             }
             FieldType::Table(table) => {
@@ -2225,12 +2201,29 @@ impl Generator<'_> {
     /// A struct: a `readonly record struct` of its scalars and structs, read
     /// from the start of a span of bytes by its constructor and written into
     /// one, little-endian
-    fn structure(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn structure(&self, writer: &mut CodeWriter, definition: &Definition, array_item: bool) {
         let name = &definition.name;
         let layout = definition.struct_layout();
         let fields = self.struct_fields(definition);
 
+        let bulk = array_item && can_copy_struct(definition);
         summary(writer, &schema_docs(&definition.docs));
+        if bulk {
+            // Pin the offsets of the backing fields, so that a byte copy
+            // never depends on the order the compiler lays them out in.
+            writer.statement(
+                &STYLE,
+                "[",
+                &call(
+                    format!("{INTEROP}.StructLayout"),
+                    vec![
+                        text(format!("{INTEROP}.LayoutKind.Explicit")),
+                        text(format!("Size = {}", layout.size)),
+                    ],
+                ),
+                "]",
+            );
+        }
         open_block(writer, format!("public readonly record struct {name}"));
         summary(
             writer,
@@ -2259,6 +2252,12 @@ impl Generator<'_> {
         for (index, field) in definition.fields.iter().enumerate() {
             writer.blank();
             summary(writer, &schema_docs(&field.docs));
+            if bulk {
+                writer.line(format!(
+                    "[field: {INTEROP}.FieldOffset({})]",
+                    fields[index].offset
+                ));
+            }
             writer.line(format!(
                 "public required {} {} {{ get; init; }}",
                 self.value_type(field),
@@ -2267,7 +2266,7 @@ impl Generator<'_> {
         }
         writer.blank();
 
-        struct_writes(writer, name, &fields);
+        struct_writes(writer, name, &fields, bulk);
         writer.close("}");
     }
 
@@ -2660,6 +2659,82 @@ fn presence_property(writer: &mut CodeWriter, presence: &str, property: &str, co
     expression_body(writer, &format!("public bool {presence}"), conditions);
 }
 
+/// Writes an array directly into the space the table reserves for it.
+fn write_struct_array(writer: &mut CodeWriter, definition: &Definition, index: usize, value: &str) {
+    let layout = definition.struct_layout();
+    let size = layout.size;
+    let alignment = layout.alignment;
+    writer.line(format!("var structs{index} = {value}.Span;"));
+    writer.statement(
+        &STYLE,
+        &format!("var bytes{index} = "),
+        &call(
+            "writer.ReserveStructArray",
+            vec![
+                text(index.to_string()),
+                text(format!("structs{index}.Length")),
+                text(format!("size: {size}")),
+                text(format!("alignment: {alignment}")),
+            ],
+        ),
+        ";",
+    );
+
+    // MemoryMarshal.Write avoids the variable-length copy for one item.
+    // On .NET 10 and 11 moving the scalar loop into a helper cost about
+    // 4 ns per empty write as the JIT stopped inlining the reservation.
+    let bulk = can_copy_struct(definition);
+    if bulk {
+        open_block(
+            writer,
+            format!(
+                "if (global::System.BitConverter.IsLittleEndian && structs{index}.Length >= 2)"
+            ),
+        );
+        writer.line(format!(
+            "{INTEROP}.MemoryMarshal.AsBytes(structs{index}).CopyTo(bytes{index});"
+        ));
+        writer.close("}");
+        open_block(
+            writer,
+            format!(
+                "else if (global::System.BitConverter.IsLittleEndian && structs{index}.Length == 1)"
+            ),
+        );
+        writer.line(format!(
+            "{INTEROP}.MemoryMarshal.Write(bytes{index}, in structs{index}[0]);"
+        ));
+        writer.close("}");
+        open_block(writer, "else");
+    }
+    open_block(
+        writer,
+        format!("for (var index = 0; index < structs{index}.Length; index++)"),
+    );
+    writer.line(format!(
+        "structs{index}[index].Write(bytes{index}.Slice(index * {size}, {size}));"
+    ));
+    writer.close("}");
+    if bulk {
+        writer.close("}");
+    }
+}
+
+/// A run of equally wide, naturally aligned primitives, with no gaps
+/// and no representation conversion on little-endian hosts.
+fn can_copy_struct(definition: &Definition) -> bool {
+    let width = definition.struct_layout().alignment;
+    !definition.fields.is_empty()
+        && definition
+            .fields
+            .iter()
+            .all(|field| match field.field_type {
+                FieldType::Scalar(Scalar::Bool | Scalar::Float16) => false,
+                FieldType::Scalar(scalar) => field.enumeration.is_none() && scalar.size() == width,
+                _ => false,
+            })
+}
+
 /// A field of a struct, with its property, the name of its enum, if it has
 /// one, and its offset in the struct
 struct StructField<'a> {
@@ -2671,7 +2746,7 @@ struct StructField<'a> {
 
 /// A struct's `SerializeArray()` of structs, `Serialize()` of itself and
 /// `Write()` into the start of a span
-fn struct_writes(writer: &mut CodeWriter, name: &str, fields: &[StructField]) {
+fn struct_writes(writer: &mut CodeWriter, name: &str, fields: &[StructField], bulk: bool) {
     summary(
         writer,
         &[format!(
@@ -2686,6 +2761,18 @@ fn struct_writes(writer: &mut CodeWriter, name: &str, fields: &[StructField]) {
         writer,
         format!("public static byte[] SerializeArray(global::System.ReadOnlySpan<{name}> structs)"),
     );
+    if bulk {
+        open_block(writer, "if (structs.Length == 1)");
+        writer.line("return structs[0].Serialize();");
+        writer.close("}");
+        writer.blank();
+        open_block(writer, "if (global::System.BitConverter.IsLittleEndian)");
+        writer.line(format!(
+            "return {INTEROP}.MemoryMarshal.AsBytes(structs).ToArray();"
+        ));
+        writer.close("}");
+        writer.blank();
+    }
     writer.line("var bytes = new byte[checked(structs.Length * Size)];");
     open_block(
         writer,
@@ -2897,21 +2984,7 @@ fn struct_array_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.close("}");
     writer.blank();
 
-    summary(writer, &["Reads every struct into a new array.".to_owned()]);
-    writer.line(format!("public {structure}[] ToArray()"));
-    writer.line("{");
-    writer.indent();
-    writer.line(format!("var structs = new {structure}[Count];"));
-    writer.line("for (var index = 0; index < structs.Length; index++)");
-    writer.line("{");
-    writer.indent();
-    writer.line(format!(
-        "structs[index] = new {structure}(_bytes.Slice(index * {size}, {size}));"
-    ));
-    writer.close("}");
-    writer.blank();
-    writer.line("return structs;");
-    writer.close("}");
+    struct_array_to_array(writer, definition);
     writer.blank();
 
     summary(
@@ -2922,6 +2995,59 @@ fn struct_array_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.blank();
 
     struct_array_enumerator(writer, structure, &name, size);
+    writer.close("}");
+}
+
+/// The view's `ToArray()`, which reads all its structs at once.
+fn struct_array_to_array(writer: &mut CodeWriter, definition: &Definition) {
+    let structure = &definition.name;
+    let size = definition.struct_layout().size;
+    let bulk = can_copy_struct(definition);
+    summary(writer, &["Reads every struct into an array.".to_owned()]);
+    open_block(writer, format!("public {structure}[] ToArray()"));
+    if bulk {
+        open_block(writer, format!("if (_bytes.Length == {size})"));
+        writer.line(format!("return [new {structure}(_bytes)];"));
+        writer.close("}");
+        writer.blank();
+        open_block(writer, "if (_bytes.IsEmpty)");
+        writer.line("return [];");
+        writer.close("}");
+        writer.blank();
+    }
+    writer.line(format!("var structs = new {structure}[Count];"));
+    if bulk {
+        open_block(writer, "if (global::System.BitConverter.IsLittleEndian)");
+        // The wire bytes may be unaligned, so view the destination as
+        // bytes instead of casting the source to a span of structs.
+        writer.statement(
+            &STYLE,
+            "",
+            &call(
+                "_bytes.CopyTo",
+                vec![call(
+                    format!("{INTEROP}.MemoryMarshal.AsBytes"),
+                    vec![text(format!(
+                        "new global::System.Span<{structure}>(structs)"
+                    ))],
+                )],
+            ),
+            ";",
+        );
+        writer.line("return structs;");
+        writer.close("}");
+        writer.blank();
+    }
+    open_block(
+        writer,
+        "for (var index = 0; index < structs.Length; index++)",
+    );
+    writer.line(format!(
+        "structs[index] = new {structure}(_bytes.Slice(index * {size}, {size}));"
+    ));
+    writer.close("}");
+    writer.blank();
+    writer.line("return structs;");
     writer.close("}");
 }
 

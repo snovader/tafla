@@ -1767,9 +1767,20 @@ public readonly record struct PathFields
         Start.Write(writer.ReserveStruct(0, size: 8));
         var structs1 = Points.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 8, alignment: 4);
-        for (var index = 0; index < structs1.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs1.Length >= 2)
         {
-            structs1[index].Write(bytes1.Slice(index * 8, 8));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs1).CopyTo(bytes1);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs1.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes1, in structs1[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs1.Length; index++)
+            {
+                structs1[index].Write(bytes1.Slice(index * 8, 8));
+            }
         }
         writer.EndTable(parent);
     }
@@ -1864,7 +1875,7 @@ public readonly ref struct SegmentArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Segment[] ToArray()
     {
         var structs = new Segment[Count];
@@ -1911,6 +1922,10 @@ public readonly ref struct SegmentArray
     }
 }
 
+[global::System.Runtime.InteropServices.StructLayout(
+    global::System.Runtime.InteropServices.LayoutKind.Explicit,
+    Size = 8
+)]
 public readonly record struct Point
 {
     /// <summary>The byte length of a <see cref="Point"/>.</summary>
@@ -1933,14 +1948,26 @@ public readonly record struct Point
         Y = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
     }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(0)]
     public required float X { get; init; }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(4)]
     public required float Y { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="Point"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
     public static byte[] SerializeArray(global::System.ReadOnlySpan<Point> structs)
     {
+        if (structs.Length == 1)
+        {
+            return structs[0].Serialize();
+        }
+
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            return global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs).ToArray();
+        }
+
         var bytes = new byte[checked(structs.Length * Size)];
         for (var index = 0; index < structs.Length; index++)
         {
@@ -1996,10 +2023,28 @@ public readonly ref struct PointArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Point[] ToArray()
     {
+        if (_bytes.Length == 8)
+        {
+            return [new Point(_bytes)];
+        }
+
+        if (_bytes.IsEmpty)
+        {
+            return [];
+        }
+
         var structs = new Point[Count];
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            _bytes.CopyTo(
+                global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(new global::System.Span<Point>(structs))
+            );
+            return structs;
+        }
+
         for (var index = 0; index < structs.Length; index++)
         {
             structs[index] = new Point(_bytes.Slice(index * 8, 8));
@@ -2256,7 +2301,7 @@ public readonly ref struct DocumentedArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Documented[] ToArray()
     {
         var structs = new Documented[Count];
@@ -2847,7 +2892,7 @@ public readonly ref struct MarkArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Mark[] ToArray()
     {
         var structs = new Mark[Count];

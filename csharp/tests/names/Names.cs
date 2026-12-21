@@ -609,15 +609,37 @@ public readonly record struct ViewsFields
         var writer = sizer.CreateWriter();
         var structs0 = Count.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 1, 1));
+            }
         }
         var structs1 = Current.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs1.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs1.Length >= 2)
         {
-            structs1[index].Write(bytes1.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs1).CopyTo(bytes1);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs1.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes1, in structs1[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs1.Length; index++)
+            {
+                structs1[index].Write(bytes1.Slice(index * 1, 1));
+            }
         }
         var items2 = MoveNext.Span;
         var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
@@ -643,9 +665,20 @@ public readonly record struct ViewsFields
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs4.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs4.Length >= 2)
         {
-            structs4[index].Write(bytes4.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs4).CopyTo(bytes4);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs4.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes4, in structs4[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs4.Length; index++)
+            {
+                structs4[index].Write(bytes4.Slice(index * 1, 1));
+            }
         }
         var items5 = GetEnumerator.Span;
         var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
@@ -708,15 +741,37 @@ public readonly record struct ViewsFields
         var writer = sizer.CreateWriter(bytes);
         var structs0 = Count.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 1, 1));
+            }
         }
         var structs1 = Current.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs1.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs1.Length >= 2)
         {
-            structs1[index].Write(bytes1.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs1).CopyTo(bytes1);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs1.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes1, in structs1[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs1.Length; index++)
+            {
+                structs1[index].Write(bytes1.Slice(index * 1, 1));
+            }
         }
         var items2 = MoveNext.Span;
         var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
@@ -742,9 +797,20 @@ public readonly record struct ViewsFields
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs4.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs4.Length >= 2)
         {
-            structs4[index].Write(bytes4.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs4).CopyTo(bytes4);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs4.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes4, in structs4[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs4.Length; index++)
+            {
+                structs4[index].Write(bytes4.Slice(index * 1, 1));
+            }
         }
         var items5 = GetEnumerator.Span;
         var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
@@ -816,15 +882,37 @@ public readonly record struct ViewsFields
         var writer = table.CreateWriter(10, Views.TableLayout);
         var structs0 = Count.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 1, 1));
+            }
         }
         var structs1 = Current.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs1.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs1.Length >= 2)
         {
-            structs1[index].Write(bytes1.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs1).CopyTo(bytes1);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs1.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes1, in structs1[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs1.Length; index++)
+            {
+                structs1[index].Write(bytes1.Slice(index * 1, 1));
+            }
         }
         var items2 = MoveNext.Span;
         var tables2 = writer.ReserveFixedVector(2, items2.Length, 5, out var ends2);
@@ -850,9 +938,20 @@ public readonly record struct ViewsFields
         }
         var structs4 = ToArray.Span;
         var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
-        for (var index = 0; index < structs4.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs4.Length >= 2)
         {
-            structs4[index].Write(bytes4.Slice(index * 1, 1));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs4).CopyTo(bytes4);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs4.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes4, in structs4[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs4.Length; index++)
+            {
+                structs4[index].Write(bytes4.Slice(index * 1, 1));
+            }
         }
         var items5 = GetEnumerator.Span;
         var tables5 = writer.ReserveFixedVector(5, items5.Length, 5, out var ends5);
@@ -885,6 +984,10 @@ public readonly record struct ViewsFields
     }
 }
 
+[global::System.Runtime.InteropServices.StructLayout(
+    global::System.Runtime.InteropServices.LayoutKind.Explicit,
+    Size = 1
+)]
 public readonly record struct Count
 {
     /// <summary>The byte length of a <see cref="Count"/>.</summary>
@@ -906,12 +1009,23 @@ public readonly record struct Count
         Value = bytes[0];
     }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(0)]
     public required byte Value { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="Count"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
     public static byte[] SerializeArray(global::System.ReadOnlySpan<Count> structs)
     {
+        if (structs.Length == 1)
+        {
+            return structs[0].Serialize();
+        }
+
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            return global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs).ToArray();
+        }
+
         var bytes = new byte[checked(structs.Length * Size)];
         for (var index = 0; index < structs.Length; index++)
         {
@@ -966,10 +1080,28 @@ public readonly ref struct CountArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Count[] ToArray()
     {
+        if (_bytes.Length == 1)
+        {
+            return [new Count(_bytes)];
+        }
+
+        if (_bytes.IsEmpty)
+        {
+            return [];
+        }
+
         var structs = new Count[Count];
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            _bytes.CopyTo(
+                global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(new global::System.Span<Count>(structs))
+            );
+            return structs;
+        }
+
         for (var index = 0; index < structs.Length; index++)
         {
             structs[index] = new Count(_bytes.Slice(index * 1, 1));
@@ -1013,6 +1145,10 @@ public readonly ref struct CountArray
     }
 }
 
+[global::System.Runtime.InteropServices.StructLayout(
+    global::System.Runtime.InteropServices.LayoutKind.Explicit,
+    Size = 1
+)]
 public readonly record struct Current
 {
     /// <summary>The byte length of a <see cref="Current"/>.</summary>
@@ -1034,12 +1170,23 @@ public readonly record struct Current
         Value = bytes[0];
     }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(0)]
     public required byte Value { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="Current"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
     public static byte[] SerializeArray(global::System.ReadOnlySpan<Current> structs)
     {
+        if (structs.Length == 1)
+        {
+            return structs[0].Serialize();
+        }
+
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            return global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs).ToArray();
+        }
+
         var bytes = new byte[checked(structs.Length * Size)];
         for (var index = 0; index < structs.Length; index++)
         {
@@ -1094,10 +1241,28 @@ public readonly ref struct CurrentArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public Current[] ToArray()
     {
+        if (_bytes.Length == 1)
+        {
+            return [new Current(_bytes)];
+        }
+
+        if (_bytes.IsEmpty)
+        {
+            return [];
+        }
+
         var structs = new Current[Count];
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            _bytes.CopyTo(
+                global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(new global::System.Span<Current>(structs))
+            );
+            return structs;
+        }
+
         for (var index = 0; index < structs.Length; index++)
         {
             structs[index] = new Current(_bytes.Slice(index * 1, 1));
@@ -1303,6 +1468,10 @@ public readonly ref struct ItemVector
     }
 }
 
+[global::System.Runtime.InteropServices.StructLayout(
+    global::System.Runtime.InteropServices.LayoutKind.Explicit,
+    Size = 1
+)]
 public readonly record struct ToArray
 {
     /// <summary>The byte length of a <see cref="ToArray"/>.</summary>
@@ -1324,12 +1493,23 @@ public readonly record struct ToArray
         Value = bytes[0];
     }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(0)]
     public required byte Value { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="ToArray"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
     public static byte[] SerializeArray(global::System.ReadOnlySpan<ToArray> structs)
     {
+        if (structs.Length == 1)
+        {
+            return structs[0].Serialize();
+        }
+
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            return global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs).ToArray();
+        }
+
         var bytes = new byte[checked(structs.Length * Size)];
         for (var index = 0; index < structs.Length; index++)
         {
@@ -1384,10 +1564,28 @@ public readonly ref struct ToArrayArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Reads every struct into an array.</summary>
     public ToArray[] ToArray()
     {
+        if (_bytes.Length == 1)
+        {
+            return [new ToArray(_bytes)];
+        }
+
+        if (_bytes.IsEmpty)
+        {
+            return [];
+        }
+
         var structs = new ToArray[Count];
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            _bytes.CopyTo(
+                global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(new global::System.Span<ToArray>(structs))
+            );
+            return structs;
+        }
+
         for (var index = 0; index < structs.Length; index++)
         {
             structs[index] = new ToArray(_bytes.Slice(index * 1, 1));

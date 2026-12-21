@@ -315,6 +315,28 @@ public class AllTypesTests
             Assert.Equal([.. segment.Start.Serialize(), .. segment.End.Serialize()], segment.Serialize())
         );
 
+    [Fact]
+    public void AnArrayOfPointsKeepsEachCoordinatesBitsAtAnyAlignment() =>
+        Gen.Select(StructsFields, Points.Array[0, 128], Gen.Int[0, 7]).Check(sample =>
+        {
+            var (fields, points, offset) = sample;
+            var expected = points.SelectMany(point => point.Serialize()).ToArray();
+            Assert.Equal(expected, AllTypes.Point.SerializeArray(points));
+
+            var message = fields with { Path = fields.Path with { Points = points } };
+            var bytes = message.Serialize();
+            var buffer = new byte[bytes.Length + offset];
+            bytes.CopyTo(buffer, offset);
+            var input = buffer.AsSpan(offset);
+
+            var reader = new TableReader(input);
+            var position = reader.FieldOffset(reader.RootOffset(4), 1);
+            Assert.Equal(expected, reader.GetStructArray(position, AllTypes.Point.Size).ToArray());
+
+            var read = new AllTypes.Structs(input).Path.Points.ToArray();
+            Assert.Equal(expected, read.SelectMany(point => point.Serialize()).ToArray());
+        });
+
     // Views
 
     [Fact]

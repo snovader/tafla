@@ -914,6 +914,13 @@ is shorter than it, `Write(Span<byte>)`, `Serialize()` and
 its bytes, as an array of scalars is a `ReadOnlySpan<T>`, and its
 `ToArray()` reads every struct.
 
+For an array of nonempty structs of equally wide integer or floating-point
+scalars, C# gives the struct its wire size and each field its wire offset.
+On little-endian hosts, a writer can then copy the structs as bytes, and
+`ToArray()` copies the bytes into an aligned array. The wire bytes may be
+unaligned. Bools, float16s, enums, nested structs, mixed widths and
+big-endian hosts keep the field-by-field conversion.
+
 ### Writing into reused bytes
 
 In TypeScript and JavaScript, a message's `serializeInto(fields, bytes)`
