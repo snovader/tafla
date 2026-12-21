@@ -29,6 +29,8 @@
 //! only such fields, which they take whole, and a message of only such
 //! fields and a string after them, which the generated code writes into the
 //! bytes that `tafla.AppendTable()` returns, without a sizer and a writer.
+//! A small message of required strings in the default layout uses the same
+//! function, after counting the strings' bytes together.
 //!
 //! A field that may be missing from a table, optional or added `since` a
 //! version, is read after checks that find it there. A scalar's getter
@@ -1564,6 +1566,21 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({FIELDS} {name}Fields) AppendBinary(bytes []byte) ([]byte, error) {{"
         ));
+        // A single string already takes the whole-message path below.
+        // Bound the local slice of string headers to 256 bytes on 64-bit
+        // hosts. Copying more headers can cost more than the calls it saves.
+        if layout.is_default()
+            && (2..=16).contains(&fields)
+            && definition
+                .fields
+                .iter()
+                .all(|field| !field.may_be_missing() && field.field_type == FieldType::String)
+        {
+            Self::append_strings(writer, definition);
+            writer.close("}");
+            return;
+        }
+
         let plan = self.plan(definition);
         if let (true, Some(prefix)) = (plan.whole, &plan.prefix) {
             self.append_whole(writer, definition, prefix);
@@ -1583,6 +1600,41 @@ impl<'a> Generator<'a> {
         writer.blank();
         writer.line("return writer.Bytes()");
         writer.close("}");
+    }
+
+    /// Each string has a four-byte offset and a four-byte count. Sum
+    /// up to the runtime's `past`, as `TableSizer` does, so the sum can't wrap
+    /// and `AppendTable` reports the same length for an oversized message.
+    fn append_strings(writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        let fields = definition.fields.len();
+
+        writer.open("values := []string{");
+        for field in &definition.fields {
+            writer.line(format!("{FIELDS}.{},", exported(&field.name)));
+        }
+        writer.close("}");
+        writer.line(format!("length := uint64({})", fields * 8));
+        writer.open("for _, value := range values {");
+        writer.line("length = min(length+uint64(len(value)), 1<<62)");
+        writer.close("}");
+        writer.blank();
+
+        writer.line(format!(
+            "bytes, table, err := tafla.AppendTable(bytes, {fields}, {name}{{}}.layout(), length)"
+        ));
+        return_on_error(writer, "nil");
+        writer.blank();
+
+        writer.line(format!("position := {}", 4 * fields));
+        writer.open("for i, value := range values {");
+        writer.line("binary.LittleEndian.PutUint32(table[4*i:], uint32(position))");
+        writer.line("binary.LittleEndian.PutUint32(table[position:], uint32(len(value)))");
+        writer.line("position += 4");
+        writer.line("position += copy(table[position:position+len(value)], value)");
+        writer.close("}");
+        writer.blank();
+        writer.line("return bytes, nil");
     }
 
     /// The body of `AppendBinary()` of a message whose fields are all of fixed

@@ -411,7 +411,12 @@ fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
 whole, and a message of only those fields and a string after them is
 written into the bytes that the runtime's `AppendTable()` returns, without a
-sizer and a writer. C++ writes such a message whole too, each field at a
+sizer and a writer. In the default layout, a message of 2 to 16 required
+string fields also uses `AppendTable()`. It counts their bytes together and
+writes their offsets, counts and bytes in a loop. The limit bounds the
+string headers on the stack to 256 bytes on 64-bit hosts.
+
+C++ writes a message of fixed fields and a trailing string whole too, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
 `serialize_into()`, the start of the given bytes, which the runtime's
 `room_for_table()` checks hold it, and copies the string with its

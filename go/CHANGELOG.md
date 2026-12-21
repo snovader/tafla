@@ -96,6 +96,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Clarified that `AppendTable()` reports the last field and the total
+  length for a table that's too long, as `TableSizer.ByteLength()` does.
+  Generated writers now use it for small messages of required strings.
 - The test of vectors of fixed-size tables runs the code generated from
   `rust/gen/tests/fixed_vectors.tafla`, which Go shares with C# and Rust,
   in `tests/fixedvectors`, in place of `tests/vectors.tafla`, and checks

@@ -657,6 +657,9 @@ first commits, for code built from its source before the release.
   `Uint32FieldOffset()`, which the compiler inlines, at the slot of each
   field, rather than through `TableReader.FieldOffset()` or `RootOffset()`, so
   that a getter is one call rather than two.
+- Generated Go appends messages of 2 to 16 required strings in the default
+  layout with one loop to count their bytes and one to write them. It uses
+  `AppendTable()` and writes the same bytes into new or reused storage.
 - Generated Go readers share one return through `checkedFields()` in each
   `Fields()` method. This shrinks the compiled code for the bounds and read
   checks while preserving the error of the first invalid field.
