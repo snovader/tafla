@@ -52,13 +52,10 @@ export class TableReader {
     /** The byte length of the header slots before the root's field offsets */
     declare private readonly _headerSize: number;
 
+    /** @throws {DecodeError} If the buffer is already detached. */
     constructor(bytes: Uint8Array, layout: TableLayout = TableLayout.DEFAULT) {
         this._bytes = bytes;
-        this._view = new DataView(
-            bytes.buffer,
-            bytes.byteOffset,
-            bytes.byteLength
-        );
+        this._view = readerView(bytes);
 
         this._sized = layout.isSized();
         this._versioned = layout.isVersioned();
@@ -1115,6 +1112,15 @@ function nonAsciiFrom(string: string, from: number): number {
     const match = NON_ASCII.exec(string);
 
     return match === null ? string.length : match.index;
+}
+
+/** DataView throws a TypeError when the caller has already transferred the buffer. */
+function readerView(bytes: Uint8Array): DataView {
+    try {
+        return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    } catch (cause) {
+        throw new DecodeError('Cannot read from a detached buffer', { cause });
+    }
 }
 
 /** Reads an offset of a layout whose offsets are narrower than uint32's */
