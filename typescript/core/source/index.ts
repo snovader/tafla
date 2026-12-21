@@ -20,7 +20,6 @@ export {
     endTableWithLayout,
     setItemEndAligned,
     setVectorAligned,
-    startTableWithLayout,
     TableSizer,
     TableWriter
 } from './table-writer.ts';

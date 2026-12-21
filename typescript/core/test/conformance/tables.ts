@@ -1,6 +1,7 @@
 import {
     copyScratchStrings,
     encodeScratchString,
+    endTableWithLayout,
     readFloat16,
     readFloat32,
     readFloat64,
@@ -310,8 +311,8 @@ const BUILDER_ARRAYS: Record<
 /**
  * Sizes and writes a table with `TableSizer` and `TableWriter`, as its
  * description sets it out, into new bytes or the start of `bytes`. They
- * write tables nested in it in place, so those must have no header and its
- * offset type, as {@link nestedInPlace} makes them.
+ * write the nested tables directly, so those must have no header. Each
+ * can have its own offset type.
  */
 export function writeTable(
     table: TableDescription,
@@ -329,8 +330,7 @@ export function writeTable(
  * Writes a table forward into `bytes`, which have room for it, with the
  * `TableWriter` of `TableWriter.forward()`, as the `serializeInto()` that
  * tafla-gen generates writes a message, without a sizer, and returns the
- * view of them that `finish()` returns. Its nested tables must be in place,
- * as {@link nestedInPlace} makes them.
+ * view of them that `finish()` returns. Its nested tables must have no header.
  */
 export function writeTableForward(
     table: TableDescription,
@@ -610,9 +610,25 @@ function itemLength(items: NestedTable[]): number | undefined {
  * with the root's offset type
  */
 export function nestedInPlace(table: TableDescription): TableDescription {
-    const { offsetType } = table.layout;
-    const inPlace = (nested: TableDescription): TableDescription => {
-        const layout = { sized: false, versioned: false, offsetType };
+    return headerlessChildren(table, 'builder', table.layout.offsetType);
+}
+
+/** Write each child separately, preserving its own offset type. */
+export function nestedAsBytes(table: TableDescription): TableDescription {
+    return headerlessChildren(table, 'bytes');
+}
+
+function headerlessChildren(
+    table: TableDescription,
+    from: NestedTable['from'],
+    offsetType?: OffsetType
+): TableDescription {
+    const child = (nested: TableDescription): TableDescription => {
+        const layout = {
+            sized: false,
+            versioned: false,
+            offsetType: offsetType ?? nested.layout.offsetType
+        };
         const fields = nested.fields.map(field);
 
         return nested.missing == null
@@ -624,16 +640,16 @@ export function nestedInPlace(table: TableDescription): TableDescription {
             case 'table':
                 return {
                     ...description,
-                    from: 'builder' as const,
-                    table: inPlace(description.table)
+                    from,
+                    table: child(description.table)
                 };
 
             case 'vector':
                 return {
                     ...description,
                     items: description.items.map((item): NestedTable => ({
-                        from: 'builder',
-                        table: inPlace(item.table)
+                        from,
+                        table: child(item.table)
                     }))
                 };
 
@@ -759,11 +775,7 @@ const SIZER_ARRAYS: Record<
 };
 
 function addTable(sizer: TableSizer, table: TableDescription): void {
-    const parent = sizer.startTable(table.fields.length);
-    for (const field of table.fields) {
-        addField(sizer, field);
-    }
-    sizer.endTable(parent);
+    withChild(sizer, table, field => addField(sizer, field));
 }
 
 /** Writes field `index` as its description sets it out */
@@ -909,11 +921,33 @@ const WRITER_ARRAYS: Record<
 };
 
 function writeNested(writer: TableWriter, table: TableDescription): void {
-    const parent = writer.startTable(table.fields.length);
+    withChild(writer, table, (field, index) =>
+        writeField(writer, index, field)
+    );
+}
+
+function withChild(
+    target: TableSizer | TableWriter,
+    table: TableDescription,
+    visit: (field: FieldDescription, index: number) => void
+): void {
+    const parentSize = target.offsetSize();
+    const layout = writtenLayoutOf(table);
+    const changes = layout.offsetSize() !== parentSize;
+    const parent = target.startTable(
+        table.fields.length,
+        changes ? layout : undefined
+    );
+
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field);
+        visit(field, index);
     }
-    writer.endTable(parent);
+
+    if (changes) {
+        endTableWithLayout(target, parent, parentSize, layout);
+    } else {
+        target.endTable(parent);
+    }
 }
 
 /** The byte length of a struct of scalars of these types */

@@ -28,7 +28,6 @@ import {
     newTableWriter,
     setItemEndAligned,
     setVectorAligned,
-    startTableWithLayout,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -1029,13 +1028,9 @@ export class TableBuilder {
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
         } else {
-            const parent = startTableWithLayout(
-                writer,
-                table._fields,
-                table._layout
-            );
+            const parent = writer.startTable(table._fields, table._layout);
             table.#writeFields(writer, 0, table._fields);
-            endTableWithLayout(writer, parent);
+            endTableWithLayout(writer, parent, this._size, table._layout);
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }

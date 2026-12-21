@@ -10,7 +10,6 @@ import {
     holdsScratchStrings,
     setItemEndAligned,
     setVectorAligned,
-    startTableWithLayout,
     takeStringScratch,
     DecodeError,
     TableLayout,
@@ -726,7 +725,8 @@ export class Page {
      * vector that holds it
      */
     static size(sizer: TableSizer, fields: PageFields): void {
-        const parent = startTableWithLayout(sizer, 3, Page.LAYOUT);
+        const parentSize = sizer.offsetSize();
+        const parent = sizer.startTable(3, Page.LAYOUT);
         sizer.addFloat64Array(fields.values.length);
         if (fields.label != null) {
             sizer.addString(fields.label);
@@ -738,7 +738,7 @@ export class Page {
                 Page.size(sizer, item);
             }
         }
-        endTableWithLayout(sizer, parent);
+        endTableWithLayout(sizer, parent, parentSize, Page.LAYOUT);
     }
 
     /**
@@ -746,7 +746,8 @@ export class Page {
      * field or vector that holds it
      */
     static write(writer: TableWriter, fields: PageFields): void {
-        const parent = startTableWithLayout(writer, 3, Page.LAYOUT);
+        const parentSize = writer.offsetSize();
+        const parent = writer.startTable(3, Page.LAYOUT);
         writer.setFloat64Array(0, fields.values);
         if (fields.label == null) {
             writer.setAbsent(1);
@@ -773,7 +774,7 @@ export class Page {
                 );
             }
         }
-        endTableWithLayout(writer, parent);
+        endTableWithLayout(writer, parent, parentSize, Page.LAYOUT);
     }
 
     /**

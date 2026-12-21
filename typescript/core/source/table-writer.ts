@@ -46,45 +46,23 @@ import {
 import { assertStructSize } from './table-reader.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
-/** State saved while a nested table uses its own offset type */
-interface TableParent {
-    start: number;
-    size: OffsetSize;
-    child: TableLayout;
-}
-
 /**
- * Starts a headerless nested table whose offsets and counts have the
- * width of `layout`. Pass the result to {@link endTableWithLayout}.
+ * Ends a headerless nested table that uses its own offset type. Pass
+ * the start returned by `startTable(fields, layout)`, the parent's
+ * `offsetSize()` saved before that call and the same `layout`.
  *
- * @throws {RangeError} If `fields` isn't a non-negative integer.
- */
-export function startTableWithLayout(
-    writer: TableSizer | TableWriter,
-    fields: number,
-    layout: TableLayout
-): TableParent {
-    // Reject a bad count before changing the parent's offset size.
-    assertCount(fields);
-    const size = writer.switchSize(layout.offsetSize());
-    const start = writer.startTable(fields);
-
-    return { start, size, child: layout };
-}
-
-/**
- * Checks the nested table's length before any padding for its next
- * sibling and restores the parent's offset type and start.
+ * Check the length before any padding for the next sibling.
  *
  * @throws {BuildError} If the child is too long for its offsets.
  */
 export function endTableWithLayout(
     writer: TableSizer | TableWriter,
-    parent: TableParent
+    parent: number,
+    parentSize: OffsetSize,
+    layout: TableLayout
 ): void {
-    assertAddressable(writer.tableLength(), parent.child);
-    writer.switchSize(parent.size);
-    writer.endTable(parent.start);
+    assertAddressable(writer.tableLength(), layout);
+    writer.endTable(parent, parentSize);
 }
 
 /**
@@ -310,15 +288,29 @@ export class TableSizer {
         return sizer;
     }
 
+    /** The width of the current table's offsets in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `addTable()` or `addVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
+     * For a headerless child with a different offset type, save the
+     * parent's `offsetSize()` first, pass the child's `layout` here and
+     * finish with {@link endTableWithLayout}.
+     *
+     * @returns The parent's start, to restore with `endTable()` or
+     * `endTableWithLayout()`.
      * @throws {RangeError} If `fields` isn't a non-negative integer.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, layout?: TableLayout): number {
         assertCount(fields);
+
+        if (layout) {
+            this._size = layout.offsetSize();
+        }
 
         const parent = this._table;
         this._table = this._position;
@@ -327,21 +319,17 @@ export class TableSizer {
         return parent;
     }
 
-    /** @internal Changes the offset size and returns the previous one. */
-    switchSize(size: OffsetSize): OffsetSize {
-        const previous = this._size;
-        this._size = size;
-
-        return previous;
-    }
-
     /** @internal The length from the start of the current table. */
     tableLength(): number {
         return this._position - this._table;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
-    endTable(parent: number): void {
+    /** Ends a table started without an explicit layout. */
+    endTable(parent: number): void;
+    /** @internal Restores the offset size after the child's length check. */
+    endTable(parent: number, parentSize: OffsetSize): void;
+    endTable(parent: number, parentSize: OffsetSize = this._size): void {
+        this._size = parentSize;
         this._table = parent;
     }
 
@@ -891,15 +879,29 @@ export class TableWriter {
         return table;
     }
 
+    /** The width of the current table's offsets in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `setTable()` or `setVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
+     * For a headerless child with a different offset type, save the
+     * parent's `offsetSize()` first, pass the child's `layout` here and
+     * finish with {@link endTableWithLayout}.
+     *
+     * @returns The parent's start, to restore with `endTable()` or
+     * `endTableWithLayout()`.
      * @throws {RangeError} If `fields` isn't a non-negative integer.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, layout?: TableLayout): number {
         assertCount(fields);
+
+        if (layout) {
+            this._size = layout.offsetSize();
+        }
 
         const parent = this._table;
         this._table = this._position;
@@ -909,21 +911,17 @@ export class TableWriter {
         return parent;
     }
 
-    /** @internal Changes the offset size and returns the previous one. */
-    switchSize(size: OffsetSize): OffsetSize {
-        const previous = this._size;
-        this._size = size;
-
-        return previous;
-    }
-
     /** @internal The length from the start of the current table. */
     tableLength(): number {
         return this._position - this._table;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
-    endTable(parent: number): void {
+    /** Ends a table started without an explicit layout. */
+    endTable(parent: number): void;
+    /** @internal Restores the offset size after the child's length check. */
+    endTable(parent: number, parentSize: OffsetSize): void;
+    endTable(parent: number, parentSize: OffsetSize = this._size): void {
+        this._size = parentSize;
         this._table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         this._slots = parent === 0 ? this._headerSize : parent;
@@ -993,7 +991,7 @@ export class TableWriter {
         const position = this._position;
         assertFits(bytes, position + size);
         store(bytes, position, value);
-        this.#endScalar(index, size);
+        this.#setOffset(index, size);
     }
 
     setInt8Array(index: number, values: ArrayLike<number> | Int8Array): void {
@@ -1184,11 +1182,6 @@ export class TableWriter {
     setVector(index: number, count: number): number {
         assertCount(count);
         return this.startVector(index, count, 0);
-    }
-
-    /** @internal The current table's offset size. */
-    offsetSize(): OffsetSize {
-        return this._size;
     }
 
     /** @internal Starts a vector after `pad` bytes of padding. */
@@ -1393,16 +1386,9 @@ export class TableWriter {
     reserveScalar(index: number, size: ElementSize): number {
         const position = this._position;
         assertFits(this._bytes, position + size);
-        this.#endScalar(index, size);
+        this.#setOffset(index, size);
 
         return position;
-    }
-
-    // Keep this part shared when the build inlines #setScalar() into
-    // every setter. Only the store depends on the type of the scalar.
-    #endScalar(index: number, size: ElementSize): void {
-        this.#setOffset(index);
-        this._position += size;
     }
 
     /**
@@ -1459,11 +1445,14 @@ export class TableWriter {
         this._position = position + length;
     }
 
-    #setOffset(index: number): void {
+    // Advance past a scalar here so the inlined setters share this step.
+    // Other fields advance the position separately.
+    #setOffset(index: number, size = 0): void {
         this.#setLength(
             this._slots + index * this._size,
             this._position - this._table
         );
+        this._position += size;
     }
 
     /**

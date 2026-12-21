@@ -569,9 +569,6 @@ impl Generator<'_> {
             values.push("setItemEndAligned".to_owned());
             values.push("setVectorAligned".to_owned());
         }
-        if layouts {
-            values.push("startTableWithLayout".to_owned());
-        }
         if self.has_string_vectors() {
             values.push("stringVectorRoom".to_owned());
         }
@@ -2059,28 +2056,34 @@ impl Generator<'_> {
         let name = &definition.name;
         let fields = definition.fields.len();
         let changes = self.schema.changes_offsets(index);
-        let start = |target: &str| {
+        // Save two numbers in the caller. Returning an object from a
+        // helper shared by the sizer and writer made some vectors of
+        // variable-size tables over 20% slower to write in Node.
+        let start = |writer: &mut CodeWriter, target: &str| {
+            let count = text(fields.to_string());
+            let args = if changes {
+                writer.line(format!("const parentSize = {target}.offsetSize();"));
+                vec![count, text(format!("{name}.LAYOUT"))]
+            } else {
+                vec![count]
+            };
+            let start = call(format!("{target}.startTable"), args);
+            writer.statement(&STYLE, "const parent = ", &start, ";");
+        };
+        let end = |writer: &mut CodeWriter, target: &str| {
             if changes {
-                call(
-                    "startTableWithLayout",
+                let end = call(
+                    "endTableWithLayout",
                     vec![
                         text(target),
-                        text(fields.to_string()),
+                        text("parent"),
+                        text("parentSize"),
                         text(format!("{name}.LAYOUT")),
                     ],
-                )
+                );
+                writer.statement(&STYLE, "", &end, ";");
             } else {
-                call(
-                    format!("{target}.startTable"),
-                    vec![text(fields.to_string())],
-                )
-            }
-        };
-        let end = |target: &str| {
-            if changes {
-                format!("endTableWithLayout({target}, parent);")
-            } else {
-                format!("{target}.endTable(parent);")
+                writer.line(format!("{target}.endTable(parent);"));
             }
         };
         // The length of a table of scalars and structs doesn't depend on
@@ -2114,9 +2117,9 @@ impl Generator<'_> {
             self.annotation(&format!("{name}Fields")),
             self.annotation("void")
         ));
-        writer.statement(&STYLE, "const parent = ", &start("sizer"), ";");
+        start(writer, "sizer");
         self.sizes(writer, definition);
-        writer.line(end("sizer"));
+        end(writer, "sizer");
         writer.close("}");
         writer.blank();
 
@@ -2141,9 +2144,9 @@ impl Generator<'_> {
             self.annotation(&format!("{name}Fields")),
             self.annotation("void")
         ));
-        writer.statement(&STYLE, "const parent = ", &start("writer"), ";");
+        start(writer, "writer");
         self.writes(writer, definition);
-        writer.line(end("writer"));
+        end(writer, "writer");
         writer.close("}");
     }
 

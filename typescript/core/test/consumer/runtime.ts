@@ -44,9 +44,10 @@ const ENTRIES: Record<string, Entry> = {
         check: checkReader
     },
     [NESTED_LAYOUTS]: {
-        exports: `{ ${CLASSES}, endTableWithLayout, fieldOffset8, fieldOffset16, fieldOffset32,
-            getTableReader, getVectorItemBounds, getVectorItemEnd, getVectorItemReader,
-            setItemEndAligned, setVectorAligned, startTableWithLayout }`,
+        exports: `{ ${CLASSES}, endTableWithLayout,
+            fieldOffset8, fieldOffset16, fieldOffset32, getTableReader,
+            getVectorItemBounds, getVectorItemEnd, getVectorItemReader,
+            setItemEndAligned, setVectorAligned }`,
         check: checkNestedLayouts
     },
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
@@ -218,17 +219,19 @@ function checkNestedLayouts(bundle: Exports): void {
     sizer.addVector(2);
     for (let i = 0; i < 2; i++) {
         sizer.addTable(8);
-        const parent = bundle.startTableWithLayout!(sizer, 1, layout);
+        const parentSize = sizer.offsetSize();
+        const parent = sizer.startTable(1, layout);
         sizer.addUint32();
-        bundle.endTableWithLayout!(sizer, parent);
+        bundle.endTableWithLayout!(sizer, parent, parentSize, layout);
     }
 
     const writer = sizer.writer();
     const vector = bundle.setVectorAligned!(writer, 0, 2, 8);
     for (let i = 0; i < 2; i++) {
-        const parent = bundle.startTableWithLayout!(writer, 1, layout);
+        const parentSize = writer.offsetSize();
+        const parent = writer.startTable(1, layout);
         writer.setUint32(0, i + 1);
-        bundle.endTableWithLayout!(writer, parent);
+        bundle.endTableWithLayout!(writer, parent, parentSize, layout);
         bundle.setItemEndAligned!(writer, vector, i, 2, 8);
     }
 

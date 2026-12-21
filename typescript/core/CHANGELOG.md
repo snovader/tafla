@@ -158,6 +158,9 @@ repository's first commits, for code built from its source before the release.
   writing aligned vectors are named exports. Bundlers can omit them when the
   generated code doesn't use them. `TableBuilder` still supports both choices at
   run time. Regenerate code using either feature with the matching tafla-gen.
+- `TableSizer` and `TableWriter` take an optional layout in `startTable()`. Save
+  the parent's `offsetSize()` before the call. `endTableWithLayout()` checks the
+  child's length and restores the parent's start and offset size.
 - `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
   `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
   table's field against the end of its item using the table's offset type.
