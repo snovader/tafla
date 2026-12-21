@@ -19,6 +19,12 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
+  scalars. The view reads the count once and individual elements without
+  copying an unaligned array. A missing field has no view. These getters
+  require the runtime's typed views. The checker also rejects a presence
+  method that would clash with a view, such as `hasValuesView()` for
+  `values_view: int16?` beside `has_values: [uint32]`.
 - Optional fields, `name: string?`, which a writer may leave out, and fields
   appended by a later version of a message or revision of a table,
   `label: string (since: 2)`, whose getters return `undefined` for a table

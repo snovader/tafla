@@ -70,6 +70,11 @@ export class TableReader {
         return this._bytes;
     }
 
+    /** The width of this reader's offsets, counts and item ends, in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Returns the table's length: the one its header holds when the layout
      * is sized, and otherwise the length of the bytes.
@@ -324,6 +329,23 @@ export class TableReader {
         return byteOffset % elementSize === 0
             ? new ArrayType(this._view.buffer, byteOffset, length)
             : new ArrayType(this.#copy(byteOffset, byteLength));
+    }
+
+    /**
+     * Reads the number of elements in the array at `position`, checking
+     * that all of them fit before a view reads any one of them.
+     *
+     * @throws {RangeError} If the element size isn't a positive safe integer.
+     * @throws {DecodeError} If the count or the array lies outside the bytes.
+     */
+    getArrayLength(position: number, size: number): number {
+        if (!Number.isSafeInteger(size) || size <= 0) {
+            throw new RangeError(`Invalid array element size ${size}`);
+        }
+
+        const count = this.#getSize(position);
+        this.#assertRange(position + this._size, count * size);
+        return count;
     }
 
     /**

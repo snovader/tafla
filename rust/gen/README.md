@@ -330,9 +330,12 @@ or read its tables, or a target couldn't generate its code:
   declarations: `New<Message>`, which reads it, a versioned message's
   `<Message>VersionOf` and `<Message>FormatVersion`, and the
   `<Message>FirstVersion` of one that reads earlier versions.
-- A field can't take the name of the view of a vector or an array of structs
-  beside it, `<field>_view`, in `camelCase` too, nor that of the view of an
-  array of scalars, which Java declares, and a declaration can't take
+- A field or a scalar's presence method can't take the name of the view
+  of a vector or an array of structs beside it, `<field>_view`, in
+  `camelCase` too. The same applies to the views of scalar arrays in Java
+  and, for multibyte elements, TypeScript and JavaScript. For example,
+  `has_values: [uint32]` beside `values_view: int16?` would give two
+  `hasValuesView()` methods. A declaration can't take
   the name of a view that the schema's vectors and arrays of structs need,
   `<Table>Vector` or `<Struct>Array`, nor another declaration's
   `<Name>Fields`, which the generated code below declares, nor a message's
@@ -598,6 +601,25 @@ bytes holds integers; the generated code never calls the enum, which would
 reject an integer that it doesn't name.
 
 ### Views
+
+In TypeScript and JavaScript, an array of multibyte scalars such as
+`values: [float32]` has `valuesView()` beside `values()`. This also applies
+to enums with a multibyte integer type. Use the view for the number of
+elements or a few reads without copying the array, even when the bytes
+are unaligned. Use the typed array from `values()` for a scan.
+
+```ts
+const values = message.valuesView();
+if (values != null && values.length() > 0) {
+    return values.get(values.length() - 1);
+}
+```
+
+Both getters return `undefined` for an absent field. A present empty array
+has a view of length zero. The view checks that the entire array fits when
+it's created and throws `DecodeError` if it doesn't. Its `get(index)`
+throws `RangeError` for a non-integer or out-of-range index. It keeps its
+reader alive, so take a new view after rewriting the bytes.
 
 A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code

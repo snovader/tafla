@@ -9,6 +9,17 @@ export { TableLayout, type TableLayoutOptions } from './layout.ts';
 export { TableBuilder, type TableItem } from './table-builder.ts';
 export { TableSizer, TableWriter } from './table-writer.ts';
 export { StringVector } from './string-vector.ts';
+export {
+    Int16View,
+    Int32View,
+    Int64View,
+    Uint16View,
+    Uint32View,
+    Uint64View,
+    Float16View,
+    Float32View,
+    Float64View
+} from './array-views.ts';
 export { StructWriter } from './struct-writer.ts';
 export { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 export type { OffsetSize, OffsetType } from './types.ts';
