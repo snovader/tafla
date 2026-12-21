@@ -288,15 +288,13 @@ public class RoundTripTests
             .Check(AssertRoundTrips);
 
     /// <summary>
-    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, of
-    /// two of the 1,024-byte chunks that it checks for ASCII, and of one byte more, read back: of
-    /// characters of each width in UTF-8, with ASCII before or after them where their width doesn't
-    /// divide the length
+    /// Round-trip each UTF-8 character width around the 32-, 128- and 1,024-byte thresholds and
+    /// the second ASCII chunk. Pad with ASCII on either side to reach the exact byte length.
     /// </summary>
     [Fact]
     public void RoundTripsStringsAtTheLimitsOfEachDecode()
     {
-        foreach (var byteLength in (int[])[128, 129, 1024, 1025, 2048, 2049])
+        foreach (var byteLength in (int[])[31, 32, 33, 127, 128, 129, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {

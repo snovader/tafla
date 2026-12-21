@@ -138,15 +138,13 @@ public class StringVectorTests
     }
 
     /// <summary>
-    /// Strings of no bytes, of a few, and of a byte fewer than, exactly as many as and one more than
-    /// the reader decodes in each of its ways, 128 and 1,024, or two of the 1,024-byte chunks that it
-    /// checks for ASCII: of characters of each width in UTF-8, with ASCII before or after them where
-    /// their width doesn't divide the length
+    /// Short strings and strings around the 32-, 128- and 1,024-byte thresholds and the second
+    /// ASCII chunk. Include every UTF-8 character width, padding with ASCII on either side.
     /// </summary>
     private static List<string> StringsAtTheLimitsOfEachDecode()
     {
         var strings = new List<string>();
-        foreach (var byteLength in (int[])[0, 1, 8, 16, 127, 128, 129, 1023, 1024, 1025, 2048, 2049])
+        foreach (var byteLength in (int[])[0, 1, 8, 16, 31, 32, 33, 127, 128, 129, 1023, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {
@@ -245,12 +243,13 @@ public class StringVectorTests
     }
 
     /// <summary>
-    /// A string whose first or last byte isn't valid UTF-8 fails with its position, however it's read:
-    /// of a byte fewer than, exactly as many as or one more than the reader decodes in each of its
-    /// ways, 128 and 1,024, or two of the 1,024-byte chunks that it checks for ASCII. The conformance
-    /// suite reads shorter strings.
+    /// An invalid first, middle or last byte fails with the string's position around each decoding
+    /// threshold and the second ASCII chunk. The conformance suite covers shorter strings.
     /// </summary>
     [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
     [InlineData(127)]
     [InlineData(128)]
     [InlineData(129)]
@@ -261,7 +260,7 @@ public class StringVectorTests
     [InlineData(2049)]
     public void NamesThePositionOfAStringThatIsntValidUtf8(int length)
     {
-        foreach (var invalid in (int[])[0, length - 1])
+        foreach (var invalid in (int[])[0, length / 2, length - 1])
         {
             var bytes = TableOf(["a", new string('b', length)]);
             // The second string starts after the table's offset, the count, two ends and the first string
@@ -354,7 +353,7 @@ public class StringVectorTests
         foreach (var character in (string[])["é", "東", "😀"])
         {
             var width = Encoding.UTF8.GetByteCount(character);
-            foreach (var byteLength in (int[])[4, 8, 16, 127, 128, 129, 1023, 1024, 1025])
+            foreach (var byteLength in (int[])[4, 8, 16, 31, 32, 33, 127, 128, 129, 1023, 1024, 1025])
             {
                 for (var cut = 1; cut < width; cut++)
                 {

@@ -164,6 +164,9 @@ commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader.GetString()` and `StringVector` widen ASCII of 33 to 128
+  bytes directly into the string, as they do for longer ASCII. Other
+  strings still go through the strict UTF-8 decoder.
 - `FixedVectorTests` runs the code generated from
   `rust/gen/tests/fixed_vectors.tafla`, which C# shares with Go and Rust,
   in `tests/fixed_vectors`, in place of `tests/vectors.tafla`, and checks
