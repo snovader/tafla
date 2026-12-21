@@ -556,9 +556,10 @@ export class Uint32OffsetsSized {
         const sizer = new TableSizer(3, Uint32OffsetsSized.#LAYOUT);
         sizer.addUint32();
         const run1 = sizer.addStringRun(end1);
+        sizer.startArrays();
         sizer.addUint16Array(fields.values.length);
 
-        const writer = sizer.writer();
+        const writer = sizer.arrayWriter();
         if (!holdsScratchStrings(strings)) {
             return Uint32OffsetsSized.#serializeSized(fields);
         }

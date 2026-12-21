@@ -142,6 +142,7 @@ pub fn generate(
 ) -> Vec<GeneratedFile> {
     let fixed = FixedSizes::new(schema, MAX_WHOLE_TABLE);
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
+    let strings = NestedStrings::new(schema);
     let generator = Generator {
         schema,
         typed,
@@ -149,7 +150,8 @@ pub fn generate(
         runs: Runs::of(schema, &fixed),
         wholes: whole_messages(schema, &fixed),
         fixed,
-        strings: NestedStrings::new(schema),
+        arrays: array_tails(schema, &strings),
+        strings,
         standard_runtime: runtime == RUNTIME,
     };
 
@@ -333,6 +335,8 @@ struct Generator<'a> {
     /// Which tables hold vectors of strings, which a message's `serialize()`
     /// encodes into the string scratch as its sizer adds them
     strings: NestedStrings,
+    /// Where to mark the final arrays for messages using `arrayWriter()`
+    arrays: Vec<Option<usize>>,
     /// Whether the code imports tafla's runtime, whose `TableLayout.DEFAULT`
     /// and `TableLayout.create()` have no side effects, so that a message's
     /// layout can be marked as removable
@@ -381,6 +385,50 @@ impl Runs {
 
         Self { items, viewed }
     }
+}
+
+/// The first of the numeric arrays with which a message ends, following
+/// its last field through required nested tables. Mark the table that
+/// holds them, and its message to use `arrayWriter()`. When they're nested
+/// the marker is past the message's own fields, so only the table emits it.
+/// Narrow offsets can't address large arrays. A sizer that encodes vectors
+/// of strings already has a writer that copies them from the scratch.
+fn array_tails(schema: &Schema, strings: &NestedStrings) -> Vec<Option<usize>> {
+    let mut tails = vec![None; schema.definitions.len()];
+    for (root, message) in schema.definitions.iter().enumerate() {
+        let Kind::Message(layout) = message.kind else {
+            continue;
+        };
+        if layout.offset_type != OffsetType::Uint32
+            || message
+                .fields
+                .iter()
+                .any(|field| strings.field(field.field_type))
+        {
+            continue;
+        }
+        let mut index = root;
+        loop {
+            let fields = &schema.definition(index).fields;
+            if let Some(last) = fields.last()
+                && let FieldType::Table(child) = last.field_type
+                && !last.optional
+            {
+                index = child;
+                continue;
+            }
+
+            let count = fields.iter().rev().take_while(|field| {
+                matches!(field.field_type, FieldType::Array(scalar) if scalar != Scalar::Bool)
+            }).count();
+            if count > 0 {
+                tails[root] = Some(message.fields.len());
+                tails[index] = Some(fields.len() - count);
+            }
+            break;
+        }
+    }
+    tails
 }
 
 /// How the generated code writes a message whole, at constant positions,
@@ -1027,14 +1075,20 @@ impl Generator<'_> {
             "new TableSizer"
         };
         writer.statement(&STYLE, "const sizer = ", &call(sizer, arguments), ";");
+        let arrays = if matches!(output, Output::New) {
+            self.arrays[index]
+        } else {
+            None
+        };
         match &strings {
-            Some(strings) => self.scratch_sizes(writer, definition, strings),
-            None => self.sizes(writer, definition),
+            Some(strings) => self.scratch_sizes(writer, definition, strings, arrays),
+            None => self.sizes(writer, definition, arrays),
         }
         writer.blank();
         writer.line(match output {
             // Its writer copies the vectors that the sizer encoded
             Output::New if scratch_vectors => "const writer = sizer.stringScratchWriter();",
+            Output::New if arrays.is_some() => "const writer = sizer.arrayWriter();",
             Output::New => "const writer = sizer.writer();",
             Output::Sized | Output::Into | Output::IntoSized => {
                 "const writer = sizer.writer(bytes);"
@@ -1734,7 +1788,7 @@ impl Generator<'_> {
         if self.fixed.table(index).is_some() {
             self.whole_table(writer, index);
         } else {
-            self.nested_size_and_write(writer, definition);
+            self.nested_size_and_write(writer, index);
             writer.blank();
             self.room(writer, definition);
         }
@@ -1901,7 +1955,8 @@ impl Generator<'_> {
 
     /// The static functions with which a parent sizes and writes a nested
     /// table
-    fn nested_size_and_write(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn nested_size_and_write(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let fields = definition.fields.len();
         // The length of a table of scalars and structs doesn't depend on
@@ -1936,7 +1991,7 @@ impl Generator<'_> {
             self.annotation("void")
         ));
         writer.line(format!("const parent = sizer.startTable({fields});"));
-        self.sizes(writer, definition);
+        self.sizes(writer, definition, self.arrays[index]);
         writer.line("sizer.endTable(parent);");
         writer.close("}");
         writer.blank();
@@ -2942,8 +2997,11 @@ impl Generator<'_> {
     }
 
     /// The calls that add a table's fields to its sizer, in order
-    fn sizes(&self, writer: &mut CodeWriter, definition: &Definition) {
-        for field in &definition.fields {
+    fn sizes(&self, writer: &mut CodeWriter, definition: &Definition, arrays: Option<usize>) {
+        for (index, field) in definition.fields.iter().enumerate() {
+            if Some(index) == arrays {
+                writer.line("sizer.startArrays();");
+            }
             self.present_size(writer, field);
         }
     }
@@ -2956,8 +3014,12 @@ impl Generator<'_> {
         writer: &mut CodeWriter,
         definition: &Definition,
         strings: &ScratchStrings,
+        arrays: Option<usize>,
     ) {
         for (index, field) in definition.fields.iter().enumerate() {
+            if Some(index) == arrays {
+                writer.line("sizer.startArrays();");
+            }
             if field.field_type != FieldType::String {
                 self.present_size(writer, field);
             } else if let Some(run) = strings.run_from(index) {

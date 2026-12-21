@@ -64,9 +64,10 @@ export class Runs {
         const run0 = sizer.addStringRun(end2);
         sizer.addUint32Array(fields.keys.length);
         const run4 = sizer.addStringRun(end4 - end2);
+        sizer.startArrays();
         sizer.addFloat64Array(fields.values.length);
 
-        const writer = sizer.writer();
+        const writer = sizer.arrayWriter();
         if (!holdsScratchStrings(strings)) {
             return Runs.#serializeSized(fields);
         }

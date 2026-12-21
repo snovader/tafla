@@ -367,6 +367,10 @@ first commits, for code built from its source before the release.
   through the generated header, and `--runtime tafla/tafla.hpp` generates
   the code as before, which C++ headers without `tafla/generated.hpp` need.
   The code needs the C++ runtime with `tafla/generated.hpp`.
+- Generated TypeScript and JavaScript can write large messages ending
+  in numeric arrays into independent, unpooled bytes on Node. A required
+  nested table can hold the arrays. The generated code needs the runtime
+  with `TableSizer.startArrays()` and `arrayWriter()`.
 - The TypeScript and JavaScript that tafla-gen generates create a message's
   layout in an arrow function that they call at once, marked as removable
   with a `/* @__PURE__ */` annotation, rather than with

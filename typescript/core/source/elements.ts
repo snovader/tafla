@@ -115,15 +115,17 @@ export function setFloat16Elements(
     count: number
 ): void {
     const byteOffset = bytes.byteOffset + position;
-    const converted = !(values instanceof Float16Array);
 
     if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
         new Float16Array(bytes.buffer, byteOffset, count).set(values);
 
-        if (converted) {
+        // Copy before instanceof, which can run user code when following
+        // a prototype and change a resizable source after its length check.
+        if (!(values instanceof Float16Array)) {
             quietNaNs(bytes.buffer, byteOffset, count);
         }
     } else {
+        const converted = !(values instanceof Float16Array);
         const elements = converted ? new Float16Array(values) : values;
 
         if (converted) {

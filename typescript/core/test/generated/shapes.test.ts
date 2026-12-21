@@ -55,6 +55,33 @@ describe.each(TARGETS)('%s', target => {
         expect(() => shapes.ItemList.read(bytes)).toThrow(DecodeError);
     });
 
+    it('should own exactly the bytes written for a large document with independent columns', () => {
+        const keys = new Uint32Array(65_540).fill(0xc0fe_f00d).subarray(1, -3);
+        const columns = { base: -1n, keys, a: [], b: [-0, 3.5] };
+        const fields = { x: 1.25, y: -0, name: '雪🦀', columns };
+        const first = shapes.Document.serialize(fields);
+
+        expect(Object.getPrototypeOf(first)).toBe(Uint8Array.prototype);
+        expect(first.byteOffset).toBe(0);
+        expect(first.buffer.byteLength).toBe(first.length);
+        const bytes = new Uint8Array(first.length + 2).fill(0xa7);
+        const written = shapes.Document.serializeInto(fields, bytes.subarray(1, -1));
+        expect(first).toStrictEqual(written);
+        expect(bytes[0]).toBe(0xa7);
+        expect(bytes[bytes.length - 1]).toBe(0xa7);
+
+        keys.fill(0);
+        const second = shapes.Document.serialize(fields);
+        expect(first.buffer).not.toBe(second.buffer);
+        second.fill(0);
+        const read = shapes.Document.read(first);
+        expect(read.name).toBe(fields.name);
+        expect(read.columns.keys[65_535]).toBe(0xc0fe_f00d);
+        expect(read.columns.a).toHaveLength(0);
+        expect(read.columns.b[0]).toBe(-0);
+        expect(first).toStrictEqual(written);
+    });
+
     describe('bytes of the caller', () => {
         it('should return a view that the next serializeInto() into the same bytes overwrites', () => {
             const first = { x: 1.5, y: 2.5, id: 1n, name: 'a' };

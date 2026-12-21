@@ -447,9 +447,10 @@ export class Arrays {
         sizer.addFloat32Array(fields.float32.length);
         sizer.addFloat64Array(fields.float64.length);
         sizer.addBoolArray(fields.bool.length);
+        sizer.startArrays();
         sizer.addFloat16Array(fields.float16.length);
 
-        const writer = sizer.writer();
+        const writer = sizer.arrayWriter();
         writer.setInt8Array(0, fields.int8);
         writer.setUint8Array(1, fields.uint8);
         writer.setInt16Array(2, fields.int16);

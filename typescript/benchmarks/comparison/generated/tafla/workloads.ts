@@ -243,6 +243,7 @@ export class Columns {
     static size(sizer: TableSizer, fields: ColumnsFields): void {
         const parent = sizer.startTable(4);
         sizer.addInt64();
+        sizer.startArrays();
         sizer.addUint32Array(fields.keys.length);
         sizer.addFloat32Array(fields.a.length);
         sizer.addFloat32Array(fields.b.length);
@@ -399,7 +400,7 @@ export class Document {
         sizer.addTable(Columns.ALIGNMENT);
         Columns.size(sizer, fields.columns);
 
-        const writer = sizer.writer();
+        const writer = sizer.arrayWriter();
         if (!holdsScratchStrings(strings)) {
             return Document.#serializeSized(fields);
         }

@@ -85,6 +85,42 @@ fn marks_a_layout_removable_only_with_taflas_runtime() {
 }
 
 #[test]
+fn javascript_array_writers_need_a_final_run_of_numeric_arrays() {
+    for (schema, eligible) in [
+        ("message M { a: [uint8]; }", true),
+        (
+            "message M (sized) { s: string; a: [int32]; b: [float64]?; }",
+            true,
+        ),
+        (
+            "message M { t: T; } table T { n: U; } table U { a: [uint64]; }",
+            true,
+        ),
+        ("message M (offset_type: uint16) { a: [int16]; }", false),
+        ("message M { a: [int32]; s: string; }", false),
+        ("message M { a: [bool]; }", false),
+        ("message M { t: T?; } table T { a: [int32]; }", false),
+        ("message M { t: [T]; } table T { a: [uint32]; }", false),
+        (
+            "message M { t: T; a: [uint8]; } table T { v: [string]; }",
+            false,
+        ),
+    ] {
+        for target in ["typescript", "javascript"] {
+            let files = generate("arrays.tafla", schema, target, &Options::default());
+            let code = &files[0].contents;
+            for call in ["sizer.startArrays();", "sizer.arrayWriter();"] {
+                assert_eq!(
+                    code.matches(call).count(),
+                    usize::from(eligible),
+                    "{target}, {schema}, {call}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn imports_taflas_runtimes_by_default() {
     for (target, import) in [
         ("typescript", "} from 'tafla';\n"),
