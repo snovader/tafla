@@ -51,7 +51,6 @@ export class TableReader {
     declare private readonly _view: DataView;
 
     declare private readonly _sized: boolean;
-    declare private readonly _versioned: boolean;
     /** The offset size, the width of offsets, lengths and header slots */
     declare private readonly _size: OffsetSize;
     /** The byte length of the header slots before the root's field offsets */
@@ -63,7 +62,6 @@ export class TableReader {
         this._view = readerView(bytes);
 
         this._sized = layout.isSized();
-        this._versioned = layout.isVersioned();
         this._size = layout.offsetSize();
         this._headerSize = layout.headerSize();
     }
@@ -95,11 +93,14 @@ export class TableReader {
      * @throws {TypeError} If the reader's layout isn't versioned.
      */
     version(): number {
-        if (!this._versioned) {
+        // Only the length can precede the version. If the header ends
+        // there, it has no version slot.
+        const offset = this._sized ? this._size : 0;
+        if (this._headerSize === offset) {
             throw new TypeError('The table has no version');
         }
 
-        return this.#getSize(this._sized ? this._size : 0);
+        return this.#getSize(offset);
     }
 
     /** Returns the position of field `index` of the root table */
