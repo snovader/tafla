@@ -12,6 +12,7 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/snovader/tafla/go/benchmarks/generated/fbs"
 	"github.com/snovader/tafla/go/benchmarks/generated/pb"
+	gen "github.com/snovader/tafla/go/benchmarks/generated/strings"
 	"github.com/snovader/tafla/go/benchmarks/stringtables"
 	"github.com/vmihailenco/msgpack/v5"
 	"google.golang.org/protobuf/proto"
@@ -90,6 +91,31 @@ func TestTaflaGenWritesTableBuildersTable(t *testing.T) {
 		generated, err := stringtables.TaflaGen{}.Serialize(&shape.Strings)
 		if err != nil || !bytes.Equal(generated, built) {
 			t.Errorf("%s: wrote %d bytes rather than TableBuilder's %d, %v", shape.Name, len(generated), len(built), err)
+		}
+	}
+}
+
+func TestGeneratedStringsAppendAfterAPrefixAndLeaveTheRestAlone(t *testing.T) {
+	values := stringtables.Strings{0: "å", 2: "hello", 3: "🦀", 8: "中", 15: "last"}
+	want, err := stringtables.Tafla{}.Serialize(&values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields, err := gen.NewStrings(want).Fields()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, extra := range []int{-1, 0, 5} {
+		prefix := []byte{1, 2, 3}
+		dst := bytes.Repeat([]byte{0xa5}, len(prefix)+len(want)+extra)
+		copy(dst, prefix)
+		got, err := fields.AppendBinary(dst[:len(prefix)])
+		if err != nil || !bytes.Equal(got, append(prefix, want...)) {
+			t.Fatalf("with %d extra bytes, appended % x, %v", extra, got, err)
+		}
+		if extra >= 0 && (&got[0] != &dst[0] || !bytes.Equal(dst[len(got):], bytes.Repeat([]byte{0xa5}, extra))) {
+			t.Fatalf("with %d extra bytes, didn't reuse the room or wrote past the table", extra)
 		}
 	}
 }

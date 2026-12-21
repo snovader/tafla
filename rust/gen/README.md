@@ -411,7 +411,12 @@ fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
 whole, and a message of only those fields and a string after them is
 written into the bytes that the runtime's `AppendTable()` returns, without a
-sizer and a writer. C++ writes such a message whole too, each field at a
+sizer and a writer. In the default layout, 2 to 32 required strings can
+follow zero or more fixed fields. The writer counts their bytes together
+and writes their offsets, counts and bytes in a loop. The limit bounds the
+string headers on the stack to 512 bytes on 64-bit hosts.
+
+C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
 `serialize_into()`, the start of the given bytes, which the runtime's
 `room_for_table()` checks hold it, and copies the string with its
@@ -1582,6 +1587,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   scalars through more than 1,024 fields and chains of tables or structs
   more than 64 deep fail with errors that point at them, and the command writes and prints what the library generates and
   finds.
+- `tests/go_strings.rs` checks the Go writers on either side of the
+  trailing string limit and the code generated from `go/tests/string_fields.tafla`
+  in `go/tests/stringfields`. The Go suite runs the message properties on it.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in

@@ -472,47 +472,41 @@ func (f StringsFields) MarshalBinary() ([]byte, error) {
 // [StringsFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f StringsFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(16, Strings{}.layout())
+	values := []string{
+		f.S0,
+		f.S1,
+		f.S2,
+		f.S3,
+		f.S4,
+		f.S5,
+		f.S6,
+		f.S7,
+		f.S8,
+		f.S9,
+		f.S10,
+		f.S11,
+		f.S12,
+		f.S13,
+		f.S14,
+		f.S15,
+	}
+	length := uint64(128)
+	for _, value := range values {
+		length = min(length+uint64(len(value)), 1<<62)
+	}
+
+	bytes, table, err := tafla.AppendTable(bytes, 16, Strings{}.layout(), length)
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddString(f.S0)
-	sizer.AddString(f.S1)
-	sizer.AddString(f.S2)
-	sizer.AddString(f.S3)
-	sizer.AddString(f.S4)
-	sizer.AddString(f.S5)
-	sizer.AddString(f.S6)
-	sizer.AddString(f.S7)
-	sizer.AddString(f.S8)
-	sizer.AddString(f.S9)
-	sizer.AddString(f.S10)
-	sizer.AddString(f.S11)
-	sizer.AddString(f.S12)
-	sizer.AddString(f.S13)
-	sizer.AddString(f.S14)
-	sizer.AddString(f.S15)
 
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
+	position := 64
+	for i, value := range values {
+		binary.LittleEndian.PutUint32(table[4*i:], uint32(position))
+		binary.LittleEndian.PutUint32(table[position:], uint32(len(value)))
+		position += 4
+		position += copy(table[position:position+len(value)], value)
 	}
-	writer.SetString(0, f.S0)
-	writer.SetString(1, f.S1)
-	writer.SetString(2, f.S2)
-	writer.SetString(3, f.S3)
-	writer.SetString(4, f.S4)
-	writer.SetString(5, f.S5)
-	writer.SetString(6, f.S6)
-	writer.SetString(7, f.S7)
-	writer.SetString(8, f.S8)
-	writer.SetString(9, f.S9)
-	writer.SetString(10, f.S10)
-	writer.SetString(11, f.S11)
-	writer.SetString(12, f.S12)
-	writer.SetString(13, f.S13)
-	writer.SetString(14, f.S14)
-	writer.SetString(15, f.S15)
 
-	return writer.Bytes()
+	return bytes, nil
 }

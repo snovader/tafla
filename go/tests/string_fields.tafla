@@ -1,0 +1,6 @@
+/// The two strings start at an unaligned position after the fixed field.
+message Label {
+    id: uint16;
+    name: string;
+    text: string;
+}

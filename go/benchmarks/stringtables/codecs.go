@@ -104,9 +104,9 @@ func (Tafla) Deserialize(bytes []byte) (Strings, error) {
 // TaflaGen writes and reads the same table with the code that tafla-gen
 // generates from strings.tafla, in generated/strings. It creates the
 // generated fields in each call, as the protobuf codecs create their
-// message, and writes them with MarshalBinary(), which counts the table with
-// a TableSizer and writes it with a TableWriter into bytes of its exact
-// length. It reads the table whole, with the generated Fields(), whose
+// message. MarshalBinary counts the strings together and writes each offset,
+// count and string into bytes of the exact length that AppendTable returns.
+// It reads the table whole, with the generated Fields(), whose
 // strings share the bytes.
 type TaflaGen struct{}
 

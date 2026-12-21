@@ -29,6 +29,8 @@
 //! only such fields, which they take whole, and a message of only such
 //! fields and a string after them, which the generated code writes into the
 //! bytes that `tafla.AppendTable()` returns, without a sizer and a writer.
+//! In the default layout, several required strings can follow the fixed
+//! fields. The writer counts their bytes together and writes them in a loop.
 //!
 //! A field that may be missing from a table, optional or added `since` a
 //! version, is read after checks that find it there. A scalar's getter
@@ -250,14 +252,14 @@ const MAX_LAID_OUT: usize = i32::MAX as usize;
 /// The fields of a message or table that the generated code lays out itself,
 /// rather than the runtime's sizer and writer: its first fields of fixed size,
 /// when there are at least two, which they take together, or a message's
-/// fields when they're all of fixed size but a string after them
+/// fields when only its trailing strings have variable size
 struct Plan {
     /// The fields that the generated code lays out, at their positions, or
     /// `None` when it lays out none
     prefix: Option<FixedPrefix>,
-    /// Whether they're the whole message's but a string after them, which
-    /// the generated code writes without a sizer and a writer
-    whole: bool,
+    /// For a message written whole, its byte length including the counts
+    /// of any trailing strings, but excluding their contents
+    whole_length: Option<usize>,
 }
 
 impl Plan {
@@ -267,6 +269,33 @@ impl Plan {
             .as_ref()
             .map_or(0, |prefix| prefix.positions().len())
     }
+}
+
+/// The fixed part of a message that `AppendTable` can reserve in one call.
+/// The shared layout already handles a single trailing string at any width.
+fn whole_length(definition: &Definition, prefix: &FixedPrefix) -> Option<usize> {
+    let Kind::Message(layout) = definition.kind else {
+        return None;
+    };
+    if let Some(length) = prefix.whole(MAX_LAID_OUT) {
+        return Some(length);
+    }
+
+    // Bound the local slice to 512 bytes of string headers on 64-bit hosts.
+    let strings = &definition.fields[prefix.positions().len()..];
+    if !layout.is_default()
+        || !(2..=32).contains(&strings.len())
+        || strings
+            .iter()
+            .any(|field| field.optional || field.field_type != FieldType::String)
+    {
+        return None;
+    }
+
+    let counts = prefix.width() * strings.len();
+    prefix
+        .fits(MAX_LAID_OUT - counts)
+        .then(|| prefix.end() + counts)
 }
 
 /// The locals of the generated code that writes a table's fields, which the
@@ -355,17 +384,17 @@ impl<'a> Generator<'a> {
         let Some(prefix) = self.fixed.prefix(self.schema, definition) else {
             return Plan {
                 prefix: None,
-                whole: false,
+                whole_length: None,
             };
         };
 
-        let whole =
-            matches!(definition.kind, Kind::Message(_)) && prefix.whole(MAX_LAID_OUT).is_some();
+        let whole_length = whole_length(definition, &prefix);
         // Fewer than two fields together save no call
-        let laid_out = whole || (prefix.fits(MAX_LAID_OUT) && prefix.positions().len() >= 2);
+        let laid_out =
+            whole_length.is_some() || (prefix.fits(MAX_LAID_OUT) && prefix.positions().len() >= 2);
         Plan {
             prefix: laid_out.then_some(prefix),
-            whole,
+            whole_length,
         }
     }
 
@@ -461,8 +490,8 @@ impl<'a> Generator<'a> {
                 (definition.fields.as_slice(), NESTED_OFFSET_SIZE)
             } else {
                 let plan = self.plan(definition);
-                // A string after a message's fields has its offset and count
-                let count = if plan.whole {
+                // The writer also puts each trailing string's offset and count
+                let count = if plan.whole_length.is_some() {
                     definition.fields.len()
                 } else {
                     plan.fixed()
@@ -1565,8 +1594,8 @@ impl<'a> Generator<'a> {
             "func ({FIELDS} {name}Fields) AppendBinary(bytes []byte) ([]byte, error) {{"
         ));
         let plan = self.plan(definition);
-        if let (true, Some(prefix)) = (plan.whole, &plan.prefix) {
-            self.append_whole(writer, definition, prefix);
+        if let (Some(length), Some(prefix)) = (plan.whole_length, &plan.prefix) {
+            self.append_whole(writer, definition, prefix, length);
             writer.close("}");
             return;
         }
@@ -1585,22 +1614,40 @@ impl<'a> Generator<'a> {
         writer.close("}");
     }
 
-    /// The body of `AppendBinary()` of a message whose fields are all of fixed
-    /// size but a string after them, which it lays out in the bytes that the
-    /// runtime appends and writes the header of
-    fn append_whole(&self, writer: &mut CodeWriter, definition: &Definition, prefix: &FixedPrefix) {
+    /// Reserve the whole message once, then write the fixed fields and
+    /// any strings after them. One string needs neither a slice nor a loop.
+    fn append_whole(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        prefix: &FixedPrefix,
+        length: usize,
+    ) {
         let name = &definition.name;
         let fields = definition.fields.len();
-        let string = definition.fields.get(prefix.positions().len());
+        let fixed = prefix.positions().len();
+        let strings = &definition.fields[fixed..];
+        let length = match strings {
+            [] => length.to_string(),
+            [field] => format!("{length}+uint64(len({FIELDS}.{}))", exported(&field.name)),
+            _ => {
+                writer.open("values := []string{");
+                for field in strings {
+                    writer.line(format!("{FIELDS}.{},", exported(&field.name)));
+                }
+                writer.close("}");
 
-        // Only the string's length isn't fixed
-        let length = prefix
-            .whole(MAX_LAID_OUT)
-            .expect("a message written whole fits");
-        let length = match string {
-            Some(field) => format!("{length}+uint64(len({FIELDS}.{}))", exported(&field.name)),
-            None => length.to_string(),
+                // Saturate at TableSizer's `past` so that even a sum too
+                // large for uint64 gives the same TooLong error.
+                writer.line(format!("length := uint64({length})"));
+                writer.open("for _, value := range values {");
+                writer.line("length = min(length+uint64(len(value)), 1<<62)");
+                writer.close("}");
+                writer.blank();
+                "length".to_owned()
+            }
         };
+
         let table = if fields == 0 { "_" } else { "table" };
         writer.line(format!(
             "bytes, {table}, err := tafla.AppendTable(bytes, {fields}, {name}{{}}.layout(), {length})"
@@ -1609,10 +1656,36 @@ impl<'a> Generator<'a> {
 
         if fields > 0 {
             writer.blank();
-            self.put_fixed(writer, "table", definition, prefix, string);
+            if strings.len() <= 1 {
+                self.put_fixed(writer, "table", definition, prefix, strings.first());
+            } else {
+                if fixed > 0 {
+                    self.put_fixed(writer, "table", definition, prefix, None);
+                }
+                Self::put_strings(writer, prefix);
+            }
         }
+
         writer.blank();
         writer.line("return bytes, nil");
+    }
+
+    /// The offsets and length-prefixed strings after a fixed prefix in the
+    /// default layout, whose offsets and counts are four bytes wide
+    fn put_strings(writer: &mut CodeWriter, prefix: &FixedPrefix) {
+        let slot = match prefix.slot(prefix.positions().len()) {
+            0 => "4*i".to_owned(),
+            start => format!("{start}+4*i"),
+        };
+        writer.line(format!("position := {}", prefix.end()));
+        writer.open("for i, value := range values {");
+        writer.line(format!(
+            "binary.LittleEndian.PutUint32(table[{slot}:], uint32(position))"
+        ));
+        writer.line("binary.LittleEndian.PutUint32(table[position:], uint32(len(value)))");
+        writer.line("position += 4");
+        writer.line("position += copy(table[position:position+len(value)], value)");
+        writer.close("}");
     }
 
     /// A table's `put()`, which writes a nested table of only fields of fixed
