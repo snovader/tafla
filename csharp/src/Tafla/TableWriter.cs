@@ -617,7 +617,7 @@ public struct TableWriter
     }
 
     /// <summary>
-    /// Returns the <paramref name="size"/> bytes of a nested table whose fields' sizes its schema fixes,
+    /// Returns the <paramref name="size"/> bytes of a nested table to write whole,
     /// as <see cref="TableSizer.AddTableBytes"/> added it, for the caller to write every one of them:
     /// its offsets, from its own start, and its fields, little-endian. It's a field's table, after
     /// <see cref="SetTable"/>, or a vector's item, before its <see cref="SetItemEnd"/>, and takes the
@@ -633,6 +633,48 @@ public struct TableWriter
     {
         ArgumentOutOfRangeException.ThrowIfNegative(size);
         return Reserve(0, size);
+    }
+
+    /// <summary>
+    /// Reserves the first fields of a table, through <paramref name="length"/> bytes from the
+    /// start of the table, including the header and offsets. Call before any fields, as tafla-gen
+    /// does. Write the fixed fields and their offsets, leaving any header and other offsets alone.
+    /// </summary>
+    /// <exception cref="BuildException">The prefix ends past the table being written.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The prefix ends before the writer's position.</exception>
+    public Span<byte> ReservePrefix(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(length, _position - _table);
+        Reserve(0, length - (_position - _table));
+        return _bytes.AsSpan(_table, length);
+    }
+
+    /// <summary>
+    /// Writes a numeric array at <paramref name="position"/> in a nested table reserved with
+    /// <see cref="ReserveTableBytes"/>. Writes the padding before the count, the offset of that
+    /// count in the slot at <paramref name="slot"/>, and the count and elements little-endian.
+    /// </summary>
+    /// <remarks>
+    /// For tafla-gen, which computes the padding and reserves the whole table before writing
+    /// it. The table must have 32-bit offsets. Each element must be a scalar of the array's wire
+    /// type, other than a bool.
+    /// </remarks>
+    /// <returns>The position after the last element, from the table's start.</returns>
+    public static int WriteArray<T>(Span<byte> table, int slot, int position, ReadOnlySpan<T> values, int padding = 0)
+        where T : unmanaged
+    {
+        if (padding != 0)
+        {
+            table.Slice(position, padding).Clear();
+            position += padding;
+        }
+
+        BinaryPrimitives.WriteInt32LittleEndian(table[slot..], position);
+        BinaryPrimitives.WriteInt32LittleEndian(table[position..], values.Length);
+        position += sizeof(int);
+        var length = checked(values.Length * Unsafe.SizeOf<T>());
+        Elements.Write(values, table.Slice(position, length));
+        return position + length;
     }
 
     /// <summary>

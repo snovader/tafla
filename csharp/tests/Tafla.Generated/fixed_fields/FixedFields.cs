@@ -647,13 +647,11 @@ public readonly record struct HeaderFields
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(3, Header.TableLayout);
-        sizer.AddUInt8();
-        sizer.AddUInt16();
+        sizer.AddTableBytes(1, 3);
         sizer.AddUInt8Array(Values.Length);
 
         var writer = sizer.CreateWriter();
-        writer.SetUInt8(0, Kind);
-        writer.SetUInt16(1, Length);
+        PutTo(writer.ReservePrefix(6));
         writer.SetUInt8Array(2, Values.Span);
 
         return writer.Bytes;
@@ -671,13 +669,11 @@ public readonly record struct HeaderFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Header.TableLayout);
-        sizer.AddUInt8();
-        sizer.AddUInt16();
+        sizer.AddTableBytes(1, 3);
         sizer.AddUInt8Array(Values.Length);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt8(0, Kind);
-        writer.SetUInt16(1, Length);
+        PutTo(writer.ReservePrefix(6));
         writer.SetUInt8Array(2, Values.Span);
 
         return writer.ByteLength;
@@ -713,11 +709,20 @@ public readonly record struct HeaderFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(3, Header.TableLayout);
-        writer.SetUInt8(0, Kind);
-        writer.SetUInt16(1, Length);
+        PutTo(writer.ReservePrefix(6));
         writer.SetUInt8Array(2, Values.Span);
 
         return table.Finish(in writer, 3, Header.TableLayout);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        bytes[0] = 3;
+        bytes[1] = 4;
+        bytes[3] = Kind;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[4..], Length);
     }
 }
 
@@ -868,13 +873,11 @@ public readonly record struct StripFields
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(3, Strip.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddStruct(size: 8);
+        sizer.AddTableBytes(1, 12);
         sizer.AddUInt16Array(Values.Length);
 
         var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
+        PutTo(writer.ReservePrefix(18));
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.Bytes;
@@ -892,13 +895,11 @@ public readonly record struct StripFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Strip.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddStruct(size: 8);
+        sizer.AddTableBytes(1, 12);
         sizer.AddUInt16Array(Values.Length);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
+        PutTo(writer.ReservePrefix(18));
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
@@ -934,11 +935,20 @@ public readonly record struct StripFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(3, Strip.TableLayout);
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
+        PutTo(writer.ReservePrefix(18));
         writer.SetUInt16Array(2, Values.Span);
 
         return table.Finish(in writer, 3, Strip.TableLayout);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 6);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 10);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[6..], Id);
+        Origin.Write(bytes[10..]);
     }
 }
 
@@ -1116,18 +1126,12 @@ public readonly record struct TrackFields
             var end4 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
             var sizer = new global::Tafla.TableSizer(5, Track.TableLayout);
-            sizer.AddUInt32();
-            sizer.AddStruct(size: 8);
-            sizer.AddTable(alignment: 1);
-            sizer.AddTableBytes(1, size: 38);
+            sizer.AddTableBytes(1, 50);
             sizer.AddFloat32Array(Points.Length);
             sizer.AddEncodedStrings(end4);
 
             var writer = sizer.CreateWriter();
-            writer.SetUInt32(0, Id);
-            Origin.Write(writer.ReserveStruct(1, size: 8));
-            writer.SetTable(2, alignment: 1);
-            Frame.PutTo(writer.ReserveTableBytes(38));
+            PutTo(writer.ReservePrefix(70));
             writer.SetFloat32Array(3, Points.Span);
             writer.SetEncodedStrings(4, count: 1, strings.Encoded(0, end4));
             strings.Return();
@@ -1189,10 +1193,7 @@ public readonly record struct TrackFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(5, Track.TableLayout);
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
-        writer.SetTable(2, alignment: 1);
-        Frame.PutTo(writer.ReserveTableBytes(38));
+        PutTo(writer.ReservePrefix(70));
         writer.SetFloat32Array(3, Points.Span);
         writer.SetString(4, Name);
 
@@ -1220,10 +1221,7 @@ public readonly record struct TrackFields
     /// <summary>Adds the fields of a <see cref="Track"/> to its sizer, counting its strings.</summary>
     private void AddTo(ref global::Tafla.TableSizer sizer)
     {
-        sizer.AddUInt32();
-        sizer.AddStruct(size: 8);
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 38);
+        sizer.AddTableBytes(1, 50);
         sizer.AddFloat32Array(Points.Length);
         sizer.AddString(Name);
     }
@@ -1231,12 +1229,21 @@ public readonly record struct TrackFields
     /// <summary>Writes the fields of a <see cref="Track"/> with its writer, encoding its strings.</summary>
     private void WriteTo(ref global::Tafla.TableWriter writer)
     {
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
-        writer.SetTable(2, alignment: 1);
-        Frame.PutTo(writer.ReserveTableBytes(38));
+        PutTo(writer.ReservePrefix(70));
         writer.SetFloat32Array(3, Points.Span);
         writer.SetString(4, Name);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 20);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], Id);
+        Origin.Write(bytes[24..]);
+        Frame.PutTo(bytes[32..]);
     }
 }
 

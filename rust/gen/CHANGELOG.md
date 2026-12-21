@@ -267,6 +267,10 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- C# writers group a message's leading fixed fields and reserve a nested
+  table in one step when only required numeric arrays follow its fixed
+  fields and the schema determines their padding. Each array keeps its own
+  count. Regenerated code uses the new `Tafla` runtime helpers.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
   files are unchanged.

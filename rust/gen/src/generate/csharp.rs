@@ -79,6 +79,9 @@ const BUFFER_WRITER_MAX_ROOM: u64 = 0x7FFF_FFC7;
 /// Layout attributes and byte copies for arrays of structs
 const INTEROP: &str = "global::System.Runtime.InteropServices";
 
+/// Inlining gives a writer the constant length of its caller's span.
+const INLINE: &str = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
+
 /// The standard library's little-endian reads and writes of scalars
 const BINARY_PRIMITIVES: &str = "global::System.Buffers.Binary.BinaryPrimitives";
 
@@ -880,6 +883,37 @@ impl Generator<'_> {
             writer.blank();
             self.message_add_to_and_write_to(writer, definition, counted.as_ref());
         }
+
+        if let Some(prefix) = self.message_prefix(definition) {
+            writer.blank();
+            summary(
+                writer,
+                &["Writes the leading fixed fields and their offsets.".to_owned()],
+            );
+            // The caller knows the exact span length. Inlining lets the JIT
+            // remove the bounds checks at each position. With 8–32 doubles
+            // before an array and a string, the hint saved 10–16% and
+            // reduced the total code of the writers on .NET 10 and 11 arm64.
+            writer.line(INLINE);
+            open_block(
+                writer,
+                "private void PutTo(global::System.Span<byte> bytes)",
+            );
+            Self::write_prefix(writer, definition, &prefix);
+            writer.close("}");
+        }
+    }
+
+    /// Lay out at least two fields together, as one field saves no writer
+    /// call. A message written whole already writes these positions itself.
+    fn message_prefix(&self, definition: &Definition) -> Option<FixedPrefix> {
+        if !matches!(definition.kind, Kind::Message(_)) {
+            return None;
+        }
+        let prefix = self.fixed.prefix(self.schema, definition)?;
+        let count = prefix.positions().len();
+        let partial = count < definition.fields.len() && !prefix.has_string();
+        (partial && count >= 2 && prefix.fits(MAX_LAID_OUT)).then_some(prefix)
     }
 
     /// A message's `SerializeInto()` the caller's bytes, which throws the
@@ -1346,23 +1380,17 @@ impl Generator<'_> {
     /// positions lie within its offset type, as they do unless the message is
     /// always too long for it. A message with an optional field has no
     /// positions of its own, since a writer may leave the field out.
-    fn whole_message<'a>(&self, definition: &'a Definition) -> Option<WholeMessage<'a>> {
+    fn whole_message(&self, definition: &Definition) -> Option<WholeMessage> {
         let prefix = self.fixed.prefix(self.schema, definition)?;
         let length = prefix.whole(MAX_LAID_OUT)?;
-
-        let property = |field: &Field| member(&field.name, &definition.name);
-        let fields = definition
-            .fields
-            .iter()
-            .zip(prefix.whole_positions())
-            .map(|(field, position)| (property(field), field, position))
-            .collect();
-        let string = prefix
-            .has_string()
-            .then(|| property(&definition.fields[definition.fields.len() - 1]));
+        let string = prefix.has_string().then(|| {
+            member(
+                &definition.fields[definition.fields.len() - 1].name,
+                &definition.name,
+            )
+        });
         Some(WholeMessage {
             prefix,
-            fields,
             length,
             string,
         })
@@ -1382,43 +1410,12 @@ impl Generator<'_> {
         whole: &WholeMessage,
         into: WholeInto,
     ) {
-        let prefix = &whole.prefix;
-        let slot = match layout.offset_type {
-            OffsetType::Uint8 => Scalar::Uint8,
-            OffsetType::Uint16 => Scalar::Uint16,
-            OffsetType::Uint32 => Scalar::Uint32,
-        };
-
         self.whole_bytes(writer, definition, layout, whole, into);
         writer.blank();
 
-        for (index, (_, _, position)) in whole.fields.iter().enumerate() {
-            writer.line(scalar_write(
-                slot,
-                prefix.slot(index),
-                &position.to_string(),
-            ));
-        }
-        for (property, field, position) in &whole.fields {
-            let at = *position;
-            match field.field_type {
-                FieldType::Scalar(scalar) => writer.line(field_write(
-                    scalar,
-                    field.enumeration.is_some(),
-                    at,
-                    property,
-                )),
-                FieldType::Struct(_) => {
-                    writer.line(format!("{property}.Write({});", bytes_from(at)));
-                }
-                FieldType::Table(_) => {
-                    writer.line(format!("{property}.PutTo({});", bytes_from(at)));
-                }
-                FieldType::String => self.whole_string(writer, layout, property, at, into),
-                _ => {
-                    unreachable!("a message written whole holds fields of fixed sizes and a string")
-                }
-            }
+        Self::write_prefix(writer, definition, &whole.prefix);
+        if let Some(property) = &whole.string {
+            self.whole_string(writer, layout, property, whole.prefix.end(), into);
         }
         writer.blank();
         if into == WholeInto::BufferWriter {
@@ -1707,6 +1704,79 @@ impl Generator<'_> {
         );
     }
 
+    /// The prefix and arrays of a nested table that the writer can reserve
+    /// whole. Each array's length may differ. Once the elements start aligned,
+    /// their end is aligned for the next array too if it needs no greater
+    /// alignment. Otherwise even the padding depends on the lengths.
+    fn array_tail(&self, definition: &Definition) -> Option<ArrayTail> {
+        let prefix = self.fixed.prefix(self.schema, definition)?;
+        // TableWriter.WriteArray writes a four-byte offset and count.
+        if prefix.width() != OffsetType::Uint32.size() {
+            return None;
+        }
+        let mut length = prefix.end();
+        let mut arrays = Vec::new();
+        let mut alignment = usize::MAX;
+        for field in &definition.fields[prefix.positions().len()..] {
+            let FieldType::Array(scalar) = field.field_type else {
+                return None;
+            };
+            let size = usize::from(scalar.size());
+            if field.optional || scalar == Scalar::Bool || size > alignment {
+                return None;
+            }
+            alignment = size;
+            length = length.checked_add(prefix.width())?;
+            let end = length.checked_next_multiple_of(size)?;
+            arrays.push(NumericArray {
+                property: member(&field.name, &definition.name),
+                size,
+                padding: end - length,
+            });
+            length = end;
+        }
+
+        (!arrays.is_empty() && length <= MAX_LAID_OUT).then_some(ArrayTail {
+            prefix,
+            arrays,
+            length,
+        })
+    }
+
+    /// Writes a nested table's prefix at fixed positions, then advances by
+    /// the actual length of each array. Its parent has already aligned it.
+    fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+        writer.line("var bytes = writer.ReserveTableBytes((int)MaxByteLength());");
+        Self::write_prefix(writer, definition, &tail.prefix);
+        let runtime = self.runtime_type("TableWriter");
+        let first = tail.prefix.end().to_string();
+        for (i, array) in tail.arrays.iter().enumerate() {
+            let slot = tail.prefix.slot(tail.prefix.positions().len() + i);
+            let assign = if i + 1 == tail.arrays.len() {
+                ""
+            } else if i == 0 {
+                "var position = "
+            } else {
+                "position = "
+            };
+            let mut args = vec![
+                text("bytes"),
+                text(slot.to_string()),
+                text(if i == 0 { first.as_str() } else { "position" }),
+                text(format!("{}.Span", array.property)),
+            ];
+            if array.padding != 0 {
+                args.push(text(format!("padding: {}", array.padding)));
+            }
+            writer.statement(
+                &STYLE,
+                assign,
+                &call(format!("{runtime}.WriteArray"), args),
+                ";",
+            );
+        }
+    }
+
     /// A table's `AddTo()`, which adds its fields to its parent's sizer, and
     /// `WriteTo()`, which writes them where its parent's writer is
     fn add_to_and_write_to(&self, writer: &mut CodeWriter, index: usize) {
@@ -1739,9 +1809,20 @@ impl Generator<'_> {
         ));
         writer.line("{");
         writer.indent();
-        writer.line(format!("var parent = sizer.StartTable({fields});"));
-        self.sizes(writer, definition, &[], cursor.as_ref());
-        writer.line("sizer.EndTable(parent);");
+        let tail = self.array_tail(definition);
+        if let Some(tail) = &tail {
+            writer.line(format!("sizer.AddTableBytes(1, {});", tail.length));
+            for array in &tail.arrays {
+                writer.line(format!(
+                    "sizer.AddTableBytes({}.Length, {});",
+                    array.property, array.size
+                ));
+            }
+        } else {
+            writer.line(format!("var parent = sizer.StartTable({fields});"));
+            self.sizes(writer, definition, &[], cursor.as_ref());
+            writer.line("sizer.EndTable(parent);");
+        }
         writer.close("}");
         writer.blank();
 
@@ -1759,13 +1840,17 @@ impl Generator<'_> {
         ));
         writer.line("{");
         writer.indent();
-        writer.line(format!("var parent = writer.StartTable({fields});"));
-        self.writes(writer, definition, &[], cursor.as_ref(), "strings");
-        writer.line("writer.EndTable(parent);");
+        if let Some(tail) = &tail {
+            self.write_arrays(writer, definition, tail);
+        } else {
+            writer.line(format!("var parent = writer.StartTable({fields});"));
+            self.writes(writer, definition, &[], cursor.as_ref(), "strings");
+            writer.line("writer.EndTable(parent);");
+        }
         writer.close("}");
         writer.blank();
 
-        self.max_byte_length(writer, definition);
+        self.max_byte_length(writer, definition, tail.as_ref());
     }
 
     /// A table's `MaxByteLength()`, the most bytes that it takes in its
@@ -1773,7 +1858,12 @@ impl Generator<'_> {
     /// `SerializeTo()` of a message that holds it, as `AddTo()` adds its
     /// bytes to its parent's sizer. Its parent's offset type is `uint32`,
     /// as that of every message that holds a nested table is.
-    fn max_byte_length(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn max_byte_length(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        tail: Option<&ArrayTail>,
+    ) {
         let name = &definition.name;
         summary(
             writer,
@@ -1785,6 +1875,9 @@ impl Generator<'_> {
         );
 
         let (fixed, mut terms) = self.rooms(definition, 0, OffsetType::Uint32);
+        // For a table ending in these arrays the padding is exact, so its
+        // maximum length is also what WriteTo can reserve.
+        let fixed = tail.map_or(fixed, |tail| room_bytes(tail.length));
         // Any room past an array's makes its message's room so, so the
         // constant stays within a `long`
         terms.insert(0, format!("{}L", fixed.min(BUFFER_WRITER_MAX_ROOM + 1)));
@@ -1822,9 +1915,7 @@ impl Generator<'_> {
         // lets the JIT prove each store fits. Without the hint, .NET 10
         // on arm64 kept a call per item for a table of seven scalars.
         if size <= MAX_FIXED_VECTOR_ITEM && self.schema.is_item(index) {
-            writer.line(
-                "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]",
-            );
+            writer.line(INLINE);
         }
         open_block(
             writer,
@@ -1836,15 +1927,28 @@ impl Generator<'_> {
             .fixed
             .prefix(self.schema, definition)
             .expect("a table of fixed fields has positions within its size");
-        let positions = prefix.positions();
-        for (index, position) in positions.iter().enumerate() {
+        Self::write_prefix(writer, definition, &prefix);
+        writer.close("}");
+    }
+
+    /// The offsets and values of the fields whose positions the schema fixes
+    fn write_prefix(writer: &mut CodeWriter, definition: &Definition, prefix: &FixedPrefix) {
+        let name = &definition.name;
+        let slot = match prefix.width() {
+            1 => Scalar::Uint8,
+            2 => Scalar::Uint16,
+            4 => Scalar::Uint32,
+            _ => unreachable!("an offset has one, two or four bytes"),
+        };
+        // For a message written whole, include the trailing string's offset.
+        for (index, position) in prefix.whole_positions().enumerate() {
             writer.line(scalar_write(
-                Scalar::Uint32,
+                slot,
                 prefix.slot(index),
                 &position.to_string(),
             ));
         }
-        for (field, &at) in definition.fields.iter().zip(positions) {
+        for (field, &at) in definition.fields.iter().zip(prefix.positions()) {
             let property = member(&field.name, name);
             writer.line(match field.field_type {
                 FieldType::Scalar(scalar) => {
@@ -1855,7 +1959,6 @@ impl Generator<'_> {
                 _ => unreachable!("a table of fixed fields holds only fields of fixed sizes"),
             });
         }
-        writer.close("}");
     }
 
     /// The calls that add a table's fields to its sizer, in order: those of
@@ -1868,7 +1971,12 @@ impl Generator<'_> {
         strings: &[EncodedStrings],
         cursor: Option<&Cursor>,
     ) {
-        for (index, field) in definition.fields.iter().enumerate() {
+        let mut first = 0;
+        if let Some(prefix) = self.message_prefix(definition) {
+            writer.line(format!("sizer.AddTableBytes(1, {});", prefix.bytes()));
+            first = prefix.positions().len();
+        }
+        for (index, field) in definition.fields.iter().enumerate().skip(first) {
             if let Some(run) = EncodedStrings::holding(strings, index) {
                 if index == run.first {
                     writer.line(format!("sizer.AddEncodedStrings({});", run.length()));
@@ -2000,7 +2108,12 @@ impl Generator<'_> {
         scratch: &str,
     ) {
         let share_vectors = self.shared_vectors(definition).is_some();
-        for (index, field) in definition.fields.iter().enumerate() {
+        let mut first = 0;
+        if let Some(prefix) = self.message_prefix(definition) {
+            writer.line(format!("PutTo(writer.ReservePrefix({}));", prefix.end()));
+            first = prefix.positions().len();
+        }
+        for (index, field) in definition.fields.iter().enumerate().skip(first) {
             let property = member(&field.name, &definition.name);
             if let Some(run) = EncodedStrings::holding(strings, index) {
                 if index != run.first {
@@ -2547,14 +2660,26 @@ struct Cursor {
     vectors: bool,
 }
 
-/// The fields of a message that `Serialize()` writes whole, each with its
-/// property and position, the length of the table but for the string after
-/// them, and the string's property
-struct WholeMessage<'a> {
+/// A message written whole, its length but for the string after the
+/// prefix, and that string's property
+struct WholeMessage {
     prefix: FixedPrefix,
-    fields: Vec<(String, &'a Field, usize)>,
     length: usize,
     string: Option<String>,
+}
+
+/// A nested table whose size is `length` plus its arrays' payloads
+struct ArrayTail {
+    prefix: FixedPrefix,
+    arrays: Vec<NumericArray>,
+    length: usize,
+}
+
+struct NumericArray {
+    property: String,
+    size: usize,
+    /// Zero bytes before the count
+    padding: usize,
 }
 
 /// The bytes that a message's method writes it whole into
