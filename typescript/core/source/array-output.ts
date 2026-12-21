@@ -4,6 +4,12 @@ import { assertCount } from './layout.ts';
 import { setSlot } from './scalars.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
+// A separate prefix and an unpooled allocation cost more than clearing
+// small tables. On Node 26 and 27 the crossover for three columns fell
+// between 36 and 96 KiB. Bound the extra allocation and copy too.
+const MIN_ARRAY_BYTES = 128 * 1024;
+const MAX_PREFIX_BYTES = 4 * 1024;
+
 /** A numeric array setter from elements.ts. */
 export type WriteElements<T extends number | bigint> = (
     bytes: Uint8Array,
@@ -48,10 +54,13 @@ function findAllocator(): Allocate | null {
 
 /** An unpooled allocation owned by a single table, on Node only. */
 export function allocateArrays(
-    start: number,
-    length: number,
-    width: OffsetSize
+    start: number | undefined,
+    length: number
 ): ArrayOutput | undefined {
+    if (length < MIN_ARRAY_BYTES || start == null || start > MAX_PREFIX_BYTES) {
+        return undefined;
+    }
+
     if (allocate === undefined) {
         allocate = findAllocator();
     }
@@ -71,8 +80,7 @@ export function allocateArrays(
 
     return new ArrayOutput(
         new Uint8Array(start),
-        new Uint8Array(buffer.buffer),
-        width
+        new Uint8Array(buffer.buffer)
     );
 }
 
@@ -101,20 +109,19 @@ export class ArrayOutput {
     declare readonly prefix: Uint8Array;
     declare readonly length: number;
     declare private readonly _bytes: Uint8Array;
-    declare private readonly _width: OffsetSize;
     declare private _position: number;
 
-    constructor(prefix: Uint8Array, bytes: Uint8Array, width: OffsetSize) {
+    constructor(prefix: Uint8Array, bytes: Uint8Array) {
         this.prefix = prefix;
         this.length = bytes.length;
         this._bytes = bytes;
-        this._width = width;
         this._position = prefix.length;
     }
 
     write<T extends number | bigint>(
         position: number,
         elements: number,
+        width: OffsetSize,
         elementSize: ElementSize,
         values: ArrayLike<T>,
         count: number,
@@ -134,7 +141,7 @@ export class ArrayOutput {
         const full = elements % elementSize === 0 && copiesAll(values, count);
         bytes.fill(0, position, full ? elements : end);
         write(bytes, elements, values, count);
-        setSlot(bytes, elements - this._width, this._width, count);
+        setSlot(bytes, elements - width, width, count);
         this._position = end;
     }
 

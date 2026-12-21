@@ -51,12 +51,6 @@ import {
 import { assertStructSize } from './table-reader.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
-// A separate prefix and an unpooled allocation cost more than clearing
-// small tables. On Node 26 and 27 the crossover for three columns fell
-// between 36 and 96 KiB. Bound the extra allocation and copy too.
-const MIN_ARRAY_BYTES = 128 * 1024;
-const MAX_PREFIX_BYTES = 4 * 1024;
-
 /**
  * Counts the bytes of a table, so that a {@link TableWriter} can write it
  * into bytes of exactly that length. It's for code that knows a table's
@@ -176,34 +170,21 @@ export class TableSizer {
      * For the code that tafla-gen generates. May change with it.
      */
     arrayWriter(): TableWriter {
-        return this._position < MIN_ARRAY_BYTES
-            ? this.writer()
-            : this.#largeWriter();
-    }
-
-    #largeWriter(): TableWriter {
-        const start = this._arrayStart;
-        if (start == null || start > MAX_PREFIX_BYTES) {
-            return this.writer();
-        }
-
         const length = this.byteLength();
-        const arrays = allocateArrays(start, length, this._size);
-        if (arrays == null) {
-            return this.writer();
+        const arrays = allocateArrays(this._arrayStart, length);
+        const bytes = arrays?.prefix ?? new Uint8Array(length);
+        const writer = newTableWriter(bytes, this._fields, this._layout);
+
+        if (arrays != null) {
+            // The constructor knew only the prefix length.
+            if (this._layout.isSized()) {
+                setSlot(arrays.prefix, 0, this._size, length);
+            }
+
+            arrayOutputs ??= new WeakMap();
+            arrayOutputs.set(writer, arrays);
         }
 
-        const writer = newTableWriter(
-            arrays.prefix,
-            this._fields,
-            this._layout
-        );
-        if (this._layout.isSized()) {
-            setSlot(arrays.prefix, 0, this._size, length);
-        }
-
-        arrayOutputs ??= new WeakMap();
-        arrayOutputs.set(writer, arrays);
         return writer;
     }
 
@@ -820,14 +801,11 @@ export class TableWriter {
      */
     bytes(): Uint8Array {
         const arrays = arrayOutputs?.get(this);
-        if (arrays != null) {
-            return arrays.finish(this._position);
-        }
-        if (this._position !== this._bytes.length) {
-            throw notAsSized(this._position, this._bytes.length);
-        }
 
-        return this._bytes;
+        return (
+            arrays?.finish(this._position) ??
+            writtenBytes(this._bytes, this._position)
+        );
     }
 
     /**
@@ -1039,6 +1017,11 @@ export class TableWriter {
         this.#endArray(index, count, elements, count * elementSize);
     }
 
+    #arrayStart(alignment: ElementSize): number {
+        const start = this._position + this._size;
+        return start + padding(start - this._table, alignment);
+    }
+
     #writeTail<T extends number | bigint>(
         index: number,
         count: number,
@@ -1056,6 +1039,7 @@ export class TableWriter {
         arrays.write(
             this._position,
             elements,
+            this._size,
             elementSize,
             values,
             count,
@@ -1430,11 +1414,6 @@ export class TableWriter {
         this._strings = scratch.start();
     }
 
-    #arrayStart(alignment: ElementSize): number {
-        const start = this._position + this._size;
-        return start + padding(start - this._table, alignment);
-    }
-
     /**
      * Where an array's elements go, after the padding that aligns them and
      * its count, once its count and its elements fit. It writes nothing, so
@@ -1727,6 +1706,15 @@ function assertStructArraySize(size: number): void {
     if (!(Number.isInteger(size) && size > 0)) {
         throw structsError(0, size);
     }
+}
+
+/** Returns a single allocation once it holds the entire table. */
+function writtenBytes(bytes: Uint8Array, written: number): Uint8Array {
+    if (written !== bytes.length) {
+        throw notAsSized(written, bytes.length);
+    }
+
+    return bytes;
 }
 
 function notAsSized(written: number, length: number): BuildError {

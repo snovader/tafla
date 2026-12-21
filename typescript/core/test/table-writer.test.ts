@@ -695,10 +695,40 @@ describe('a table ending in large numeric arrays', () => {
         expect(writer.bytes().slice(-3)).toStrictEqual(Uint8Array.of(7, 0, 0));
     });
 
+    it('should copy float16s before a prototype lookup can shrink their buffer', () => {
+        const length = 65_536;
+        const size = length * Float16Array.BYTES_PER_ELEMENT;
+        const buffer = new ArrayBuffer(size, { maxByteLength: size });
+        const values = new Float16Array(buffer).fill(-0);
+        // An instanceof check may run user code even on a typed array.
+        Object.setPrototypeOf(
+            values,
+            new Proxy(Float16Array.prototype, {
+                getPrototypeOf() {
+                    buffer.resize(0);
+                    return Float16Array.prototype;
+                }
+            })
+        );
+
+        const sizer = new TableSizer(1);
+        sizer.startArrays();
+        sizer.addFloat16Array(length);
+        const writer = sizer.arrayWriter();
+        expect(() => writer.bytes()).toThrow(BuildError);
+        writer.setFloat16Array(0, values);
+
+        const read = new TableReader(writer.bytes()).getFloat16Array(4);
+        expect(read).toHaveLength(length);
+        expect(read.every(element => Object.is(element, -0))).toBe(true);
+    });
+
     it('should reject incomplete writes and allow a retry after an element throws', () => {
         const sizer = sized();
         const writer = sizer.arrayWriter();
         const target = writer.target();
+        expect(target.byteOffset).toBe(0);
+        expect(target.buffer.byteLength).toBe(target.byteLength);
         expect(target).toStrictEqual(sizer.writer().target().subarray(0, target.length));
         expect(() => writer.bytes()).toThrow(BuildError);
         start(writer);
