@@ -21,7 +21,6 @@ import type { OffsetType } from './conformance/description.ts';
 // Tests that allocate buffers of more than 4 GiB run only when asked for
 const LARGE_BUFFER_TESTS = process.env.TAFLA_LARGE_BUFFER_TESTS === '1';
 
-const OFFSET_TYPE = fc.constantFrom(...OFFSET_TYPES);
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 it('should share the storage of aligned arrays, except swapped copies on a big-endian host', () => {
@@ -70,6 +69,8 @@ it('should find each vector item from its ends, as reading every item finds it',
         new Uint8Array([2, 3])
     ]);
 });
+
+const OFFSET_TYPE = fc.constantFrom(...OFFSET_TYPES);
 
 // Even with 16 full items the table fits in uint8 offsets.
 const ITEMS = fc.array(fc.uint8Array({ maxLength: 14 }), { maxLength: 16 });
