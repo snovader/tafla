@@ -151,7 +151,7 @@
         "type": "Project",
         "dependencies": {
           "Google.FlatBuffers": "[25.2.10, )",
-          "Google.Protobuf": "[3.37.0, )",
+          "Google.Protobuf": "[3.37.1, )",
           "MemoryPack": "[1.22.0, )",
           "MessagePack": "[4.1.1, )",
           "Tafla": "[0.0.0, )"
@@ -165,9 +165,9 @@
       },
       "Google.Protobuf": {
         "type": "CentralTransitive",
-        "requested": "[3.37.0, )",
-        "resolved": "3.37.0",
-        "contentHash": "qyfUWUvKx/W+0PKypLFdM664RTkI8fCQPh3+35UsNTCVMstyhBJMmARhH1SsDLiE0tkovexp10QX6wYIPHarSA=="
+        "requested": "[3.37.1, )",
+        "resolved": "3.37.1",
+        "contentHash": "VqdUbXoLypd3ujQCN4Z06LOlBDMUQT76pLHUhyZDBUdhFRbKUiNljmHyWWUx9MYCLAeenTVoe+mP2jaqnaUsbQ=="
       },
       "MemoryPack": {
         "type": "CentralTransitive",
