@@ -98,6 +98,21 @@ function readAll(message: Message, target: Target, bytes: Uint8Array): unknown {
     const Message = message.classIn(target);
     const direct = readOrDecodeError(() => Message.read?.(bytes));
     const reader = readOrDecodeError(() => new Message(bytes));
+
+    // Compare both outcomes even if the constructor rejected the header.
+    if (message.shape.whole) {
+        const fields =
+            reader instanceof DecodeError
+                ? reader
+                : readOrDecodeError(() => (reader as { fields(): object }).fields());
+
+        if (fields instanceof DecodeError) {
+            expect(direct).toBeInstanceOf(DecodeError);
+        } else {
+            expect(direct).toStrictEqual(fields);
+        }
+    }
+
     if (reader instanceof DecodeError) {
         return { reader, direct };
     }
