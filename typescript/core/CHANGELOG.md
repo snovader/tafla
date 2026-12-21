@@ -406,6 +406,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Constructing a `TableReader` with an already detached buffer throws a
+  `DecodeError` of kind `'out-of-range'`, with the original `TypeError` as its
+  `cause`.
 - `StringVector.toArray()` and `TableReader.getStrings()` now take time linear
   in the number of strings plus their UTF-8 bytes. Long lists of empty strings
   and lists with an invalid string near the end could take quadratic time, as
