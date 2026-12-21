@@ -1,6 +1,6 @@
 import { expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableWriter } from 'tafla';
+import { Float32View, TableReader, TableWriter } from 'tafla';
 import { growing } from './array-likes.ts';
 import { fitsItsLayout, sliceOf, tables, ARRAY_FIELDS, SLICES } from './conformance/arbitraries.ts';
 import { elementTypeOf, type TableDescription } from './conformance/description.ts';
@@ -29,6 +29,15 @@ vi.mock('../source/constants.ts', () => ({
 // A table of one float array holds its offset, its count at 4, and its
 // elements from 8
 const ELEMENTS = 8;
+
+it('should read a scalar array view directly from little-endian bytes on a big-endian host', () => {
+    const bytes = new Uint8Array([2, 0, 0, 0, 0, 0, 0x80, 0x3f, 0, 0, 0, 0x80]);
+    const values = new Float32View(new TableReader(bytes), 0);
+
+    expect(values.length()).toBe(2);
+    expect(values.get(0)).toBe(1);
+    expect(values.get(1)).toBe(-0);
+});
 
 it.prop([fc.array(fc.double()), fc.boolean()])(
     'should byte-swap each element, copied or converted, on a big-endian host',

@@ -37,11 +37,14 @@ describe.each(TARGETS)('%s', target => {
         'should read named and unnamed integers from an array of enums by index',
         fields => {
             const enums = new allTypes.Enums(allTypes.Enums.serialize(fields));
+            const units = enums.unitsView();
+            const masks = enums.masksView();
+
             for (const [index, unit] of enums.units().entries()) {
-                expect(enums.unitsAt(index)).toBe(unit);
+                expect(units.get(index)).toBe(unit);
             }
             for (const [index, mask] of enums.masks().entries()) {
-                expect(enums.masksAt(index)).toBe(mask);
+                expect(masks.get(index)).toBe(mask);
             }
         }
     );

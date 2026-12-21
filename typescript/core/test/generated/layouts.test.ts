@@ -13,7 +13,7 @@ const UINT16_OFFSETS_SIZED = messageNamed('layouts.Uint16OffsetsSized');
 describe('TypeScript', () => {
     const layouts = SCHEMAS.layouts.TypeScript;
 
-    it('should find array items after counts of each offset size', () => {
+    it('should find array elements after counts of each offset size', () => {
         const fields = { id: 0, name: '', values: [9, 0xffff] };
         for (const Message of [
             layouts.Uint8OffsetsVersioned,
@@ -21,7 +21,7 @@ describe('TypeScript', () => {
             layouts.Uint32OffsetsSized
         ]) {
             const message = new Message(Message.serialize(fields));
-            expect(message.valuesAt(1)).toBe(0xffff);
+            expect(message.valuesView().get(1)).toBe(0xffff);
         }
     });
 

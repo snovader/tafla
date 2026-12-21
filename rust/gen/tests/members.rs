@@ -532,3 +532,40 @@ fn cpp_renames_enum_values_named_after_keywords_and_macros_only() {
         ],
     );
 }
+
+/// An array view uses the existing View suffix. Neither the old At name
+/// nor a runtime view class name is reserved for a schema declaration.
+#[test]
+fn scalar_views_leave_other_getters_and_declarations_available() {
+    let schema = "\
+message Float32View (version: 2, since: 1) {
+    values: [float32];
+    values_at: int16;
+    has_units: [uint16]?;
+    units_at: uint8?;
+    later: [int64] (since: 2);
+}
+";
+    assert_generates(
+        "typescript",
+        schema,
+        &[
+            "    valuesView(): views.Float32View {",
+            "    valuesAt(): number {",
+            "    hasUnitsView(): views.Uint16View | undefined {",
+            "    hasUnitsAt(): boolean {",
+            "    laterView(): views.Int64View | undefined {",
+        ],
+    );
+    assert_generates(
+        "javascript",
+        schema,
+        &[
+            "    valuesView() {",
+            "    valuesAt() {",
+            "    hasUnitsView() {",
+            "    hasUnitsAt() {",
+            "    laterView() {",
+        ],
+    );
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { BuildError, DecodeError, TableBuilder, TableLayout, TableReader } from 'tafla';
+import { BuildError, DecodeError, TableBuilder, TableLayout, TableReader, Uint16View } from 'tafla';
 import { sliceOf, MAX_VALUES, SLICES, type Slice } from './conformance/arbitraries.ts';
 import type { OffsetType } from './conformance/description.ts';
 
@@ -23,28 +23,54 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
 });
 
-describe('reading one array item', () => {
+describe('viewing array elements', () => {
     const builder = new TableBuilder(1);
     builder.setUint16Array([3, 5]);
     const reader = builder.finalize();
     const position = reader.rootOffset(0);
+    const view = new Uint16View(reader, position);
 
     it.each([-1, 2, 0.5, Number.NaN, Infinity])(
         'should reject index %s of an array of 2',
         index => {
-            expect(() => reader.getArrayItemOffset(position, 2, index)).toThrow(RangeError);
+            expect(() => view.get(index)).toThrow(RangeError);
         }
     );
 
-    it.each([-1, 0, 0.5, Number.NaN, Infinity])('should reject an element size of %s', size => {
-        expect(() => reader.getArrayItemOffset(position, size, 0)).toThrow(RangeError);
-    });
+    it.each([-1, 0, 0.5, Number.NaN, Infinity, 2 ** 53])(
+        'should reject an element size of %s',
+        size => {
+            expect(() => reader.getArrayLength(position, size)).toThrow(RangeError);
+        }
+    );
 
-    it('should check that the count fits and that all the elements fit before checking the index', () => {
+    it('should reject a truncated count or a count larger than the array', () => {
         const bytes = new Uint8Array([0xff, 0xff, 0xff, 0xff]);
         const short = new TableReader(bytes);
-        expect(() => short.getArrayItemOffset(1, 4, -1)).toThrow(DecodeError);
-        expect(() => short.getArrayItemOffset(0, 4, -1)).toThrow(DecodeError);
+        expect(() => new Uint16View(short, 1)).toThrow(DecodeError);
+        expect(() => new Uint16View(short, 0)).toThrow(DecodeError);
+    });
+
+    it('should read the live bytes and fail once the buffer is detached', () => {
+        const bytes = new Uint8Array(reader.bytes());
+        const values = new Uint16View(new TableReader(bytes), position);
+        new DataView(bytes.buffer).setUint16(position + reader.offsetSize(), 7, true);
+        expect(values.get(0)).toBe(7);
+
+        bytes.buffer.transfer();
+        expect(() => values.get(0)).toThrow(DecodeError);
+    });
+
+    it('should reject an element that no longer fits after a resize', () => {
+        const bytes = reader.bytes();
+        const buffer = new ArrayBuffer(bytes.length, { maxByteLength: bytes.length });
+        const input = new Uint8Array(buffer);
+        input.set(bytes);
+        const values = new Uint16View(new TableReader(input), position);
+        expect(values.get(1)).toBe(5);
+
+        buffer.resize(bytes.length - 1);
+        expect(() => values.get(1)).toThrow(DecodeError);
     });
 });
 

@@ -204,15 +204,6 @@ impl Field {
     pub const fn may_be_missing(&self) -> bool {
         self.optional || self.since.is_some()
     }
-
-    /// The element of a required array whose getter may need to copy it for
-    /// alignment or byte order. TypeScript and JavaScript also read it by index.
-    pub(crate) const fn indexed_element(&self) -> Option<Scalar> {
-        match self.field_type {
-            FieldType::Array(scalar) if !self.may_be_missing() && scalar.size() > 1 => Some(scalar),
-            _ => None,
-        }
-    }
 }
 
 /// How a reader finds whether a table holds a field, as `SPEC.md` describes:

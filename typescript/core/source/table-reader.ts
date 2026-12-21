@@ -70,6 +70,11 @@ export class TableReader {
         return this._bytes;
     }
 
+    /** The width of this reader's offsets, counts and item ends, in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Returns the table's length: the one its header holds when the layout
      * is sized, and otherwise the length of the bytes.
@@ -327,29 +332,20 @@ export class TableReader {
     }
 
     /**
-     * Returns the position of item `index` of the array at `position`, whose
-     * elements take `size` bytes each. A scalar getter reads it there without
-     * copying the rest of an unaligned array.
+     * Reads the number of elements in the array at `position`, checking
+     * that all of them fit before a view reads any one of them.
      *
-     * @throws {DecodeError} If the count or the array lies outside the bytes,
-     * checked before `index`.
-     * @throws {RangeError} If `size` isn't a positive integer or the array
-     * has no item at `index`.
+     * @throws {RangeError} If the element size isn't a positive safe integer.
+     * @throws {DecodeError} If the count or the array lies outside the bytes.
      */
-    getArrayItemOffset(position: number, size: number, index: number): number {
+    getArrayLength(position: number, size: number): number {
         if (!Number.isSafeInteger(size) || size <= 0) {
             throw new RangeError(`Invalid array element size ${size}`);
         }
 
         const count = this.#getSize(position);
-        const start = position + this._size;
-        this.#assertRange(start, count * size);
-        if (!Number.isInteger(index) || index < 0 || index >= count) {
-            throw new RangeError(
-                `Item ${index} is outside the array of ${count} at ${position}`
-            );
-        }
-        return start + index * size;
+        this.#assertRange(position + this._size, count * size);
+        return count;
     }
 
     /**

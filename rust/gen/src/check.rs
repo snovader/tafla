@@ -400,7 +400,7 @@ fn check_declaration(
         }
     }
 
-    check_getter_names(declaration, &fields, errors);
+    check_presence_names(declaration, &fields, errors);
     check_view_names(declaration, &fields, errors);
     check_java_parameters(declaration, &fields, errors);
 
@@ -482,18 +482,19 @@ fn check_member_names<'a>(
 /// Checks that no field takes the name of the view of a vector or an array
 /// of structs, `<name>_view`, which the generated code reads it lazily with,
 /// in `camelCase` too, as [`check_field_names()`] compares names, nor that of
-/// the view of an array of scalars, which Java reads it in place with
+/// the view of a scalar array in Java and, for multibyte elements, in
+/// TypeScript and JavaScript
 fn check_view_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
     enum ViewKind {
         Lazy,
-        InPlace,
+        InPlace(Scalar),
     }
 
     let mut views = fields
         .iter()
         .filter_map(|field| match field.field_type {
             FieldType::Vector(_) | FieldType::StructArray(_) => Some((&field.name, ViewKind::Lazy)),
-            FieldType::Array(_) => Some((&field.name, ViewKind::InPlace)),
+            FieldType::Array(scalar) => Some((&field.name, ViewKind::InPlace(scalar))),
             _ => None,
         })
         .peekable();
@@ -515,7 +516,10 @@ fn check_view_names(declaration: &Declaration, fields: &[Field], errors: &mut Ve
             ViewKind::Lazy => format!(
                 "the generated code reads `{field}` lazily with `{field}_view()`, or `{base}View()` in camelCase"
             ),
-            ViewKind::InPlace => {
+            ViewKind::InPlace(scalar) if scalar.size() > 1 => format!(
+                "Java, TypeScript and JavaScript read `{field}` in place with `{base}View()`"
+            ),
+            ViewKind::InPlace(_) => {
                 format!("Java's generated code reads `{field}` in place with `{base}View()`")
             }
         };
@@ -1304,9 +1308,9 @@ fn integer_range(scalar: Scalar) -> (i128, i128) {
     }
 }
 
-/// No field may take the name of a presence method or an indexed getter,
-/// even in `camelCase`. Nor may the two methods take each other's name.
-fn check_getter_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
+/// No field or view can take the name of the presence method of a
+/// scalar that may be missing, `has_<field>`, even in camelCase.
+fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
     let methods: HashMap<String, &str> = fields
         .iter()
         .filter(|field| field.default.is_some())
@@ -1318,18 +1322,28 @@ fn check_getter_names(declaration: &Declaration, fields: &[Field], errors: &mut 
         })
         .collect();
 
-    let arrays: HashMap<_, _> = fields
-        .iter()
-        .filter(|field| field.indexed_element().is_some())
-        .map(|field| (format!("{}At", camel_case(&field.name)), &field.name))
-        .collect();
-    if methods.is_empty() && arrays.is_empty() {
+    if methods.is_empty() {
         return;
     }
 
+    // The view of `has_values` and the presence method of `values_view`
+    // are both hasValuesView(). Remember the clashes by scalar name so
+    // that the error points at its declaration even for a forward reference.
+    let mut clashes = HashMap::new();
+    for field in fields {
+        if matches!(
+            field.field_type,
+            FieldType::Array(_) | FieldType::StructArray(_) | FieldType::Vector(_)
+        ) {
+            let view = format!("{}View", camel_case(&field.name));
+            if let Some(&scalar) = methods.get(&view) {
+                clashes.insert(scalar, &field.name);
+            }
+        }
+    }
+
     for field in &declaration.fields {
-        let name = camel_case(&field.name.text);
-        if let Some(scalar) = methods.get(&name) {
+        if let Some(scalar) = methods.get(&camel_case(&field.name.text)) {
             errors.push(
                 Diagnostic::new(
                     format!(
@@ -1341,34 +1355,16 @@ fn check_getter_names(declaration: &Declaration, fields: &[Field], errors: &mut 
                 .with_help(format!("rename it, or `{scalar}`")),
             );
         }
-
-        if arrays.is_empty() {
-            continue;
-        }
-        // An optional scalar `x_at` beside `has_x` can also give two
-        // methods named `hasXAt`, without any field named `has_x_at`.
-        let array = arrays.get(&name).or_else(|| {
-            if methods.is_empty() {
-                return None;
-            }
-            let presence = camel_case(&format!("has_{}", field.name.text));
-            arrays
-                .get(&presence)
-                .filter(|_| methods.contains_key(&presence))
-        });
-        if let Some(array) = array {
+        if let Some(view) = clashes.get(field.name.text.as_str()) {
             errors.push(
                 Diagnostic::new(
                     format!(
-                        "`{}` clashes with the indexed getter of `{array}`",
+                        "the presence method of `{}` clashes with the view of `{view}`",
                         field.name.text
                     ),
                     field.name.span,
                 )
-                .with_help(format!(
-                    "TypeScript and JavaScript read one element of `{array}` with `{}At(index)`",
-                    camel_case(array)
-                )),
+                .with_help(format!("both methods are `{}View()`", camel_case(view))),
             );
         }
     }

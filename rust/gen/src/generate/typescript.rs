@@ -580,6 +580,18 @@ impl Generator<'_> {
                 matches!(definition.kind, Kind::Message(_)) && whole.is_none()
             });
 
+        // A lowercase namespace keeps scalar view names available to
+        // schemas. Static member access lets bundlers drop unused classes.
+        if self
+            .schema
+            .definitions
+            .iter()
+            .flat_map(|d| &d.fields)
+            .any(|field| matches!(field.field_type, FieldType::Array(scalar) if scalar.size() > 1))
+        {
+            writer.line(format!("import * as views from '{runtime}';"));
+        }
+
         // The names are listed in the order that the TypeScript project's
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
@@ -3204,11 +3216,6 @@ impl Generator<'_> {
                         ";",
                     );
                 }
-                // A view, which reads each string when it's asked for
-                FieldType::StringVector => {
-                    let read = call("new StringVector", vec![text("this._reader"), offset]);
-                    writer.statement(&STYLE, "return ", &read, ";");
-                }
                 FieldType::Struct(index) => {
                     let structure = &self.schema.definition(index).name;
                     let read = call(
@@ -3222,7 +3229,7 @@ impl Generator<'_> {
                     let read = call(format!("new {table}"), vec![text("this._reader"), offset]);
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
-                FieldType::StructArray(_) | FieldType::Vector(_) => {
+                FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
                     // A view, which reads each item when it's asked for
                     let read = call(
                         format!("new {return_type}"),
@@ -3236,45 +3243,53 @@ impl Generator<'_> {
 
             if default.is_some() {
                 self.presence_method(writer, definition, index, field, root, &read_offset);
-            } else if let Some(scalar) = field.indexed_element() {
-                self.array_element(writer, field, scalar, read_offset);
+            } else if let FieldType::Array(scalar) = field.field_type
+                && scalar.size() > 1
+            {
+                self.array_view(
+                    writer,
+                    field,
+                    scalar,
+                    definition.presence(index),
+                    root,
+                    read_offset,
+                );
             }
         }
     }
 
-    /// Reading one element of a required array of multibyte scalars, without
-    /// copying an unaligned array or swapping all its bytes on a big-endian host
-    fn array_element(&self, writer: &mut CodeWriter, field: &Field, scalar: Scalar, offset: Expr) {
-        let result = element_type(field, scalar, self.schema);
+    /// The lazy counterpart to an array getter that may copy unaligned
+    /// elements. Both getters return undefined for the same missing fields.
+    fn array_view(
+        &self,
+        writer: &mut CodeWriter,
+        field: &Field,
+        scalar: Scalar,
+        presence: Presence,
+        root: bool,
+        offset: Expr,
+    ) {
         let name = camel_case(&field.name);
+        let class = format!("views.{}View", scalar_method(scalar));
+        let result = if field.may_be_missing() {
+            format!("{class} | undefined")
+        } else {
+            class.clone()
+        };
+
         writer.blank();
-        self.doc(
+        self.getter_doc(
             writer,
             &[format!(
-                "Reads one element of `{}()` without copying the array",
+                "Views the elements of `{}()` without copying them",
                 identifier(&field.name)
             )],
-            &[
-                "@param {number} index".to_owned(),
-                format!("@returns {{{result}}}"),
-                "@throws {DecodeError} If the array lies outside the bytes.".to_owned(),
-                "@throws {RangeError} If the array has no element at `index`.".to_owned(),
-            ],
+            &result,
         );
-        writer.open(format!(
-            "{name}At(index{}){} {{",
-            self.annotation("number"),
-            self.annotation(result)
-        ));
-        let position = call(
-            "this._reader.getArrayItemOffset",
-            vec![offset, text(scalar.size().to_string()), text("index")],
-        );
-        let read = call(
-            format!("this._reader.get{}", scalar_method(scalar)),
-            vec![position],
-        );
-        writer.statement(&STYLE, "return ", &read, ";");
+        writer.open(format!("{name}View(){} {{", self.annotation(&result)));
+        let position = missing_checks(writer, presence, root, offset, "undefined");
+        let view = call(format!("new {class}"), vec![text("this._reader"), position]);
+        writer.statement(&STYLE, "return ", &view, ";");
         writer.close("}");
     }
 

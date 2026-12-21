@@ -33,14 +33,28 @@ describe.each(TARGETS)('%s', target => {
             const arrays = new Arrays(slice);
             for (const name of MULTIBYTE) {
                 const values = arrays[name]();
-                const getter = `${name}At` as const;
+                const view = arrays[`${name}View`]();
+                expect(view.length()).toBe(values.length);
                 for (let i = 0; i < values.length; i++) {
-                    expect(arrays[getter](i)).toBe(values[i]);
+                    expect(view.get(i)).toBe(values[i]);
                 }
-                expect(() => arrays[getter](values.length)).toThrow(RangeError);
+                expect(() => view.get(values.length)).toThrow(RangeError);
             }
         }
     );
+
+    it('should distinguish missing, empty and present arrays in an earlier version', () => {
+        const { Record, RecordV1 } = SCHEMAS.presence[target];
+        const absent = new Record(RecordV1.serialize({ id: 1 }));
+        const empty = new Record(RecordV1.serialize({ id: 2, values: [] }));
+        const present = new Record(RecordV1.serialize({ id: 3, values: [1, -0] }));
+
+        expect(absent.valuesView()).toBeUndefined();
+        expect(empty.valuesView()?.length()).toBe(0);
+        expect(() => empty.valuesView()?.get(0)).toThrow(RangeError);
+        expect(present.valuesView()?.length()).toBe(2);
+        expect(present.valuesView()?.get(1)).toBe(-0);
+    });
 
     it('should read signed zero and NaN from a nested table', () => {
         const bytes = Nested.serialize({
@@ -48,10 +62,10 @@ describe.each(TARGETS)('%s', target => {
             outer: { count: 2, inner: { name: '', values: [-0, Number.NaN] } },
             trees: []
         });
-        const inner = new Nested(bytes).outer().inner();
+        const view = new Nested(bytes).outer().inner().valuesView();
 
-        expect(inner.valuesAt(0)).toBe(-0);
-        expect(inner.valuesAt(1)).toBeNaN();
+        expect(view.get(0)).toBe(-0);
+        expect(view.get(1)).toBeNaN();
     });
 
     it.prop([FIELDS])(
@@ -61,8 +75,7 @@ describe.each(TARGETS)('%s', target => {
             const offset = new TableReader(bytes).rootOffset(11);
             const arrays = new Arrays(bytes.subarray(0, offset + 7));
 
-            expect(() => arrays.float16At(0)).toThrow(DecodeError);
-            expect(() => arrays.float16At(2)).toThrow(DecodeError);
+            expect(() => arrays.float16View()).toThrow(DecodeError);
         }
     );
 });

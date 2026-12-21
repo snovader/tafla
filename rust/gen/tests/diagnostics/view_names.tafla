@@ -37,3 +37,16 @@ struct PointArray {
 table PointVector {
     value: uint8;
 }
+
+/// Only the generated methods clash, including in camelCase.
+message Presence {
+    has_values: [uint16]?;
+    values_view: int16? = 0;
+    a1_view: uint32?;
+    has_a_1: [Item];
+    has: [float32];
+    view: bool?;
+    // The scalar array of bytes has a view only in Java.
+    bytes: [uint8];
+    bytes_view: string;
+}
