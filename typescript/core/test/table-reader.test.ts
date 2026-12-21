@@ -9,12 +9,19 @@ import {
     TableLayout,
     TableReader
 } from 'tafla';
-import { sliceOf, MAX_VALUES, SLICES, type Slice } from './conformance/arbitraries.ts';
+import {
+    sliceOf,
+    MAX_VALUES,
+    OFFSET_TYPES,
+    SLICES,
+    type Slice
+} from './conformance/arbitraries.ts';
 import type { OffsetType } from './conformance/description.ts';
 
 // Tests that allocate buffers of more than 4 GiB run only when asked for
 const LARGE_BUFFER_TESTS = process.env.TAFLA_LARGE_BUFFER_TESTS === '1';
 
+const OFFSET_TYPE = fc.constantFrom(...OFFSET_TYPES);
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 it('should share the storage of aligned arrays, except swapped copies on a big-endian host', () => {
@@ -39,6 +46,7 @@ it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError'
 
     expect(() => reader.getVectorOffset(reader.rootOffset(0), index)).toThrow(error);
     expect(() => reader.getVectorItemOffset(reader.rootOffset(0), 2, index)).toThrow(error);
+    expect(() => getVectorItemBounds(reader, reader.rootOffset(0), 2, index)).toThrow(error);
 });
 
 it('should find each vector item from its ends, as reading every item finds it', () => {
@@ -63,37 +71,37 @@ it('should find each vector item from its ends, as reading every item finds it',
     ]);
 });
 
-it.each(['uint8', 'uint16', 'uint32'] as const)(
-    'should give each item the same bounds alone and in a scan of a %s vector',
-    offsetType => {
+// Even with 16 full items the table fits in uint8 offsets.
+const ITEMS = fc.array(fc.uint8Array({ maxLength: 14 }), { maxLength: 16 });
+
+it.prop([ITEMS, OFFSET_TYPE, SLICES])(
+    'should give each vector item the same bounds alone and in a forward scan',
+    (items, offsetType, slice) => {
         const layout = TableLayout.create({ offsetType });
         const builder = new TableBuilder(2, layout);
-        builder.setVector([Uint8Array.of(1), new Uint8Array(0), Uint8Array.of(2, 3)]);
+        builder.setVector(items);
         builder.setUint8(4);
-        const reader = builder.finalize();
+
+        const reader = new TableReader(sliceOf(builder.bytes(), slice), layout);
         const vector = reader.rootOffset(0);
         const count = reader.getVectorLength(vector);
-        const first = vector + (count + 1) * reader.offsetSize();
-        const tail = reader.rootOffset(1);
+        expect(count).toBe(items.length);
 
-        for (const width of [1, 2, 4] as const) {
-            const end = (position: number): number =>
-                width === layout.offsetSize() ? reader.bytes().length : position;
-            const expected = [
-                { start: first, end: end(first + 1) },
-                { start: first + 1, end: end(first + 1) },
-                { start: first + 1, end: end(tail) }
-            ];
-            let start = first;
-            for (let i = 0; i < count; i++) {
-                const limit = getVectorItemEnd(reader, vector, i, start);
-                expect({ start, end: end(limit) }).toStrictEqual(expected[i]);
-                start = limit;
-                expect(getVectorItemBounds(reader, vector, count, i, width)).toStrictEqual(
-                    expected[i]
-                );
+        let start = vector + (count + 1) * reader.offsetSize();
+        for (let i = 0; i < count; i++) {
+            const end = start + items[i].length;
+            expect(getVectorItemEnd(reader, vector, i, start)).toBe(end);
+            expect(getVectorItemBounds(reader, vector, count, i)).toStrictEqual({ start, end });
+
+            for (const width of [1, 2, 4] as const) {
+                expect(getVectorItemBounds(reader, vector, count, i, width)).toStrictEqual({
+                    start,
+                    end: width === layout.offsetSize() ? reader.bytes().length : end
+                });
             }
+            start = end;
         }
+        expect(start).toBe(reader.rootOffset(1));
     }
 );
 
@@ -131,6 +139,11 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
     expect([0, 1].map(index => reader.getVectorItemOffset(vector, 2, index))).toStrictEqual(
         expected
     );
+    expect(getVectorItemBounds(reader, vector, 2, 0)).toStrictEqual({
+        start: expected[0],
+        end: expected[1]
+    });
+    expect(getVectorItemEnd(reader, vector, 1, expected[1])).toBe(bytes.length);
     expect(reader.getVectorItemBytes(vector)).toStrictEqual([
         new Uint8Array([1]),
         new Uint8Array([2, 3])
@@ -181,8 +194,6 @@ describe('strings', () => {
     // leading U+FEFF kept as part of the string
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     const encoder = new TextEncoder();
-
-    const OFFSET_TYPES = fc.constantFrom<OffsetType>('uint8', 'uint16', 'uint32');
 
     // Lengths up to twice the longest string read a byte at a time, 32 bytes
     const ASCII = fc
@@ -235,7 +246,7 @@ describe('strings', () => {
         expect(read()).toBe(expected);
     }
 
-    it.prop([fc.oneof(ASCII, UTF8, BYTES, ASCII_AND_A_BYTE), OFFSET_TYPES, SLICES])(
+    it.prop([fc.oneof(ASCII, UTF8, BYTES, ASCII_AND_A_BYTE), OFFSET_TYPE, SLICES])(
         'should read any bytes as a fatal UTF-8 decoder reads them, or throw DecodeError where it throws',
         (bytes, offsetType, slice) => {
             expectDecoded(readString(bytes, offsetType, slice), bytes);
