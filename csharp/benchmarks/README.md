@@ -614,15 +614,14 @@ in UTF-8, the shapes are:
   protobuf encodes straight into its buffer, 42 characters, which take at
   most 128 bytes at 3 a character. It counts a longer string's UTF-8 again
   before writing it, after counting it once to size the message.
-- Either side of the lengths at which `TableReader.GetString()` decodes a
-  string another way: up to 128 bytes in one pass, into characters on the
-  stack, which it copies into the string, longer ASCII as Latin-1, whose
-  characters are its bytes, other UTF-8 of up to 1,024 bytes in one pass
-  into the thread's characters, and longer UTF-8 by counting the
-  characters after its ASCII and decoding them into a string of that
-  length. These are 128 and 129 characters of ASCII, 42 and 43 characters
-  of 3 bytes, of 126 and 129 bytes, 1,024 and 1,025 characters of ASCII,
-  and 341 and 342 characters of 3 bytes, of 1,023 and 1,026 bytes.
+- The lengths at which `TableReader.GetString()` changes how it decodes
+  a string. Above 32 bytes it checks for ASCII and widens it directly into
+  the string. Other UTF-8 decodes on the stack up to 128 bytes and into
+  the thread's characters up to 1,024 bytes. Longer strings have their
+  characters counted after any leading chunks of ASCII. The shapes include
+  32 and 33 characters of ASCII, 128 and 129 characters of ASCII, 42 and
+  43 characters of 3 bytes (126 and 129 bytes), 1,024 and 1,025 characters
+  of ASCII, and 341 and 342 characters of 3 bytes (1,023 and 1,026 bytes).
 
 The characters of 2 bytes are Latin-1 letters, those of 3 bytes CJK
 ideographs, and those of 4 bytes emoji, each a surrogate pair in a .NET
@@ -835,10 +834,9 @@ the others'.
   beside the bytes:
   - 16 empty strings, 120 ns to MemoryPack's 66, 1.80×, the fixed cost of
     reading a string, with the same allocation, of the array alone.
-  - 128 characters of ASCII, 1.30×, 0.581 µs to MemoryPack's 0.448, where
-    tafla reads 129 characters, as Latin-1, in 0.425 µs, faster than
-    MemoryPack: its decode on the stack takes 1.37 times as long as the
-    one of Latin-1 a byte later.
+  - 128 characters of ASCII, 1.30×, 0.581 µs to MemoryPack's 0.448.
+    At 129 characters tafla took 0.425 µs. This comparison predates
+    widening ASCII directly for strings of 33 to 128 bytes.
   - 42 and 43 characters of ASCII, 1.21× and 1.19×.
   - The other shapes, at most 1.16×.
 - **Reading a string of more than 1,024 bytes costs no more than one of

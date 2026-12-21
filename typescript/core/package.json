@@ -63,13 +63,13 @@
     "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {
-    "@snovader/pack": "^0.1.0",
-    "fast-check": "^4.11.0",
+    "@snovader/pack": "^0.2.0",
+    "fast-check": "^5.0.1",
     "hypotes": "^0.3.1",
     "magic-string": "^1.5.0",
     "oxc-parser": "^0.163.0",
-    "rolldown": "^1.5.0",
+    "rolldown": "^1.5.1",
     "rolldown-plugin-inline-functions": "^0.2.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

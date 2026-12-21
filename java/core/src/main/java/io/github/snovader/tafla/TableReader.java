@@ -25,8 +25,6 @@ public final class TableReader {
     // Checking limit on every scalar and slot made reading 100 nested triples 13% slower on
     // JDK 25. This flag lets C2 move the choice out of the loop.
     private final boolean bounded;
-    /** A little-endian view of the bytes, which the array, struct and element views slice */
-    private final ByteBuffer view;
 
     private final boolean sized;
     private final boolean versioned;
@@ -40,10 +38,9 @@ public final class TableReader {
     }
 
     public TableReader(byte[] bytes, TableLayout layout) {
-        this.bytes = bytes;
+        this.bytes = Objects.requireNonNull(bytes);
         this.limit = bytes.length;
         this.bounded = false;
-        this.view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
 
         this.sized = layout.isSized();
         this.versioned = layout.isVersioned();
@@ -53,7 +50,6 @@ public final class TableReader {
 
     private TableReader(TableReader parent, int offsetSize, int limit) {
         this.bytes = parent.bytes;
-        this.view = parent.view;
         this.limit = limit;
         this.bounded = true;
         this.sized = false;
@@ -446,7 +442,8 @@ public final class TableReader {
      */
     private ByteBuffer readOnlyView(int position, int byteLength) {
         // A slice and a read-only buffer are big-endian, whatever their source's order
-        return view.slice(position, byteLength).asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        return ByteBuffer.wrap(bytes).slice(position, byteLength)
+            .asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**
@@ -470,7 +467,7 @@ public final class TableReader {
      * {@code position}}
      */
     private ByteBuffer elementsAt(int position, int byteLength) {
-        return view.slice(position + offsetSize, byteLength).order(ByteOrder.LITTLE_ENDIAN);
+        return ByteBuffer.wrap(bytes).slice(position + offsetSize, byteLength).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**

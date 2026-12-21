@@ -332,6 +332,20 @@ public class TableReaderTest {
     }
 
     @Example
+    void views_of_the_same_array_have_independent_positions_and_limits() {
+        var reader = new TableReader(new byte[] {2, 0, 0, 0, 1, 0, 2, 0});
+        var first = reader.getInt16ArrayView(0);
+        first.limit(1);
+        assertEquals(1, first.get());
+
+        var second = reader.getInt16ArrayView(0);
+        assertEquals(2, second.remaining());
+        assertEquals(1, second.get());
+        assertEquals(2, second.get());
+        assertArrayEquals(new short[] {1, 2}, reader.getInt16Array(0));
+    }
+
+    @Example
     void an_array_of_bools_reads_every_byte_but_0_as_true_and_its_bytes_as_a_uint8_array() {
         // A uint8 count of 5, and then bytes other than 1 too
         var layout = TableLayout.builder().offsetType(OffsetType.UINT8).build();

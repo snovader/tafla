@@ -118,6 +118,8 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader` wraps its bytes in a `ByteBuffer` only when a read needs
+  one. Creating a reader and keeping it for later reads saves one buffer.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns a copy of each item's bytes, is
