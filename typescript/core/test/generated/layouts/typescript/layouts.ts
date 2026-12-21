@@ -162,6 +162,22 @@ export class Uint8OffsetsVersioned {
     }
 
     /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
+    }
+
+    /**
      * Reads every field into the `Uint8OffsetsVersionedFields` that writes it, nested
      * tables and the items of vectors and arrays of structs included
      */
@@ -299,6 +315,22 @@ export class Uint16OffsetsSized {
 
     values(): Uint16Array {
         return this._reader.getUint16Array(this._reader.rootOffset(2));
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
     }
 
     /**
@@ -471,6 +503,22 @@ export class Uint16OffsetsVersioned {
     }
 
     /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
+    }
+
+    /**
      * Reads every field into the `Uint16OffsetsVersionedFields` that writes it, nested
      * tables and the items of vectors and arrays of structs included
      */
@@ -610,6 +658,22 @@ export class Uint32OffsetsSized {
 
     values(): Uint16Array {
         return this._reader.getUint16Array(this._reader.rootOffset(2));
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
     }
 
     /**

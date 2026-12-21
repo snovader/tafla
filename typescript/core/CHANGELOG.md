@@ -14,6 +14,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableReader.getArrayItemOffset(position, size, index)` checks that all the
+  elements of an array fit and returns the position of one, for reading a scalar
+  without copying an unaligned array.
 - `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
   into the start of bytes that hold the most that its fields may take, without a
   sizer, and its `finish(layout)`, which writes the header and returns the view

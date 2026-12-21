@@ -339,6 +339,24 @@ export class Columns {
         );
     }
 
+    /**
+     * Reads one element of `keys()` without copying the array
+     *
+     * @param {number} index
+     * @returns {number}
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    keysAt(index) {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.fieldOffset(this._position, 1),
+                4,
+                index
+            )
+        );
+    }
+
     /** @returns {Float32Array} */
     a() {
         return this._reader.getFloat32Array(
@@ -346,10 +364,46 @@ export class Columns {
         );
     }
 
+    /**
+     * Reads one element of `a()` without copying the array
+     *
+     * @param {number} index
+     * @returns {number}
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    aAt(index) {
+        return this._reader.getFloat32(
+            this._reader.getArrayItemOffset(
+                this._reader.fieldOffset(this._position, 2),
+                4,
+                index
+            )
+        );
+    }
+
     /** @returns {Float32Array} */
     b() {
         return this._reader.getFloat32Array(
             this._reader.fieldOffset(this._position, 3)
+        );
+    }
+
+    /**
+     * Reads one element of `b()` without copying the array
+     *
+     * @param {number} index
+     * @returns {number}
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    bAt(index) {
+        return this._reader.getFloat32(
+            this._reader.getArrayItemOffset(
+                this._reader.fieldOffset(this._position, 3),
+                4,
+                index
+            )
         );
     }
 
@@ -1450,6 +1504,24 @@ export class Task {
      */
     history() {
         return this._reader.getUint16Array(this._reader.rootOffset(1));
+    }
+
+    /**
+     * Reads one element of `history()` without copying the array
+     *
+     * @param {number} index
+     * @returns {State}
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    historyAt(index) {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(1),
+                2,
+                index
+            )
+        );
     }
 
     /** @returns {Step} */

@@ -1,0 +1,68 @@
+import { describe, expect } from 'hypotes';
+import { fc, it } from 'hypotes/fast-check';
+import { DecodeError, TableReader } from 'tafla';
+import type { ArraysFields } from './all_types/typescript/all-types.ts';
+import { fieldsOf, SHORT, type TableShape } from './kinds.ts';
+import { messageNamed } from './messages.ts';
+import { SCHEMAS, TARGETS } from './schemas.ts';
+
+const ARRAYS = messageNamed('all_types.Arrays');
+const FIELDS = fieldsOf(ARRAYS.shape as TableShape<ArraysFields>, SHORT);
+const MULTIBYTE = [
+    'int16',
+    'uint16',
+    'int32',
+    'uint32',
+    'int64',
+    'uint64',
+    'float16',
+    'float32',
+    'float64'
+] as const;
+
+describe.each(TARGETS)('%s', target => {
+    const { Arrays, Nested } = SCHEMAS.all_types[target];
+
+    it.prop([FIELDS, fc.integer({ min: 0, max: 7 })])(
+        'should read each element as the array getter does at any alignment',
+        (fields, shift) => {
+            const bytes = Arrays.serialize(fields);
+            const slice = new Uint8Array(shift + bytes.length).subarray(shift);
+            slice.set(bytes);
+
+            const arrays = new Arrays(slice);
+            for (const name of MULTIBYTE) {
+                const values = arrays[name]();
+                const getter = `${name}At` as const;
+                for (let i = 0; i < values.length; i++) {
+                    expect(arrays[getter](i)).toBe(values[i]);
+                }
+                expect(() => arrays[getter](values.length)).toThrow(RangeError);
+            }
+        }
+    );
+
+    it('should read signed zero and NaN from a nested table', () => {
+        const bytes = Nested.serialize({
+            label: '',
+            outer: { count: 2, inner: { name: '', values: [-0, Number.NaN] } },
+            trees: []
+        });
+        const inner = new Nested(bytes).outer().inner();
+
+        expect(inner.valuesAt(0)).toBe(-0);
+        expect(inner.valuesAt(1)).toBeNaN();
+    });
+
+    it.prop([FIELDS])(
+        'should reject a truncated array even when its first element fits',
+        fields => {
+            const bytes = Arrays.serialize({ ...fields, float16: [0.5, 1] });
+            const offset = new TableReader(bytes).rootOffset(11);
+            const arrays = new Arrays(bytes.subarray(0, offset + 7));
+
+            expect(() => arrays.float16At(0)).toThrow(DecodeError);
+            expect(() => arrays.float16At(2)).toThrow(DecodeError);
+        }
+    );
+});

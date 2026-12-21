@@ -330,6 +330,9 @@ or read its tables, or a target couldn't generate its code:
   declarations: `New<Message>`, which reads it, a versioned message's
   `<Message>VersionOf` and `<Message>FormatVersion`, and the
   `<Message>FirstVersion` of one that reads earlier versions.
+- A required array of multibyte scalars has an indexed getter
+  `<field>At(index)` in TypeScript and JavaScript. No field or presence
+  method can take that name in `camelCase`.
 - A field can't take the name of the view of a vector or an array of structs
   beside it, `<field>_view`, in `camelCase` too, nor that of the view of an
   array of scalars, which Java declares, and a declaration can't take
@@ -593,6 +596,14 @@ bytes holds integers; the generated code never calls the enum, which would
 reject an integer that it doesn't name.
 
 ### Views
+
+In TypeScript and JavaScript, a required array of scalars wider than a byte,
+such as `values: [float32]`, has `valuesAt(index)` beside `values()`. It reads
+one element even when the bytes are unaligned, without making a typed array.
+It checks that the entire array fits, throwing `DecodeError` if it doesn't,
+then throws `RangeError` for a non-integer or out-of-range index. For many
+reads, take the array once with `values()` and index it. Fields that may be
+missing and arrays whose elements take a byte keep just the array getter.
 
 A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code

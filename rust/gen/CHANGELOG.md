@@ -19,6 +19,10 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- TypeScript and JavaScript read one element of a required array of
+  multibyte scalars with `<field>At(index)`, without copying the array.
+  They need the runtime with `TableReader.getArrayItemOffset()`. A field or
+  a presence method that would take that name is now a schema error.
 - Optional fields, `name: string?`, which a writer may leave out, and fields
   appended by a later version of a message or revision of a table,
   `label: string (since: 2)`, whose getters return `undefined` for a table

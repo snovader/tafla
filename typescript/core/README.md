@@ -58,6 +58,13 @@ it first. The table's arrays are aligned from its start, so bytes that start at
 an offset of their `ArrayBuffer` that isn't a multiple of 8 make readers copy
 the arrays that are then unaligned, as for any bytes received at such an offset.
 
+To read one element without copying an unaligned array, use the scalar getter at
+the position that `getArrayItemOffset()` returns. For instance,
+`reader.getFloat32(reader.getArrayItemOffset(position, 4, index))` reads one
+float32 at a zero-based index. It checks that the whole array at `position` fits
+before checking the index. To read many, take the array once with
+`getFloat32Array(position)`.
+
 `TableWriter` is the target of the generated code, whose calls follow from the
 schema, so it doesn't check them again. Its contract:
 

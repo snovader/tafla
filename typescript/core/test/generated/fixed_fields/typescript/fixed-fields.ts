@@ -1263,6 +1263,22 @@ export class Strip {
     }
 
     /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
+    }
+
+    /**
      * Reads every field into the `StripFields` that writes it, nested
      * tables and the items of vectors and arrays of structs included
      */
@@ -1533,6 +1549,22 @@ export class Track {
 
     points(): Float32Array {
         return this._reader.getFloat32Array(this._reader.rootOffset(3));
+    }
+
+    /**
+     * Reads one element of `points()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    pointsAt(index: number): number {
+        return this._reader.getFloat32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(3),
+                4,
+                index
+            )
+        );
     }
 
     name(): string {

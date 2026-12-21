@@ -23,6 +23,31 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
 });
 
+describe('reading one array item', () => {
+    const builder = new TableBuilder(1);
+    builder.setUint16Array([3, 5]);
+    const reader = builder.finalize();
+    const position = reader.rootOffset(0);
+
+    it.each([-1, 2, 0.5, Number.NaN, Infinity])(
+        'should reject index %s of an array of 2',
+        index => {
+            expect(() => reader.getArrayItemOffset(position, 2, index)).toThrow(RangeError);
+        }
+    );
+
+    it.each([-1, 0, 0.5, Number.NaN, Infinity])('should reject an element size of %s', size => {
+        expect(() => reader.getArrayItemOffset(position, size, 0)).toThrow(RangeError);
+    });
+
+    it('should check that the count fits and that all the elements fit before checking the index', () => {
+        const bytes = new Uint8Array([0xff, 0xff, 0xff, 0xff]);
+        const short = new TableReader(bytes);
+        expect(() => short.getArrayItemOffset(1, 4, -1)).toThrow(DecodeError);
+        expect(() => short.getArrayItemOffset(0, 4, -1)).toThrow(DecodeError);
+    });
+});
+
 it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError', index => {
     const builder = new TableBuilder(1);
     builder.setVector([new Uint8Array([1]), new Uint8Array([2, 3])]);

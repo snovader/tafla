@@ -507,32 +507,160 @@ export class Arrays {
         return this._reader.getInt16Array(this._reader.rootOffset(2));
     }
 
+    /**
+     * Reads one element of `int16()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    int16At(index: number): number {
+        return this._reader.getInt16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(2),
+                2,
+                index
+            )
+        );
+    }
+
     uint16(): Uint16Array {
         return this._reader.getUint16Array(this._reader.rootOffset(3));
+    }
+
+    /**
+     * Reads one element of `uint16()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    uint16At(index: number): number {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(3),
+                2,
+                index
+            )
+        );
     }
 
     int32(): Int32Array {
         return this._reader.getInt32Array(this._reader.rootOffset(4));
     }
 
+    /**
+     * Reads one element of `int32()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    int32At(index: number): number {
+        return this._reader.getInt32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(4),
+                4,
+                index
+            )
+        );
+    }
+
     uint32(): Uint32Array {
         return this._reader.getUint32Array(this._reader.rootOffset(5));
+    }
+
+    /**
+     * Reads one element of `uint32()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    uint32At(index: number): number {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(5),
+                4,
+                index
+            )
+        );
     }
 
     int64(): BigInt64Array {
         return this._reader.getInt64Array(this._reader.rootOffset(6));
     }
 
+    /**
+     * Reads one element of `int64()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    int64At(index: number): bigint {
+        return this._reader.getInt64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(6),
+                8,
+                index
+            )
+        );
+    }
+
     uint64(): BigUint64Array {
         return this._reader.getUint64Array(this._reader.rootOffset(7));
+    }
+
+    /**
+     * Reads one element of `uint64()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    uint64At(index: number): bigint {
+        return this._reader.getUint64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(7),
+                8,
+                index
+            )
+        );
     }
 
     float32(): Float32Array {
         return this._reader.getFloat32Array(this._reader.rootOffset(8));
     }
 
+    /**
+     * Reads one element of `float32()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    float32At(index: number): number {
+        return this._reader.getFloat32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(8),
+                4,
+                index
+            )
+        );
+    }
+
     float64(): Float64Array {
         return this._reader.getFloat64Array(this._reader.rootOffset(9));
+    }
+
+    /**
+     * Reads one element of `float64()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    float64At(index: number): number {
+        return this._reader.getFloat64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(9),
+                8,
+                index
+            )
+        );
     }
 
     /** A byte for each bool, which is true where it isn't 0 */
@@ -542,6 +670,22 @@ export class Arrays {
 
     float16(): Float16Array {
         return this._reader.getFloat16Array(this._reader.rootOffset(11));
+    }
+
+    /**
+     * Reads one element of `float16()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    float16At(index: number): number {
+        return this._reader.getFloat16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(11),
+                2,
+                index
+            )
+        );
     }
 
     /**
@@ -648,6 +792,22 @@ export class Inner {
     values(): Float64Array {
         return this._reader.getFloat64Array(
             this._reader.fieldOffset(this._position, 1)
+        );
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getFloat64(
+            this._reader.getArrayItemOffset(
+                this._reader.fieldOffset(this._position, 1),
+                8,
+                index
+            )
         );
     }
 
@@ -3646,12 +3806,44 @@ export class Enums {
         return this._reader.getUint16Array(this._reader.rootOffset(5));
     }
 
+    /**
+     * Reads one element of `units()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    unitsAt(index: number): Unit {
+        return this._reader.getUint16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(5),
+                2,
+                index
+            )
+        );
+    }
+
     change(): Change {
         return this._reader.getInt16(this._reader.rootOffset(6));
     }
 
     changes(): Int16Array {
         return this._reader.getInt16Array(this._reader.rootOffset(7));
+    }
+
+    /**
+     * Reads one element of `changes()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    changesAt(index: number): Change {
+        return this._reader.getInt16(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(7),
+                2,
+                index
+            )
+        );
     }
 
     status(): Status {
@@ -3662,12 +3854,44 @@ export class Enums {
         return this._reader.getUint32Array(this._reader.rootOffset(9));
     }
 
+    /**
+     * Reads one element of `statuses()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    statusesAt(index: number): Status {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(9),
+                4,
+                index
+            )
+        );
+    }
+
     sign(): Sign {
         return this._reader.getInt32(this._reader.rootOffset(10));
     }
 
     signs(): Int32Array {
         return this._reader.getInt32Array(this._reader.rootOffset(11));
+    }
+
+    /**
+     * Reads one element of `signs()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    signsAt(index: number): Sign {
+        return this._reader.getInt32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(11),
+                4,
+                index
+            )
+        );
     }
 
     mask(): Mask {
@@ -3678,12 +3902,44 @@ export class Enums {
         return this._reader.getUint64Array(this._reader.rootOffset(13));
     }
 
+    /**
+     * Reads one element of `masks()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    masksAt(index: number): Mask {
+        return this._reader.getUint64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(13),
+                8,
+                index
+            )
+        );
+    }
+
     extent(): Extent {
         return this._reader.getInt64(this._reader.rootOffset(14));
     }
 
     extents(): BigInt64Array {
         return this._reader.getInt64Array(this._reader.rootOffset(15));
+    }
+
+    /**
+     * Reads one element of `extents()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    extentsAt(index: number): Extent {
+        return this._reader.getInt64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(15),
+                8,
+                index
+            )
+        );
     }
 
     /** An enum whose values are keywords */

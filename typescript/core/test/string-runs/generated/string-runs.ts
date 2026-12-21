@@ -201,12 +201,44 @@ export class Runs {
         return this._reader.getUint32Array(this._reader.rootOffset(3));
     }
 
+    /**
+     * Reads one element of `keys()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    keysAt(index: number): number {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(3),
+                4,
+                index
+            )
+        );
+    }
+
     last(): string {
         return this._reader.getString(this._reader.rootOffset(4));
     }
 
     values(): Float64Array {
         return this._reader.getFloat64Array(this._reader.rootOffset(5));
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getFloat64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(5),
+                8,
+                index
+            )
+        );
     }
 }
 
@@ -394,12 +426,44 @@ export class NarrowRuns {
         return this._reader.getUint32Array(this._reader.rootOffset(3));
     }
 
+    /**
+     * Reads one element of `keys()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    keysAt(index: number): number {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(3),
+                4,
+                index
+            )
+        );
+    }
+
     last(): string {
         return this._reader.getString(this._reader.rootOffset(4));
     }
 
     values(): Float64Array {
         return this._reader.getFloat64Array(this._reader.rootOffset(5));
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getFloat64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(5),
+                8,
+                index
+            )
+        );
     }
 }
 
@@ -619,12 +683,44 @@ export class ShortRuns {
         return this._reader.getUint32Array(this._reader.rootOffset(3));
     }
 
+    /**
+     * Reads one element of `keys()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    keysAt(index: number): number {
+        return this._reader.getUint32(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(3),
+                4,
+                index
+            )
+        );
+    }
+
     last(): string {
         return this._reader.getString(this._reader.rootOffset(4));
     }
 
     values(): Float64Array {
         return this._reader.getFloat64Array(this._reader.rootOffset(5));
+    }
+
+    /**
+     * Reads one element of `values()` without copying the array
+     *
+     * @throws {DecodeError} If the array lies outside the bytes.
+     * @throws {RangeError} If the array has no element at `index`.
+     */
+    valuesAt(index: number): number {
+        return this._reader.getFloat64(
+            this._reader.getArrayItemOffset(
+                this._reader.rootOffset(5),
+                8,
+                index
+            )
+        );
     }
 }
 

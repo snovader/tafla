@@ -400,7 +400,7 @@ fn check_declaration(
         }
     }
 
-    check_presence_names(declaration, &fields, errors);
+    check_getter_names(declaration, &fields, errors);
     check_view_names(declaration, &fields, errors);
     check_java_parameters(declaration, &fields, errors);
 
@@ -1304,10 +1304,9 @@ fn integer_range(scalar: Scalar) -> (i128, i128) {
     }
 }
 
-/// Checks that no field takes the name of the method that tells whether a
-/// scalar that may be missing is there, `has_<field>`, in `camelCase` too,
-/// which every target declares beside its getter
-fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
+/// No field may take the name of a presence method or an indexed getter,
+/// even in `camelCase`. Nor may the two methods take each other's name.
+fn check_getter_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
     let methods: HashMap<String, &str> = fields
         .iter()
         .filter(|field| field.default.is_some())
@@ -1319,12 +1318,18 @@ fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mu
         })
         .collect();
 
-    if methods.is_empty() {
+    let arrays: HashMap<_, _> = fields
+        .iter()
+        .filter(|field| field.indexed_element().is_some())
+        .map(|field| (format!("{}At", camel_case(&field.name)), &field.name))
+        .collect();
+    if methods.is_empty() && arrays.is_empty() {
         return;
     }
 
     for field in &declaration.fields {
-        if let Some(scalar) = methods.get(&camel_case(&field.name.text)) {
+        let name = camel_case(&field.name.text);
+        if let Some(scalar) = methods.get(&name) {
             errors.push(
                 Diagnostic::new(
                     format!(
@@ -1334,6 +1339,36 @@ fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mu
                     field.name.span,
                 )
                 .with_help(format!("rename it, or `{scalar}`")),
+            );
+        }
+
+        if arrays.is_empty() {
+            continue;
+        }
+        // An optional scalar `x_at` beside `has_x` can also give two
+        // methods named `hasXAt`, without any field named `has_x_at`.
+        let array = arrays.get(&name).or_else(|| {
+            if methods.is_empty() {
+                return None;
+            }
+            let presence = camel_case(&format!("has_{}", field.name.text));
+            arrays
+                .get(&presence)
+                .filter(|_| methods.contains_key(&presence))
+        });
+        if let Some(array) = array {
+            errors.push(
+                Diagnostic::new(
+                    format!(
+                        "`{}` clashes with the indexed getter of `{array}`",
+                        field.name.text
+                    ),
+                    field.name.span,
+                )
+                .with_help(format!(
+                    "TypeScript and JavaScript read one element of `{array}` with `{}At(index)`",
+                    camel_case(array)
+                )),
             );
         }
     }

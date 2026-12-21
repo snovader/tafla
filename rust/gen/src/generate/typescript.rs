@@ -3236,8 +3236,46 @@ impl Generator<'_> {
 
             if default.is_some() {
                 self.presence_method(writer, definition, index, field, root, &read_offset);
+            } else if let Some(scalar) = field.indexed_element() {
+                self.array_element(writer, field, scalar, read_offset);
             }
         }
+    }
+
+    /// Reading one element of a required array of multibyte scalars, without
+    /// copying an unaligned array or swapping all its bytes on a big-endian host
+    fn array_element(&self, writer: &mut CodeWriter, field: &Field, scalar: Scalar, offset: Expr) {
+        let result = element_type(field, scalar, self.schema);
+        let name = camel_case(&field.name);
+        writer.blank();
+        self.doc(
+            writer,
+            &[format!(
+                "Reads one element of `{}()` without copying the array",
+                identifier(&field.name)
+            )],
+            &[
+                "@param {number} index".to_owned(),
+                format!("@returns {{{result}}}"),
+                "@throws {DecodeError} If the array lies outside the bytes.".to_owned(),
+                "@throws {RangeError} If the array has no element at `index`.".to_owned(),
+            ],
+        );
+        writer.open(format!(
+            "{name}At(index{}){} {{",
+            self.annotation("number"),
+            self.annotation(result)
+        ));
+        let position = call(
+            "this._reader.getArrayItemOffset",
+            vec![offset, text(scalar.size().to_string()), text("index")],
+        );
+        let read = call(
+            format!("this._reader.get{}", scalar_method(scalar)),
+            vec![position],
+        );
+        writer.statement(&STYLE, "return ", &read, ";");
+        writer.close("}");
     }
 
     /// The method that tells whether the table holds a scalar that may be

@@ -1,0 +1,10 @@
+message Clashes {
+    values: [float32];
+    values_at: uint8;
+    a_1: [int64];
+    a1_at: string;
+    has_units: [uint16];
+    units_at: uint8?;
+    has: [float16];
+    at: bool?;
+}

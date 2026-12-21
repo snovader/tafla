@@ -13,6 +13,18 @@ const UINT16_OFFSETS_SIZED = messageNamed('layouts.Uint16OffsetsSized');
 describe('TypeScript', () => {
     const layouts = SCHEMAS.layouts.TypeScript;
 
+    it('should find array items after counts of each offset size', () => {
+        const fields = { id: 0, name: '', values: [9, 0xffff] };
+        for (const Message of [
+            layouts.Uint8OffsetsVersioned,
+            layouts.Uint16OffsetsSized,
+            layouts.Uint32OffsetsSized
+        ]) {
+            const message = new Message(Message.serialize(fields));
+            expect(message.valuesAt(1)).toBe(0xffff);
+        }
+    });
+
     it('should write the longest table that uint16 offsets address, and throw RangeError for a longer one', () => {
         // The table's length, 3 offsets, the id, an empty string's length and
         // the array's count take 16 bytes, which leave 65,519 for 32,759

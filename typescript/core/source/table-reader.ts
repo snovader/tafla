@@ -327,6 +327,32 @@ export class TableReader {
     }
 
     /**
+     * Returns the position of item `index` of the array at `position`, whose
+     * elements take `size` bytes each. A scalar getter reads it there without
+     * copying the rest of an unaligned array.
+     *
+     * @throws {DecodeError} If the count or the array lies outside the bytes,
+     * checked before `index`.
+     * @throws {RangeError} If `size` isn't a positive integer or the array
+     * has no item at `index`.
+     */
+    getArrayItemOffset(position: number, size: number, index: number): number {
+        if (!Number.isSafeInteger(size) || size <= 0) {
+            throw new RangeError(`Invalid array element size ${size}`);
+        }
+
+        const count = this.#getSize(position);
+        const start = position + this._size;
+        this.#assertRange(start, count * size);
+        if (!Number.isInteger(index) || index < 0 || index >= count) {
+            throw new RangeError(
+                `Item ${index} is outside the array of ${count} at ${position}`
+            );
+        }
+        return start + index * size;
+    }
+
+    /**
      * Reads the array of bools at `position`, a `uint8` array whose bytes
      * are true when they aren't 0, into a new array. `getUint8Array()` reads
      * the same bytes in place. A loop reads them, since `Array.from()` of
