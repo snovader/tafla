@@ -68,7 +68,7 @@
     "hypotes": "^0.3.1",
     "magic-string": "^1.5.0",
     "oxc-parser": "^0.163.0",
-    "rolldown": "^1.5.0",
+    "rolldown": "^1.5.1",
     "rolldown-plugin-inline-functions": "^0.2.0",
     "typescript": "^7.0.2"
   }
