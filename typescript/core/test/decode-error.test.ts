@@ -51,6 +51,21 @@ describe('DecodeError', () => {
         );
     });
 
+    it('should report a buffer transferred before construction as out of range', () => {
+        const bytes = new Uint8Array(4);
+        bytes.buffer.transfer();
+
+        const construct = (): TableReader => new TableReader(bytes);
+        expect(construct).toThrow(DecodeError);
+        expect(construct).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position: 0, byteLength: 0, available: 0 },
+                message: 'Cannot read from a detached buffer',
+                cause: expect.any(TypeError)
+            })
+        );
+    });
+
     it('should keep the original error as the cause of an invalid string', () => {
         const reader = new TableReader(new Uint8Array([1, 0, 0, 0, 0xff]));
 

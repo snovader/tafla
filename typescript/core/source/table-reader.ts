@@ -1109,7 +1109,11 @@ function readerView(bytes: Uint8Array): DataView {
     try {
         return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     } catch (cause) {
-        throw new DecodeError('Cannot read from a detached buffer', { cause });
+        // A detached slice reports zero offset and length. Even a view
+        // of zero bytes fails, as getStruct(0, 0) does after a transfer.
+        const error = outOfRange(0, 0, 0, { cause });
+        error.message = 'Cannot read from a detached buffer';
+        throw error;
     }
 }
 

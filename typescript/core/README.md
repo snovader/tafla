@@ -299,11 +299,14 @@ Validation is always on:
   it would leave them. Strings must be valid UTF-8, and so must each string of a
   vector of strings, which is checked when it's read. A truncated or corrupted
   buffer therefore throws rather than returning values from outside it.
-- Constructing a `TableReader` with a detached buffer throws a `DecodeError`.
-  Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
-  bytes of fixed length, every read throws a `DecodeError`. Bytes made over a
-  resizable buffer without a length track its length instead, so once the buffer
-  is resized, a read returns what they then hold or throws a `DecodeError`.
+- Constructing a `TableReader` with a detached buffer throws a `DecodeError` of
+  kind `'out-of-range'`, with the original `TypeError` as its `cause`. The
+  detached slice reports zero offset and length, so `position`, `byteLength` and
+  `available` are all zero. Once the bytes' `ArrayBuffer` is detached, or a
+  resizable one has shrunk below bytes of fixed length, every read throws a
+  `DecodeError`. Bytes made over a resizable buffer without a length track its
+  length instead, so once the buffer is resized, a read returns what they then
+  hold or throws a `DecodeError`.
 - `DecodeError` extends `RangeError`. Its `detail` gives its kind and numbers,
   which a caller narrows by `detail.kind`, as the conformance suite names them:
   `'out-of-range'`, a read of `byteLength` bytes at `position` that leaves the
