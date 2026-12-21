@@ -522,7 +522,7 @@ export class TableReader {
         // call as its own bytecode and what its optimized code inlined. A
         // view's get(i) and the getters of the item it returns share that
         // budget, so this body keeps every failure out of line: it reads the
-        // item's ends in one try, and #itemError() finds which check failed.
+        // item's ends in one try, and itemError() finds which check failed.
         // It takes 219 bytes and, in a process of uint32 offsets, inlines
         // nothing more, where reading the ends through #getSize() and
         // #itemOffset() took 189 and inlined 452. A loop that sums the items
@@ -555,141 +555,21 @@ export class TableReader {
                     return position + start;
                 }
             } catch {
-                // #itemError() reads the ends again, and throws their error
+                // itemError() reads the ends again, and throws their error
             }
         }
 
-        throw this.#itemError(position, count, index);
+        throw this.itemError(position, count, index);
     }
 
-    /**
-     * Reads a nested table of its own layout, from a field's offset to
-     * the end of its parent. The field has no length prefix.
-     */
-    getTableReader(position: number, layout: TableLayout): TableReader {
-        const bytes = this.getStruct(position, this._bytes.length - position);
-
-        return new TableReader(bytes, layout);
+    /** @internal The view shared with readers of nested fields. */
+    view(): DataView {
+        return this._view;
     }
 
-    /**
-     * The start of item `index` and the end its reader may read up to, from
-     * the count checked by `getVectorLength()`. A headerless item of its
-     * parent's offset size reads in place, up to the parent's end. Pass the
-     * offset size for a headerless table and omit it for any other item.
-     *
-     * @throws {RangeError} If the vector has no item at the index.
-     * @throws {DecodeError} If the item or its ends lie outside the bytes.
-     */
-    getVectorItemBounds(
-        position: number,
-        count: number,
-        index: number,
-        offsetSize?: OffsetSize
-    ): { start: number; end: number } {
-        if (index >>> 0 === index && index < count) {
-            const size = this._size;
-            const slot = position + index * size;
-            const start =
-                index === 0 ? (count + 1) * size : this.#getSize(slot);
-            const end = this.#getSize(slot + size);
-
-            if (start <= end && position + end <= this._bytes.length) {
-                return {
-                    start: position + start,
-                    end:
-                        size === offsetSize
-                            ? this._bytes.length
-                            : position + end
-                };
-            }
-        }
-
-        throw this.#itemError(position, count, index);
-    }
-
-    /**
-     * Reads an item as a table of its own layout, within the bounds that
-     * `getVectorItemBounds()` finds.
-     */
-    getVectorItemReader(
-        position: number,
-        count: number,
-        index: number,
-        layout: TableLayout
-    ): TableReader {
-        const { start, end } = this.getVectorItemBounds(
-            position,
-            count,
-            index,
-            layout.headerSize() === 0 ? layout.offsetSize() : undefined
-        );
-
-        return new TableReader(this._bytes.subarray(start, end), layout);
-    }
-
-    /**
-     * A field of a nested table with offsets of `width` bytes. Checks both
-     * its slot and the `size` bytes of a scalar or struct against the end
-     * returned by `getVectorItemBounds()`. Omit `size` for a table whose
-     * own fields will be checked when they're read.
-     *
-     * Generated readers of fixed fields can share the parent's DataView.
-     * Making a new view for each of 100 items took more time in Node 26
-     * than reading all 300 scalars.
-     *
-     * @throws {DecodeError} If the slot or value leaves the item.
-     */
-    fieldOffsetWithin(
-        table: number,
-        index: number,
-        width: OffsetSize,
-        end: number,
-        size?: number
-    ): number {
-        const slot = table + index * width;
-        const view = this._view;
-        try {
-            if (slot + width <= end) {
-                const position =
-                    table +
-                    (width === SIZEOF_8
-                        ? view.getUint8(slot)
-                        : width === SIZEOF_16
-                          ? view.getUint16(slot, true)
-                          : view.getUint32(slot, true));
-
-                if (size == null || position + size <= end) {
-                    return position;
-                }
-            }
-        } catch {
-            // #fieldError() reads the slot again, as #itemError() does
-        }
-
-        throw this.#fieldError(table, slot, width, end, size);
-    }
-
-    /** Diagnose a failed read outside the inlining budget of a getter. */
-    #fieldError(
-        table: number,
-        slot: number,
-        width: OffsetSize,
-        end: number,
-        size: number | undefined
-    ): DecodeError {
-        if (slot + width > end || size == null) {
-            return outOfRange(slot, width, Math.min(end, this._bytes.length));
-        }
-
-        const offset =
-            width === SIZEOF_8
-                ? this.getUint8(slot)
-                : width === SIZEOF_16
-                  ? this.getUint16(slot)
-                  : this.getUint32(slot);
-
-        return outOfRange(table + offset, size, end);
+    /** The width in bytes of offsets, lengths and counts in this reader. */
+    offsetSize(): OffsetSize {
+        return this._size;
     }
 
     /**
@@ -1128,8 +1008,10 @@ export class TableReader {
      * Finds why `getVectorItemOffset()` couldn't read item `index`, by its
      * checks one at a time, and returns the error to throw. An end that can't
      * be read throws its `DecodeError` from here.
+     *
+     * @internal
      */
-    #itemError(position: number, count: number, index: number): Error {
+    itemError(position: number, count: number, index: number): Error {
         if (!(index >>> 0 === index && index < count)) {
             return new RangeError(
                 `Item ${index} is outside the vector of ${count} at ${position}`
@@ -1288,6 +1170,198 @@ function itemRangeError(
           })
         : outOfRange(position + start, end - start, available);
 }
+
+/**
+ * Reads a nested table of its own layout, from a field's offset to
+ * the end of its parent. The field has no length prefix.
+ */
+export function getTableReader(
+    reader: TableReader,
+    position: number,
+    layout: TableLayout
+): TableReader {
+    const bytes = reader.getStruct(position, reader.bytes().length - position);
+
+    return new TableReader(bytes, layout);
+}
+
+/**
+ * The start of item `index` and the end its reader may read up to, from
+ * the count checked by `getVectorLength()`. A headerless item of its
+ * parent's offset size reads in place, up to the parent's end. Pass the
+ * offset size for a headerless table and omit it for any other item.
+ *
+ * @throws {RangeError} If the vector has no item at the index.
+ * @throws {DecodeError} If the item or its ends lie outside the bytes.
+ */
+export function getVectorItemBounds(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number,
+    offsetSize?: OffsetSize
+): { start: number; end: number } {
+    // Keep the two reads together, as in getVectorItemOffset(). Calling
+    // that method and then fetching the end again made indexed reads of
+    // a nested scalar over 50% slower in Node 26.
+    if (index >>> 0 === index && index < count) {
+        const size = reader.offsetSize();
+        const slot = position + index * size;
+        const view = reader.view();
+        try {
+            const start =
+                index === 0
+                    ? (count + 1) * size
+                    : size === SIZEOF_32
+                      ? view.getUint32(slot, true)
+                      : readNarrowSize(view, slot, size);
+            const end =
+                size === SIZEOF_32
+                    ? view.getUint32(slot + size, true)
+                    : readNarrowSize(view, slot + size, size);
+            const available = reader.bytes().length;
+
+            if (start <= end && position + end <= available) {
+                return {
+                    start: position + start,
+                    end: size === offsetSize ? available : position + end
+                };
+            }
+        } catch {
+            // itemError reads the ends again to diagnose the failure
+        }
+    }
+
+    throw reader.itemError(position, count, index);
+}
+
+/**
+ * Reads an item as a table of its own layout, within the bounds that
+ * `getVectorItemBounds()` finds.
+ */
+export function getVectorItemReader(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number,
+    layout: TableLayout
+): TableReader {
+    const { start, end } = getVectorItemBounds(
+        reader,
+        position,
+        count,
+        index,
+        layout.headerSize() === 0 ? layout.offsetSize() : undefined
+    );
+
+    return new TableReader(reader.bytes().subarray(start, end), layout);
+}
+
+/**
+ * Reads the end of one item in a forward scan of a vector. Each end is
+ * the next item's start, including any padding before that item.
+ *
+ * Pass each index from zero up to the count checked by `getVectorLength()`.
+ * The first item starts after the count and the ends. For random access
+ * use {@link getVectorItemBounds}, which reads both ends.
+ *
+ * @throws {DecodeError} If an end precedes `start` or lies outside the bytes.
+ */
+export function getVectorItemEnd(
+    reader: TableReader,
+    position: number,
+    index: number,
+    start: number
+): number {
+    // Ends, like field offsets, are relative to the start of their
+    // container. The count takes slot zero.
+    const end = reader.fieldOffset(position, index + 1);
+    const available = reader.bytes().length;
+    if (start > end || end > available) {
+        throw itemRangeError(
+            position,
+            start - position,
+            end - position,
+            available
+        );
+    }
+
+    return end;
+}
+
+/**
+ * A field of a nested table with offsets of `width` bytes. Checks both
+ * its slot and the `size` bytes of a scalar or struct against the end
+ * returned by `getVectorItemBounds()`. Omit `size` for a table whose
+ * own fields will be checked when they're read.
+ *
+ * Generated readers of fixed fields can share the parent's DataView.
+ * Making a new view for each of 100 items took more time in Node 26
+ * than reading all 300 scalars.
+ *
+ * @throws {DecodeError} If the slot or value leaves the item.
+ */
+export function fieldOffsetWithin(
+    reader: TableReader,
+    table: number,
+    index: number,
+    width: OffsetSize,
+    end: number,
+    size?: number
+): number {
+    const slot = table + index * width;
+    const view = reader.view();
+    try {
+        if (slot + width <= end) {
+            const position =
+                table +
+                (width === SIZEOF_8
+                    ? view.getUint8(slot)
+                    : width === SIZEOF_16
+                      ? view.getUint16(slot, true)
+                      : view.getUint32(slot, true));
+
+            if (size == null || position + size <= end) {
+                return position;
+            }
+        }
+    } catch {
+        // The error path reads the slot again, as itemError() does
+    }
+
+    throw fieldError.at(reader, table, slot, width, end, size);
+}
+
+// Keep the diagnosis out of a getter's inlining budget. Even the call on
+// failure matters here. In Node 26 a method call kept indexed reads of a
+// nested scalar about 15% faster than a call to a free function.
+const fieldError = {
+    at(
+        reader: TableReader,
+        table: number,
+        slot: number,
+        width: OffsetSize,
+        end: number,
+        size: number | undefined
+    ): DecodeError {
+        if (slot + width > end || size == null) {
+            return outOfRange(
+                slot,
+                width,
+                Math.min(end, reader.bytes().length)
+            );
+        }
+
+        const offset =
+            width === SIZEOF_8
+                ? reader.getUint8(slot)
+                : width === SIZEOF_16
+                  ? reader.getUint16(slot)
+                  : reader.getUint32(slot);
+
+        return outOfRange(table + offset, size, end);
+    }
+};
 
 export function assertStructSize(size: number): void {
     if (!(Number.isInteger(size) && size > 0)) {

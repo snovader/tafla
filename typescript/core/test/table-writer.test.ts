@@ -5,6 +5,9 @@ import {
     encodeScratchString,
     encodeScratchUtf8,
     holdsScratchStrings,
+    setItemEndAligned,
+    setVectorAligned,
+    startTableWithLayout,
     takeStringScratch,
     BuildError,
     TableBuilder,
@@ -348,15 +351,15 @@ describe('counts and sizes', () => {
             expect(() => sizer.addStructArray(count, 2, 2)).toThrow(RangeError);
             expect(() => sizer.addVector(count)).toThrow(RangeError);
             expect(() => sizer.startTable(count)).toThrow(RangeError);
-            expect(() => sizer.startTableWithLayout(count, layout)).toThrow(RangeError);
+            expect(() => startTableWithLayout(sizer, count, layout)).toThrow(RangeError);
             sizer.addUint16Array(1);
             sizer.addVector(0);
 
             const writer = sizer.writer();
             expect(() => writer.setVector(1, count)).toThrow(RangeError);
-            expect(() => writer.setVectorAligned(1, count, 8)).toThrow(RangeError);
+            expect(() => setVectorAligned(writer, 1, count, 8)).toThrow(RangeError);
             expect(() => writer.startTable(count)).toThrow(RangeError);
-            expect(() => writer.startTableWithLayout(count, layout)).toThrow(RangeError);
+            expect(() => startTableWithLayout(writer, count, layout)).toThrow(RangeError);
             writer.setUint16Array(0, [7]);
             writer.setVector(1, 0);
 
@@ -445,9 +448,9 @@ const ALIGNED_KINDS: FieldKind[] = [
             sizer.endTable(sizer.startTable(0));
         },
         set: (writer, index) => {
-            const vector = writer.setVectorAligned(index, 1, 8);
+            const vector = setVectorAligned(writer, index, 1, 8);
             writer.endTable(writer.startTable(0));
-            writer.setItemEndAligned(vector, 0, 1, 8);
+            setItemEndAligned(writer, vector, 0, 1, 8);
         },
         build: builder => builder.setVector([new TableBuilder(0)], 8)
     }
@@ -506,7 +509,7 @@ describe('alignments', () => {
                 if (kind.name === 'table') {
                     expect(() => writer.setTable(1, invalid)).toThrow(error);
                 } else if (kind.name === 'vector') {
-                    expect(() => writer.setVectorAligned(1, 0, invalid)).toThrow(error);
+                    expect(() => setVectorAligned(writer, 1, 0, invalid)).toThrow(error);
                 } else {
                     expect(() => writer.setStructArray(1, STRUCT, STRUCT.length, invalid)).toThrow(
                         error

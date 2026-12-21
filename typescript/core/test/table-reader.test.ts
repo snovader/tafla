@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { BuildError, DecodeError, TableBuilder, TableLayout, TableReader } from 'tafla';
+import {
+    getVectorItemBounds,
+    getVectorItemEnd,
+    BuildError,
+    DecodeError,
+    TableBuilder,
+    TableLayout,
+    TableReader
+} from 'tafla';
 import { sliceOf, MAX_VALUES, SLICES, type Slice } from './conformance/arbitraries.ts';
 import type { OffsetType } from './conformance/description.ts';
 
@@ -53,6 +61,51 @@ it('should find each vector item from its ends, as reading every item finds it',
         new Uint8Array(0),
         new Uint8Array([2, 3])
     ]);
+});
+
+it.each(['uint8', 'uint16', 'uint32'] as const)(
+    'should give each item the same bounds alone and in a scan of a %s vector',
+    offsetType => {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(2, layout);
+        builder.setVector([Uint8Array.of(1), new Uint8Array(0), Uint8Array.of(2, 3)]);
+        builder.setUint8(4);
+        const reader = builder.finalize();
+        const vector = reader.rootOffset(0);
+        const count = reader.getVectorLength(vector);
+        const first = vector + (count + 1) * reader.offsetSize();
+        const tail = reader.rootOffset(1);
+
+        for (const width of [1, 2, 4] as const) {
+            const end = (position: number): number =>
+                width === layout.offsetSize() ? reader.bytes().length : position;
+            const expected = [
+                { start: first, end: end(first + 1) },
+                { start: first + 1, end: end(first + 1) },
+                { start: first + 1, end: end(tail) }
+            ];
+            let start = first;
+            for (let i = 0; i < count; i++) {
+                const limit = getVectorItemEnd(reader, vector, i, start);
+                expect({ start, end: end(limit) }).toStrictEqual(expected[i]);
+                start = limit;
+                expect(getVectorItemBounds(reader, vector, count, i, width)).toStrictEqual(
+                    expected[i]
+                );
+            }
+        }
+    }
+);
+
+it.each([4, 7])('should reject a second vector end of %i outside the item range', end => {
+    // The second item starts at 6. Its end, relative to the vector at 1,
+    // must be 5 or 6.
+    const layout = TableLayout.create({ offsetType: 'uint8' });
+    const reader = new TableReader(Uint8Array.of(1, 2, 5, end, 10, 11, 12), layout);
+    const vector = reader.rootOffset(0);
+    const count = reader.getVectorLength(vector);
+    expect(() => getVectorItemBounds(reader, vector, count, 1, 2)).toThrow(DecodeError);
+    expect(() => getVectorItemEnd(reader, vector, 1, 6)).toThrow(DecodeError);
 });
 
 // A buffer of many tables can hold a table past 4 GiB, whose positions don't

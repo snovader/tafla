@@ -268,6 +268,10 @@ first commits, for code built from its source before the release.
   four-byte words, tafla-gen combines the offsets and field bits at each
   position. The writer can store consecutive words, preserving the bytes
   and the reader's access to individual fields.
+- TypeScript and JavaScript import the runtime helpers for changes of
+  offset type and aligned vectors only where needed. A vector of fixed
+  tables with explicit bounds reads all its fields in one pass. Use the
+  matching TypeScript runtime when regenerating these schemas.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
   files are unchanged.

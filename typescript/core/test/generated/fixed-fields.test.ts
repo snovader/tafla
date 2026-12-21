@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
-import { DecodeError } from 'tafla';
+import { DecodeError, TableReader } from 'tafla';
 import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { buildTable } from '../conformance/tables.ts';
 import { message, scalar, struct } from './descriptions.ts';
@@ -42,6 +42,23 @@ function classOf(write: () => Uint8Array): Uint8Array | string {
 
 describe('TypeScript', () => {
     const fixed = SCHEMAS.fixed_fields.TypeScript;
+
+    it('should read a range in place when its vector has the same offset type', () => {
+        const range = { start: 7, end: 42 };
+        const frame = { origin: ORIGIN, range, flags: 1 };
+        const fields = { name: 'span', range, frame, ranges: [range] };
+        const bytes = fixed.Span.serialize(fields);
+        const vector = new TableReader(bytes).rootOffset(3);
+
+        // Leave the item only its offsets. Range also appears in a Reading
+        // with narrower offsets, where its fields must stay within the item.
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        view.setUint32(vector + 4, 8 + 8, true);
+
+        const span = new fixed.Span(bytes);
+        expect(span.ranges().get(0).end()).toBe(42);
+        expect(span.fields()).toStrictEqual(fields);
+    });
 
     it('should keep the nested range within each mixed-width item', async () => {
         const readings = [

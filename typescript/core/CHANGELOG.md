@@ -149,6 +149,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The helpers for reading and writing nested tables of another offset type and
+  writing aligned vectors are named exports. Bundlers can omit them when the
+  generated code doesn't use them. `TableBuilder` still supports both choices at
+  run time. Regenerate code using either feature with the matching tafla-gen.
+- `TableReader.offsetSize()` gives the width of the reader's slots in bytes.
+  `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

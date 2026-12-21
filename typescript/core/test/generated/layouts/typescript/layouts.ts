@@ -4,7 +4,12 @@ import {
     arrayRoom,
     copyScratchStrings,
     encodeScratchString,
+    endTableWithLayout,
+    getVectorItemReader,
     holdsScratchStrings,
+    setItemEndAligned,
+    setVectorAligned,
+    startTableWithLayout,
     takeStringScratch,
     DecodeError,
     TableLayout,
@@ -663,7 +668,8 @@ export class PageVector {
      */
     get(index: number): Page {
         return new Page(
-            this._reader.getVectorItemReader(
+            getVectorItemReader(
+                this._reader,
                 this._position,
                 this._length,
                 index,
@@ -699,7 +705,7 @@ export class Page {
      * vector that holds it
      */
     static size(sizer: TableSizer, fields: PageFields): void {
-        const parent = sizer.startTableWithLayout(3, Page.LAYOUT);
+        const parent = startTableWithLayout(sizer, 3, Page.LAYOUT);
         sizer.addFloat64Array(fields.values.length);
         if (fields.label != null) {
             sizer.addString(fields.label);
@@ -711,7 +717,7 @@ export class Page {
                 Page.size(sizer, item);
             }
         }
-        sizer.endTableWithLayout(parent);
+        endTableWithLayout(sizer, parent);
     }
 
     /**
@@ -719,7 +725,7 @@ export class Page {
      * field or vector that holds it
      */
     static write(writer: TableWriter, fields: PageFields): void {
-        const parent = writer.startTableWithLayout(3, Page.LAYOUT);
+        const parent = startTableWithLayout(writer, 3, Page.LAYOUT);
         writer.setFloat64Array(0, fields.values);
         if (fields.label == null) {
             writer.setAbsent(1);
@@ -729,14 +735,16 @@ export class Page {
         if (fields.children == null) {
             writer.setAbsent(2);
         } else {
-            const vector2 = writer.setVectorAligned(
+            const vector2 = setVectorAligned(
+                writer,
                 2,
                 fields.children.length,
                 Page.ALIGNMENT
             );
             for (let i = 0; i < fields.children.length; i++) {
                 Page.write(writer, fields.children[i]);
-                writer.setItemEndAligned(
+                setItemEndAligned(
+                    writer,
                     vector2,
                     i,
                     fields.children.length,
@@ -744,7 +752,7 @@ export class Page {
                 );
             }
         }
-        writer.endTableWithLayout(parent);
+        endTableWithLayout(writer, parent);
     }
 
     /**
@@ -830,14 +838,16 @@ export class Batch {
 
         const writer = sizer.writer();
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVectorAligned(
+        const vector1 = setVectorAligned(
+            writer,
             1,
             fields.pages.length,
             Page.ALIGNMENT
         );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEndAligned(
+            setItemEndAligned(
+                writer,
                 vector1,
                 i,
                 fields.pages.length,
@@ -876,14 +886,16 @@ export class Batch {
 
         const writer = TableWriter.forward(bytes, 3, Batch.#LAYOUT);
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVectorAligned(
+        const vector1 = setVectorAligned(
+            writer,
             1,
             fields.pages.length,
             Page.ALIGNMENT
         );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEndAligned(
+            setItemEndAligned(
+                writer,
                 vector1,
                 i,
                 fields.pages.length,
@@ -920,14 +932,16 @@ export class Batch {
 
         const writer = sizer.writer(bytes);
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVectorAligned(
+        const vector1 = setVectorAligned(
+            writer,
             1,
             fields.pages.length,
             Page.ALIGNMENT
         );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEndAligned(
+            setItemEndAligned(
+                writer,
                 vector1,
                 i,
                 fields.pages.length,

@@ -24,7 +24,11 @@ import {
 } from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
+    endTableWithLayout,
     newTableWriter,
+    setItemEndAligned,
+    setVectorAligned,
+    startTableWithLayout,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -32,11 +36,11 @@ import {
     INT16,
     INT32,
     INT64,
-    TableWriter,
     UINT8,
     UINT16,
     UINT32,
-    UINT64
+    UINT64,
+    type TableWriter
 } from './table-writer.ts';
 import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
 
@@ -920,11 +924,7 @@ export class TableBuilder {
                 // 460 bytes of bytecode, as `yarn package:check` checks, so
                 // that V8 doesn't inline it into #writeInPlace(), where the
                 // scalars would take the budget of the nested tables' calls
-                const position = TableWriter.reserveScalar(
-                    writer,
-                    index,
-                    SIZES[kind]
-                );
+                const position = writer.reserveScalar(index, SIZES[kind]);
                 const bytes = writer.target();
                 switch (kind) {
                     case INT8:
@@ -1002,11 +1002,11 @@ export class TableBuilder {
         items: ReadonlyArray<TableBuilder | Uint8Array>,
         alignment: ElementSize
     ): void {
-        const vector = writer.setVectorAligned(index, items.length, alignment);
+        const vector = setVectorAligned(writer, index, items.length, alignment);
 
         for (let i = 0; i < items.length; i++) {
             this.#writeTable(writer, items[i]);
-            writer.setItemEndAligned(vector, i, items.length, alignment);
+            setItemEndAligned(writer, vector, i, items.length, alignment);
         }
     }
 
@@ -1018,26 +1018,32 @@ export class TableBuilder {
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
         if (!(table instanceof TableBuilder)) {
-            TableWriter.copyTable(writer, table);
+            copyTable(writer, table);
         } else if (
             table._written !== undefined ||
             table._layout.headerSize() !== 0
         ) {
-            TableWriter.copyTable(writer, table.bytes());
+            copyTable(writer, table.bytes());
         } else if (table._size === this._size) {
             const parent = writer.startTable(table._fields);
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
         } else {
-            const parent = writer.startTableWithLayout(
+            const parent = startTableWithLayout(
+                writer,
                 table._fields,
                 table._layout
             );
             table.#writeFields(writer, 0, table._fields);
-            writer.endTableWithLayout(parent);
+            endTableWithLayout(writer, parent);
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }
+}
+
+/** Copy a nested table already written, including its header if it has one. */
+function copyTable(writer: TableWriter, table: Uint8Array): void {
+    writer.target().set(table, writer.reserveTableBytes(table.length));
 }
 
 /**

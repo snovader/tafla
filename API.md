@@ -113,16 +113,21 @@ each parent. The following calls read a headerless item and write a vector
 of builders or bytes whose items start at multiples of 8 from the start of
 the parent.
 
-| Runtime    | Reading an item when its offsets may differ              | Aligning a vector                                |
-| ---------- | -------------------------------------------------------- | ------------------------------------------------ |
-| TypeScript | `getVectorItemReader(position, count, i, layout)`        | `setVector(items, 8)`                            |
-| Python     | `get_vector_item(position, count, i)` for a new reader   | `set_vector(items, alignment=8)`                 |
-| Java       | `forVectorItem(type, end)` at the item's position        | `setVector(items, 8)`                            |
-| Rust       | `get_table(i, offset_type)`, `tables(offset_type)`       | `set_vector_aligned(items, Alignment::Eight)`    |
-| Go         | `GetTable(i, offsetType)`, `Tables(offsetType)`          | `SetVectorAligned(tafla.Align8, items...)`       |
-| C++        | `TableVector<T, item_offset_size>`                       | `set_vector(std::move(items), Alignment::eight)` |
-| Swift      | `item(at: i, offsetType: offsetType)`                    | `setVector(items, alignment: .eight)`            |
-| C#         | `GetTable(i, offsetType)`, `Tables(offsetType)`          | `SetVector(items, alignment: 8)`                 |
+| Runtime    | Reading an item when its offsets may differ               | Aligning a vector                                |
+| ---------- | --------------------------------------------------------- | ------------------------------------------------ |
+| TypeScript | `getVectorItemReader(reader, position, count, i, layout)` | `setVector(items, 8)`                            |
+| Python     | `get_vector_item(position, count, i)` for a new reader    | `set_vector(items, alignment=8)`                 |
+| Java       | `forVectorItem(type, end)` at the item's position         | `setVector(items, 8)`                            |
+| Rust       | `get_table(i, offset_type)`, `tables(offset_type)`        | `set_vector_aligned(items, Alignment::Eight)`    |
+| Go         | `GetTable(i, offsetType)`, `Tables(offsetType)`           | `SetVectorAligned(tafla.Align8, items...)`       |
+| C++        | `TableVector<T, item_offset_size>`                        | `set_vector(std::move(items), Alignment::eight)` |
+| Swift      | `item(at: i, offsetType: offsetType)`                     | `setVector(items, alignment: .eight)`            |
+| C#         | `GetTable(i, offsetType)`, `Tables(offsetType)`           | `SetVector(items, alignment: 8)`                 |
+
+In TypeScript, import `getVectorItemReader` from `tafla`. The helpers for
+nested layouts and aligned vectors are separate exports so a bundler can
+leave out the ones the generated code doesn't use. `TableBuilder` accepts
+both layouts and alignments at run time, so it keeps the writing helpers.
 
 In Python, use `get_vector_item()` for a different offset type and
 `get_vector_item_offset()` with the parent reader for the same type.

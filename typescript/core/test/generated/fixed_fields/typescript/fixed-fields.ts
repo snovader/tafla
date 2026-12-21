@@ -5,6 +5,9 @@ import {
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,
+    fieldOffsetWithin,
+    getVectorItemBounds,
+    getVectorItemEnd,
     holdsScratchStrings,
     readFloat32,
     readFloat64,
@@ -419,10 +422,10 @@ export class Range {
     ): RangeFields {
         return {
             start: reader.getUint32(
-                reader.fieldOffsetWithin(position, 0, 4, end, 4)
+                fieldOffsetWithin(reader, position, 0, 4, end, 4)
             ),
             end: reader.getUint32(
-                reader.fieldOffsetWithin(position, 1, 4, end, 4)
+                fieldOffsetWithin(reader, position, 1, 4, end, 4)
             )
         };
     }
@@ -519,13 +522,13 @@ export class Range {
 
     start(): number {
         return this._reader.getUint32(
-            this._reader.fieldOffsetWithin(this._position, 0, 4, this._end, 4)
+            fieldOffsetWithin(this._reader, this._position, 0, 4, this._end, 4)
         );
     }
 
     end(): number {
         return this._reader.getUint32(
-            this._reader.fieldOffsetWithin(this._position, 1, 4, this._end, 4)
+            fieldOffsetWithin(this._reader, this._position, 1, 4, this._end, 4)
         );
     }
 
@@ -574,14 +577,15 @@ export class RangeVector {
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index: number): Range {
-        const item = this._reader.getVectorItemBounds(
-            this._position,
-            this._length,
-            index,
-            4
+        return new Range(
+            this._reader,
+            this._reader.getVectorItemOffset(
+                this._position,
+                this._length,
+                index
+            ),
+            this._reader.bytes().length
         );
-
-        return new Range(this._reader, item.start, item.end);
     }
 
     /**
@@ -590,17 +594,18 @@ export class RangeVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): RangeFields[] {
-        const items = new Array<RangeFields>(this._length);
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const available = reader.bytes().length;
+        const items = new Array<RangeFields>(count);
+        let start = position + (count + 1) * size;
 
-        for (let i = 0; i < this._length; i++) {
-            const item = this._reader.getVectorItemBounds(
-                this._position,
-                this._length,
-                i,
-                4
-            );
-
-            items[i] = Range.read(this._reader, item.start, item.end);
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = Range.read(reader, start, available);
+            start = end;
         }
 
         return items;
@@ -2045,11 +2050,11 @@ export class Reading {
         return {
             origin: Vec2.read(
                 reader.bytes(),
-                reader.fieldOffsetWithin(position, 0, 1, end, 8)
+                fieldOffsetWithin(reader, position, 0, 1, end, 8)
             ),
             range: Range.read(
                 reader,
-                reader.fieldOffsetWithin(position, 1, 1, end),
+                fieldOffsetWithin(reader, position, 1, 1, end),
                 end
             )
         };
@@ -2142,14 +2147,14 @@ export class Reading {
     origin(): Vec2 {
         return new Vec2(
             this._reader.bytes(),
-            this._reader.fieldOffsetWithin(this._position, 0, 1, this._end, 8)
+            fieldOffsetWithin(this._reader, this._position, 0, 1, this._end, 8)
         );
     }
 
     range(): Range {
         return new Range(
             this._reader,
-            this._reader.fieldOffsetWithin(this._position, 1, 1, this._end),
+            fieldOffsetWithin(this._reader, this._position, 1, 1, this._end),
             this._end
         );
     }
@@ -2199,11 +2204,11 @@ export class ReadingVector {
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index: number): Reading {
-        const item = this._reader.getVectorItemBounds(
+        const item = getVectorItemBounds(
+            this._reader,
             this._position,
             this._length,
-            index,
-            1
+            index
         );
 
         return new Reading(this._reader, item.start, item.end);
@@ -2215,17 +2220,17 @@ export class ReadingVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): ReadingFields[] {
-        const items = new Array<ReadingFields>(this._length);
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const items = new Array<ReadingFields>(count);
+        let start = position + (count + 1) * size;
 
-        for (let i = 0; i < this._length; i++) {
-            const item = this._reader.getVectorItemBounds(
-                this._position,
-                this._length,
-                i,
-                1
-            );
-
-            items[i] = Reading.read(this._reader, item.start, item.end);
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = Reading.read(reader, start, end);
+            start = end;
         }
 
         return items;

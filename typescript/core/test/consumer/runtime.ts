@@ -30,17 +30,29 @@ interface Entry {
 
 /** The entry that exports every export of the package */
 const EVERY_EXPORT = 'every export';
+const DEFAULT_TABLES = 'reader, sizer and writer';
+const NESTED_LAYOUTS = 'with nested layouts and alignment';
+const CLASSES = 'TableLayout, TableReader, TableSizer, TableWriter';
 
 const ENTRIES: Record<string, Entry> = {
     readUint32: { exports: '{ readUint32 }', check: checkReadUint32 },
     TableReader: { exports: '{ TableReader }', check: checkReader },
     TableWriter: { exports: '{ TableWriter }', check: checkWriter },
     TableBuilder: { exports: '{ TableBuilder }', check: checkBuilder },
+    [DEFAULT_TABLES]: {
+        exports: `{ ${CLASSES} }`,
+        check: checkReader
+    },
+    [NESTED_LAYOUTS]: {
+        exports: `{ ${CLASSES}, endTableWithLayout, fieldOffsetWithin, getTableReader,
+            getVectorItemBounds, getVectorItemEnd, getVectorItemReader, setItemEndAligned,
+            setVectorAligned, startTableWithLayout }`,
+        check: checkNestedLayouts
+    },
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
     // A minifier that renames properties renames the fields that the
     // package's classes keep private to TypeScript, as `_bytes`, wherever
-    // they're read and written by name. Every access to them, such as
-    // `TableWriter.reserveScalar()`'s to another writer's, must be renamed
+    // they're read and written by name. Every access must be renamed
     // alike, which a name in brackets isn't.
     'every export, _ properties renamed': {
         exports: '*',
@@ -105,6 +117,16 @@ for (const [name, maxShare] of MAX_SHARES) {
         `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
     );
 }
+
+// A bundle of the classes alone leaves out the functions for changes of
+// offset type and aligned vectors. Exporting the names alone accounts for
+// less than 1% of the larger bundle.
+const defaults = bundles.get(DEFAULT_TABLES)!.bytes;
+const layouts = bundles.get(NESTED_LAYOUTS)!.bytes;
+assert.ok(
+    defaults <= 0.97 * layouts,
+    `Default tables take ${defaults} of ${layouts} bytes with nested layouts`
+);
 
 /**
  * Runs the check of the bundle of entry `name`
@@ -189,6 +211,42 @@ function checkWriter({ TableWriter }: Exports): void {
     assertThrows(() => short.setString(0, STRING), 'RangeError');
 }
 
+/** A vector of two one-byte-offset tables, each aligned to eight bytes. */
+function checkNestedLayouts(bundle: Exports): void {
+    const layout = bundle.TableLayout!.create({ offsetType: 'uint8' });
+    const sizer = new bundle.TableSizer!(1);
+    sizer.addVector(2);
+    for (let i = 0; i < 2; i++) {
+        sizer.addTable(8);
+        const parent = bundle.startTableWithLayout!(sizer, 1, layout);
+        sizer.addUint32();
+        bundle.endTableWithLayout!(sizer, parent);
+    }
+
+    const writer = sizer.writer();
+    const vector = bundle.setVectorAligned!(writer, 0, 2, 8);
+    for (let i = 0; i < 2; i++) {
+        const parent = bundle.startTableWithLayout!(writer, 1, layout);
+        writer.setUint32(0, i + 1);
+        bundle.endTableWithLayout!(writer, parent);
+        bundle.setItemEndAligned!(writer, vector, i, 2, 8);
+    }
+
+    const reader = new bundle.TableReader!(writer.bytes());
+    const position = reader.rootOffset(0);
+    const count = reader.getVectorLength(position);
+    const values = [];
+    let start = position + (count + 1) * reader.offsetSize();
+    for (let i = 0; i < count; i++) {
+        const end = bundle.getVectorItemEnd!(reader, position, i, start);
+        assert.equal(start % 8, 0);
+        const field = bundle.fieldOffsetWithin!(reader, start, 0, 1, end, 4);
+        values.push(reader.getUint32(field));
+        start = end;
+    }
+    assert.deepEqual(values, [1, 2]);
+}
+
 /**
  * Builds the nested table, which copies the nested table's bytes and
  * reserves its scalars, and one with a field left to set
@@ -219,6 +277,7 @@ function checkEveryExport(bundle: Exports): void {
     checkReader(bundle);
     checkWriter(bundle);
     checkBuilder(bundle);
+    checkNestedLayouts(bundle);
 
     const strings = [...STRINGS];
     // Each string's count and the vector's, of 4 bytes

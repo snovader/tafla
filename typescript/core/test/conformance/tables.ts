@@ -12,6 +12,8 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    setItemEndAligned,
+    setVectorAligned,
     takeStringScratch,
     StringVector,
     StructWriter,
@@ -830,13 +832,14 @@ function writeField(
             const vector =
                 alignment == null
                     ? writer.setVector(index, items.length)
-                    : writer.setVectorAligned(index, items.length, alignment);
+                    : setVectorAligned(writer, index, items.length, alignment);
             for (const [item, { table }] of items.entries()) {
                 writeNested(writer, table);
                 if (alignment == null) {
                     writer.setItemEnd(vector, item);
                 } else {
-                    writer.setItemEndAligned(
+                    setItemEndAligned(
+                        writer,
                         vector,
                         item,
                         items.length,
