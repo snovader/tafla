@@ -149,6 +149,15 @@ export class Uint8OffsetsVersioned {
         return writer.finish(Uint8OffsetsVersioned.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): Uint8OffsetsVersionedFields {
+        return new Uint8OffsetsVersioned(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -287,6 +296,15 @@ export class Uint16OffsetsSized {
         writer.setUint16Array(2, fields.values);
 
         return writer.finish(Uint16OffsetsSized.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): Uint16OffsetsSizedFields {
+        return new Uint16OffsetsSized(bytes).fields();
     }
 
     id(): number {
@@ -458,6 +476,15 @@ export class Uint16OffsetsVersioned {
         return writer.finish(Uint16OffsetsVersioned.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): Uint16OffsetsVersionedFields {
+        return new Uint16OffsetsVersioned(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -598,6 +625,15 @@ export class Uint32OffsetsSized {
         writer.setUint16Array(2, fields.values);
 
         return writer.finish(Uint32OffsetsSized.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): Uint32OffsetsSizedFields {
+        return new Uint32OffsetsSized(bytes).fields();
     }
 
     id(): number {

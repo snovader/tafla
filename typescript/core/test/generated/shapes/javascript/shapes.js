@@ -7,7 +7,10 @@ import {
     encodeScratchUtf8,
     holdsScratchStrings,
     readFloat32,
+    readFloat64,
     readInt8,
+    readInt64,
+    readString,
     readUint16,
     readUint32,
     takeStringScratch,
@@ -189,6 +192,22 @@ export class Point {
         table[43] = length3 >>> 24;
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {PointFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return {
+            x: readFloat64(bytes, readUint32(bytes, 0)),
+            y: readFloat64(bytes, readUint32(bytes, 4)),
+            id: readInt64(bytes, readUint32(bytes, 8)),
+            name: readString(bytes, readUint32(bytes, 12))
+        };
     }
 
     /** @returns {number} */
@@ -528,6 +547,17 @@ export class Document {
         Columns.write(writer, fields.columns);
 
         return writer.finish(Document.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {DocumentFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Document(bytes).fields();
     }
 
     /** @returns {number} */
@@ -1045,6 +1075,17 @@ export class ItemList {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {ItemListFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new ItemList(bytes).fields();
+    }
+
     /** @returns {ItemVector} */
     items() {
         return new ItemVector(this._reader, this._reader.rootOffset(0));
@@ -1436,6 +1477,17 @@ export class Task {
         writer.setString(3, fields.name);
 
         return writer.finish(Task.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {TaskFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Task(bytes).fields();
     }
 
     /** @returns {Priority} */

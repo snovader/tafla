@@ -173,6 +173,10 @@ then the fields in the order they were set:
 - An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()` writes
   from bools and `getBoolArray()` reads into bools, true where a byte isn't 0.
   `getUint8Array()` reads its bytes in place.
+- `readString(bytes, offset)` reads a UTF-8 string prefixed with its byte length
+  as a little-endian uint32. Like `TableReader.getString()` it throws
+  `DecodeError` on truncated or invalid UTF-8 input. For tables with narrower
+  offsets use the reader.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, without a count of its own. `setStringVector()`
   writes one from an array of strings. `getStringVector()` returns a
@@ -295,7 +299,8 @@ Validation is always on:
   it would leave them. Strings must be valid UTF-8, and so must each string of a
   vector of strings, which is checked when it's read. A truncated or corrupted
   buffer therefore throws rather than returning values from outside it.
-- Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
+- Constructing a `TableReader` with a detached buffer throws a `DecodeError`.
+  Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
   bytes of fixed length, every read throws a `DecodeError`. Bytes made over a
   resizable buffer without a length track its length instead, so once the buffer
   is resized, a read returns what they then hold or throws a `DecodeError`.

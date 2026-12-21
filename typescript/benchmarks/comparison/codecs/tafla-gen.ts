@@ -13,7 +13,7 @@ import type { Codec } from './codec.ts';
  * The code that tafla-gen generates from `workloads.tafla`, which writes each
  * message's table in one call with a `TableSizer` and a `TableWriter`, rather
  * than nesting `TableBuilder`s, and reads it with the generated getters, or
- * with `fields()` and a struct's `read()` where the generated fields are the
+ * with `read()` and a view's `fields()` where the generated fields are the
  * workload's output.
  *
  * The workloads' inputs are flat, so the document and the vector are written
@@ -29,7 +29,7 @@ export const taflaGen: Codec = {
         },
         deserialize(bytes) {
             // The record's fields are the workload's
-            return new Record(bytes).fields();
+            return Record.read(bytes);
         }
     },
     document: {

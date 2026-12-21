@@ -92,6 +92,15 @@ export class StringList {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): StringListFields {
+        return new StringList(bytes).fields();
+    }
+
     items(): StringVector {
         return new StringVector(this._reader, this._reader.rootOffset(0));
     }

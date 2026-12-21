@@ -711,23 +711,36 @@ impl Generator<'_> {
             .any(|field| field.field_type == FieldType::StringVector)
     }
 
-    /// The functions that read the scalars of structs, such as
-    /// `readUint32`, in the order that the runtime exports them
+    /// Reads of structs and small messages straight from the bytes, in the
+    /// order that the runtime exports the functions
     fn read_functions(&self) -> Vec<String> {
         // A bool is read and written as the uint8 that stores it
-        let stored: Vec<Scalar> = self
-            .schema
-            .definitions
-            .iter()
-            .filter(|definition| definition.is_struct())
-            .flat_map(|definition| &definition.fields)
-            .filter_map(|field| match field.field_type {
-                FieldType::Scalar(scalar) => Some(scalar.stored()),
-                _ => None,
-            })
-            .collect();
+        let mut stored = Vec::new();
+        let mut strings = false;
+        for definition in &self.schema.definitions {
+            if reads_from_bytes(definition) {
+                // Every field starts with a read of its offset.
+                stored.push(Scalar::Uint32);
+            } else if !definition.is_struct() {
+                continue;
+            }
 
-        scalar_functions("read", &stored)
+            for field in &definition.fields {
+                match field.field_type {
+                    FieldType::Scalar(scalar) => stored.push(scalar.stored()),
+                    FieldType::String => strings = true,
+                    _ => {}
+                }
+            }
+        }
+
+        let mut functions = scalar_functions("read", &stored);
+        if strings {
+            let at = functions.partition_point(|name| name.as_str() < "readString");
+            functions.insert(at, "readString".to_owned());
+        }
+
+        functions
     }
 
     /// The write functions of the scalars that structs, nested tables of
@@ -855,6 +868,10 @@ impl Generator<'_> {
             }
         }
 
+        if self.reads.whole[index] {
+            writer.blank();
+            self.message_read(writer, definition);
+        }
         self.getters(writer, definition, true);
         if self.reads.whole[index] {
             writer.blank();
@@ -1713,6 +1730,40 @@ impl Generator<'_> {
         if whole {
             writer.blank();
             self.fields_reader(writer, definition);
+        }
+        writer.close("}");
+    }
+
+    /// A message's static `read()`, for callers who need every field once.
+    /// The instance keeps its `DataView` for repeated reads.
+    fn message_read(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        self.doc(
+            writer,
+            &["Reads every field, as `fields()` does, in one call".to_owned()],
+            &[
+                "@param {Uint8Array} bytes".to_owned(),
+                format!("@returns {{{name}Fields}}"),
+                "@throws {DecodeError} If the message can't be read.".to_owned(),
+            ],
+        );
+        self.signature(
+            writer,
+            "static read",
+            &[("bytes", "Uint8Array".to_owned())],
+            &format!("{name}Fields"),
+        );
+
+        if reads_from_bytes(definition) {
+            let reads: Vec<_> = definition
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| read_from_bytes(field, index))
+                .collect();
+            return_object(writer, &reads);
+        } else {
+            writer.line(format!("return new {name}(bytes).fields();"));
         }
         writer.close("}");
     }
@@ -3473,6 +3524,36 @@ fn forward_string_length(
         writer.dedent();
     }
     local
+}
+
+/// The range checks and byte loads of a few fields cost less than a reader
+/// and a `DataView`. In wider messages they cost more, especially for int64s.
+fn reads_from_bytes(definition: &Definition) -> bool {
+    matches!(definition.kind, Kind::Message(layout) if layout.is_default())
+        && (1..=8).contains(&definition.fields.len())
+        && definition.fields.iter().all(|field| {
+            !field.may_be_missing()
+                && matches!(field.field_type, FieldType::Scalar(_) | FieldType::String)
+        })
+}
+
+/// Read the offset in the message even for a field the writer lays out at
+/// a constant position.
+fn read_from_bytes(field: &Field, index: usize) -> Read<'_> {
+    let function = match field.field_type {
+        FieldType::Scalar(scalar) => format!("read{}", scalar_method(scalar)),
+        FieldType::String => "readString".to_owned(),
+        _ => unreachable!("only strings and scalars are read straight from the bytes"),
+    };
+    let position = call(
+        "readUint32",
+        vec![text("bytes"), text((4 * index).to_string())],
+    );
+    Read {
+        field,
+        expression: call(function, vec![text("bytes"), position]),
+        suffix: "",
+    }
 }
 
 /// Whether a message holds a string field of its own, which its

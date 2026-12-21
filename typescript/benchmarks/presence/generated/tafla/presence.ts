@@ -4,6 +4,9 @@ import {
     copyScratchStrings,
     encodeScratchString,
     holdsScratchStrings,
+    readFloat64,
+    readString,
+    readUint32,
     takeStringScratch,
     writeFloat64,
     DecodeError,
@@ -113,6 +116,20 @@ export class Plain {
         writer.setFloat64(3, fields.y);
 
         return writer.finish(Plain.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): PlainFields {
+        return {
+            x: readFloat64(bytes, readUint32(bytes, 0)),
+            id: readUint32(bytes, readUint32(bytes, 4)),
+            name: readString(bytes, readUint32(bytes, 8)),
+            y: readFloat64(bytes, readUint32(bytes, 12))
+        };
     }
 
     x(): number {
@@ -481,6 +498,22 @@ export class Full {
         return writer.finish(Full.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): FullFields {
+        return {
+            x: readFloat64(bytes, readUint32(bytes, 0)),
+            id: readUint32(bytes, readUint32(bytes, 4)),
+            name: readString(bytes, readUint32(bytes, 8)),
+            y: readFloat64(bytes, readUint32(bytes, 12)),
+            z: readFloat64(bytes, readUint32(bytes, 16)),
+            label: readString(bytes, readUint32(bytes, 20))
+        };
+    }
+
     x(): number {
         return this._reader.getFloat64(this._reader.rootOffset(0));
     }
@@ -663,6 +696,15 @@ export class Exact {
         writer.setFloat64(4, fields.z);
 
         return writer.finish(Exact.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ExactFields {
+        return new Exact(bytes).fields();
     }
 
     x(): number {
@@ -1030,6 +1072,15 @@ export class RangedV1 {
         return writer.finish(RangedV1.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): RangedV1Fields {
+        return new RangedV1(bytes).fields();
+    }
+
     x(): number {
         return this._reader.getFloat64(this._reader.rootOffset(0));
     }
@@ -1230,6 +1281,15 @@ export class HolderExact {
         PointExact.writeAt(table, 4, fields.point);
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): HolderExactFields {
+        return new HolderExact(bytes).fields();
     }
 
     point(): PointExact {
@@ -1569,6 +1629,15 @@ export class HolderV1 {
         PointV1.writeAt(table, 4, fields.point);
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): HolderV1Fields {
+        return new HolderV1(bytes).fields();
     }
 
     point(): PointV1 {

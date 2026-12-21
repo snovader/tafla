@@ -526,7 +526,13 @@ where a corrupted item's offsets lead past its end. Each struct writes an
 array of them with `serializeArray()`, `serialize_array()` or
 `array_to_bytes()`.
 
-In TypeScript and JavaScript, `fields()` reads every field of a message or a
+In TypeScript and JavaScript, a message that has `fields()` also has a static
+`read(bytes)` that returns the same fields. For up to eight required scalars
+and strings in the default layout, it reads their offsets and values directly
+from the bytes. Other messages use `new Name(bytes).fields()`. Keep a reader
+for repeated access or for just some fields.
+
+The instance method `fields()` reads every field of a message or a
 table at once into the `<Name>Fields` that it's written from, nested tables
 and the items of its vectors and arrays of structs included, without a reader
 for each, which a nested table's static `read(reader, position)` reads. A

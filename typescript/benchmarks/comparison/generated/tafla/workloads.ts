@@ -7,6 +7,9 @@ import {
     encodeScratchUtf8,
     holdsScratchStrings,
     readFloat32,
+    readFloat64,
+    readInt64,
+    readString,
     readUint32,
     takeStringScratch,
     utf8Length,
@@ -148,6 +151,20 @@ export class Record {
         table[43] = length3 >>> 24;
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): RecordFields {
+        return {
+            x: readFloat64(bytes, readUint32(bytes, 0)),
+            y: readFloat64(bytes, readUint32(bytes, 4)),
+            id: readInt64(bytes, readUint32(bytes, 8)),
+            name: readString(bytes, readUint32(bytes, 12))
+        };
     }
 
     x(): number {
@@ -443,6 +460,15 @@ export class Document {
         Columns.write(writer, fields.columns);
 
         return writer.finish(Document.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): DocumentFields {
+        return new Document(bytes).fields();
     }
 
     x(): number {
@@ -895,6 +921,15 @@ export class ItemList {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): ItemListFields {
+        return new ItemList(bytes).fields();
+    }
+
     items(): ItemVector {
         return new ItemVector(this._reader, this._reader.rootOffset(0));
     }
@@ -1235,6 +1270,15 @@ export class Triples {
         Triple.writeItemsAt(writer.target(), items0, fields.items);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): TriplesFields {
+        return new Triples(bytes).fields();
     }
 
     items(): TripleArray {

@@ -95,15 +95,18 @@ function ordersOf(message: Message, byteLength: number): Order[] {
  * error fails the test.
  */
 function readAll(message: Message, target: Target, bytes: Uint8Array): unknown {
-    const reader = readOrDecodeError(() => new (message.classIn(target))(bytes));
+    const Message = message.classIn(target);
+    const direct = readOrDecodeError(() => Message.read?.(bytes));
+    const reader = readOrDecodeError(() => new Message(bytes));
     if (reader instanceof DecodeError) {
-        return reader;
+        return { reader, direct };
     }
 
     const readInOrder = (order: Order): unknown =>
         readOrDecodeError(() => readFields(message.shape, reader, order));
 
     return {
+        direct,
         getters: ordersOf(message, bytes.length).map(readInOrder),
         whole: readOrDecodeError(() => wholeReadsIn(message.shape, reader))
     };
@@ -290,14 +293,17 @@ describe.each(TARGETS)('%s', target => {
         );
 
         it.prop([fields, SLICES])(
-            'should read every field in one call with fields(), in each table and view that the generator reads whole and in no other, as its getters read them, wherever its bytes lie',
+            'should read every field in one call with read() and fields(), in each table and view that the generator reads whole and in no other, as its getters read them, wherever its bytes lie',
             (values, slice) => {
                 const bytes = sliceOf(Message.serialize(values), slice);
 
-                for (const { path, whole, getters } of wholeReadsIn(
-                    message.shape,
-                    new Message(bytes)
-                )) {
+                const reader = new Message(bytes);
+                const expected = message.shape.whole
+                    ? (reader as { fields(): object }).fields()
+                    : undefined;
+                expect(Message.read?.(bytes)).toEqual(expected);
+
+                for (const { path, whole, getters } of wholeReadsIn(message.shape, reader)) {
                     expect(whole, path).toEqual(getters);
                 }
             }
