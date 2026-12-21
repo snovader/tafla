@@ -111,6 +111,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Make the writer's error path available for inlining across crates.
+  The compiler can keep the offset type constant and omit copies of a
+  fixed vector's item loop for the unused widths.
 - `TableWriter::set_structs()` fills each struct's bytes in place,
   avoiding iterator calls that could remain in the inner loop.
 - Scalar reads check the exact byte range of the value. Positions

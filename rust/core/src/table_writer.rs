@@ -1207,6 +1207,10 @@ impl TableWriter {
 
     /// Records that the fields differ from those sized, where the first that
     /// did was written
+    // A caller in another crate needs to see that this leaves the offset
+    // type alone. Without the body, LLVM emitted three copies of a fixed
+    // vector's item loop on arm64, one for each possible slot width.
+    #[inline]
     #[cold]
     fn fail(&mut self) {
         self.error.get_or_insert(BuildError::NotAsSized {
