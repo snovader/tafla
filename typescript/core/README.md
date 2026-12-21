@@ -295,7 +295,8 @@ Validation is always on:
   it would leave them. Strings must be valid UTF-8, and so must each string of a
   vector of strings, which is checked when it's read. A truncated or corrupted
   buffer therefore throws rather than returning values from outside it.
-- Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
+- Constructing a `TableReader` with a detached buffer throws a `DecodeError`.
+  Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
   bytes of fixed length, every read throws a `DecodeError`. Bytes made over a
   resizable buffer without a length track its length instead, so once the buffer
   is resized, a read returns what they then hold or throws a `DecodeError`.
