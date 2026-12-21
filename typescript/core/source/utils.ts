@@ -1,5 +1,11 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
-import { encodeInto, utf8Length } from './encoding.ts';
+import {
+    decodeShortAscii,
+    decodeShortUtf8,
+    decodeString,
+    encodeInto,
+    utf8Length
+} from './encoding.ts';
 import { outOfRange, writeOutOfRange } from './errors.ts';
 import {
     storeFloat16,
@@ -90,6 +96,26 @@ function read64<K extends 'getBigInt64' | 'getBigUint64' | 'getFloat64'>(
     words64.setInt32(0, readInt32(bytes, offset), true);
     words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
     return words64[method](0, true) as ReturnType<DataView[K]>;
+}
+
+/**
+ * Reads the UTF-8 string at `offset`, whose byte length is a little-endian
+ * uint32 followed by that many bytes.
+ * @throws {DecodeError} If the length or the string lies outside `bytes`,
+ * or the string isn't valid UTF-8.
+ */
+export function readString(bytes: Uint8Array, offset: number): string {
+    const length = readUint32(bytes, offset);
+    const start = offset + SIZEOF_32;
+    assertReadable(bytes, start, length);
+    return (
+        decodeShortAscii(bytes, start, length) ??
+        decodeShortUtf8(bytes, start, length) ??
+        decodeString(
+            new Uint8Array(bytes.buffer, bytes.byteOffset + start, length),
+            offset
+        )
+    );
 }
 
 function assertReadable(

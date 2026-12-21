@@ -186,6 +186,10 @@ then the fields in the order they were set:
 - An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()` writes
   from bools and `getBoolArray()` reads into bools, true where a byte isn't 0.
   `getUint8Array()` reads its bytes in place.
+- `readString(bytes, offset)` reads a UTF-8 string prefixed with its byte length
+  as a little-endian uint32. Like `TableReader.getString()` it throws
+  `DecodeError` on truncated or invalid UTF-8 input. For tables with narrower
+  offsets use the reader.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, without a count of its own. `setStringVector()`
   writes one from an array of strings. `getStringVector()` returns a

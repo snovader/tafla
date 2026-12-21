@@ -7,6 +7,7 @@ import {
     encodeScratchString,
     holdsScratchStrings,
     readFloat32,
+    readUint32,
     stringVectorRoom,
     takeStringScratch,
     writeFloat32,
@@ -1770,6 +1771,19 @@ export class SampleV1 {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {SampleV1Fields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return {
+            key: readUint32(bytes, readUint32(bytes, 0))
+        };
+    }
+
     /** @returns {number} */
     key() {
         return this._reader.getUint32(this._reader.rootOffset(0));
@@ -3293,6 +3307,17 @@ export class WideV1 {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {WideV1Fields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new WideV1(bytes).fields();
+    }
+
     /** @returns {number} */
     id() {
         return this._reader.getUint32(this._reader.rootOffset(0));
@@ -3422,6 +3447,17 @@ export class Interval {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {IntervalFields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new Interval(bytes).fields();
+    }
+
     /** @returns {number} */
     start() {
         return this._reader.getInt32(this._reader.rootOffset(0));
@@ -3541,6 +3577,17 @@ export class IntervalV1 {
         writeInt32(table, 16, fields.stop);
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @param {Uint8Array} bytes
+     * @returns {IntervalV1Fields}
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes) {
+        return new IntervalV1(bytes).fields();
     }
 
     /** @returns {number} */

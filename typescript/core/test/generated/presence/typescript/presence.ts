@@ -7,6 +7,7 @@ import {
     encodeScratchString,
     holdsScratchStrings,
     readFloat32,
+    readUint32,
     stringVectorRoom,
     takeStringScratch,
     writeFloat32,
@@ -1557,6 +1558,17 @@ export class SampleV1 {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): SampleV1Fields {
+        return {
+            key: readUint32(bytes, readUint32(bytes, 0))
+        };
+    }
+
     key(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -2899,6 +2911,15 @@ export class WideV1 {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): WideV1Fields {
+        return new WideV1(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -3017,6 +3038,15 @@ export class Interval {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): IntervalFields {
+        return new Interval(bytes).fields();
+    }
+
     start(): number {
         return this._reader.getInt32(this._reader.rootOffset(0));
     }
@@ -3122,6 +3152,15 @@ export class IntervalV1 {
         writeInt32(table, 16, fields.stop);
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): IntervalV1Fields {
+        return new IntervalV1(bytes).fields();
     }
 
     start(): number {

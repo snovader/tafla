@@ -281,6 +281,15 @@ export class Strings {
         return writer.finish(Strings.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): StringsFields {
+        return new Strings(bytes).fields();
+    }
+
     s0(): string {
         return this._reader.getString(this._reader.rootOffset(0));
     }

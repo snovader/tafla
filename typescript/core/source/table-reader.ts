@@ -5,9 +5,14 @@ import {
     SIZEOF_32,
     SIZEOF_64
 } from './constants.ts';
-import { decode, decodeShortAscii, decodeShortUtf8 } from './encoding.ts';
+import {
+    decode,
+    decodeShortAscii,
+    decodeShortUtf8,
+    decodeString
+} from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
-import { invalidUtf8, outOfRange, DecodeError } from './errors.ts';
+import { outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
 import { StringVector } from './string-vector.ts';
 import type {
@@ -419,17 +424,10 @@ export class TableReader {
         const length = this.#getSize(position);
         const byteOffset = this.#arrayOffset(position, length);
 
-        // A short ASCII string of more than 8 bytes is read a byte at a
-        // time, within the range that #arrayOffset() checked, and any other
-        // out of line. The loop is a function of its own, and so is
-        // #decodeString(), so that this one takes 103 bytes of bytecode
-        // rather than 250. In Node 26 and 27, V8 inlines #getSize(),
-        // #arrayOffset() and the loop into it, and #decodeString() once a
-        // string has needed it: 316–323 of the 920 bytes that it inlines
-        // into a function. It leaves this one a call in a reader of other
-        // fields too, such as the comparison suite's record, which would
-        // pass the 920 bytes with it, as it did when the decoder's call was
-        // here.
+        // #arrayOffset() checked the range. Keep the ASCII loop and the
+        // slower paths in separate functions so V8 can inline the loop
+        // here. Moving all decoding into one helper cost 5–7% reading
+        // records of 16 strings longer than 32 bytes on Node 26.
         const ascii = decodeShortAscii(
             this._bytes,
             position + this._size,
@@ -462,11 +460,7 @@ export class TableReader {
         }
 
         const bytes = new Uint8Array(this._view.buffer, byteOffset, length);
-        try {
-            return decode(bytes);
-        } catch (error) {
-            throw invalidUtf8(position, error);
-        }
+        return decodeString(bytes, position);
     }
 
     /**
@@ -989,11 +983,7 @@ export class TableReader {
             this._view.byteOffset + start,
             length
         );
-        try {
-            return decode(bytes);
-        } catch (error) {
-            throw invalidUtf8(start, error);
-        }
+        return decodeString(bytes, start);
     }
 
     /**

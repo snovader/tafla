@@ -31,6 +31,7 @@ export {
     readInt16,
     readInt32,
     readInt64,
+    readString,
     readUint8,
     readUint16,
     readUint32,

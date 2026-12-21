@@ -108,6 +108,7 @@ export interface MessageClass {
     FORMAT_VERSION?: number;
     /** The first version that it reads, when it reads a range of them */
     FIRST_VERSION?: number;
+    read?(bytes: Uint8Array): object;
     serialize(fields: object): Uint8Array;
     serializeInto(fields: object, bytes: Uint8Array): Uint8Array;
 }

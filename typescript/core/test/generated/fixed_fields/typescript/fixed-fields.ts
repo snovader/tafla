@@ -9,6 +9,8 @@ import {
     holdsScratchStrings,
     readFloat32,
     readFloat64,
+    readString,
+    readUint32,
     takeStringScratch,
     utf8Length,
     viewOf,
@@ -753,6 +755,15 @@ export class Tiny {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): TinyFields {
+        return new Tiny(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint16(this._reader.rootOffset(0));
     }
@@ -912,6 +923,15 @@ export class Tagged {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): TaggedFields {
+        return new Tagged(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -1028,6 +1048,15 @@ export class Header {
         return writer.bytes();
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): HeaderFields {
+        return new Header(bytes).fields();
+    }
+
     kind(): number {
         return this._reader.getUint8(this._reader.rootOffset(0));
     }
@@ -1141,6 +1170,15 @@ export class Pixel {
         return table;
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): PixelFields {
+        return new Pixel(bytes).fields();
+    }
+
     position(): Vec2 {
         return new Vec2(this._reader.bytes(), this._reader.rootOffset(0));
     }
@@ -1249,6 +1287,15 @@ export class Strip {
         writer.setUint16Array(2, fields.values);
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): StripFields {
+        return new Strip(bytes).fields();
     }
 
     id(): number {
@@ -1371,6 +1418,15 @@ export class Box {
         Range.writeAt(table, 32, fields.range);
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): BoxFields {
+        return new Box(bytes).fields();
     }
 
     min(): Vec2 {
@@ -1525,6 +1581,15 @@ export class Track {
         return writer.finish(Track.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): TrackFields {
+        return new Track(bytes).fields();
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -1671,6 +1736,17 @@ export class Label {
         table[7] = length0 >>> 24;
 
         return table;
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): LabelFields {
+        return {
+            text: readString(bytes, readUint32(bytes, 0))
+        };
     }
 
     text(): string {
@@ -1823,6 +1899,15 @@ export class Span {
         return writer.finish(Span.#LAYOUT);
     }
 
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): SpanFields {
+        return new Span(bytes).fields();
+    }
+
     name(): string {
         return this._reader.getString(this._reader.rootOffset(0));
     }
@@ -1944,6 +2029,15 @@ export class Overflow {
         writer.setStruct(1, Block.serialize(fields.block));
 
         return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): OverflowFields {
+        return new Overflow(bytes).fields();
     }
 
     id(): number {
