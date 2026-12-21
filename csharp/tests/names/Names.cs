@@ -1080,7 +1080,7 @@ public readonly ref struct CountArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public Count[] ToArray()
     {
         if (_bytes.Length == 1)
@@ -1241,7 +1241,7 @@ public readonly ref struct CurrentArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public Current[] ToArray()
     {
         if (_bytes.Length == 1)
@@ -1564,7 +1564,7 @@ public readonly ref struct ToArrayArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public ToArray[] ToArray()
     {
         if (_bytes.Length == 1)

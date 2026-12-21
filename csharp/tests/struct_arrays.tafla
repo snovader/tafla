@@ -1,0 +1,35 @@
+// Equal-width array elements, from one byte to eight. The tests compare the
+// bytes of each array with the bytes of its elements written one at a time.
+message Samples {
+    pairs: [BytePair];
+    shorts: [ShortTriple];
+    words: [Word];
+    points: [Point];
+    measurements: [Measurement];
+}
+
+struct BytePair {
+    low: int8;
+    high: uint8;
+}
+
+struct ShortTriple {
+    x: int16;
+    y: uint16;
+    z: int16;
+}
+
+struct Word {
+    value: uint32;
+}
+
+struct Point {
+    x: float32;
+    y: float32;
+    z: float32;
+}
+
+struct Measurement {
+    id: int64;
+    value: float64;
+}

@@ -1875,7 +1875,7 @@ public readonly ref struct SegmentArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Reads every struct into a new array.</summary>
     public Segment[] ToArray()
     {
         var structs = new Segment[Count];
@@ -2023,7 +2023,7 @@ public readonly ref struct PointArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public Point[] ToArray()
     {
         if (_bytes.Length == 8)
@@ -2301,7 +2301,7 @@ public readonly ref struct DocumentedArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Reads every struct into a new array.</summary>
     public Documented[] ToArray()
     {
         var structs = new Documented[Count];
@@ -2892,7 +2892,7 @@ public readonly ref struct MarkArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Reads every struct into a new array.</summary>
     public Mark[] ToArray()
     {
         var structs = new Mark[Count];

@@ -3003,7 +3003,12 @@ fn struct_array_to_array(writer: &mut CodeWriter, definition: &Definition) {
     let structure = &definition.name;
     let size = definition.struct_layout().size;
     let bulk = can_copy_struct(definition);
-    summary(writer, &["Reads every struct into an array.".to_owned()]);
+    let description = if bulk {
+        "Copies the elements into a new array. An empty result may be shared."
+    } else {
+        "Reads every struct into a new array."
+    };
+    summary(writer, &[description.to_owned()]);
     open_block(writer, format!("public {structure}[] ToArray()"));
     if bulk {
         open_block(writer, format!("if (_bytes.Length == {size})"));

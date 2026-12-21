@@ -904,7 +904,7 @@ public readonly ref struct TripleArray
         }
     }
 
-    /// <summary>Reads every struct into an array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public Triple[] ToArray()
     {
         if (_bytes.Length == 12)

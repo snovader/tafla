@@ -917,8 +917,8 @@ its bytes, as an array of scalars is a `ReadOnlySpan<T>`, and its
 For an array of nonempty structs of equally wide integer or floating-point
 scalars, C# gives the struct its wire size and each field its wire offset.
 On little-endian hosts, a writer can then copy the structs as bytes, and
-`ToArray()` copies the bytes into an aligned array. The wire bytes may be
-unaligned. Bools, float16s, enums, nested structs, mixed widths and
+`ToArray()` copies the bytes into a new, aligned array. An empty result
+may be shared. The wire bytes may be unaligned. Bools, float16s, enums, nested structs, mixed widths and
 big-endian hosts keep the field-by-field conversion.
 
 ### Writing into reused bytes
@@ -1620,9 +1620,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs` checks the C# generated from two schemas in
+- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
   `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
-  that would clash and `cursor.tafla` for vectors of strings.
+  that would clash, `cursor.tafla` for vectors of strings and
+  `struct_arrays.tafla` for arrays of structs of different layouts.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
