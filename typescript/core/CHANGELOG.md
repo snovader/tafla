@@ -14,11 +14,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
-- Typed views such as `Float32View` read individual elements of multibyte
-  scalar arrays without copying unaligned bytes. `length()` returns the
-  checked count and `get(index)` reads an element. `TableReader.offsetSize()`
-  and `getArrayLength(position, size)` give the offset width and the array
-  length in elements.
+- Typed views such as `Float32View` read individual elements of multibyte scalar
+  arrays without copying unaligned bytes. `length()` returns the checked count
+  and `get(index)` reads an element. `TableReader.offsetSize()` and
+  `getArrayLength(position, size)` give the offset width and the array length in
+  elements.
 - `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
   into the start of bytes that hold the most that its fields may take, without a
   sizer, and its `finish(layout)`, which writes the header and returns the view
