@@ -264,6 +264,10 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- For small Rust vector items whose nested offsets split a field across
+  four-byte words, tafla-gen combines the offsets and field bits at each
+  position. The writer can store consecutive words, preserving the bytes
+  and the reader's access to individual fields.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
   files are unchanged.

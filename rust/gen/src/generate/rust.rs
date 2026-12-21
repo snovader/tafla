@@ -68,6 +68,10 @@ const MAX_LAID_OUT: usize = 8192;
 /// The extra array copy can outweigh the saving for wider tables.
 const MAX_FIXED_VECTOR_ITEM: usize = 128;
 
+/// Limit the stores that a packed item expands into. Beyond eight words
+/// the scalar loop often wins, even with fewer stores in the packed one.
+const MAX_PACKED_ITEM: usize = 32;
+
 /// Keywords that can't be raw identifiers, which names take a `_` after
 const PATH_KEYWORDS: [&str; 3] = ["crate", "self", "super"];
 
@@ -858,7 +862,7 @@ impl Generator<'_> {
     ) {
         let definition = self.schema.definition(index);
         if let Some(size) = self.fixed.table(index) {
-            self.whole_table(writer, definition, size);
+            self.whole_table(writer, index, size);
             return;
         }
 
@@ -955,7 +959,8 @@ impl Generator<'_> {
     /// The methods of a nested table whose fields' sizes the schema fixes,
     /// which its parent writes whole, as the `size` bytes of its offsets and
     /// its fields that `to_bytes()` returns
-    fn whole_table(&self, writer: &mut CodeWriter, definition: &Definition, size: usize) {
+    fn whole_table(&self, writer: &mut CodeWriter, index: usize, size: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
 
         rust_doc(
@@ -996,12 +1001,13 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
 
-        self.table_to_bytes(writer, definition, size);
+        self.table_to_bytes(writer, index, size);
     }
 
     /// A whole table's `to_bytes()`, which writes its offsets, and then its
     /// fields at them, one after another, as a writer would
-    fn table_to_bytes(&self, writer: &mut CodeWriter, definition: &Definition, size: usize) {
+    fn table_to_bytes(&self, writer: &mut CodeWriter, index: usize, size: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let prefix = self
             .fixed
@@ -1018,6 +1024,11 @@ impl Generator<'_> {
                 "fields at them".to_owned(),
             ],
         );
+        let packed = self.packed_item(index, &prefix);
+        if packed.as_ref().is_some_and(|item| item.splits_u64) {
+            // Each cast selects one word. Together the words hold all 64 bits.
+            writer.line("#[allow(clippy::cast_possible_truncation)]");
+        }
         writer.line("#[must_use]");
         writer.open(format!(
             "pub fn to_bytes(&self) -> [u8; {}] {{",
@@ -1025,37 +1036,56 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
-        let width_type = offset_type_name(definition.offset_type());
-        for (index, &position) in prefix.positions().iter().enumerate() {
-            let slot = prefix.slot(index);
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{}_{width_type}.to_le_bytes());",
-                integer(&slot),
-                integer(&(slot + prefix.width())),
-                integer(&position)
-            ));
-        }
+        if let Some(item) = packed {
+            item.write(writer);
+        } else {
+            let width_type = offset_type_name(definition.offset_type());
+            for (index, &position) in prefix.positions().iter().enumerate() {
+                let slot = prefix.slot(index);
+                writer.line(format!(
+                    "bytes[{}..{}].copy_from_slice(&{}_{width_type}.to_le_bytes());",
+                    integer(&slot),
+                    integer(&(slot + prefix.width())),
+                    integer(&position)
+                ));
+            }
 
-        for (field, Range { start, end }) in definition.fields.iter().zip(prefix.ranges()) {
-            let value = format!("self.{}", identifier(&field.name));
-            let bytes = match field.field_type {
-                FieldType::Scalar(Scalar::Bool) => {
-                    writer.line(format!("bytes[{}] = u8::from({value});", integer(&start)));
-                    continue;
-                }
-                FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-                FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-                _ => unreachable!("whole tables hold scalars, structs and whole tables only"),
-            };
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{bytes});",
-                integer(&start),
-                integer(&end)
-            ));
+            for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
+                let value = format!("self.{}", identifier(&field.name));
+                writer.line(fixed_field(field, range, value));
+            }
         }
         writer.blank();
         writer.line("bytes");
         writer.close("}");
+    }
+
+    /// Small vector items with several runs of narrow offsets can leave a
+    /// mix of byte stores and word stores in the writer's loop. Combining
+    /// the offsets with the fields in four-byte words lets LLVM vectorize
+    /// across items. On arm64, longer items and fields narrower than a word
+    /// often cost more to pack than they save in stores.
+    fn packed_item(&self, index: usize, prefix: &FixedPrefix) -> Option<PackedItem> {
+        let size = prefix.end();
+        let definition = self.schema.definition(index);
+        if !self.schema.is_item(index)
+            || size > MAX_PACKED_ITEM
+            || !size.is_multiple_of(4)
+            || prefix.width() == 4
+            || definition.held_tables().next().is_none()
+        {
+            return None;
+        }
+
+        let mut item = PackedItem {
+            words: vec![ItemWord::default(); size / 4],
+            values: Vec::new(),
+            splits_u64: false,
+        };
+        item.add_table(self, definition, prefix, "self", 0)?;
+        // If every field already starts on a word boundary LLVM can merge
+        // the adjacent slots itself.
+        (!item.values.is_empty()).then_some(item)
     }
 
     /// The calls that add a table's fields to its sizer, in order, with
@@ -2021,6 +2051,152 @@ fn enum_of_bytes(writer: &mut CodeWriter, name: &str, enumeration: &str, read: &
         &call(enumeration, vec![argument]),
         ",",
     );
+}
+
+/// The store of a field of a whole table at the position of its value.
+fn fixed_field(field: &Field, Range { start, end }: Range<usize>, value: String) -> String {
+    let bytes = match field.field_type {
+        FieldType::Scalar(Scalar::Bool) => {
+            return format!("bytes[{}] = u8::from({value});", integer(&start));
+        }
+        FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
+        FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
+        _ => unreachable!("whole tables hold scalars, structs and whole tables only"),
+    };
+    format!(
+        "bytes[{}..{}].copy_from_slice(&{bytes});",
+        integer(&start),
+        integer(&end)
+    )
+}
+
+/// The stores for a small fixed vector item, including its nested tables.
+struct PackedItem {
+    words: Vec<ItemWord>,
+    /// Bind each field that straddles words once, by its position.
+    values: Vec<String>,
+    splits_u64: bool,
+}
+
+impl PackedItem {
+    /// Each table's offsets stay relative to its own start. Only their
+    /// destinations and the positions of fields are relative to the item.
+    /// Each level takes at least one slot of the item's bounded size.
+    fn add_table(
+        &mut self,
+        generator: &Generator<'_>,
+        definition: &Definition,
+        prefix: &FixedPrefix,
+        parent: &str,
+        base: usize,
+    ) -> Option<()> {
+        for (index, &position) in prefix.positions().iter().enumerate() {
+            let slot = base + prefix.slot(index);
+            // Even a four-byte slot holds a position within MAX_PACKED_ITEM.
+            // Its only nonzero byte is the first, wherever the slot starts.
+            let offset = u8::try_from(position).ok()?;
+            self.words[slot / 4].offsets |= u32::from(offset) << (slot % 4 * 8);
+        }
+
+        for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
+            let value = format!("{parent}.{}", identifier(&field.name));
+            let range = base + range.start..base + range.end;
+            if let FieldType::Table(index) = field.field_type {
+                let child = generator.schema.definition(index);
+                let layout = generator.fixed.prefix(generator.schema, child)?;
+                self.add_table(generator, child, &layout, &value, range.start)?;
+            } else if !matches!(range.len(), 4 | 8) {
+                return None;
+            } else if range.start.is_multiple_of(4) {
+                let word = &mut self.words[range.start / 4];
+                word.store = Some(fixed_field(field, range, value));
+            } else {
+                self.split(field, range, value);
+            }
+        }
+        Some(())
+    }
+
+    /// The low bits occupy the rest of the first word. The high bits
+    /// start the last word. An eight-byte field also fills a middle word.
+    fn split(&mut self, field: &Field, range: Range<usize>, value: String) {
+        let name = format!("value{}", range.start);
+        let bits = match field.field_type {
+            FieldType::Scalar(Scalar::Float32 | Scalar::Float64) => format!("{value}.to_bits()"),
+            FieldType::Scalar(Scalar::Uint32 | Scalar::Uint64) => stored(field, value),
+            FieldType::Scalar(Scalar::Int32 | Scalar::Int64) => {
+                format!("{}.cast_unsigned()", stored(field, value))
+            }
+            FieldType::Struct(_) => {
+                format!("u{}::from_le_bytes({value}.to_bytes())", range.len() * 8)
+            }
+            _ => unreachable!("a packed field is four or eight bytes"),
+        };
+        self.values.push(format!("let {name} = {bits};"));
+
+        let words = &mut self.words[range.start / 4..];
+        let shift = range.start % 4 * 8;
+        let rest = 32 - shift;
+        if range.len() == 4 {
+            words[0].parts.push(format!("{name} << {shift}"));
+            words[1].parts.push(format!("{name} >> {rest}"));
+        } else {
+            self.splits_u64 = true;
+            words[0].parts.push(format!("({name} as u32) << {shift}"));
+            words[1].parts.push(format!("({name} >> {rest}) as u32"));
+            words[2]
+                .parts
+                .push(format!("({name} >> {}) as u32", 32 + rest));
+        }
+    }
+
+    /// Copy the aligned fields in order with the rest of the words.
+    /// Writing them first kept LLVM from combining stores across items.
+    fn write(self, writer: &mut CodeWriter) {
+        writer.lines(&self.values);
+        writer.blank();
+        for (index, word) in self.words.into_iter().enumerate() {
+            word.write(writer, 4 * index);
+        }
+    }
+}
+
+/// Four bytes written together, or the start of a field copied whole.
+#[derive(Clone, Default)]
+struct ItemWord {
+    offsets: u32,
+    parts: Vec<String>,
+    store: Option<String>,
+}
+
+impl ItemWord {
+    fn write(self, writer: &mut CodeWriter, start: usize) {
+        if let Some(store) = self.store {
+            writer.line(store);
+            return;
+        }
+
+        let mut parts = self.parts;
+        if self.offsets != 0 || parts.len() > 1 {
+            for part in &mut parts {
+                *part = format!("({part})");
+            }
+        }
+        if self.offsets != 0 {
+            let bits = self.offsets;
+            parts.push(format!("0x{:04x}_{:04x}_u32", bits >> 16, bits & 0xffff));
+        }
+        if parts.is_empty() {
+            // The second word of a field already copied whole.
+            return;
+        }
+
+        let end = start + 4;
+        writer.line(format!("let word = {};", parts.join(" | ")));
+        writer.line(format!(
+            "bytes[{start}..{end}].copy_from_slice(&word.to_le_bytes());"
+        ));
+    }
 }
 
 /// The expression of the little-endian bytes of the `value` of a scalar
