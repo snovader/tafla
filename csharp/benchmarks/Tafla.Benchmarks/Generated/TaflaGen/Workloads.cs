@@ -690,9 +690,20 @@ public readonly record struct TriplesFields
         var writer = sizer.CreateWriter();
         var structs0 = Items.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 12, alignment: 4);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 12, 12));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 12, 12));
+            }
         }
 
         return writer.Bytes;
@@ -715,9 +726,20 @@ public readonly record struct TriplesFields
         var writer = sizer.CreateWriter(bytes);
         var structs0 = Items.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 12, alignment: 4);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 12, 12));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 12, 12));
+            }
         }
 
         return writer.ByteLength;
@@ -755,9 +777,20 @@ public readonly record struct TriplesFields
         var writer = table.CreateWriter(1, Triples.TableLayout);
         var structs0 = Items.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 12, alignment: 4);
-        for (var index = 0; index < structs0.Length; index++)
+        if (global::System.BitConverter.IsLittleEndian && structs0.Length >= 2)
         {
-            structs0[index].Write(bytes0.Slice(index * 12, 12));
+            global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs0).CopyTo(bytes0);
+        }
+        else if (global::System.BitConverter.IsLittleEndian && structs0.Length == 1)
+        {
+            global::System.Runtime.InteropServices.MemoryMarshal.Write(bytes0, in structs0[0]);
+        }
+        else
+        {
+            for (var index = 0; index < structs0.Length; index++)
+            {
+                structs0[index].Write(bytes0.Slice(index * 12, 12));
+            }
         }
 
         return table.Finish(in writer, 1, Triples.TableLayout);
@@ -765,6 +798,10 @@ public readonly record struct TriplesFields
 }
 
 /// <summary>An item's three float32s, 12 bytes aligned to 4 in an array</summary>
+[global::System.Runtime.InteropServices.StructLayout(
+    global::System.Runtime.InteropServices.LayoutKind.Explicit,
+    Size = 12
+)]
 public readonly record struct Triple
 {
     /// <summary>The byte length of a <see cref="Triple"/>.</summary>
@@ -788,16 +825,29 @@ public readonly record struct Triple
         Second = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]);
     }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(0)]
     public required float Value { get; init; }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(4)]
     public required float First { get; init; }
 
+    [field: global::System.Runtime.InteropServices.FieldOffset(8)]
     public required float Second { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="Triple"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
     public static byte[] SerializeArray(global::System.ReadOnlySpan<Triple> structs)
     {
+        if (structs.Length == 1)
+        {
+            return structs[0].Serialize();
+        }
+
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            return global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(structs).ToArray();
+        }
+
         var bytes = new byte[checked(structs.Length * Size)];
         for (var index = 0; index < structs.Length; index++)
         {
@@ -854,10 +904,28 @@ public readonly ref struct TripleArray
         }
     }
 
-    /// <summary>Reads every struct into a new array.</summary>
+    /// <summary>Copies the elements into a new array. An empty result may be shared.</summary>
     public Triple[] ToArray()
     {
+        if (_bytes.Length == 12)
+        {
+            return [new Triple(_bytes)];
+        }
+
+        if (_bytes.IsEmpty)
+        {
+            return [];
+        }
+
         var structs = new Triple[Count];
+        if (global::System.BitConverter.IsLittleEndian)
+        {
+            _bytes.CopyTo(
+                global::System.Runtime.InteropServices.MemoryMarshal.AsBytes(new global::System.Span<Triple>(structs))
+            );
+            return structs;
+        }
+
         for (var index = 0; index < structs.Length; index++)
         {
             structs[index] = new Triple(_bytes.Slice(index * 12, 12));

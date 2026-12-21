@@ -282,6 +282,11 @@ first commits, for code built from its source before the release.
   `ReserveFixedVector()`.
 - Python message constructors and `read_values()` omit the layout argument
   to `TableReader` for messages with 32-bit offsets and no header.
+- Generated C# copies arrays of nonempty structs of equally wide ordinary
+  integers and floats as bytes on little-endian hosts. These array elements
+  have explicit field offsets and size. Their `ToArray()` can share an
+  empty result. Structs with bools, float16s, enums, mixed widths or nested
+  structs keep their field-by-field conversion.
 - C# readers use the default `TableReader` constructor for messages with
   `uint32` offsets and no length or version in their header.
 - The C# that tafla-gen generates for a message with strings of its own
