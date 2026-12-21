@@ -2863,9 +2863,12 @@ impl Generator<'_> {
         let bounds = self.schema.item_bounds(index);
         let mut arguments = vec![text("this._position"), text("this._length"), text("index")];
         let bounded = self.reads.bounded[index];
-        let item = if bounds == ItemBounds::InPlace {
+        let in_place = |arguments| {
             let offset = call("this._reader.getVectorItemOffset", arguments);
-            let mut item = vec![text("this._reader"), offset];
+            vec![text("this._reader"), offset]
+        };
+        let item = if bounds == ItemBounds::InPlace {
+            let mut item = in_place(arguments);
             // A table that also occurs inside a bounded item takes an
             // explicit end here too, even though it can read to the parent's.
             if bounded {
@@ -2879,6 +2882,15 @@ impl Generator<'_> {
             }
             Self::item_bounds(writer, arguments)
         } else {
+            // A variable-size item shared by several parents needs a new
+            // reader only when its offset type differs from this parent's.
+            if bounds == ItemBounds::ByOffsetType {
+                let width = definition.offset_type().size();
+                writer.open(format!("if (this._reader.offsetSize() === {width}) {{"));
+                let view = call(format!("new {table}"), in_place(arguments.clone()));
+                writer.statement(&STYLE, "return ", &view, ";");
+                writer.close("}");
+            }
             arguments.insert(0, text("this._reader"));
             arguments.push(text(format!("{table}.LAYOUT")));
             let reader = call("getVectorItemReader", arguments);

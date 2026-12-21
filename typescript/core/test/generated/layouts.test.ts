@@ -85,6 +85,32 @@ describe('TypeScript', () => {
         expect(page.valuesView().get(0)).toBe(1.5);
     });
 
+    it('should read a child past its own end only within the enclosing page', () => {
+        const bytes = layouts.Batch.serialize({
+            tag: 0,
+            pages: [{ values: [], children: [{ values: [], label: 'abc' }] }],
+            tail: 0
+        });
+        function label(): string | undefined {
+            return new layouts.Batch(bytes).pages().get(0).children()?.get(0).label();
+        }
+
+        // The batch's length and first offset precede the pages offset.
+        // One count and one end precede the page, whose third offset is children.
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        const pages = view.getUint16(4, true);
+        const page = pages + 4;
+        const children = page + bytes[page + 2];
+
+        // Both items end with the label. The child shares the page's uint8
+        // offsets, while the page has its own bounds in the uint16 batch.
+        bytes[children + 1] -= 1;
+        expect(label()).toBe('abc');
+
+        view.setUint16(pages + 2, view.getUint16(pages + 2, true) - 1, true);
+        expect(label).toThrow(DecodeError);
+    });
+
     it('should read an earlier revision of a page from its first offset', () => {
         // The first page in a SmallBatch has one field. With no padding,
         // reading a later slot would read the array count as an offset.

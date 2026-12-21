@@ -723,6 +723,16 @@ export class PageVector {
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index: number): Page {
+        if (this._reader.offsetSize() === 1) {
+            return new Page(
+                this._reader,
+                this._reader.getVectorItemOffset(
+                    this._position,
+                    this._length,
+                    index
+                )
+            );
+        }
         return new Page(
             getVectorItemReader(
                 this._reader,

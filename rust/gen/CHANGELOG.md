@@ -283,6 +283,8 @@ first commits, for code built from its source before the release.
   saves the parent's start and offset size without an object per child.
   A vector of fixed tables with explicit bounds reads its fields in one pass.
   Each table reads its offsets with the getter for its declared type.
+  A variable-size vector item reuses its parent's reader when their offset
+  types match, even if another parent uses a different offset type.
   Use the matching TypeScript runtime when regenerating these schemas.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
