@@ -1,6 +1,7 @@
 // The item's slots and its nested table's slots share four-byte words
 // with the floats between them. In a 32-byte Group, the double spans
 // three words and Measurement's four-byte slot starts at byte 14.
+// The struct it points to spans the following two words.
 message Batch {
     samples: [Sample];
     groups: [Group];
@@ -23,5 +24,9 @@ table Group (offset_type: uint16) {
 }
 
 table Measurement {
+    reading: Reading;
+}
+
+struct Reading {
     value: float32;
 }

@@ -366,7 +366,7 @@ impl GroupFields {
     pub fn to_bytes(&self) -> [u8; 32] {
         let mut bytes = [0; Self::SIZE];
         let value6 = self.scale.to_bits();
-        let value18 = self.measurement.value.to_bits();
+        let value18 = u32::from_le_bytes(self.measurement.reading.to_bytes());
 
         let word = 0x000e_0006_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
@@ -446,17 +446,19 @@ impl<'a> Measurement<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn value(&self) -> Result<f32, DecodeError> {
+    pub fn reading(&self) -> Result<Reading, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        reader.get_f32(position)
+        let bytes = reader.get_struct(position, Reading::SIZE)?;
+
+        Reading::read(bytes)
     }
 }
 
 /// The fields of a [`Measurement`], to write
 #[derive(Clone, Debug)]
 pub struct MeasurementFields {
-    pub value: f32,
+    pub reading: Reading,
 }
 
 impl MeasurementFields {
@@ -485,7 +487,64 @@ impl MeasurementFields {
     pub fn to_bytes(&self) -> [u8; 8] {
         let mut bytes = [0; Self::SIZE];
         bytes[0..4].copy_from_slice(&4_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&self.value.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.reading.to_bytes());
+
+        bytes
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    pub value: f32,
+}
+
+impl Reading {
+    /// The byte length of a [`Reading`]
+    pub const SIZE: usize = 4;
+
+    /// The alignment of an array of a [`Reading`]: its largest scalar's size
+    pub const ALIGNMENT: Alignment = Alignment::Four;
+
+    /// Reads a [`Reading`] from the start of `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are shorter than [`Self::SIZE`].
+    pub fn read(bytes: &[u8]) -> Result<Self, DecodeError> {
+        match bytes.first_chunk() {
+            Some(bytes) => Ok(Self::from_bytes(bytes)),
+            None => Err(DecodeError::OutOfRange {
+                position: 0,
+                byte_length: 4,
+                available: bytes.len(),
+            }),
+        }
+    }
+
+    /// Reads a [`Reading`] from its bytes, such as those of an array of them
+    #[must_use]
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    pub fn from_bytes(bytes: &[u8; 4]) -> Self {
+        Self {
+            value: f32::from_le_bytes(bytes[0..4].try_into().unwrap_or_default()),
+        }
+    }
+
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; 4] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0..4].copy_from_slice(&self.value.to_le_bytes());
+
+        bytes
+    }
+
+    /// Writes [`Reading`]s one after another, as an array of them holds them
+    #[must_use]
+    pub fn array_to_bytes(items: &[Self]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(items.len() * Self::SIZE);
+        for item in items {
+            bytes.extend_from_slice(&item.to_bytes());
+        }
 
         bytes
     }

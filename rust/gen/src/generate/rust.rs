@@ -12,7 +12,6 @@
 
 use std::collections::HashSet;
 use std::fmt::Display;
-
 use std::ops::Range;
 
 use super::fixed::{FixedPrefix, FixedSizes};
@@ -2079,6 +2078,21 @@ struct PackedItem {
 }
 
 impl PackedItem {
+    /// Apply the same width limit inside structs. Gathering individual
+    /// bytes and halfwords into vectors can cost more than the wider
+    /// stores save, depending on the caller's memory layout.
+    fn can_pack(schema: &Schema, field: &Field) -> bool {
+        match field.field_type {
+            FieldType::Scalar(scalar) => scalar.size() >= 4,
+            FieldType::Struct(index) => {
+                let structure = schema.definition(index);
+                structure.struct_layout().size <= 8
+                    && structure.fields.iter().all(|f| Self::can_pack(schema, f))
+            }
+            _ => false,
+        }
+    }
+
     /// Each table's offsets stay relative to its own start. Only their
     /// destinations and the positions of fields are relative to the item.
     /// Each level takes at least one slot of the item's bounded size.
@@ -2105,7 +2119,7 @@ impl PackedItem {
                 let child = generator.schema.definition(index);
                 let layout = generator.fixed.prefix(generator.schema, child)?;
                 self.add_table(generator, child, &layout, &value, range.start)?;
-            } else if !matches!(range.len(), 4 | 8) {
+            } else if !Self::can_pack(generator.schema, field) {
                 return None;
             } else if range.start.is_multiple_of(4) {
                 let word = &mut self.words[range.start / 4];

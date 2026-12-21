@@ -11,7 +11,8 @@ use std::path::Path;
 
 use common::{REPOSITORY, assert_no_differences, compare_tree};
 use generated::{
-    Batch, BatchFields, GroupFields, IntervalFields, MeasurementFields, Sample, SampleFields,
+    Batch, BatchFields, GroupFields, IntervalFields, MeasurementFields, Reading, Sample,
+    SampleFields,
 };
 use proptest::{collection::vec, prelude::*};
 use tafla::{BuildError, OffsetType, TableBuilder, TableLayout};
@@ -42,7 +43,7 @@ fn build(rows: &[GroupFields]) -> Result<Vec<u8>, BuildError> {
     let mut samples = Vec::new();
     let mut groups = Vec::new();
     for row in rows {
-        let value = row.measurement.value;
+        let value = row.measurement.reading.value;
         let mut sample =
             TableBuilder::new(2, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8))?;
         sample.set_f32(value)?;
@@ -50,6 +51,7 @@ fn build(rows: &[GroupFields]) -> Result<Vec<u8>, BuildError> {
         samples.push(sample);
 
         let mut measurement = TableBuilder::new(1, TableLayout::DEFAULT)?;
+        // A Reading holds just the float, with no offset of its own.
         measurement.set_f32(value)?;
 
         let mut group =
@@ -85,7 +87,9 @@ fn groups() -> impl Strategy<Value = GroupFields> {
         GroupFields {
             scale: f64::from_bits(scale),
             measurement: MeasurementFields {
-                value: f32::from_bits(value),
+                reading: Reading {
+                    value: f32::from_bits(value),
+                },
             },
             interval: IntervalFields { first, last },
         }
@@ -96,7 +100,7 @@ proptest! {
     #[test]
     fn both_vectors_preserve_every_field_bit(rows in vec(groups(), 0..=32)) {
         let samples: Vec<_> = rows.iter().map(|row| SampleFields {
-            value: row.measurement.value, interval: row.interval.clone(),
+            value: row.measurement.reading.value, interval: row.interval.clone(),
         }).collect();
         let fields = BatchFields { samples: &samples, groups: &rows };
         let bytes = fields.serialize()?;
@@ -113,7 +117,8 @@ proptest! {
         for (group, row) in groups.iter().zip(&rows) {
             let group = group?;
             prop_assert_eq!(group.scale()?.to_bits(), row.scale.to_bits());
-            prop_assert_eq!(group.measurement()?.value()?.to_bits(), row.measurement.value.to_bits());
+            let reading = group.measurement()?.reading()?;
+            prop_assert_eq!(reading.value.to_bits(), row.measurement.reading.value.to_bits());
             prop_assert_eq!(group.interval()?.first()?, row.interval.first);
             prop_assert_eq!(group.interval()?.last()?, row.interval.last);
         }

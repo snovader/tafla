@@ -264,10 +264,10 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
-- For small Rust vector items whose nested offsets split a field across
-  four-byte words, tafla-gen combines the offsets and field bits at each
-  position. The writer can store consecutive words, preserving the bytes
-  and the reader's access to individual fields.
+- For small Rust vector items with 32- or 64-bit scalars whose nested
+  offsets split a field across four-byte words, tafla-gen combines the
+  offsets and field bits at each position. The writer can store consecutive
+  words, preserving the bytes and the reader's access to individual fields.
 - TypeScript and JavaScript import the runtime helpers for changes of
   offset type and aligned vectors only where needed. A vector of fixed
   tables with explicit bounds reads all its fields in one pass. Use the
