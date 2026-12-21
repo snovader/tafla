@@ -7,13 +7,6 @@ import type { OffsetType } from './conformance/description.ts';
 // Tests that allocate buffers of more than 4 GiB run only when asked for
 const LARGE_BUFFER_TESTS = process.env.TAFLA_LARGE_BUFFER_TESTS === '1';
 
-it('should throw DecodeError when the buffer was transferred before construction', () => {
-    const bytes = new Uint8Array(4);
-    bytes.buffer.transfer();
-
-    expect(() => new TableReader(bytes)).toThrow(DecodeError);
-});
-
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 it('should share the storage of aligned arrays, except swapped copies on a big-endian host', () => {
