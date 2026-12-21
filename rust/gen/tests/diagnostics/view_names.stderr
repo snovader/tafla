@@ -26,7 +26,7 @@ error: `values_view` clashes with the view of `values`
   --> view_names.tafla:14:5
    |
 14 |     values_view: uint8;
-   |     ^^^^^^^^^^^ Java's generated code reads `values` in place with `valuesView()`
+   |     ^^^^^^^^^^^ Java, TypeScript and JavaScript read `values` in place with `valuesView()`
 
 error: `children_view` clashes with the view of `children`
   --> view_names.tafla:19:5
@@ -45,3 +45,27 @@ error: `PointArray` clashes with the view of an array of `Point`
    |
 32 | struct PointArray {
    |        ^^^^^^^^^^ the generated code declares `PointArray` to read an array of `Point` lazily
+
+error: the presence method of `values_view` clashes with the view of `has_values`
+  --> view_names.tafla:44:5
+   |
+44 |     values_view: int16? = 0;
+   |     ^^^^^^^^^^^ both methods are `hasValuesView()`
+
+error: the presence method of `a1_view` clashes with the view of `has_a_1`
+  --> view_names.tafla:45:5
+   |
+45 |     a1_view: uint32?;
+   |     ^^^^^^^ both methods are `hasA1View()`
+
+error: the presence method of `view` clashes with the view of `has`
+  --> view_names.tafla:48:5
+   |
+48 |     view: bool?;
+   |     ^^^^ both methods are `hasView()`
+
+error: `bytes_view` clashes with the view of `bytes`
+  --> view_names.tafla:51:5
+   |
+51 |     bytes_view: string;
+   |     ^^^^^^^^^^ Java's generated code reads `bytes` in place with `bytesView()`

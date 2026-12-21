@@ -26,6 +26,12 @@ first commits, for code built from its source before the release.
 - `pages: [Page] (aligned)` aligns each page so its arrays can be read in
   place when the message is aligned. Vectors without `aligned` keep their
   bytes. These features need the matching runtime changes in this release.
+- TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
+  scalars. The view reads the count once and individual elements without
+  copying an unaligned array. A missing field has no view. These getters
+  require the runtime's typed views. The checker also rejects a presence
+  method that would clash with a view, such as `hasValuesView()` for
+  `values_view: int16?` beside `has_values: [uint32]`.
 - Optional fields, `name: string?`, which a writer may leave out, and fields
   appended by a later version of a message or revision of a table,
   `label: string (since: 2)`, whose getters return `undefined` for a table
@@ -292,6 +298,11 @@ first commits, for code built from its source before the release.
   `ReserveFixedVector()`.
 - Python message constructors and `read_values()` omit the layout argument
   to `TableReader` for messages with 32-bit offsets and no header.
+- Generated C# copies arrays of nonempty structs of equally wide ordinary
+  integers and floats as bytes on little-endian hosts. These array elements
+  have explicit field offsets and size. Their `ToArray()` can share an
+  empty result. Structs with bools, float16s, enums, mixed widths or nested
+  structs keep their field-by-field conversion.
 - C# readers use the default `TableReader` constructor for messages with
   `uint32` offsets and no length or version in their header.
 - The C# that tafla-gen generates for a message with strings of its own
@@ -673,6 +684,10 @@ first commits, for code built from its source before the release.
   `Uint32FieldOffset()`, which the compiler inlines, at the slot of each
   field, rather than through `TableReader.FieldOffset()` or `RootOffset()`, so
   that a getter is one call rather than two.
+- Generated Go writes a message with 2 to 32 trailing required strings
+  after zero or more fixed fields in the default layout with `AppendTable()`.
+  One loop counts the strings' bytes and another writes them into new or
+  reused storage.
 - Generated Go readers share one return through `checkedFields()` in each
   `Fields()` method. This shrinks the compiled code for the bounds and read
   checks while preserving the error of the first invalid field.

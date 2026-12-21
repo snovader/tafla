@@ -27,6 +27,7 @@ import (
 	"github.com/snovader/tafla/go/tests/generated/layouts"
 	"github.com/snovader/tafla/go/tests/generated/shapes"
 	"github.com/snovader/tafla/go/tests/internal/tables"
+	"github.com/snovader/tafla/go/tests/stringfields"
 	"pgregory.net/rapid"
 )
 
@@ -97,7 +98,7 @@ func versioned[R any, F writer](
 	}
 }
 
-// messages are every message of the example schemas
+// messages are the messages of the example schemas and the Go writer fixture
 var messages = []message{
 	unversioned[shapes.Point, shapes.PointFields]("shapes.Point", tafla.Uint32, false, shapes.NewPoint),
 	versioned[shapes.Document, shapes.DocumentFields](
@@ -142,6 +143,9 @@ var messages = []message{
 	unversioned[fixedfields.Label, fixedfields.LabelFields]("fixed_fields.Label", tafla.Uint32, false, fixedfields.NewLabel),
 	unversioned[fixedfields.Span, fixedfields.SpanFields]("fixed_fields.Span", tafla.Uint32, false, fixedfields.NewSpan),
 	unversioned[fixedfields.Series, fixedfields.SeriesFields]("fixed_fields.Series", tafla.Uint16, false, fixedfields.NewSeries),
+
+	// Two required strings after a fixed prefix, from tests/string_fields.tafla
+	unversioned[stringfields.Label, stringfields.LabelFields]("string_fields.Label", tafla.Uint32, false, stringfields.NewLabel),
 }
 
 // structs are every struct of the example schemas, with their sizes and

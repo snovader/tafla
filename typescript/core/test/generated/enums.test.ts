@@ -33,6 +33,22 @@ describe.each(TARGETS)('%s', target => {
         }
     );
 
+    it.prop([ENUMS_FIELDS])(
+        'should read named and unnamed integers from an array of enums by index',
+        fields => {
+            const enums = new allTypes.Enums(allTypes.Enums.serialize(fields));
+            const units = enums.unitsView();
+            const masks = enums.masksView();
+
+            for (const [index, unit] of enums.units().entries()) {
+                expect(units.get(index)).toBe(unit);
+            }
+            for (const [index, mask] of enums.masks().entries()) {
+                expect(masks.get(index)).toBe(mask);
+            }
+        }
+    );
+
     it.prop([ENUMS_FIELDS, SCALAR_VALUES.uint8])(
         'should read any byte of an enum of uint8 as its value',
         (fields, byte) => {

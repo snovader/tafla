@@ -547,10 +547,11 @@ which [Lists of strings](#lists-of-strings) times:
 - **tafla-gen**'s code of the repository's `benchmarks/schemas/strings.tafla`,
   which every strings suite shares, in `generated/strings/`, writes
   the same table from its generated fields, which the codec creates in each
-  call, with `MarshalBinary()`, which counts it with a `TableSizer` and writes
-  it with a `TableWriter` into bytes of its exact length, and reads it whole,
-  with the generated `Fields()`, which reads each string as `GetString()`
-  does. Both write the same bytes, which the tests check.
+  call. `MarshalBinary()` counts the strings together, then writes their
+  offsets, counts and bytes in a loop into the exact space that
+  `AppendTable()` returns. The generated `Fields()` reads the whole table,
+  each string as `GetString()` does. The tests check that both codecs write
+  the same bytes.
 - **FlatBuffers** writes a vector of strings with `CreateString()`, from a
   new `Builder`, with the functions that `flatc --go` generates from
   `schemas/strings.fbs`, `table Strings { items: [string]; }`, and reads each

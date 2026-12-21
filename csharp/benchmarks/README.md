@@ -161,8 +161,9 @@ comparisons use their counterparts:
   fields but its string the schema fixes, it lays out whole, into bytes
   from `TableWriter.CreateTableBytes()`, and the others it counts with a
   `TableSizer` and writes with a `TableWriter`, the vector's items, each a
-  table of fixed size, whole, and the structs straight into the table. The
-  record's and the documents' strings it encodes once, into the thread's
+  table of fixed size, whole, and the structs straight into the table.
+  On little-endian hosts it copies the array of generated triples as bytes.
+  The record's and the documents' strings it encodes once, into the thread's
   `StringScratch`, which gives their lengths, and copies into the table. It
   takes the workloads' types, as the other codecs do, so it creates the
   generated fields from them in each call, the vector's items and the

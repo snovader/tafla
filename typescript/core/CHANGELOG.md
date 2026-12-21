@@ -20,6 +20,11 @@ repository's first commits, for code built from its source before the release.
 - A headerless builder can write directly into a parent of another offset type.
   Generated readers can bound an item of a different offset type and its nested
   fields by the item's end.
+- Typed views such as `Float32View` read individual elements of multibyte scalar
+  arrays without copying unaligned bytes. `length()` returns the checked count
+  and `get(index)` reads an element. `TableReader.offsetSize()` and
+  `getArrayLength(position, size)` give the offset width and the array length in
+  elements.
 - `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
   into the start of bytes that hold the most that its fields may take, without a
   sizer, and its `finish(layout)`, which writes the header and returns the view
@@ -153,8 +158,7 @@ repository's first commits, for code built from its source before the release.
   writing aligned vectors are named exports. Bundlers can omit them when the
   generated code doesn't use them. `TableBuilder` still supports both choices at
   run time. Regenerate code using either feature with the matching tafla-gen.
-- `TableReader.offsetSize()` gives the width of the reader's slots in bytes.
-  `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
+- `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
   `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
   table's field against the end of its item using the table's offset type.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the

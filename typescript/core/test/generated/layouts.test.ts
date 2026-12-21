@@ -16,6 +16,18 @@ const UINT16_OFFSETS_SIZED = messageNamed('layouts.Uint16OffsetsSized');
 describe('TypeScript', () => {
     const layouts = SCHEMAS.layouts.TypeScript;
 
+    it('should find array elements after counts of each offset size', () => {
+        const fields = { id: 0, name: '', values: [9, 0xffff] };
+        for (const Message of [
+            layouts.Uint8OffsetsVersioned,
+            layouts.Uint16OffsetsSized,
+            layouts.Uint32OffsetsSized
+        ]) {
+            const message = new Message(Message.serialize(fields));
+            expect(message.valuesView().get(1)).toBe(0xffff);
+        }
+    });
+
     it('should write the longest table that uint16 offsets address, and throw RangeError for a longer one', () => {
         // The table's length, 3 offsets, the id, an empty string's length and
         // the array's count take 16 bytes, which leave 65,519 for 32,759
@@ -50,13 +62,17 @@ describe('TypeScript', () => {
 
         const pages = new layouts.Batch(expected).pages();
         expect(pages.get(0).values()).toStrictEqual(new Float64Array([1.5]));
-        expect(pages.get(1).children()?.get(0).values()).toStrictEqual(new Float64Array([-2]));
+        expect(pages.get(0).valuesView().get(0)).toBe(1.5);
+        const child = pages.get(1).children()?.get(0);
+        expect(child?.values()).toStrictEqual(new Float64Array([-2]));
+        expect(child?.valuesView().get(0)).toBe(-2);
     });
 
     it('should bound a narrower page by its end and read a page of its parent’s offset type in place', async () => {
         const file = new URL('invalid/aligned-page-cut-short.bin', SUITE_DIRECTORY);
         const pages = new layouts.Batch(await readFile(file)).pages();
         expect(() => pages.get(0).values()).toThrow(DecodeError);
+        expect(() => pages.get(0).valuesView()).toThrow(DecodeError);
 
         const bytes = layouts.SmallBatch.serialize({
             first: { values: [] },
@@ -64,9 +80,9 @@ describe('TypeScript', () => {
         });
         // The vector count and item end take two bytes, then eight up to the array elements.
         bytes[bytes[1] + 1] = 2 + 8;
-        expect(new layouts.SmallBatch(bytes).pages().get(0).values()).toStrictEqual(
-            new Float64Array([1.5])
-        );
+        const page = new layouts.SmallBatch(bytes).pages().get(0);
+        expect(page.values()).toStrictEqual(new Float64Array([1.5]));
+        expect(page.valuesView().get(0)).toBe(1.5);
     });
 
     it('should read an earlier revision of a page from its first offset', () => {

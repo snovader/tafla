@@ -82,6 +82,8 @@ jobs:
               - "cpp/tests/generated/*/**"
               - "csharp/tests/Tafla.Generated/*/**"
               - "go/tests/generated/*/**"
+              - "go/tests/string_fields.tafla"
+              - "go/tests/stringfields/**"
               - "java/core/src/test/java/io/github/snovader/tafla/test/generated/*/**"
               - "python/core/tests/generated/*/**"
               - "swift/Tests/Generated/*/**"
@@ -94,6 +96,8 @@ jobs:
               - "csharp/tests/names/**"
               - "csharp/tests/cursor.tafla"
               - "csharp/tests/cursor/**"
+              - "csharp/tests/struct_arrays.tafla"
+              - "csharp/tests/struct_arrays/**"
               # The code of tests/fixed_vectors.tafla that the Go and C# tests
               # run, which tests/fixed_vectors.rs checks
               - "go/tests/fixedvectors/**"

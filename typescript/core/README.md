@@ -58,6 +58,19 @@ it first. The table's arrays are aligned from its start, so bytes that start at
 an offset of their `ArrayBuffer` that isn't a multiple of 8 make readers copy
 the arrays that are then unaligned, as for any bytes received at such an offset.
 
+For the length or a few elements of a multibyte scalar array, take a view such
+as `new Float32View(reader, position)`. The view checks once that the count and
+the entire array fit, even on unaligned input. Its `length()` returns the number
+of elements and `get(index)` reads one in place. An index outside the array or
+one that isn't an integer throws `RangeError`. Invalid bytes throw
+`DecodeError`. The views of 16-, 32- and 64-bit signed integers, unsigned
+integers and floats take the same arguments.
+
+Keep the view only as long as needed. It retains the reader and its buffer, and
+its count belongs to the table it was created from. Take a new view after
+rewriting the table. To read many elements, take the typed array once with
+`getFloat32Array(position)`.
+
 `TableWriter` is the target of the generated code, whose calls follow from the
 schema, so it doesn't check them again. Its contract:
 

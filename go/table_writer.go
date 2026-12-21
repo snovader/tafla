@@ -155,11 +155,9 @@ func (s *TableSizer) AppendWriter(dst []byte) (TableWriter, error) {
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
-// generator. The generator lays out a table this way, without a [TableSizer]
-// and a [TableWriter], for a message of fields whose sizes the schema fixes
-// and a string after them. Only such a table's last field can make it too
-// long, so AppendTable fails with TooLong, naming its last field, if length
-// is past what the layout's offset type addresses. It fails with
+// generator. Like [TableSizer.ByteLength], AppendTable fails with TooLong,
+// naming the last field, if length is past what the layout's offset type
+// addresses or an int holds. It fails with
 // VersionTooLarge or HeaderTooLong and panics as [NewTableSizer] does, and
 // panics if length is shorter than the header.
 func AppendTable(dst []byte, fields int, layout TableLayout, length uint64) (whole, table []byte, err error) {

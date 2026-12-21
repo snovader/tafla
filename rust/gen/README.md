@@ -380,9 +380,12 @@ or read its tables, or a target couldn't generate its code:
   declarations: `New<Message>`, which reads it, a versioned message's
   `<Message>VersionOf` and `<Message>FormatVersion`, and the
   `<Message>FirstVersion` of one that reads earlier versions.
-- A field can't take the name of the view of a vector or an array of structs
-  beside it, `<field>_view`, in `camelCase` too, nor that of the view of an
-  array of scalars, which Java declares, and a declaration can't take
+- A field or a scalar's presence method can't take the name of the view
+  of a vector or an array of structs beside it, `<field>_view`, in
+  `camelCase` too. The same applies to the views of scalar arrays in Java
+  and, for multibyte elements, TypeScript and JavaScript. For example,
+  `has_values: [uint32]` beside `values_view: int16?` would give two
+  `hasValuesView()` methods. A declaration can't take
   the name of a view that the schema's vectors and arrays of structs need,
   `<Table>Vector` or `<Struct>Array`, nor another declaration's
   `<Name>Fields`, which the generated code below declares, nor a message's
@@ -461,7 +464,12 @@ fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
 whole, and a message of only those fields and a string after them is
 written into the bytes that the runtime's `AppendTable()` returns, without a
-sizer and a writer. C++ writes such a message whole too, each field at a
+sizer and a writer. In the default layout, 2 to 32 required strings can
+follow zero or more fixed fields. The writer counts their bytes together
+and writes their offsets, counts and bytes in a loop. The limit bounds the
+string headers on the stack to 512 bytes on 64-bit hosts.
+
+C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
 `serialize_into()`, the start of the given bytes, which the runtime's
 `room_for_table()` checks hold it, and copies the string with its
@@ -643,6 +651,25 @@ bytes holds integers; the generated code never calls the enum, which would
 reject an integer that it doesn't name.
 
 ### Views
+
+In TypeScript and JavaScript, an array of multibyte scalars such as
+`values: [float32]` has `valuesView()` beside `values()`. This also applies
+to enums with a multibyte integer type. Use the view for the number of
+elements or a few reads without copying the array, even when the bytes
+are unaligned. Use the typed array from `values()` for a scan.
+
+```ts
+const values = message.valuesView();
+if (values != null && values.length() > 0) {
+    return values.get(values.length() - 1);
+}
+```
+
+Both getters return `undefined` for an absent field. A present empty array
+has a view of length zero. The view checks that the entire array fits when
+it's created and throws `DecodeError` if it doesn't. Its `get(index)`
+throws `RangeError` for a non-integer or out-of-range index. It keeps its
+reader alive, so take a new view after rewriting the bytes.
 
 A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code
@@ -965,6 +992,13 @@ is shorter than it, `Write(Span<byte>)`, `Serialize()` and
 `SerializeArray()`. The view of an array of structs is a `ref struct` over
 its bytes, as an array of scalars is a `ReadOnlySpan<T>`, and its
 `ToArray()` reads every struct.
+
+For an array of nonempty structs of equally wide integer or floating-point
+scalars, C# gives the struct its wire size and each field its wire offset.
+On little-endian hosts, a writer can then copy the structs as bytes, and
+`ToArray()` copies the bytes into a new, aligned array. An empty result
+may be shared. The wire bytes may be unaligned. Bools, float16s, enums, nested structs, mixed widths and
+big-endian hosts keep the field-by-field conversion.
 
 ### Writing into reused bytes
 
@@ -1634,6 +1668,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   scalars through more than 1,024 fields and chains of tables or structs
   more than 64 deep fail with errors that point at them, and the command writes and prints what the library generates and
   finds.
+- `tests/go_strings.rs` checks the Go writers on either side of the
+  trailing string limit and the code generated from `go/tests/string_fields.tafla`
+  in `go/tests/stringfields`. The Go suite runs the message properties on it.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in
@@ -1665,9 +1702,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs` checks the C# generated from two schemas in
+- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
   `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
-  that would clash and `cursor.tafla` for vectors of strings.
+  that would clash, `cursor.tafla` for vectors of strings and
+  `struct_arrays.tafla` for arrays of structs of different layouts.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
