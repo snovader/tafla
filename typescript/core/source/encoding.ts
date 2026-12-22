@@ -268,6 +268,18 @@ export function decodeShortUtf8(
     }
 
     if (length <= TINY_STRING) {
+        // Handle 0 and 1 here. Even after removing those cases,
+        // decodeTinyAscii() exceeds V8's 460-byte inlining limit on Node 26.
+        if (!length) {
+            return '';
+        }
+
+        // A single UTF-8 byte is valid only for ASCII.
+        if (length === 1) {
+            const value = bytes[start];
+            return value < 0x80 ? String.fromCharCode(value) : undefined;
+        }
+
         const ascii = decodeTinyAscii(bytes, start, length);
         if (ascii !== undefined) {
             return ascii;
@@ -278,21 +290,18 @@ export function decodeShortUtf8(
 }
 
 /**
- * Reads the `length` bytes from `start` in `bytes`, up to
- * {@link TINY_STRING}, as a string when they're ASCII, from the arguments of
- * one `String.fromCharCode()`, which takes less time than an array of them:
- * `TableReader` read tables of 16 empty strings in 0.75–0.79 times the time
- * of `decodeShortAscii()`'s array, and of 16 strings of 8 characters in
- * 0.74–0.86, in Node 24, 26 and 27. It's more than the 460 bytes of bytecode
- * that V8 inlines, so it stays a call from `decodeShortUtf8()`.
+ * Reads 2 to {@link TINY_STRING} bytes from `start` as ASCII, or
+ * returns `undefined` for a byte outside ASCII. Passing the bytes directly
+ * to `fromCharCode()` took 0.74–0.86 times as long as passing an array for
+ * tables of 16 strings of 8 bytes on Node 24, 26 and 27.
  */
 function decodeTinyAscii(
     bytes: Uint8Array,
     start: number,
     length: number
 ): string | undefined {
-    let bits = 0;
-    for (let i = 0; i < length; i++) {
+    let bits = bytes[start] | bytes[start + 1];
+    for (let i = 2; i < length; i++) {
         bits |= bytes[start + i];
     }
 
@@ -300,17 +309,12 @@ function decodeTinyAscii(
         return undefined;
     }
 
-    // Loaded once, rather than at each call, which made this function 535
-    // bytes of bytecode rather than 470 in Node 26, and 530 rather than 465
-    // in Node 24 and 27
+    // Loading fromCharCode once cut this function from 528 to 473 bytes
+    // of bytecode on Node 26 and from 523 to 468 on Node 24 and 27.
     const fromCharCode = String.fromCharCode;
     const b = bytes;
     const s = start;
     switch (length) {
-        case 0:
-            return '';
-        case 1:
-            return fromCharCode(b[s]);
         case 2:
             return fromCharCode(b[s], b[s + 1]);
         case 3:

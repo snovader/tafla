@@ -256,6 +256,8 @@ repository's first commits, for code built from its source before the release.
   0.158 in Node 27, and the document of 100 rows in 0.222 µs rather than 0.261
   in Node 26. A string of 32 bytes that ends in a character outside ASCII takes
   about 37 ns longer, and one that starts with one 8 ns.
+- Empty strings and one-byte ASCII strings take less time to read. The ASCII
+  scan for 2 to 8 bytes starts with the first two bytes.
 - Short strings with characters outside ASCII, ASCII strings of up to 8 bytes,
   and long strings take less time to read, write and count, with the same
   strings, bytes and errors as before. `TableReader.getString()` reads up to 32
