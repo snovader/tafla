@@ -172,36 +172,42 @@ it.each([4, 7])('should reject a second vector end of %i outside the item range'
 // A buffer of many tables can hold a table past 4 GiB, whose positions don't
 // fit in 32 bits, though its own offsets do
 test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger buffer', () => {
-    const builder = new TableBuilder(1);
-    builder.setVector([new Uint8Array([1]), new Uint8Array([2, 3])]);
-    const table = builder.finalize();
     const position = 2 ** 32;
+    const items = [Uint8Array.of(1), Uint8Array.of(2, 3)];
 
-    // Allocated zeroed, so the bytes before the table take no memory
-    // until they're written
-    const bytes = new Uint8Array(position + table.bytes().length);
-    bytes.set(table.bytes(), position);
+    // One field offset, a count, two ends and three bytes of data. Reuse
+    // the same allocation and leave the pages before the table untouched.
+    const storage = new Uint8Array(position + 4 * 4 + 3);
 
-    const reader = new TableReader(bytes);
-    const vector = position + table.rootOffset(0);
-    // The count and the two ends, after the vector at 4
-    const expected = [position + 16, position + 17];
+    for (const offsetType of OFFSET_TYPES) {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(1, layout);
+        builder.setVector(items);
+        const table = builder.bytes();
+        const bytes = storage.subarray(0, position + table.length);
+        bytes.set(table, position);
 
-    expect(reader.getVectorOffsets(vector)).toStrictEqual(expected);
-    expect([0, 1].map(index => reader.getVectorOffset(vector, index))).toStrictEqual(expected);
-    expect([0, 1].map(index => reader.getVectorItemOffset(vector, 2, index))).toStrictEqual(
-        expected
-    );
-    expect(getVectorItemBounds(reader, vector, 2, 0)).toStrictEqual({
-        start: expected[0],
-        end: expected[1]
-    });
-    expect(getVectorItemEnd(reader, vector, 1, expected[1])).toBe(bytes.length);
-    expect(fieldOffset32(reader, position, 0, bytes.length, 4)).toBe(vector);
-    expect(reader.getVectorItemBytes(vector)).toStrictEqual([
-        new Uint8Array([1]),
-        new Uint8Array([2, 3])
-    ]);
+        const reader = new TableReader(bytes, layout);
+        const size = layout.offsetSize();
+        const vector = position + size;
+        const first = position + 4 * size;
+        const second = first + 1;
+        const field = FIELD_OFFSETS[offsetType];
+        const bounds = [
+            { start: first, end: second },
+            { start: second, end: bytes.length }
+        ];
+
+        expect(field(reader, position, 0, bytes.length, size)).toBe(vector);
+        expect(reader.getVectorOffsets(vector)).toStrictEqual([first, second]);
+        for (const [index, { start, end }] of bounds.entries()) {
+            expect(reader.getVectorOffset(vector, index)).toBe(start);
+            expect(reader.getVectorItemOffset(vector, 2, index)).toBe(start);
+            expect(getVectorItemBounds(reader, vector, 2, index)).toStrictEqual({ start, end });
+            expect(getVectorItemEnd(reader, vector, index, start)).toBe(end);
+        }
+        expect(reader.getVectorItemBytes(vector)).toStrictEqual(items);
+    }
 });
 
 describe('versioned tables', () => {
