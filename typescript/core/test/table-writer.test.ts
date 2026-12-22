@@ -633,6 +633,30 @@ describe('bytes that are part of a larger buffer', () => {
         }
     );
 
+    it.prop([fc.constantFrom(...OFFSET_TYPES), SLICES])(
+        'should leave the writer and its target untouched when only the unpadded vector fits',
+        (offsetType, slice) => {
+            // The field offset, count and item end take three slots.
+            // No offset type puts the item on an eight-byte boundary.
+            const layout = TableLayout.create({ offsetType });
+            const builder = new TableBuilder(1, layout);
+            builder.setVector([new TableBuilder(0, layout)]);
+            const expected = builder.bytes();
+
+            const bytes = sliceOf(new Uint8Array(expected.length).fill(99), slice);
+            const writer = new TableWriter(bytes, 1, layout);
+            const before = new Uint8Array(bytes.buffer.slice(0));
+
+            expect(() => setVectorAligned(writer, 0, 1, 8)).toThrow(RangeError);
+            expect(new Uint8Array(bytes.buffer)).toStrictEqual(before);
+
+            const vector = writer.setVector(0, 1);
+            writer.endTable(writer.startTable(0));
+            writer.setItemEnd(vector, 0);
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    );
+
     it('should throw RangeError for an array past the slice before writing it', () => {
         const buffer = new Uint8Array(32).fill(99);
         const writer = new TableWriter(buffer.subarray(0, 8), 1);

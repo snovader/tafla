@@ -163,7 +163,11 @@ repository's first commits, for code built from its source before the release.
 - `TableSizer` and `TableWriter` take an optional layout in `startTable()`. Save
   the parent's `offsetSize()` before the call. `endTableWithLayout()` checks the
   child's length and restores the parent's start and offset size. With the same
-  layout, `endTable()` leaves the offset size alone.
+  layout, `endTable()` leaves the offset size alone. Keeping the width change
+  out of that call lets V8 inline more scalar setters in some vector loops.
+- `setVectorAligned()` checks the space for padding and the vector header before
+  writing either. If they don't both fit, it throws `RangeError`. Ordinary
+  vectors use the same `TableWriter.setVector()` as before.
 - `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
   `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
   table's field against the end of its item using the table's offset type.

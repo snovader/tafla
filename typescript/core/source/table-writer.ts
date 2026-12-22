@@ -62,7 +62,10 @@ export function endTableWithLayout(
     layout: TableLayout
 ): void {
     assertAddressable(writer.tableLength(), layout);
-    writer.endTable(parent, parentSize);
+    // Even an optional width argument to endTable() made V8 inline
+    // fewer field setters in vectors whose items use the parent's width.
+    writer.endTable(parent);
+    writer.restoreOffsetSize(parentSize);
 }
 
 /**
@@ -70,8 +73,9 @@ export function endTableWithLayout(
  * The padding precedes the count, so readers find the first item just
  * after the ends as usual. An empty vector needs no padding.
  *
- * @throws {RangeError} If `count` isn't a non-negative integer or
- * `alignment` isn't 1, 2, 4 or 8.
+ * @throws {RangeError} If `count` isn't a non-negative integer,
+ * `alignment` isn't 1, 2, 4 or 8, or the padding, count and item ends
+ * don't fit. The writer writes none of them on failure.
  */
 export function setVectorAligned(
     writer: TableWriter,
@@ -81,14 +85,19 @@ export function setVectorAligned(
 ): number {
     assertCount(count);
     assertAlignment(alignment);
-    const first =
-        writer.tableLength() + vectorBytes(count, writer.offsetSize());
 
-    return writer.startVector(
-        index,
-        count,
-        count === 0 ? 0 : padding(first, alignment)
-    );
+    if (count !== 0) {
+        const header = vectorBytes(count, writer.offsetSize());
+        const pad = padding(writer.tableLength() + header, alignment);
+        if (pad) {
+            // Check both parts before changing the target. Keeping padding
+            // out of setVector also avoids slowing down ordinary vectors.
+            assertFits(writer.target(), writer.position() + pad + header);
+            writer.pad(pad);
+        }
+    }
+
+    return writer.setVector(index, count);
 }
 
 /**
@@ -324,15 +333,13 @@ export class TableSizer {
         return this._position - this._table;
     }
 
-    /** Ends a table started without an explicit layout. */
-    endTable(parent: number): void;
     /** @internal Restores the offset size after the child's length check. */
-    endTable(parent: number, parentSize: OffsetSize): void;
-    endTable(parent: number, parentSize?: OffsetSize): void {
-        if (parentSize) {
-            this._size = parentSize;
-        }
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
+    }
 
+    /** Ends a table started without an explicit layout. */
+    endTable(parent: number): void {
         this._table = parent;
     }
 
@@ -919,15 +926,13 @@ export class TableWriter {
         return this._position - this._table;
     }
 
-    /** Ends a table started without an explicit layout. */
-    endTable(parent: number): void;
     /** @internal Restores the offset size after the child's length check. */
-    endTable(parent: number, parentSize: OffsetSize): void;
-    endTable(parent: number, parentSize?: OffsetSize): void {
-        if (parentSize) {
-            this._size = parentSize;
-        }
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
+    }
 
+    /** Ends a table started without an explicit layout. */
+    endTable(parent: number): void {
         this._table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         this._slots = parent === 0 ? this._headerSize : parent;
@@ -1187,15 +1192,9 @@ export class TableWriter {
      */
     setVector(index: number, count: number): number {
         assertCount(count);
-        return this.startVector(index, count, 0);
-    }
-
-    /** @internal Starts a vector after `pad` bytes of padding. */
-    startVector(index: number, count: number, pad: number): number {
-        const vector = this._position + pad;
+        const vector = this._position;
         const end = vector + vectorBytes(count, this._size);
         assertFits(this._bytes, end);
-        this.pad(pad);
         this.#setOffset(index);
 
         this.#setLength(vector, count);
@@ -1430,6 +1429,11 @@ export class TableWriter {
         this._position = elements + byteLength;
     }
 
+    /** @internal The next write position from the start of `target()`. */
+    position(): number {
+        return this._position;
+    }
+
     /**
      * Writes `length` bytes of zero padding at the position, and moves past
      * them. The bytes needn't be new, so their padding is written rather
@@ -1451,18 +1455,21 @@ export class TableWriter {
         this._position = position + length;
     }
 
-    // Call setSlot directly. The extra call through #setLength made
-    // writing a vector of nested scalars about 8% slower in Node 26.
-    // Advance past a scalar here so the inlined setters share this step.
-    // Other fields advance the position separately.
-    #setOffset(index: number, scalarSize = 0): void {
+    // Only scalars advance here. Other fields advance separately. Adding
+    // zero for those fields or calling setSlot through #setLength slowed
+    // down writes of vectors of nested tables on Node 26.
+    #setOffset(index: number, scalarSize?: ElementSize): void {
+        const position = this._position;
         setSlot(
             this._bytes,
             this._slots + index * this._size,
             this._size,
-            this._position - this._table
+            position - this._table
         );
-        this._position += scalarSize;
+
+        if (scalarSize) {
+            this._position = position + scalarSize;
+        }
     }
 
     /**
