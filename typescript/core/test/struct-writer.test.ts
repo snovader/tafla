@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
@@ -133,6 +134,20 @@ it.prop([fc.array(FIELD_PAIRS, { maxLength: 8 })])(
         expect(second).toStrictEqual(littleEndian(seconds));
     }
 );
+
+it('should copy each struct written into a slice of a Node Buffer', () => {
+    const bytes = Buffer.alloc(4).subarray(1, 3);
+    const writer = new StructWriter(bytes);
+
+    writer.setUint16(0x0201);
+    const first = writer.bytes();
+    writer.setUint16(0x0403);
+    const second = writer.bytes();
+    bytes.fill(0);
+
+    expect([...first]).toStrictEqual([1, 2]);
+    expect([...second]).toStrictEqual([3, 4]);
+});
 
 it.prop([fc.array(FIELD_PAIRS, { minLength: 1, maxLength: 8 })])(
     'should write the next struct from the start after reset() discards an unfinished one',

@@ -408,6 +408,8 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StructWriter.bytes()` returns an independent copy when the writer uses a Node
+  `Buffer`. Reusing the writer used to change earlier results.
 - Constructing a `TableReader` with an already detached buffer throws a
   `DecodeError` of kind `'out-of-range'`, with the original `TypeError` as its
   `cause`.
