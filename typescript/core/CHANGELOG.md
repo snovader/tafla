@@ -171,6 +171,9 @@ repository's first commits, for code built from its source before the release.
 - `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
   `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
   table's field against the end of its item using the table's offset type.
+- `getVectorItemBounds()` handles an unreadable offset in the slot reader. This
+  speeds up indexed access on JavaScriptCore when several vector layouts share
+  the runtime. Missing ends still throw `DecodeError`.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

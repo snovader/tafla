@@ -52,6 +52,27 @@ it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError'
     expect(() => getVectorItemBounds(reader, reader.rootOffset(0), 2, index)).toThrow(error);
 });
 
+it.each(OFFSET_TYPES)(
+    'should distinguish a missing index from unreadable %s ends after a vector is detached',
+    offsetType => {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(1, layout);
+        builder.setVector([Uint8Array.of(1), Uint8Array.of(2)]);
+
+        const bytes = builder.bytes().slice();
+        const reader = new TableReader(bytes, layout);
+        const vector = reader.rootOffset(0);
+        const count = reader.getVectorLength(vector);
+        bytes.buffer.transfer();
+
+        expect(() => getVectorItemBounds(reader, vector, count, 0)).toThrow(DecodeError);
+        expect(() => getVectorItemBounds(reader, vector, count, 1)).toThrow(DecodeError);
+        expect(() => getVectorItemBounds(reader, vector, count, 2)).toThrow(
+            new RangeError(`Item 2 is outside the vector of 2 at ${vector}`)
+        );
+    }
+);
+
 it('should find each vector item from its ends, as reading every item finds it', () => {
     const builder = new TableBuilder(1);
     builder.setVector([new Uint8Array([1]), new Uint8Array(0), new Uint8Array([2, 3])]);
