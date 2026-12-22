@@ -347,6 +347,8 @@ struct Runs {
     items: Vec<bool>,
     /// Items and what they hold, which get `writeView()`
     viewed: Vec<bool>,
+    /// Whether a `writeView()` writes a float16, which needs `toFloat16Bits()`
+    float16: bool,
 }
 
 impl Runs {
@@ -367,9 +369,11 @@ impl Runs {
         // Structs and tables of fixed size hold neither themselves nor
         // anything but structs and such tables, and each is visited once
         let mut viewed = items.clone();
+        let mut float16 = false;
         let mut pending: Vec<usize> = (0..items.len()).filter(|&index| items[index]).collect();
         while let Some(index) = pending.pop() {
             for field in &schema.definition(index).fields {
+                float16 |= field.field_type == FieldType::Scalar(Scalar::Float16);
                 if let FieldType::Struct(nested) | FieldType::Table(nested) = field.field_type
                     && !viewed[nested]
                 {
@@ -379,7 +383,11 @@ impl Runs {
             }
         }
 
-        Self { items, viewed }
+        Self {
+            items,
+            viewed,
+            float16,
+        }
     }
 }
 
@@ -531,6 +539,9 @@ impl Generator<'_> {
         }
         if has_scratch {
             values.push("takeStringScratch".to_owned());
+        }
+        if self.runs.float16 {
+            values.push("toFloat16Bits".to_owned());
         }
         if has_whole_string {
             values.push("utf8Length".to_owned());
@@ -1648,6 +1659,16 @@ impl Generator<'_> {
     fn fixed_view_write(&self, field: &Field, position: Expr) -> Expr {
         let value = format!("fields.{}", identifier(&field.name));
         match field.field_type {
+            // DataView.setFloat16() can keep a NaN's sign and payload. Use
+            // the same bits as writeFloat16() and StructWriter.setFloat16().
+            FieldType::Scalar(Scalar::Float16) => call(
+                "view.setUint16",
+                vec![
+                    position,
+                    call("toFloat16Bits", vec![text(value)]),
+                    text("true"),
+                ],
+            ),
             FieldType::Scalar(scalar) => {
                 let mut arguments = vec![position, stored_value(scalar, &value)];
                 // A byte has no byte order

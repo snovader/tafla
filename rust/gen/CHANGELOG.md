@@ -881,6 +881,10 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Generated TypeScript and JavaScript write every float16 NaN as `0x7e00`
+  in arrays of structs and vectors of fixed-size tables, including nested
+  fields. The `DataView` used for long runs could keep a sign or payload.
+  Regenerate with a runtime that exports `toFloat16Bits()`.
 - Generated Rust puts the `{` of a method whose parameters lie on lines of
   their own on a line of its own when the line of its result is wider than
   rustfmt allows it to share, as for the `iter()` of a vector of a table

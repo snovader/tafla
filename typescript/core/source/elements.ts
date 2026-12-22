@@ -137,7 +137,7 @@ export function setFloat16Elements(
 /**
  * Replaces the bits of each NaN among the `count` float16s at `byteOffset`
  * in `buffer`, which is a multiple of 2, in the host's byte order, with the
- * quiet NaN's, 0x7e00, as `float16Bits()` writes a NaN.
+ * quiet NaN's, 0x7e00, as `toFloat16Bits()` writes a NaN.
  *
  * Few arrays hold a NaN, so the float16s are first searched two at a time,
  * as 32-bit words, for an exponent of all ones, which a NaN and an infinity
