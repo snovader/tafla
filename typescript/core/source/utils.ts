@@ -22,15 +22,19 @@ import type { ElementSize } from './types.ts';
 // offsets, such as structs and stream frames, that aren't worth a TableReader.
 // Each throws a DecodeError if the value doesn't lie within `bytes`.
 
-const int32s = new Int32Array(1);
-// Marked as a whole, as IS_LITTLE_ENDIAN is, for its read of .buffer
-const float32s = /* @__PURE__ */ (() => new Float32Array(int32s.buffer))();
+// The bytes through which the floating-point and 64-bit reads below convert a
+// value, each of which sets the bits that it then reads. The writes in
+// `scalars.ts` have bytes of their own.
+const bits = new ArrayBuffer(SIZEOF_64);
+// A float32's bits are set and read in the host's byte order
+const int32s = /* @__PURE__ */ new Int32Array(bits);
+const float32s = /* @__PURE__ */ new Float32Array(bits);
 // A 64-bit value's words are set little-endian, whatever the host's byte
 // order, and the value read from them. Adding an int64's words as bigints
 // allocates each of them, and took 26 ns a read rather than 5 to 10 in
 // Node 26. The build inlines read64() so each read sets the words itself.
 // Sharing that work in a runtime call made readFloat64() take 6% longer.
-const words64 = new DataView(new ArrayBuffer(SIZEOF_64));
+const words64 = /* @__PURE__ */ new DataView(bits);
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
     return (readUint8(bytes, offset) << 24) >> 24;
