@@ -56,13 +56,12 @@ const ENTRIES: Record<string, Entry> = {
 
 /**
  * The largest share of the bundle of every export that the bundle of each
- * reading entry takes. They take 11% for `readUint32` and 35% for
- * `TableReader`, and 41% and 64% when they keep `TableWriter`, as they did
- * while a static block of the class assigned the package's writes into its
- * fields, which kept the class and every write that it calls.
+ * reading entry takes. `readUint32` takes about 2.5%, up to 10% if the
+ * default layout and string setup stay in the bundle. `TableReader` takes
+ * about 33%, up to 64% if it keeps `TableWriter` and all its writes.
  */
 const MAX_SHARES = new Map([
-    ['readUint32', 0.25],
+    ['readUint32', 0.04],
     ['TableReader', 0.5]
 ]);
 

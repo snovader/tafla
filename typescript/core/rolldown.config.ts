@@ -16,10 +16,10 @@ import { inlineFunctions } from 'rolldown-plugin-inline-functions';
  * V8 also keeps a module's source text on its heap for as long as the module
  * lives, at two bytes per character if any character is outside Latin-1.
  * Comments were nearly half of the bundle, and a few en dashes in them made
- * every character take two bytes, so the bundle leaves its comments out. The
- * declarations keep the JSDoc. The `@__PURE__` annotations go too, and
- * rolldown tree-shakes a consumer's imports from the bundle to the same code
- * without them.
+ * every character take two bytes. Keep the JSDoc in the declarations and
+ * only the annotations in the bundle. Without `@__PURE__`, even a consumer
+ * of readUint32() keeps TableLayout.DEFAULT and the Buffer probes, and
+ * with them the code for creating layouts and detecting Node's methods.
  */
 export function bundleOptions(file: string): BuildOptions {
     return {
@@ -36,7 +36,11 @@ export function bundleOptions(file: string): BuildOptions {
         // As `tsconfig.dist.json` compiles the declarations
         transform: { target: 'es2022' },
         optimization: { inlineConst: { mode: 'all', pass: 1 } },
-        output: { file, format: 'esm', comments: false }
+        output: {
+            file,
+            format: 'esm',
+            comments: { annotation: true, legal: false, jsdoc: false }
+        }
     };
 }
 
