@@ -30,6 +30,35 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
 });
 
+it.each(['uint8', 'uint16', 'uint32'] as const)(
+    'should read a nested %s field offset relative to its table and report a truncated slot',
+    offsetType => {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(1, layout);
+        builder.setTableInPlace(2, table => {
+            table.setUint8(1);
+            table.setUint8(2);
+        });
+
+        const bytes = sliceOf(builder.bytes(), { byteOffset: 3, fill: 0 });
+        const reader = new TableReader(bytes, layout);
+        const table = reader.rootOffset(0);
+        const size = layout.offsetSize();
+        expect(reader.fieldOffset(table, 1)).toBe(table + 2 * size + 1);
+
+        const position = table + size;
+        const available = position + size - 1;
+        const short = new TableReader(bytes.subarray(0, available), layout);
+        const read = (): number => short.fieldOffset(table, 1);
+        expect(read).toThrow(DecodeError);
+        expect(read).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position, byteLength: size, available }
+            })
+        );
+    }
+);
+
 it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError', index => {
     const builder = new TableBuilder(1);
     builder.setVector([new Uint8Array([1]), new Uint8Array([2, 3])]);
