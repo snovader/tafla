@@ -239,6 +239,8 @@ repository's first commits, for code built from its source before the release.
   `getVectorLength()` and `getVectorItemOffset()` check a vector's ends with one
   comparison, which takes the vector's position to be an integer, as
   `rootOffset()` and `fieldOffset()` find it.
+- Reading a string of up to 32 bytes with characters outside ASCII reuses space
+  for its UTF-16 code units across reads, saving an array per string.
 - `TableReader.getString()` reads a string of up to 32 bytes of ASCII a byte at
   a time, without a view of its bytes or a `TextDecoder`, and any other string
   with the fatal decoder as before, so it reads the same strings and throws the

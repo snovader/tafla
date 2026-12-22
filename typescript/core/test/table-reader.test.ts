@@ -196,6 +196,25 @@ describe('strings', () => {
         }
     );
 
+    it('should read strings of different lengths in turn, including after a truncated character', () => {
+        const long = encoder.encode(`é${'a'.repeat(30)}`);
+        const cut = Uint8Array.of(...long.subarray(0, 29), 0xf0, 0x9f, 0x98);
+        const sequences = [
+            long,
+            encoder.encode('🙂'),
+            encoder.encode('ø'),
+            cut,
+            encoder.encode('a界b'),
+            encoder.encode('\uFEFF'),
+            encoder.encode('🙂'.repeat(8)),
+            encoder.encode('aé\0')
+        ];
+
+        for (const bytes of sequences) {
+            expectDecoded(readString(bytes), bytes);
+        }
+    });
+
     it.prop([fc.oneof(ASCII, UTF8, BYTES, ASCII_AND_A_BYTE), SLICES])(
         'should read a uint32-prefixed string directly from a slice as a fatal UTF-8 decoder does',
         (bytes, slice) => {

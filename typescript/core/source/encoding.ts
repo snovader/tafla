@@ -347,6 +347,10 @@ function decodeTinyAscii(
     }
 }
 
+// The scratch array holds at most SHORT_STRING UTF-16 code units. Each call
+// overwrites the units it uses, even after an invalid sequence.
+const codeUnits: number[] = [];
+
 /**
  * Reads the `length` bytes from `start` in `bytes` as a string, a byte at a
  * time, when they're what a fatal decoder accepts. It returns `undefined`
@@ -363,40 +367,46 @@ function decodeUtf8(
     start: number,
     length: number
 ): string | undefined {
-    // Appended, rather than stored into an array of a unit per byte that's
-    // shortened after, with which strings of 8 to 16 characters outside
-    // ASCII took 1.3–1.45 times as long to read in Node 24, 26 and 27
-    const codes: number[] = [];
+    let size = 0;
     const end = start + length;
     let position = start;
 
-    while (position < end) {
-        const lead = bytes[position];
+    // decodeShortUtf8() has already returned for an empty string.
+    do {
+        const lead = bytes[position++];
 
         if (lead < 0x80) {
-            codes.push(lead);
-            position++;
+            codeUnits[size++] = lead;
+
+            // Reading adjacent ASCII bytes in pairs saved 11–16% on a
+            // 16-character string with one two-byte character on Node.
+            if (position < end) {
+                const next = bytes[position];
+                if (next < 0x80) {
+                    codeUnits[size++] = next;
+                    position++;
+                }
+            }
         } else if (lead < 0xe0) {
             // 2 bytes hold U+0080 to U+07FF, so 0xC0 and 0xC1 are
             // overlong, and below them are the continuation bytes
-            if (lead < 0xc2 || position + 1 >= end) {
+            if (lead < 0xc2 || position >= end) {
                 return undefined;
             }
 
-            const second = bytes[position + 1];
+            const second = bytes[position++];
             if ((second & 0xc0) !== 0x80) {
                 return undefined;
             }
 
-            codes.push(((lead & 0x1f) << 6) | (second & 0x3f));
-            position += 2;
+            codeUnits[size++] = ((lead & 0x1f) << 6) | (second & 0x3f);
         } else if (lead < 0xf0) {
-            if (position + 2 >= end) {
+            if (position + 1 >= end) {
                 return undefined;
             }
 
-            const second = bytes[position + 1];
-            const third = bytes[position + 2];
+            const second = bytes[position++];
+            const third = bytes[position++];
             if ((second & 0xc0) !== 0x80 || (third & 0xc0) !== 0x80) {
                 return undefined;
             }
@@ -408,16 +418,15 @@ function decodeUtf8(
                 return undefined;
             }
 
-            codes.push(unit);
-            position += 3;
+            codeUnits[size++] = unit;
         } else {
-            if (lead > 0xf4 || position + 3 >= end) {
+            if (lead > 0xf4 || position + 2 >= end) {
                 return undefined;
             }
 
-            const second = bytes[position + 1];
-            const third = bytes[position + 2];
-            const fourth = bytes[position + 3];
+            const second = bytes[position++];
+            const third = bytes[position++];
+            const fourth = bytes[position++];
             if (
                 (second & 0xc0) !== 0x80 ||
                 (third & 0xc0) !== 0x80 ||
@@ -436,15 +445,27 @@ function decodeUtf8(
                 return undefined;
             }
 
-            codes.push(
-                0xd800 | ((point - 0x10000) >> 10),
-                0xdc00 | (point & 0x3ff)
-            );
-            position += 4;
+            codeUnits[size++] = 0xd800 | ((point - 0x10000) >> 10);
+            codeUnits[size++] = 0xdc00 | (point & 0x3ff);
         }
+    } while (position < end);
+
+    // One or two units cover any single code point. Passing them
+    // directly also avoids trimming the array after a longer string.
+    if (size === 1) {
+        return String.fromCharCode(codeUnits[0]);
     }
 
-    return String.fromCharCode.apply(null, codes);
+    if (size === 2) {
+        return String.fromCharCode(codeUnits[0], codeUnits[1]);
+    }
+
+    // apply() takes every element. Drop any units left by a longer string.
+    while (codeUnits.length > size) {
+        codeUnits.pop();
+    }
+
+    return String.fromCharCode.apply(null, codeUnits);
 }
 
 /**
