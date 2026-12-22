@@ -232,6 +232,22 @@ it.prop([fc.uint8Array({ maxLength: 12 }), fc.integer({ min: -2, max: 14 }), SLI
     }
 );
 
+it.prop([fc.uint8Array({ minLength: 15, maxLength: 15 }), SLICES])(
+    'should read overlapping 32- and 64-bit values at every byte alignment',
+    (bytes, slice) => {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const sliced = sliceOf(bytes, slice);
+
+        for (let offset = 0; offset < 8; offset++) {
+            expect(readInt32(sliced, offset)).toBe(view.getInt32(offset, true));
+            expect(readUint32(sliced, offset)).toBe(view.getUint32(offset, true));
+            expect(readFloat64(sliced, offset)).toBe(view.getFloat64(offset, true));
+            expect(readInt64(sliced, offset)).toBe(view.getBigInt64(offset, true));
+            expect(readUint64(sliced, offset)).toBe(view.getBigUint64(offset, true));
+        }
+    }
+);
+
 type Write = (bytes: Uint8Array, offset: number, value: never) => void;
 
 /** Each write function, and the scalar that it writes */

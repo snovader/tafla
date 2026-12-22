@@ -34,7 +34,7 @@ for (const name of [
     '#setScalar',
     '#setArray',
     'writeScalar',
-    'read64',
+    'readWord',
     'store64'
 ]) {
     if (bundle.includes(`${name}(`)) {

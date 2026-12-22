@@ -24,11 +24,9 @@ import type { ElementSize } from './types.ts';
 
 const int32s = new Int32Array(1);
 const float32s = new Float32Array(int32s.buffer);
-// A 64-bit value's words are set little-endian, whatever the host's byte
-// order, and the value read from them. Adding an int64's words as bigints
-// allocates each of them, and took 26 ns a read rather than 5 to 10 in
-// Node 26. The build inlines read64() so each read sets the words itself.
-// Sharing that work in a runtime call made readFloat64() take 6% longer.
+// A 64-bit value's words are stored and read little-endian on every host.
+// Combining two bigints instead allocated both and took 26 ns per read
+// in Node 26, where a DataView took 5 to 10 ns.
 const words64 = new DataView(new ArrayBuffer(SIZEOF_64));
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
@@ -49,8 +47,35 @@ export function readUint16(bytes: Uint8Array, offset: number): number {
     return bytes[offset] | (bytes[offset + 1] << 8);
 }
 
+const CHECK_RANGE = true;
+const SKIP_RANGE_CHECK = false;
+
 export function readInt32(bytes: Uint8Array, offset: number): number {
-    assertReadable(bytes, offset, SIZEOF_32);
+    return readWord(bytes, offset, CHECK_RANGE);
+}
+
+export function readUint32(bytes: Uint8Array, offset: number): number {
+    return readInt32(bytes, offset) >>> 0;
+}
+
+/** Loads a word whose four bytes the caller has already checked */
+function loadInt32(bytes: Uint8Array, offset: number): number {
+    return readWord(bytes, offset, SKIP_RANGE_CHECK);
+}
+
+// The build folds the check into readInt32() and leaves it out of
+// loadInt32(). Sharing the shifts through a runtime call slowed
+// readUint32(), which generated read() methods use for root offsets.
+/* @inline */
+function readWord(
+    bytes: Uint8Array,
+    offset: number,
+    checkRange: boolean
+): number {
+    if (checkRange) {
+        assertReadable(bytes, offset, SIZEOF_32);
+    }
+
     return (
         bytes[offset] |
         (bytes[offset + 1] << 8) |
@@ -59,16 +84,14 @@ export function readInt32(bytes: Uint8Array, offset: number): number {
     );
 }
 
-export function readUint32(bytes: Uint8Array, offset: number): number {
-    return readInt32(bytes, offset) >>> 0;
-}
-
 export function readInt64(bytes: Uint8Array, offset: number): bigint {
-    return read64(bytes, offset, 'getBigInt64');
+    load64(bytes, offset);
+    return words64.getBigInt64(0, true);
 }
 
 export function readUint64(bytes: Uint8Array, offset: number): bigint {
-    return read64(bytes, offset, 'getBigUint64');
+    load64(bytes, offset);
+    return words64.getBigUint64(0, true);
 }
 
 /** Reads a float16, widened exactly to a number */
@@ -83,19 +106,19 @@ export function readFloat32(bytes: Uint8Array, offset: number): number {
 }
 
 export function readFloat64(bytes: Uint8Array, offset: number): number {
-    return read64(bytes, offset, 'getFloat64');
+    load64(bytes, offset);
+    return words64.getFloat64(0, true);
 }
 
-/* @inline */
-function read64<K extends 'getBigInt64' | 'getBigUint64' | 'getFloat64'>(
-    bytes: Uint8Array,
-    offset: number,
-    method: K
-): ReturnType<DataView[K]> {
+// Sharing this step leaves more of V8's inlining budget for generated
+// record reads. Spelling out all eight byte loads here more than
+// doubled the time to read 100 float64s in Firefox 162.
+function load64(bytes: Uint8Array, offset: number): void {
     assertReadable(bytes, offset, SIZEOF_64);
-    words64.setInt32(0, readInt32(bytes, offset), true);
-    words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
-    return words64[method](0, true) as ReturnType<DataView[K]>;
+
+    // setUint32 preserved the same bits and ran faster than setInt32 in Node 24.
+    words64.setUint32(0, loadInt32(bytes, offset), true);
+    words64.setUint32(SIZEOF_32, loadInt32(bytes, offset + SIZEOF_32), true);
 }
 
 /**

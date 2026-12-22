@@ -180,13 +180,15 @@ array setter reading the length of its own inputs. Each numeric setter in
 standalone scalar writes in `utils.ts` also call their stores directly and
 retain the separate bounds check for 64-bit writes.
 
-The standalone 64-bit reads and stores each copy two 32-bit words and call their
-own `DataView` method. The scalar getters in `TableReader` also call their
-`DataView` methods directly. The multibyte array getters and element writers
-each have their own typed array constructor calls, even in a program that reads
-and writes many types. The big-endian tests run the same helpers from source
-without the transform. `yarn package:check` checks that the bundle contains none
-of the helpers.
+The build also gives the standalone 32-bit and 64-bit reads separate copies of
+the code that loads a 32-bit word. `readInt32()` checks its four bytes, and the
+64-bit reads check all eight bytes once before loading both words. The three
+64-bit reads share `load64()`. Each calls its own `DataView` method, as do the
+64-bit stores and `TableReader`'s scalar getters. The multibyte array getters
+and element writers each have their own typed array constructor calls, even in a
+program that reads and writes many types. The big-endian tests run the same
+helpers from source without the transform. `yarn package:check` checks that the
+bundle contains none of the marked helpers.
 
 The build turns off the plugin's `checkInitialized` and `checkReceiver`, so a
 copy reads an imported constant, such as `SIZEOF_16`, where it's used, and
