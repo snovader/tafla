@@ -307,6 +307,21 @@ describe('strings', () => {
         expect(readString(encoder.encode(string))()).toBe(string);
     });
 
+    it('should report the full unsigned length of a string past the end of the bytes', () => {
+        const bytes = Uint8Array.of(0xff, 0x1f, 0, 0, 0xf0);
+
+        expect(() => readStringAt(bytes, 1)).toThrow(
+            expect.objectContaining({
+                detail: {
+                    kind: 'out-of-range',
+                    position: 5,
+                    byteLength: 0xf000_001f,
+                    available: bytes.length
+                }
+            })
+        );
+    });
+
     it.each([
         ['a lead byte of 2 bytes at the end', [0xc3]],
         ['a lead byte of 3 bytes a byte short', [0xe2, 0x82]],

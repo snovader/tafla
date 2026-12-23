@@ -212,6 +212,39 @@ const READS: Array<
     [readFloat64, 8, (view, offset) => view.getFloat64(offset, true)]
 ];
 
+it('should interpret the high bit of the same shifted word as signed or unsigned', () => {
+    const bytes = Uint8Array.of(0xff, 0x1f, 0, 0, 0xf0);
+    expect(readUint32(bytes, 1)).toBe(0xf000_001f);
+    expect(readInt32(bytes, 1)).toBe(-0x0fff_ffe1);
+});
+
+it('should preserve the sign bit of a shifted float32', () => {
+    const bytes = Uint8Array.of(0xff, 0, 0, 0, 0x80, 0, 0, 0x80, 0xbf);
+    expect(readFloat32(bytes, 1)).toBe(-0);
+    expect(readFloat32(bytes, 5)).toBe(-1);
+});
+
+it.each([0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
+    'should reject an invalid scalar offset of %s with its range',
+    offset => {
+        const bytes = new Uint8Array(8);
+        for (const [read, byteLength] of READS) {
+            const load = (): number | bigint => read(bytes, offset);
+            expect(load).toThrow(DecodeError);
+            expect(load).toThrow(
+                expect.objectContaining({
+                    detail: {
+                        kind: 'out-of-range',
+                        position: offset,
+                        byteLength,
+                        available: bytes.length
+                    }
+                })
+            );
+        }
+    }
+);
+
 it.prop([fc.uint8Array({ maxLength: 12 }), fc.integer({ min: -2, max: 14 }), SLICES])(
     'should read little-endian values within the bytes, and throw DecodeError past them',
     (bytes, offset, slice) => {

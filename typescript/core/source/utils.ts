@@ -54,8 +54,16 @@ export function readInt32(bytes: Uint8Array, offset: number): number {
     return readWord(bytes, offset, CHECK_RANGE);
 }
 
+// Generated readers use this for root offsets. Separating this check
+// from the signed read speeds up both offsets and repeated uint32 reads.
+// A Uint8Array has one byte per element. Using length in the error too
+// took a sum of 100 high uint32s from 192 to 278 ns on Node 26 with Rolldown.
 export function readUint32(bytes: Uint8Array, offset: number): number {
-    return readInt32(bytes, offset) >>> 0;
+    if (!isOffset(offset) || offset > bytes.length - SIZEOF_32) {
+        throw outOfRange(offset, SIZEOF_32, bytes.byteLength);
+    }
+
+    return loadInt32(bytes, offset) >>> 0;
 }
 
 /** Loads a word whose four bytes the caller has already checked */
@@ -64,8 +72,7 @@ function loadInt32(bytes: Uint8Array, offset: number): number {
 }
 
 // The build folds the check into readInt32() and leaves it out of
-// loadInt32(). Sharing the shifts through a runtime call slowed
-// readUint32(), which generated read() methods use for root offsets.
+// loadInt32(). Its callers have checked the four or eight bytes already.
 /* @inline */
 function readWord(
     bytes: Uint8Array,
@@ -128,9 +135,17 @@ function load64(bytes: Uint8Array, offset: number): void {
  * or the string isn't valid UTF-8.
  */
 export function readString(bytes: Uint8Array, offset: number): string {
-    const length = readUint32(bytes, offset);
+    // Keep a second use of readInt32(). With readUint32() here, webpack
+    // folded readInt32() into readFloat32() in a float-only bundle. Summing
+    // 100 floats took over 60% longer on Node 24 including warm-up.
+    const length = readInt32(bytes, offset) >>> 0;
     const start = offset + SIZEOF_32;
-    assertReadable(bytes, start, length);
+
+    // Reading the length already placed start within the slice or at its end.
+    if (length > bytes.length - start) {
+        throw outOfRange(start, length, bytes.byteLength);
+    }
+
     return (
         decodeShortAscii(bytes, start, length) ??
         decodeShortUtf8(bytes, start, length) ??

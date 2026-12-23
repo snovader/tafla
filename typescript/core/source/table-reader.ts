@@ -396,7 +396,7 @@ export class TableReader {
         // A struct of no bytes passes the range check of a buffer that has
         // lost the slice, which would then give an empty view or a TypeError
         if (size === 0 && this.#lost()) {
-            throw outOfRange(position, size, 0);
+            throw outOfRange(position, size);
         }
 
         return this._bytes.subarray(position, position + size);

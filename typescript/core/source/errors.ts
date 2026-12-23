@@ -86,11 +86,18 @@ function describeDecodeError(detail: DecodeErrorDetail): string {
     }
 }
 
-/** Builds the error for a read outside the supplied bytes */
+/**
+ * Builds the error for a read outside the supplied bytes. A view that
+ * lost its buffer has zero bytes available.
+ *
+ * The default also keeps Terser from moving the error's locals into
+ * the reader when that reader is the only import. With them in the
+ * reader, Firefox 162 took twice as long to sum 200 uint32s.
+ */
 export function outOfRange(
     position: number,
     byteLength: number,
-    available: number,
+    available = 0,
     options?: ErrorOptions
 ): DecodeError {
     return new DecodeError(

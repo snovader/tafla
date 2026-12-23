@@ -176,8 +176,8 @@ repository's first commits, for code built from its source before the release.
   `isVersioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
   layout.
 - `readFloat64()`, `readInt64()` and `readUint64()` check the eight bytes once
-  before loading both 32-bit words. The build keeps the separate range check in
-  `readInt32()` and `readUint32()`.
+  before loading both 32-bit words. `readUint32()` uses the same byte loads
+  after checking the range. This speeds up offset reads in generated code.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit stores also share the code
