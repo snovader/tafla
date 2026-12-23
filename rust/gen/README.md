@@ -574,7 +574,7 @@ message reads, as it couldn't with the layout created unmarked: reading
 that the bundle keeps creates its layout as before, and so does every class
 where a build leaves out the annotations. With rolldown 1.5, a bundle that
 imports only `Sample` from the code generated from `schemas/shapes.tafla` is
-0.44 of the size of one that imports every export, rather than nearly all of
+0.08 of the size of one that imports every export, rather than nearly all of
 it, and one that imports only `Point`, 0.66. Only tafla's runtime promises that creating
 a layout has no side effects, so the code that imports another `--runtime`
 creates its layouts unmarked.

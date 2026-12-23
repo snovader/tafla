@@ -20,11 +20,11 @@ const EVERY_EXPORT = 'every export';
  * The largest share of the bundle of every export that the bundle of each
  * other entry takes. The shapes module is about the size of the runtime's
  * code that its messages read, so a bundle that keeps the classes that its
- * entry doesn't import takes 97% or more, and one that leaves them out, 44%
- * for `Sample` to 77% for `Document`. `Sample` reads no layout and no
+ * entry doesn't import takes 97% or more, and one that leaves them out, 8%
+ * for `Sample` to 76% for `Document`. `Sample` reads no layout and no
  * table, so its bound is the tighter: a single message kept by its layout,
- * with only its own annotation left out, takes it to 71% for `Point` and
- * 81% for `Document`.
+ * with only its own annotation left out, takes it to 70% for `Point` and
+ * 80% for `Document`.
  */
 const MAX_SHARES = new Map([
     ['Sample', 0.6],
