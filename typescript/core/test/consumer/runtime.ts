@@ -32,6 +32,7 @@ interface Entry {
 const EVERY_EXPORT = 'every export';
 
 const ENTRIES: Record<string, Entry> = {
+    SIZEOF_8: { exports: '{ SIZEOF_8 }', check: checkConstant },
     readUint32: { exports: '{ readUint32 }', check: checkReadUint32 },
     TableReader: { exports: '{ TableReader }', check: checkReader },
     TableWriter: { exports: '{ TableWriter }', check: checkWriter },
@@ -56,11 +57,21 @@ const ENTRIES: Record<string, Entry> = {
 
 /**
  * The largest share of the bundle of every export that the bundle of each
- * reading entry takes. `readUint32` takes about 2.5%, up to 10% if the
- * default layout and string setup stay in the bundle. `TableReader` takes
- * about 33%, up to 64% if it keeps `TableWriter` and all its writes.
+ * of these entries takes.
+ *
+ * `SIZEOF_8` is a constant that needs nothing else, so its bundle is 32
+ * bytes. Whatever more it holds runs as the module loads, and lacks the
+ * `@__PURE__` annotation that tells a bundler it's unused: the shortest,
+ * `new TextEncoder()`, takes the bundle to 48 bytes, past its share of 42.
+ * Rolldown drops `CHECKED` and the string scratch even without theirs, which
+ * webpack needs, so this can't tell that those two are missing.
+ *
+ * `readUint32` takes about 2.5%, up to 10% if the default layout and string
+ * setup stay in the bundle. `TableReader` takes about 33%, up to 64% if it
+ * keeps `TableWriter` and all its writes.
  */
 const MAX_SHARES = new Map([
+    ['SIZEOF_8', 0.001],
     ['readUint32', 0.04],
     ['TableReader', 0.5]
 ]);
@@ -145,6 +156,10 @@ function stringsTable(): Uint8Array {
     builder.setString(STRING);
     builder.setStringVector(STRINGS);
     return builder.bytes();
+}
+
+function checkConstant({ SIZEOF_8 }: Exports): void {
+    assert.equal(SIZEOF_8, 1);
 }
 
 function checkReadUint32({ readUint32 }: Exports): void {

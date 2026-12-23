@@ -20,6 +20,8 @@ import { inlineFunctions } from 'rolldown-plugin-inline-functions';
  * only the annotations in the bundle. Without `@__PURE__`, even a consumer
  * of readUint32() keeps TableLayout.DEFAULT and the Buffer probes, and
  * with them the code for creating layouts and detecting Node's methods.
+ * The package's `sideEffects: false` can't drop them: it applies to a
+ * module that nothing is imported from, and the bundle is a single module.
  */
 export function bundleOptions(file: string): BuildOptions {
     return {

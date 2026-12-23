@@ -148,20 +148,26 @@ annotations, which keeps every class, and runs each bundle. It prints the
 bundles' sizes, minified and compressed with gzip.
 
 Last, `core/test/consumer/runtime.ts` bundles the build's own exports the same
-way: `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and every
-export, each from an entry that only exports it, so that each bundle's size is
-tafla's code alone. The script then calls each bundle's exports, and checks the
-values they read, the bytes they write, against the build's, and the errors they
-throw. It checks that `readUint32`'s bundle takes at most 4% of every export's
-and `TableReader`'s at most 50%. Keeping layout and string setup took the first
-to 10%. A static block of `TableWriter` that kept the writes in both bundles
-took them to 41% and 64%. It bundles every export again with the properties
-whose names start with `_` renamed, as a consumer's minifier may rename them,
-and runs the same checks. Every read and write of those fields must use the same
-property access, as `writer._bytes`, so that it's renamed alike: a name in
-brackets, as `writer['_bytes']`, keeps its name, and reads undefined. The check
-of the string scratch writes a vector changed after the sizer encoded it, which
-only a writer that copies the sizer's vectors writes as the sizer encoded it.
+way: `SIZEOF_8`, `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and
+every export, each from an entry that only exports it, so that each bundle's
+size is tafla's code alone. The script then calls each bundle's exports, and
+checks the values they read, the bytes they write, against the build's, and the
+errors they throw. Code that runs as the module loads stays in every consumer's
+bundle, with all that it reaches, unless the bundler can tell that it's unused.
+Mark such an initializer with `/* @__PURE__ */`, wrapped in a function if it
+reads a property, and let nothing that only a writer calls run then. The bundle
+of `SIZEOF_8`, a constant, may take at most 0.1% of every export's, which an
+initializer that Rolldown keeps exceeds. The script also checks that
+`readUint32`'s bundle takes at most 4% of every export's and `TableReader`'s at
+most 50%. Keeping layout and string setup took the first to 10%. A static block
+of `TableWriter` that kept the writes in both bundles took them to 41% and 64%.
+It bundles every export again with the properties whose names start with `_`
+renamed, as a consumer's minifier may rename them, and runs the same checks.
+Every read and write of those fields must use the same property access, as
+`writer._bytes`, so that it's renamed alike: a name in brackets, as
+`writer['_bytes']`, keeps its name, and reads undefined. The check of the string
+scratch writes a vector changed after the sizer encoded it, which only a writer
+that copies the sizer's vectors writes as the sizer encoded it.
 
 ### Inlining scalar and array operations
 

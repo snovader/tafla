@@ -304,7 +304,7 @@ repository's first commits, for code built from its source before the release.
   0.91–0.93×.
 - Bundlers can drop unused layout, string and numeric setup from
   `dist/index.js`. With Rolldown, importing only `readUint32` takes 1,043
-  minified bytes, down from 4,300. The full module grows by 394 bytes to keep
+  minified bytes, down from 4,300. The full module grows by 436 bytes to keep
   the `@__PURE__` annotations and mark the property reads that are safe to skip.
 - `dist/index.js` leaves out the JSDoc, which the declarations still carry, and
   has no character outside Latin-1. V8 keeps a module's source on its heap, at
