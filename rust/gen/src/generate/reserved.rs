@@ -13,7 +13,7 @@
 
 /// The runtime's classes that TypeScript and JavaScript import, and the
 /// globals that they read arrays and check indices with
-const TYPESCRIPT: &[&str] = &[
+pub(super) const TYPESCRIPT: &[&str] = &[
     "Array",
     "ArrayLike",
     "BigInt64Array",

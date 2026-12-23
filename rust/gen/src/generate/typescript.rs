@@ -2721,6 +2721,15 @@ impl Generator<'_> {
     /// asked for, from a view of their bytes
     fn struct_array_view(&self, writer: &mut CodeWriter, definition: &Definition) {
         let structure = &definition.name;
+        let view = struct_array_name(structure);
+        let export = if let Some(public) = view.strip_suffix('_') {
+            writer.line(format!("export {{ {view} as {public} }};"));
+            writer.blank();
+            ""
+        } else {
+            "export "
+        };
+
         // Struct `index`'s offset in the array's bytes, which bound its reads,
         // rather than a check of `index` in each getter, which took 12% longer
         // to sum an array's structs field by field
@@ -2732,7 +2741,7 @@ impl Generator<'_> {
             "Its getters take a struct's index, an integer, which they check only by".to_owned(),
             "reading within the array's bytes.".to_owned(),
         ]));
-        writer.open(format!("export class {structure}Array {{"));
+        writer.open(format!("{export}class {view} {{"));
         self.private_field(writer, "bytes", "Uint8Array");
         self.private_field(writer, "length", "number");
         writer.blank();
@@ -4126,6 +4135,18 @@ fn schema_docs(docs: &[String]) -> Vec<String> {
 /// structs' fields take a `_` after, beside those that every class does
 const VIEW_MEMBERS: [&str; 3] = ["fields", "get", "length"];
 
+/// The view of an array of `Uint8`s is exported as `Uint8Array` but
+/// needs a different local name, or `new Uint8Array()` to allocate the
+/// struct's bytes would construct the view. A struct can take a name
+/// whose array hides a built-in even though a declaration can't.
+fn struct_array_name(structure: &str) -> String {
+    let mut name = format!("{structure}Array");
+    if super::reserved::TYPESCRIPT.contains(&name.as_str()) {
+        name.push('_');
+    }
+    name
+}
+
 /// The name of the getter of its structs' field on an array of structs' view
 fn view_identifier(name: &str) -> String {
     let name = identifier(name);
@@ -4357,7 +4378,7 @@ fn value_type(field: &Field, schema: &Schema) -> String {
         FieldType::Struct(index) | FieldType::Table(index) => schema.definition(index).name.clone(),
         // A view of the items, which reads each one when it's asked for
         FieldType::Vector(index) => format!("{}Vector", schema.definition(index).name),
-        FieldType::StructArray(index) => format!("{}Array", schema.definition(index).name),
+        FieldType::StructArray(index) => struct_array_name(&schema.definition(index).name),
     }
 }
 

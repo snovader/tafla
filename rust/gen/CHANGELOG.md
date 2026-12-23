@@ -911,6 +911,10 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- In TypeScript and JavaScript an array of a struct named `Uint8` no
+  longer hides the built-in `Uint8Array` used to write the struct. The
+  same applies to other views named after built-in typed arrays. Import
+  the view by its usual name.
 - tafla-gen finds which Python messages and tables hold a field that may be
   missing, in themselves or in a table nested in them or a vector's item, in
   one pass over the schema, rather than by a search from each table, which
