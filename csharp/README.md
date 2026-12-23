@@ -293,8 +293,8 @@ the ends and another for the tables. The caller fills both spans, including
 the ends relative to the start of the vector.
 
 Generated code lays out two more shapes itself. A message's first fixed
-fields, when two or more come before a field whose size varies, are added
-together with `AddTableBytes()`, and `ReservePrefix()` returns the table's
+fields, when there are two or more, are added together with
+`AddTableBytes()`, and `ReservePrefix()` returns the table's
 bytes through the last of them, for the caller to write their offsets and
 values and leave the header and the other offsets alone. A nested table
 whose fixed fields are followed only by required arrays of numbers, each of
@@ -302,8 +302,9 @@ elements no larger than those of the array before it, has padding that its
 schema fixes, so its fixed bytes and each array's elements are added with
 `AddTableBytes()`, `ReserveTableBytes()` returns the whole table, and the
 static `WriteArray()` writes each array's padding, offset, count and
-elements at a position in it and returns the position after them. Such a
-table has 32-bit offsets, as every nested table has.
+elements at a position in it and returns the position after them. It throws
+an `ArgumentOutOfRangeException` for an array that the table's bytes don't
+hold. Such a table has 32-bit offsets, as every nested table has.
 
 A message of fixed-size fields followed by a string is written whole,
 without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted

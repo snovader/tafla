@@ -82,15 +82,11 @@ public readonly record struct RecordFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(4, Record.TableLayout);
-        sizer.AddFloat64();
-        sizer.AddFloat64();
-        sizer.AddInt64();
+        sizer.AddTableBytes(1, 24);
         sizer.AddString(Name);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
-        writer.SetInt64(2, Id);
+        PutTo(writer.ReservePrefix(40));
         writer.SetString(3, Name);
 
         return writer.ByteLength;
@@ -163,6 +159,18 @@ public readonly record struct RecordFields
         global::System.Text.Encoding.UTF8.GetBytes(Name, bytes[44..]);
 
         return table;
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
     }
 }
 
@@ -411,7 +419,7 @@ public readonly record struct ColumnsFields
         global::Tafla.TableWriter.WriteArray(bytes, 12, position, B.Span);
     }
 
-    /// <summary>Returns the most bytes that a <see cref="Columns"/> takes in its parent, after the field or vector that holds it.</summary>
+    /// <summary>Returns the exact number of bytes that a <see cref="Columns"/> takes in its parent, after the field or vector that holds it.</summary>
     internal long MaxByteLength() => 36L + 4L * Keys.Length + 4L * A.Length + 4L * B.Length;
 }
 

@@ -403,12 +403,10 @@ public readonly record struct TinyFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Tiny.TableLayout);
-        sizer.AddUInt16();
-        sizer.AddUInt8();
+        sizer.AddTableBytes(1, 3);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt16(0, Id);
-        writer.SetUInt8(1, Kind);
+        PutTo(writer.ReservePrefix(6));
 
         return writer.ByteLength;
     }
@@ -442,6 +440,16 @@ public readonly record struct TinyFields
         bytes[5] = Kind;
 
         return table.Finish(2, Tiny.TableLayout, 6);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        bytes[1] = 3;
+        bytes[2] = 5;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[3..], Id);
+        bytes[5] = Kind;
     }
 }
 
@@ -535,13 +543,11 @@ public readonly record struct TaggedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Tagged.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddStruct(size: 8);
+        sizer.AddTableBytes(1, 12);
         sizer.AddString(Label);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        Position.Write(writer.ReserveStruct(1, size: 8));
+        PutTo(writer.ReservePrefix(17));
         writer.SetString(2, Label);
 
         return writer.ByteLength;
@@ -610,6 +616,16 @@ public readonly record struct TaggedFields
         global::System.Text.Encoding.UTF8.GetBytes(Label, bytes[18..]);
 
         return table;
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        bytes[2] = 5;
+        bytes[3] = 9;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[5..], Id);
+        Position.Write(bytes[9..]);
     }
 }
 
@@ -797,12 +813,10 @@ public readonly record struct PixelFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Pixel.TableLayout);
-        sizer.AddStruct(size: 8);
-        sizer.AddUInt32();
+        sizer.AddTableBytes(1, 12);
 
         var writer = sizer.CreateWriter(bytes);
-        Position.Write(writer.ReserveStruct(0, size: 8));
-        writer.SetUInt32(1, Color);
+        PutTo(writer.ReservePrefix(20));
 
         return writer.ByteLength;
     }
@@ -836,6 +850,16 @@ public readonly record struct PixelFields
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], Color);
 
         return table.Finish(2, Pixel.TableLayout, 20);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[4..], 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[6..], 16);
+        Position.Write(bytes[8..]);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], Color);
     }
 }
 
@@ -1026,16 +1050,10 @@ public readonly record struct BoxFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(3, Box.TableLayout);
-        sizer.AddStruct(size: 8);
-        sizer.AddStruct(size: 8);
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 16);
+        sizer.AddTableBytes(1, 32);
 
         var writer = sizer.CreateWriter(bytes);
-        Min.Write(writer.ReserveStruct(0, size: 8));
-        Max.Write(writer.ReserveStruct(1, size: 8));
-        writer.SetTable(2, alignment: 1);
-        Range.PutTo(writer.ReserveTableBytes(16));
+        PutTo(writer.ReservePrefix(48));
 
         return writer.ByteLength;
     }
@@ -1071,6 +1089,18 @@ public readonly record struct BoxFields
         Range.PutTo(bytes[32..]);
 
         return table.Finish(3, Box.TableLayout, 48);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 24);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
+        Min.Write(bytes[16..]);
+        Max.Write(bytes[24..]);
+        Range.PutTo(bytes[32..]);
     }
 }
 

@@ -498,10 +498,10 @@ stores fit. For a table with many such vectors, the serializers share one
 loop per item type to limit the size of the compiled methods. The generator
 counts one item and its four-byte end per eligible vector and shares the
 loops at 256 bytes in all. Larger items keep their per-item reservations.
-A message that isn't written whole writes its first fixed fields, when
-there are two or more, with a private `PutTo()` into the bytes that
-`TableWriter.ReservePrefix()` returns, at constant positions, which the JIT
-inlines to drop the bounds checks. A nested table whose fixed fields are
+Where a message isn't written whole, as `SerializeInto()` never writes one,
+its first fixed fields, when there are two or more, are written with a
+private `PutTo()` into the bytes that `TableWriter.ReservePrefix()` returns,
+at constant positions, which the JIT inlines to drop the bounds checks. A nested table whose fixed fields are
 followed only by required numeric arrays of non-increasing element size
 has constant padding, so its `WriteTo()` reserves it whole and calls
 `TableWriter.WriteArray()` for each array, at the position that the one

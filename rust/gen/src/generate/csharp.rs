@@ -904,16 +904,16 @@ impl Generator<'_> {
         }
     }
 
-    /// Lay out at least two fields together, as one field saves no writer
-    /// call. A message written whole already writes these positions itself.
+    /// The first fixed fields of a message, which its sizer and writer take
+    /// together: at least two, as one field saves no writer call. A message
+    /// that `Serialize()` and `SerializeTo()` write whole, without a sizer
+    /// and a writer, has them for its `SerializeInto()`.
     fn message_prefix(&self, definition: &Definition) -> Option<FixedPrefix> {
         if !matches!(definition.kind, Kind::Message(_)) {
             return None;
         }
         let prefix = self.fixed.prefix(self.schema, definition)?;
-        let count = prefix.positions().len();
-        let partial = count < definition.fields.len() && !prefix.has_string();
-        (partial && count >= 2 && prefix.fits(MAX_LAID_OUT)).then_some(prefix)
+        (prefix.positions().len() >= 2 && prefix.fits(MAX_LAID_OUT)).then_some(prefix)
     }
 
     /// A message's `SerializeInto()` the caller's bytes, which throws the
@@ -1413,7 +1413,8 @@ impl Generator<'_> {
         self.whole_bytes(writer, definition, layout, whole, into);
         writer.blank();
 
-        Self::write_prefix(writer, definition, &whole.prefix);
+        Self::write_offsets(writer, &whole.prefix, whole.prefix.whole_positions());
+        Self::write_fields(writer, definition, &whole.prefix);
         if let Some(property) = &whole.string {
             self.whole_string(writer, layout, property, whole.prefix.end(), into);
         }
@@ -1860,7 +1861,8 @@ impl Generator<'_> {
     /// parent, by the lengths of its strings and arrays, for the
     /// `SerializeTo()` of a message that holds it, as `AddTo()` adds its
     /// bytes to its parent's sizer. Its parent's offset type is `uint32`,
-    /// as that of every message that holds a nested table is.
+    /// as that of every message that holds a nested table is. A table with
+    /// a `tail` takes exactly that many, which its `WriteTo()` reserves.
     fn max_byte_length(
         &self,
         writer: &mut CodeWriter,
@@ -1868,18 +1870,23 @@ impl Generator<'_> {
         tail: Option<&ArrayTail>,
     ) {
         let name = &definition.name;
+        let bytes = if tail.is_some() {
+            "the exact number of bytes"
+        } else {
+            "the most bytes"
+        };
         summary(
             writer,
             &[format!(
-                "Returns the most bytes that {} {} takes in its parent, after the field or vector that holds it.",
+                "Returns {bytes} that {} {} takes in its parent, after the field or vector that holds it.",
                 indefinite_article(name),
                 cref(name)
             )],
         );
 
         let (fixed, mut terms) = self.rooms(definition, 0, OffsetType::Uint32);
-        // For a table ending in these arrays the padding is exact, so its
-        // maximum length is also what WriteTo can reserve.
+        // The schema fixes the padding of a table that ends in these arrays,
+        // so its length is exact, as WriteTo() needs it to reserve the table
         let fixed = tail.map_or(fixed, |tail| room_bytes(tail.length));
         // Any room past an array's makes its message's room so, so the
         // constant stays within a `long`
@@ -1936,23 +1943,36 @@ impl Generator<'_> {
 
     /// The offsets and values of the fields whose positions the schema fixes
     fn write_prefix(writer: &mut CodeWriter, definition: &Definition, prefix: &FixedPrefix) {
-        let name = &definition.name;
+        Self::write_offsets(writer, prefix, prefix.positions().iter().copied());
+        Self::write_fields(writer, definition, prefix);
+    }
+
+    /// The offsets of a table's first fields, which lie at `positions`: those
+    /// of its prefix, and of the string after it in a message written whole
+    fn write_offsets(
+        writer: &mut CodeWriter,
+        prefix: &FixedPrefix,
+        positions: impl Iterator<Item = usize>,
+    ) {
         let slot = match prefix.width() {
             1 => Scalar::Uint8,
             2 => Scalar::Uint16,
             4 => Scalar::Uint32,
             _ => unreachable!("an offset has one, two or four bytes"),
         };
-        // For a message written whole, include the trailing string's offset.
-        for (index, position) in prefix.whole_positions().enumerate() {
+        for (index, position) in positions.enumerate() {
             writer.line(scalar_write(
                 slot,
                 prefix.slot(index),
                 &position.to_string(),
             ));
         }
+    }
+
+    /// The values of the fields whose positions the schema fixes
+    fn write_fields(writer: &mut CodeWriter, definition: &Definition, prefix: &FixedPrefix) {
         for (field, &at) in definition.fields.iter().zip(prefix.positions()) {
-            let property = member(&field.name, name);
+            let property = member(&field.name, &definition.name);
             writer.line(match field.field_type {
                 FieldType::Scalar(scalar) => {
                     field_write(scalar, field.enumeration.is_some(), at, &property)

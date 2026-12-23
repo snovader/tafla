@@ -267,10 +267,12 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
-- C# writers group a message's leading fixed fields and reserve a nested
-  table in one step when only required numeric arrays follow its fixed
-  fields and the schema determines their padding. Each array keeps its own
-  count. Regenerated code uses the new `Tafla` runtime helpers.
+- C# writers group a message's leading fixed fields, also in the
+  `SerializeInto()` of a message that `Serialize()` writes whole, and
+  reserve a nested table in one step when only required numeric arrays
+  follow its fixed fields and the schema determines their padding. Each
+  array keeps its own count. Regenerated code uses the new `Tafla` runtime
+  helpers.
 - The TypeScript and JavaScript that tafla-gen generates mark the call that
   freezes an enum's object as removable, with a `/* @__PURE__ */`
   annotation, so that a consumer's bundle leaves out the enums that it

@@ -287,7 +287,7 @@ public readonly record struct SeriesFields
         global::Tafla.TableWriter.WriteArray(bytes, 12, position, Flags.Span);
     }
 
-    /// <summary>Returns the most bytes that a <see cref="Series"/> takes in its parent, after the field or vector that holds it.</summary>
+    /// <summary>Returns the exact number of bytes that a <see cref="Series"/> takes in its parent, after the field or vector that holds it.</summary>
     internal long MaxByteLength() => 36L + 8L * Samples.Length + 8L * Timestamps.Length + 2L * Flags.Length;
 }
 
@@ -396,6 +396,6 @@ public readonly record struct SummaryFields
         global::Tafla.TableWriter.WriteArray(bytes, 12, position, Levels.Span);
     }
 
-    /// <summary>Returns the most bytes that a <see cref="Summary"/> takes in its parent, after the field or vector that holds it.</summary>
+    /// <summary>Returns the exact number of bytes that a <see cref="Summary"/> takes in its parent, after the field or vector that holds it.</summary>
     internal long MaxByteLength() => 36L + 8L * Totals.Length + 4L * Counts.Length + 2L * Ratios.Length + Levels.Length;
 }

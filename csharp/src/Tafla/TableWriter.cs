@@ -657,9 +657,15 @@ public struct TableWriter
     /// <remarks>
     /// For tafla-gen, which computes the padding and reserves the whole table before writing
     /// it. The table must have 32-bit offsets. Each element must be a scalar of the array's wire
-    /// type, other than a bool.
+    /// type, other than a bool. It has only the table's bytes, not a writer, so an array that they
+    /// don't hold throws an <see cref="ArgumentOutOfRangeException"/> rather than a
+    /// <see cref="BuildException"/>, and its padding, offset and count may already be written.
     /// </remarks>
     /// <returns>The position after the last element, from the table's start.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The slot, padding, count or elements lie outside <paramref name="table"/>.
+    /// </exception>
+    /// <exception cref="OverflowException">The elements take more bytes than an <see cref="int"/> counts.</exception>
     public static int WriteArray<T>(Span<byte> table, int slot, int position, ReadOnlySpan<T> values, int padding = 0)
         where T : unmanaged
     {
