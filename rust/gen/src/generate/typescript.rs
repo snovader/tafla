@@ -142,9 +142,16 @@ pub fn generate(
 ) -> Vec<GeneratedFile> {
     let fixed = FixedSizes::new(schema, MAX_WHOLE_TABLE);
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
+    let shadows_data_view = schema.definitions.iter().any(|d| d.name == "DataView")
+        || schema.enums.iter().any(|e| e.name == "DataView");
     let generator = Generator {
         schema,
         typed,
+        data_view: if shadows_data_view {
+            "globalThis.DataView"
+        } else {
+            "DataView"
+        },
         reads: Reads::of(schema),
         runs: Runs::of(schema, &fixed),
         wholes: whole_messages(schema, &fixed),
@@ -322,6 +329,8 @@ struct Generator<'a> {
     schema: &'a Schema,
     /// TypeScript, rather than JavaScript with `JSDoc`
     typed: bool,
+    /// The name of the built-in `DataView`, qualified if the schema hides it
+    data_view: &'static str,
     reads: Reads,
     /// The byte length of each nested table whose fields' sizes the schema
     /// fixes, which the generated code writes whole
@@ -2134,7 +2143,7 @@ impl Generator<'_> {
                 "into bytes".to_owned(),
             ],
             &[
-                "@param {globalThis.DataView} view".to_owned(),
+                format!("@param {{{}}} view", self.data_view),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2145,7 +2154,7 @@ impl Generator<'_> {
             writer,
             "static writeView",
             &[
-                ("view", "globalThis.DataView".to_owned()),
+                ("view", self.data_view.to_owned()),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -4414,6 +4423,8 @@ const fn typed_array(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "Uint32Array",
         Scalar::Int64 => "BigInt64Array",
         Scalar::Uint64 => "BigUint64Array",
+        // Even a struct named Float16 can hide the built-in. Its array
+        // class is Float16Array.
         Scalar::Float16 => "globalThis.Float16Array",
         Scalar::Float32 => "Float32Array",
         Scalar::Float64 => "Float64Array",

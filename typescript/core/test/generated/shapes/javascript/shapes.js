@@ -741,7 +741,7 @@ export class Pair {
      * Writes a `Pair` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {PairFields} fields
      * @returns {void}
@@ -884,7 +884,7 @@ export class Item {
      * Writes an `Item` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {ItemFields} fields
      * @returns {void}

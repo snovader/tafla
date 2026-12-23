@@ -460,7 +460,7 @@ export class Range {
      * @throws {RangeError} If `view` ends before the `Range` does.
      */
     static writeView(
-        view: globalThis.DataView,
+        view: DataView,
         offset: number,
         fields: RangeFields
     ): void {

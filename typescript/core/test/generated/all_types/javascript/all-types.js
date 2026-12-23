@@ -2473,7 +2473,7 @@ export class Documented {
      * Writes a `Documented` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {DocumentedFields} fields
      * @returns {void}
@@ -2744,7 +2744,7 @@ export class Point {
      * Writes a `Point` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {PointFields} fields
      * @returns {void}
@@ -2903,7 +2903,7 @@ export class Segment {
      * Writes a `Segment` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {SegmentFields} fields
      * @returns {void}
@@ -3582,7 +3582,7 @@ export class Turn {
      * Writes a `Turn` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {TurnFields} fields
      * @returns {void}
@@ -3727,7 +3727,7 @@ export class Mark {
      * Writes a `Mark` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {globalThis.DataView} view
+     * @param {DataView} view
      * @param {number} offset
      * @param {MarkFields} fields
      * @returns {void}

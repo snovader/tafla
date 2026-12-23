@@ -617,11 +617,7 @@ export class Pair {
      *
      * @throws {RangeError} If `view` ends before the `Pair` does.
      */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: PairFields
-    ): void {
+    static writeView(view: DataView, offset: number, fields: PairFields): void {
         view.setUint32(offset, 8, true);
         view.setUint32(offset + 4, 12, true);
         view.setFloat32(offset + 8, fields.first, true);
@@ -739,11 +735,7 @@ export class Item {
      *
      * @throws {RangeError} If `view` ends before the `Item` does.
      */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: ItemFields
-    ): void {
+    static writeView(view: DataView, offset: number, fields: ItemFields): void {
         view.setUint32(offset, 8, true);
         view.setUint32(offset + 4, 12, true);
         view.setFloat32(offset + 8, fields.value, true);
@@ -1072,7 +1064,7 @@ export class Triple {
      * @throws {RangeError} If `view` ends before the `Triple` does.
      */
     static writeView(
-        view: globalThis.DataView,
+        view: DataView,
         offset: number,
         fields: TripleFields
     ): void {

@@ -85,31 +85,42 @@ fn javascript_renames_object_members_and_then() {
 
 #[test]
 fn typescript_and_javascript_distinguish_schema_names_from_native_views() {
-    let schema = "\
+    let declarations = "\
 struct DataView { x: float32; y: float32; }
 struct Float16Array { z: bool; }
 message Samples { points: [DataView]; readings: [float16]; enabled: Float16Array; }
 ";
-    assert_generates(
-        "typescript",
-        schema,
-        &[
-            "view: globalThis.DataView,",
-            "readings(): globalThis.Float16Array {",
-            "enabled(): Float16Array {",
-            "readings: ArrayLike<number> | globalThis.Float16Array;",
-        ],
-    );
-    assert_generates(
-        "javascript",
-        schema,
-        &[
-            "@param {globalThis.DataView} view",
-            "@returns {globalThis.Float16Array}",
-            "@returns {Float16Array}",
-            "@property {ArrayLike<number> | globalThis.Float16Array} readings",
-        ],
-    );
+    let generated_array = "\
+enum DataView: uint8 { off = 0; on = 1; }
+struct Float16 { x: float32; }
+message Samples { points: [Float16]; readings: [float16]; }
+";
+
+    for (schema, getter) in [
+        (declarations, "enabled(): Float16Array {"),
+        (generated_array, "points(): Float16Array {"),
+    ] {
+        assert_generates(
+            "typescript",
+            schema,
+            &[
+                "view: globalThis.DataView",
+                "readings(): globalThis.Float16Array {",
+                "readings: ArrayLike<number> | globalThis.Float16Array;",
+                getter,
+            ],
+        );
+        assert_generates(
+            "javascript",
+            schema,
+            &[
+                "@param {globalThis.DataView} view",
+                "@returns {globalThis.Float16Array}",
+                "@returns {Float16Array}",
+                "@property {ArrayLike<number> | globalThis.Float16Array} readings",
+            ],
+        );
+    }
 }
 
 /// A TypeScript or JavaScript table reads every field with `fields()`, so a
