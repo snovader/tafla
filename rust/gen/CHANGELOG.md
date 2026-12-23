@@ -274,6 +274,16 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The generator writes statements that fit on one line directly into the
+  output, avoiding temporary strings and lists of lines. The generated
+  files are unchanged.
+- The tests generate the Go, C# and Rust of one schema of fixed-size
+  vector items, `tests/fixed_vectors.tafla`, with items of 32, 33, 128 and
+  129 bytes on either side of each target's limit, and a `Pair` of 264
+  bytes of items, just past the 256 from which C#'s serializers share
+  loops, and check them in
+  `tests/fixed_vectors.rs`, in place of a schema of each language's limit
+  and `tests/go_vectors.rs`. The generated code is unchanged.
 - For small Rust vector items with 32- or 64-bit scalars whose nested
   offsets split a field across four-byte words, tafla-gen combines the
   offsets and field bits at each position. The writer can store consecutive
@@ -289,16 +299,6 @@ first commits, for code built from its source before the release.
   A variable-size vector item reuses its parent's reader when their offset
   types match, even if another parent uses a different offset type.
   Use the matching TypeScript runtime when regenerating these schemas.
-- The generator writes statements that fit on one line directly into the
-  output, avoiding temporary strings and lists of lines. The generated
-  files are unchanged.
-- The tests generate the Go, C# and Rust of one schema of fixed-size
-  vector items, `tests/fixed_vectors.tafla`, with items of 32, 33, 128 and
-  129 bytes on either side of each target's limit, and a `Pair` of 264
-  bytes of items, just past the 256 from which C#'s serializers share
-  loops, and check them in
-  `tests/fixed_vectors.rs`, in place of a schema of each language's limit
-  and `tests/go_vectors.rs`. The generated code is unchanged.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
   of up to 128 bytes so it can see which stores fit the span. For wide
   tables the serializers share one loop per item type to limit code size.
