@@ -240,7 +240,11 @@ repository's first commits, for code built from its source before the release.
   comparison, which takes the vector's position to be an integer, as
   `rootOffset()` and `fieldOffset()` find it.
 - Reading a string of up to 32 bytes with characters outside ASCII reuses space
-  for its UTF-16 code units across reads, saving an array per string.
+  for its UTF-16 code units across reads, saving an array per string, and makes
+  one of up to 8 units from the arguments of one `String.fromCharCode()`. Tables
+  of 16 strings of 8 characters with characters outside ASCII took 0.76–0.89
+  times as long to read in Node 24, 26 and 27, of 16 characters 1.04–1.10 times,
+  and of 8 characters of ASCII 1.02–1.06 times.
 - `TableReader.getString()` reads a string of up to 32 bytes of ASCII a byte at
   a time, without a view of its bytes or a `TextDecoder`, and any other string
   with the fatal decoder as before, so it reads the same strings and throws the
