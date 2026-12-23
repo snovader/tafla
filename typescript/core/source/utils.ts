@@ -24,9 +24,10 @@ import type { ElementSize } from './types.ts';
 
 const int32s = new Int32Array(1);
 const float32s = new Float32Array(int32s.buffer);
-// A 64-bit value's words are stored and read little-endian on every host.
-// Combining two bigints instead allocated both and took 26 ns per read
-// in Node 26, where a DataView took 5 to 10 ns.
+// A 64-bit value's words are set little-endian, whatever the host's byte
+// order, and the value read from them. Adding an int64's words as bigints
+// allocates each of them, and took 26 ns a read rather than 5 to 10 in
+// Node 26 with a DataView.
 const words64 = new DataView(new ArrayBuffer(SIZEOF_64));
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
