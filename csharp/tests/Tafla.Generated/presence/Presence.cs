@@ -1724,12 +1724,10 @@ public readonly record struct SampleFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Sample.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddUInt16();
+        sizer.AddTableBytes(1, 6);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Key);
-        writer.SetUInt16(1, Count);
+        PutTo(writer.ReservePrefix(14));
 
         return writer.ByteLength;
     }
@@ -1763,6 +1761,16 @@ public readonly record struct SampleFields
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[12..], Count);
 
         return table.Finish(2, Sample.TableLayout, 14);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 12);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], Key);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[12..], Count);
     }
 }
 
@@ -3562,12 +3570,10 @@ public readonly record struct IntervalFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, Interval.TableLayout);
-        sizer.AddInt32();
-        sizer.AddInt32();
+        sizer.AddTableBytes(1, 8);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetInt32(0, Start);
-        writer.SetInt32(1, Stop);
+        PutTo(writer.ReservePrefix(20));
 
         return writer.ByteLength;
     }
@@ -3601,6 +3607,16 @@ public readonly record struct IntervalFields
         global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
 
         return table.Finish(2, Interval.TableLayout, 20);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 12);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[12..], Start);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
     }
 }
 
@@ -3672,12 +3688,10 @@ public readonly record struct IntervalV1Fields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(2, IntervalV1.TableLayout);
-        sizer.AddInt32();
-        sizer.AddInt32();
+        sizer.AddTableBytes(1, 8);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetInt32(0, Start);
-        writer.SetInt32(1, Stop);
+        PutTo(writer.ReservePrefix(20));
 
         return writer.ByteLength;
     }
@@ -3711,5 +3725,15 @@ public readonly record struct IntervalV1Fields
         global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
 
         return table.Finish(2, IntervalV1.TableLayout, 20);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 12);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[12..], Start);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
     }
 }

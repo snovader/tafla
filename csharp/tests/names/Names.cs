@@ -229,43 +229,11 @@ public readonly record struct MembersFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(17, Members.TableLayout);
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddUInt8();
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 20);
-        sizer.AddStruct(size: 5);
+        sizer.AddTableBytes(1, 39);
         sizer.AddString(Label);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt8(0, FormatVersion_);
-        writer.SetUInt8(1, VersionOf_);
-        writer.SetUInt8(2, TableLayout_);
-        writer.SetUInt8(3, Serialize_);
-        writer.SetUInt8(4, SerializeInto_);
-        writer.SetUInt8(5, SerializeCounted_);
-        writer.SetUInt8(6, SerializeTo_);
-        writer.SetUInt8(7, Equals_);
-        writer.SetUInt8(8, GetHashCode_);
-        writer.SetUInt8(9, ToString_);
-        writer.SetUInt8(10, GetType_);
-        writer.SetUInt8(11, PrintMembers_);
-        writer.SetUInt8(12, Members_);
-        writer.SetUInt8(13, MembersFields_);
-        writer.SetTable(14, alignment: 1);
-        Nested.PutTo(writer.ReserveTableBytes(20));
-        Frame.Write(writer.ReserveStruct(15, size: 5));
+        PutTo(writer.ReservePrefix(111));
         writer.SetString(16, Label);
 
         return writer.ByteLength;
@@ -390,6 +358,44 @@ public readonly record struct MembersFields
         global::System.Text.Encoding.UTF8.GetBytes(Label, bytes[115..]);
 
         return table;
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 72);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 73);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 74);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 75);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 76);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 77);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 79);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 80);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 81);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 83);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 84);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 85);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 86);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 106);
+        bytes[72] = FormatVersion_;
+        bytes[73] = VersionOf_;
+        bytes[74] = TableLayout_;
+        bytes[75] = Serialize_;
+        bytes[76] = SerializeInto_;
+        bytes[77] = SerializeCounted_;
+        bytes[78] = SerializeTo_;
+        bytes[79] = Equals_;
+        bytes[80] = GetHashCode_;
+        bytes[81] = ToString_;
+        bytes[82] = GetType_;
+        bytes[83] = PrintMembers_;
+        bytes[84] = Members_;
+        bytes[85] = MembersFields_;
+        Nested.PutTo(bytes[86..]);
+        Frame.Write(bytes[106..]);
     }
 }
 
@@ -1942,23 +1948,11 @@ public readonly record struct EnumsFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(7, Enums.TableLayout);
-        sizer.AddUInt8();
-        sizer.AddUInt16();
-        sizer.AddInt8();
-        sizer.AddUInt8();
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 16);
-        sizer.AddStruct(size: 4);
+        sizer.AddTableBytes(1, 25);
         sizer.AddString(Name);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt8(0, (byte)Shade);
-        writer.SetUInt16(1, (ushort)Color);
-        writer.SetInt8(2, (sbyte)Lean);
-        writer.SetUInt8(3, (byte)Member);
-        writer.SetTable(4, alignment: 1);
-        Hue.PutTo(writer.ReserveTableBytes(16));
-        Tint.Write(writer.ReserveStruct(5, size: 4));
+        PutTo(writer.ReservePrefix(53));
         writer.SetString(6, Name);
 
         return writer.ByteLength;
@@ -2043,6 +2037,24 @@ public readonly record struct EnumsFields
         global::System.Text.Encoding.UTF8.GetBytes(Name, bytes[57..]);
 
         return table;
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 28);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 29);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 31);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 33);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 49);
+        bytes[28] = (byte)Shade;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[29..], (ushort)Color);
+        bytes[31] = unchecked((byte)Lean);
+        bytes[32] = (byte)Member;
+        Hue.PutTo(bytes[33..]);
+        Tint.Write(bytes[49..]);
     }
 }
 

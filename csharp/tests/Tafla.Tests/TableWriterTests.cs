@@ -338,6 +338,61 @@ public class TableWriterTests
     }
 
     [Fact]
+    public void ATooLongPrefixLeavesTheWriterAndItsDestinationUnchanged()
+    {
+        var sizer = new TableSizer(2);
+        sizer.AddUInt8();
+        sizer.AddUInt8();
+        var target = new byte[16];
+        target.AsSpan().Fill(0xB7);
+        var writer = sizer.CreateWriter(target);
+
+        var error = Assert.Throws<BuildException>(() => writer.ReservePrefix(11));
+        Assert.Equal(BuildErrorKind.NotAsSized, error.Kind);
+        Assert.All(target, value => Assert.Equal(0xB7, value));
+        writer.SetUInt8(0, 7);
+        writer.SetUInt8(1, 8);
+        Assert.Equal(10, writer.ByteLength);
+    }
+
+    [Fact]
+    public void AnArrayWrittenAtAPositionIsPaddedAndEndsWhereItsElementsDo()
+    {
+        var table = new byte[24];
+        table.AsSpan().Fill(0xB7);
+
+        Assert.Equal(20, TableWriter.WriteArray<ulong>(table, slot: 0, position: 4, [0x0102030405060708], padding: 4));
+        Assert.Equal(
+            new byte[] { 8, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 7, 6, 5, 4, 3, 2, 1, 0xB7, 0xB7, 0xB7, 0xB7 },
+            table
+        );
+        Assert.Equal(24, TableWriter.WriteArray<ulong>(table, slot: 4, position: 20, []));
+        Assert.Equal(new byte[] { 20, 0, 0, 0 }, table[4..8]);
+        Assert.Equal(new byte[] { 0, 0, 0, 0 }, table[20..]);
+    }
+
+    [Theory]
+    [InlineData(0, 4, 3, 0)] // The last element ends past the table
+    [InlineData(0, 10, 0, 0)] // The count does
+    [InlineData(0, 13, 0, 0)] // The count starts past it
+    [InlineData(0, 8, 0, 5)] // The padding ends past it
+    [InlineData(10, 4, 0, 0)] // The slot does
+    [InlineData(-1, 4, 0, 0)]
+    [InlineData(0, -1, 0, 0)]
+    public void AnArrayWrittenOutsideItsTableThrows(int slot, int position, int count, int padding)
+    {
+        // The table's 12 bytes lie among others, which stay as they are
+        var bytes = new byte[36];
+        bytes.AsSpan().Fill(0xB7);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => TableWriter.WriteArray(bytes.AsSpan(12, 12), slot, position, new int[count], padding)
+        );
+        Assert.All(bytes[..12], value => Assert.Equal(0xB7, value));
+        Assert.All(bytes[24..], value => Assert.Equal(0xB7, value));
+    }
+
+    [Fact]
     public void ATableReservedPastTheTableThrowsNotAsSized()
     {
         var sizer = new TableSizer(1);
@@ -611,6 +666,7 @@ public class TableWriterTests
             () => writer.ReserveFixedVector(0, 0, -1, out _),
             () => writer.ReserveStruct(0, -1),
             () => writer.ReserveTableBytes(-1),
+            () => writer.ReservePrefix(-1),
             () => writer.ReserveStructArray(0, -1, 4, 4),
             () => writer.ReserveStructArray(0, 1, 0, 4),
             () => writer.SetStructArray(0, new byte[4], -1, 4),

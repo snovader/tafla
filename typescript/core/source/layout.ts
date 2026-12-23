@@ -42,7 +42,11 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
  */
 export class TableLayout {
     /** No header slots, and offsets and lengths of the offset type `uint32` */
-    static readonly DEFAULT = new TableLayout(false, undefined, 'uint32');
+    static readonly DEFAULT = /* @__PURE__ */ new TableLayout(
+        false,
+        undefined,
+        'uint32'
+    );
 
     declare private readonly _sized: boolean;
     declare private readonly _version: number | undefined;

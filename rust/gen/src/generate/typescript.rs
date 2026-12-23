@@ -3241,25 +3241,40 @@ impl Generator<'_> {
     /// a type of the same name, an alias of its integer type, since a field
     /// of the enum holds any integer of that type. The object is frozen, so
     /// that its values are constants, of literal types.
+    ///
+    /// Most bundlers keep a call that they don't know to have no side
+    /// effects, so the call that freezes the object is annotated, and a
+    /// bundler leaves out an enum that nothing reads. The call is the
+    /// language's own, on an object that nothing else holds, so it's
+    /// annotated whichever runtime the module imports.
     fn enumeration(&self, writer: &mut CodeWriter, enumeration: &Enum) {
         let name = &enumeration.name;
         let underlying = enumeration.underlying;
-        let is_big = scalar_type(underlying) == "bigint";
 
         writer.lines(&doc_comment(&schema_docs(&enumeration.docs)));
-        writer.open(format!("export const {name} = globalThis.Object.freeze({{"));
-        for (index, value) in enumeration.values.iter().enumerate() {
-            let last = index + 1 == enumeration.values.len();
-            writer.lines(&doc_comment(&schema_docs(&value.docs)));
-            writer.line(format!(
-                "{}: {}{}{}",
-                pascal_case(&value.name),
-                value.value,
-                if is_big { "n" } else { "" },
-                if last { "" } else { "," }
-            ));
+
+        let declaration = format!("export const {name} =");
+        let call = "/* @__PURE__ */ globalThis.Object.freeze(";
+        let flat = format!("{declaration} {call}");
+        if writer.fits(&STYLE, &format!("{flat}{{")) {
+            writer.open(format!("{flat}{{"));
+            enum_values(writer, enumeration);
+            writer.close("});");
+        } else if writer.fits(&STYLE, &flat) {
+            // As oxfmt breaks it where only the brace doesn't fit
+            writer.open(flat);
+            writer.open("{");
+            enum_values(writer, enumeration);
+            writer.close("}");
+            writer.close(");");
+        } else {
+            // As oxfmt breaks a longer one: after the `=`
+            writer.open(declaration);
+            writer.open(format!("{call}{{"));
+            enum_values(writer, enumeration);
+            writer.close("});");
+            writer.dedent();
         }
-        writer.close("});");
 
         let summary = format!(
             "A value of {{@link {name}}}: one that it names, or any other `{}`",
@@ -4486,6 +4501,23 @@ fn items_writes(writer: &mut CodeWriter, index: usize, item: &str, reserve: &Exp
         ),
         ";",
     );
+}
+
+/// The values of an enum's object, by their names, with their documentation
+fn enum_values(writer: &mut CodeWriter, enumeration: &Enum) {
+    let is_big = scalar_type(enumeration.underlying) == "bigint";
+
+    for (index, value) in enumeration.values.iter().enumerate() {
+        let last = index + 1 == enumeration.values.len();
+        writer.lines(&doc_comment(&schema_docs(&value.docs)));
+        writer.line(format!(
+            "{}: {}{}{}",
+            pascal_case(&value.name),
+            value.value,
+            if is_big { "n" } else { "" },
+            if last { "" } else { "," }
+        ));
+    }
 }
 
 /// A schema's documentation for `JSDoc`, with `@` outside code spans as an

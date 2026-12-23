@@ -13,11 +13,12 @@
 
     <ItemGroup>
         <!-- The code of the tests' own schemas, of names that would clash in C#, and of vectors of
-             strings that a message's StringCursor encodes, of arrays of structs and of fixed-size items of
+             strings that a message's StringCursor encodes, of arrays of structs, of nested arrays and of fixed-size items of
              rust/gen/tests/fixed_vectors.tafla -->
         <Compile Include="../names/*.cs" Link="names/%(Filename)%(Extension)" />
         <Compile Include="../cursor/*.cs" Link="cursor/%(Filename)%(Extension)" />
         <Compile Include="../struct_arrays/*.cs" Link="struct_arrays/%(Filename)%(Extension)" />
+        <Compile Include="../array_positions/*.cs" Link="array_positions/%(Filename)%(Extension)" />
         <Compile Include="../fixed_vectors/*.cs" Link="fixed_vectors/%(Filename)%(Extension)" />
     </ItemGroup>
 

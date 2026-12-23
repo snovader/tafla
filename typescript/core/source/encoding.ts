@@ -1,9 +1,12 @@
 import { invalidUtf8 } from './errors.ts';
 
-const encoder = new TextEncoder();
+const encoder = /* @__PURE__ */ new TextEncoder();
 // Fatal, so that invalid UTF-8 throws instead of becoming U+FFFD, and keeping
 // a leading U+FEFF, which is part of the string rather than a byte order mark
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const decoder = /* @__PURE__ */ new TextDecoder('utf-8', {
+    fatal: true,
+    ignoreBOM: true
+});
 
 /**
  * The most UTF-16 code units that `encodeInto()` writes after a string's
@@ -25,7 +28,7 @@ const TINY_STRING = 8;
  * `decodeShortAscii()` fills with a string's bytes for
  * `String.fromCharCode()`, rather than an array of its own for each string
  */
-const codesOfLength = Array.from(
+const codesOfLength = /* @__PURE__ */ Array.from(
     { length: SHORT_STRING + 1 },
     (_, length) => new Array<number>(length)
 );
@@ -75,7 +78,7 @@ interface BufferPrototype {
  * than 77–84 ns for 1,024 characters, and 154–160 ns rather than 167–183 ns
  * for 256 characters of 3 bytes.
  */
-const bufferWrite = findBufferWrite();
+const bufferWrite = /* @__PURE__ */ findBufferWrite();
 
 /**
  * Node's `Buffer.byteLength()`, where `bufferWrite` is Node's, which counts
@@ -83,7 +86,9 @@ const bufferWrite = findBufferWrite();
  * Node 26 and 27, where encoding them into `scratch` took 35–72 ns
  */
 const bufferByteLength =
-    bufferWrite === undefined ? undefined : findBufferByteLength();
+    bufferWrite === undefined
+        ? undefined
+        : /* @__PURE__ */ findBufferByteLength();
 
 function findBufferByteLength(): BufferByteLength | undefined {
     const byteLength = (globalThis as { Buffer?: BufferConstructor }).Buffer

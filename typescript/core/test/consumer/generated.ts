@@ -1,9 +1,9 @@
 // Bundles the generated TypeScript and JavaScript of `schemas/shapes.tafla`
 // with the package's build, as a consumer's bundler would, checks that a
-// consumer importing one class of the module leaves out the others, and that
-// the code it keeps writes and reads its tables, with and without the
-// `@__PURE__` annotations of the generated code. `yarn package:check` runs
-// it, and prints the bundles' sizes.
+// consumer importing one class of the module leaves out the others and the
+// enums, and that the code it keeps writes and reads its tables, with and
+// without the `@__PURE__` annotations of the generated code.
+// `yarn package:check` runs it, and prints the bundles' sizes.
 import { readFileSync } from 'node:fs';
 import { Consumer, type ConsumerBundle } from './consumer.ts';
 
@@ -20,17 +20,24 @@ const EVERY_EXPORT = 'every export';
  * The largest share of the bundle of every export that the bundle of each
  * other entry takes. The shapes module is about the size of the runtime's
  * code that its messages read, so a bundle that keeps the classes that its
- * entry doesn't import takes 97% or more, and one that leaves them out, 44%
- * for `Sample` to 77% for `Document`. `Sample` reads no layout and no
+ * entry doesn't import takes 97% or more, and one that leaves them out, 8%
+ * for `Sample` to 76% for `Document`. `Sample` reads no layout and no
  * table, so its bound is the tighter: a single message kept by its layout,
- * with only its own annotation left out, takes it to 71% for `Point` and
- * 81% for `Document`.
+ * with only its own annotation left out, takes it to 70% for `Point` and
+ * 80% for `Document`.
  */
 const MAX_SHARES = new Map([
     ['Sample', 0.6],
     ['Point', 0.9],
     ['Document, versioned', 0.9]
 ]);
+
+/**
+ * What the bundle's code holds wherever it keeps an enum, whose object the
+ * generated code freezes, as the runtime's code freezes nothing. The enums
+ * are too small for a share of the bundle to tell.
+ */
+const ENUM_CODE = 'freeze';
 
 /**
  * The entry modules, each of which writes and reads back one export, or
@@ -169,19 +176,34 @@ async function bundleEntries(
     return bundles;
 }
 
-/** Checks that the bundle of each export leaves out the classes of others */
+/**
+ * Checks that the bundle of each export leaves out the classes of others, and
+ * the enums, which none of them reads
+ */
 function checkLeftOut(
     target: string,
     bundles: Map<string, ConsumerBundle>
 ): void {
-    const every = bundles.get(EVERY_EXPORT)!.bytes;
+    const every = bundles.get(EVERY_EXPORT)!;
+
+    // Otherwise the check below would pass whatever the bundles keep
+    if (!every.code.includes(ENUM_CODE)) {
+        throw new Error(
+            `The ${target} bundle of every export holds no ${ENUM_CODE}, by which the enums are found`
+        );
+    }
 
     for (const [name, maxShare] of MAX_SHARES) {
-        const { bytes } = bundles.get(name)!;
+        const { code, bytes } = bundles.get(name)!;
 
-        if (bytes > maxShare * every) {
+        if (bytes > maxShare * every.bytes) {
             throw new Error(
-                `The ${target} bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+                `The ${target} bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every.bytes}`
+            );
+        }
+        if (code.includes(ENUM_CODE)) {
+            throw new Error(
+                `The ${target} bundle of ${name} keeps an enum, which it doesn't read`
             );
         }
     }
