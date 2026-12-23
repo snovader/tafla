@@ -574,7 +574,7 @@ message reads, as it couldn't with the layout created unmarked: reading
 that the bundle keeps creates its layout as before, and so does every class
 where a build leaves out the annotations. With rolldown 1.5, a bundle that
 imports only `Sample` from the code generated from `schemas/shapes.tafla` is
-0.44 of the size of one that imports every export, rather than nearly all of
+0.08 of the size of one that imports every export, rather than nearly all of
 it, and one that imports only `Point`, 0.66. Only tafla's runtime promises that creating
 a layout has no side effects, so the code that imports another `--runtime`
 creates its layouts unmarked.
@@ -611,6 +611,12 @@ and `self_`. In Python, a field of an enum is an `int`, which a member is,
 so a struct written from members holds them as given, and one read from
 bytes holds integers; the generated code never calls the enum, which would
 reject an integer that it doesn't name.
+
+In TypeScript and JavaScript, the call that freezes an enum's object is
+marked with a `/* @__PURE__ */` annotation, as a message's layout is, so a
+bundler leaves out an enum that a consumer doesn't read. Freezing the object
+has no side effects whichever `--runtime` the code imports, so the
+annotation is always there.
 
 ### Views
 
