@@ -239,6 +239,8 @@ repository's first commits, for code built from its source before the release.
   `getVectorLength()` and `getVectorItemOffset()` check a vector's ends with one
   comparison, which takes the vector's position to be an integer, as
   `rootOffset()` and `fieldOffset()` find it.
+- Bundlers can omit the UTF-16 scratch array when the application only imports
+  numeric readers.
 - Reading a string of up to 32 bytes with characters outside ASCII reuses space
   for its UTF-16 code units across reads, saving an array per string, and makes
   one of up to 8 units from the arguments of one `String.fromCharCode()`. Tables

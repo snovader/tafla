@@ -35,7 +35,7 @@ const codesOfLength = Array.from(
  * than an array of its own for each string. A read takes only the units that
  * it has written, so it may leave any behind.
  */
-const codeUnits = new Uint16Array(SHORT_STRING);
+const codeUnits = /* @__PURE__ */ new Uint16Array(SHORT_STRING);
 
 /** The most bytes that a UTF-16 code unit or a surrogate pair takes in UTF-8 */
 export const MAX_CHARACTER_BYTES = 4;
