@@ -5,6 +5,7 @@ import {
     fieldOffset32,
     getTableReader,
     getVectorItemBounds,
+    getVectorItemBounds32,
     getVectorItemEnd,
     getVectorItemReader,
     DecodeError,
@@ -126,6 +127,7 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
         'getVectorItemBounds()': () => getVectorItemBounds(reader, vector, count, 1, 1),
+        'getVectorItemBounds32()': () => getVectorItemBounds32(reader, vector, count, 1),
         'getVectorItemEnd()': () => getVectorItemEnd(reader, vector, 1, item),
         'getVectorItemReader()': () =>
             getVectorItemReader(reader, vector, count, 1, layout).rootOffset(0),

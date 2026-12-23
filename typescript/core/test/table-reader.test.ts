@@ -5,6 +5,9 @@ import {
     fieldOffset16,
     fieldOffset32,
     getVectorItemBounds,
+    getVectorItemBounds8,
+    getVectorItemBounds16,
+    getVectorItemBounds32,
     getVectorItemEnd,
     readString as readStringAt,
     BuildError,
@@ -50,7 +53,14 @@ it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError'
     expect(() => reader.getVectorOffset(reader.rootOffset(0), index)).toThrow(error);
     expect(() => reader.getVectorItemOffset(reader.rootOffset(0), 2, index)).toThrow(error);
     expect(() => getVectorItemBounds(reader, reader.rootOffset(0), 2, index)).toThrow(error);
+    expect(() => getVectorItemBounds32(reader, reader.rootOffset(0), 2, index)).toThrow(error);
 });
+
+const ITEM_BOUNDS = {
+    uint8: getVectorItemBounds8,
+    uint16: getVectorItemBounds16,
+    uint32: getVectorItemBounds32
+};
 
 it.each(OFFSET_TYPES)(
     'should distinguish a missing index from unreadable %s ends after a vector is detached',
@@ -65,11 +75,13 @@ it.each(OFFSET_TYPES)(
         const count = reader.getVectorLength(vector);
         bytes.buffer.transfer();
 
-        expect(() => getVectorItemBounds(reader, vector, count, 0)).toThrow(DecodeError);
-        expect(() => getVectorItemBounds(reader, vector, count, 1)).toThrow(DecodeError);
-        expect(() => getVectorItemBounds(reader, vector, count, 2)).toThrow(
-            new RangeError(`Item 2 is outside the vector of 2 at ${vector}`)
-        );
+        for (const bounds of [getVectorItemBounds, ITEM_BOUNDS[offsetType]]) {
+            expect(() => bounds(reader, vector, count, 0)).toThrow(DecodeError);
+            expect(() => bounds(reader, vector, count, 1)).toThrow(DecodeError);
+            expect(() => bounds(reader, vector, count, 2)).toThrow(
+                new RangeError(`Item 2 is outside the vector of 2 at ${vector}`)
+            );
+        }
     }
 );
 
@@ -118,6 +130,7 @@ it.prop([ITEMS, OFFSET_TYPE, SLICES])(
             const end = start + items[i].length;
             expect(getVectorItemEnd(reader, vector, i, start)).toBe(end);
             expect(getVectorItemBounds(reader, vector, count, i)).toStrictEqual({ start, end });
+            expect(ITEM_BOUNDS[offsetType](reader, vector, count, i)).toStrictEqual({ start, end });
 
             for (const width of [1, 2, 4] as const) {
                 expect(getVectorItemBounds(reader, vector, count, i, width)).toStrictEqual({
@@ -158,16 +171,34 @@ it.prop([OFFSET_TYPE, SLICES])(
     }
 );
 
-it.each([4, 7])('should reject a second vector end of %i outside the item range', end => {
-    // The second item starts at 6. Its end, relative to the vector at 1,
-    // must be 5 or 6.
-    const layout = TableLayout.create({ offsetType: 'uint8' });
-    const reader = new TableReader(Uint8Array.of(1, 2, 5, end, 10, 11, 12), layout);
-    const vector = reader.rootOffset(0);
-    const count = reader.getVectorLength(vector);
-    expect(() => getVectorItemBounds(reader, vector, count, 1, 2)).toThrow(DecodeError);
-    expect(() => getVectorItemEnd(reader, vector, 1, 6)).toThrow(DecodeError);
-});
+it.each(OFFSET_TYPES)(
+    'should reject a %s vector end before the item or past the bytes',
+    offsetType => {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(1, layout);
+        builder.setVector([Uint8Array.of(1, 2), Uint8Array.of(3)]);
+
+        const bytes = builder.bytes();
+        const reader = new TableReader(bytes, layout);
+        const vector = reader.rootOffset(0);
+        const count = reader.getVectorLength(vector);
+        const slot = vector + count * layout.offsetSize();
+        const start = bytes.length - 1;
+
+        for (const end of [start - 1, bytes.length + 1]) {
+            // Both relative ends fit in the low byte of the slot.
+            bytes[slot] = end - vector;
+            for (const width of [1, 2, 4] as const) {
+                expect(() => getVectorItemBounds(reader, vector, count, 1, width)).toThrow(
+                    DecodeError
+                );
+            }
+
+            expect(() => ITEM_BOUNDS[offsetType](reader, vector, count, 1)).toThrow(DecodeError);
+            expect(() => getVectorItemEnd(reader, vector, 1, start)).toThrow(DecodeError);
+        }
+    }
+);
 
 // A buffer of many tables can hold a table past 4 GiB, whose positions don't
 // fit in 32 bits, though its own offsets do
@@ -204,6 +235,7 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
             expect(reader.getVectorOffset(vector, index)).toBe(start);
             expect(reader.getVectorItemOffset(vector, 2, index)).toBe(start);
             expect(getVectorItemBounds(reader, vector, 2, index)).toStrictEqual({ start, end });
+            expect(ITEM_BOUNDS[offsetType](reader, vector, 2, index)).toStrictEqual({ start, end });
             expect(getVectorItemEnd(reader, vector, index, start)).toBe(end);
         }
         expect(reader.getVectorItemBytes(vector)).toStrictEqual(items);

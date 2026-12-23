@@ -178,6 +178,13 @@ then the fields in the order they were set:
   reading the items before it. `getVectorItemOffset()` finds it from the count
   that `getVectorLength()` returned, so that reading many items reads and checks
   the count once, as the generated views do.
+- `getVectorItemBounds(reader, position, count, index)` returns the start and
+  exclusive end of the item, both relative to the reader's bytes. Use the parent
+  reader and the count it checked. When the vector's offset type is known,
+  `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` take the same four arguments. The suffix names the
+  width of the **parent's** offsets in bits. The fields inside an item can use a
+  different width.
 - A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to it,
   `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any other
   array-like, and `getFloat16()` and `getFloat16Array()` read a number and a

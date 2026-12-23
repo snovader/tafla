@@ -8,7 +8,7 @@ import {
     encodeScratchUtf8,
     fieldOffset8,
     fieldOffset32,
-    getVectorItemBounds,
+    getVectorItemBounds16,
     getVectorItemEnd,
     holdsScratchStrings,
     readFloat32,
@@ -2306,7 +2306,7 @@ export class ReadingVector {
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index: number): Reading {
-        const item = getVectorItemBounds(
+        const item = getVectorItemBounds16(
             this._reader,
             this._position,
             this._length,

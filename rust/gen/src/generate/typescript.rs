@@ -750,7 +750,8 @@ impl Generator<'_> {
     fn nested_reads(&self) -> impl Iterator<Item = String> {
         let mut field_widths = 0;
         let mut table_reader = false;
-        let mut item_bounds = false;
+        let mut item_widths = 0;
+        let mut shared_bounds = false;
         let mut item_end = false;
         let mut item_reader = false;
         for (index, definition) in self.schema.definitions.iter().enumerate() {
@@ -763,8 +764,13 @@ impl Generator<'_> {
             if definition.is_table() && self.schema.is_item(index) {
                 item_end |= bounded;
                 if self.schema.item_bounds(index) != ItemBounds::InPlace {
-                    item_bounds |= bounded;
-                    item_reader |= !bounded;
+                    if !bounded {
+                        item_reader = true;
+                    } else if let Some(width) = self.schema.vector_offset_type(index) {
+                        item_widths |= width.size();
+                    } else {
+                        shared_bounds = true;
+                    }
                 }
             }
             table_reader |= definition.fields.iter().any(|field| {
@@ -778,12 +784,18 @@ impl Generator<'_> {
         let fields = |width: OffsetType| {
             (field_widths & width.size() != 0).then_some(bounded_field_reader(width))
         };
+        let bounds = |width: OffsetType| {
+            (item_widths & width.size() != 0).then_some(bounded_item_reader(Some(width)))
+        };
         [
             fields(OffsetType::Uint8),
             fields(OffsetType::Uint16),
             fields(OffsetType::Uint32),
             table_reader.then_some("getTableReader"),
-            item_bounds.then_some("getVectorItemBounds"),
+            shared_bounds.then_some(bounded_item_reader(None)),
+            bounds(OffsetType::Uint8),
+            bounds(OffsetType::Uint16),
+            bounds(OffsetType::Uint32),
             item_end.then_some("getVectorItemEnd"),
             item_reader.then_some("getVectorItemReader"),
         ]
@@ -2880,7 +2892,8 @@ impl Generator<'_> {
             if bounds == ItemBounds::ByOffsetType {
                 arguments.push(text(definition.offset_type().size().to_string()));
             }
-            Self::item_bounds(writer, arguments)
+            let reader = bounded_item_reader(self.schema.vector_offset_type(index));
+            Self::item_bounds(writer, reader, arguments)
         } else {
             // A variable-size item shared by several parents needs a new
             // reader only when its offset type differs from this parent's.
@@ -2906,13 +2919,8 @@ impl Generator<'_> {
     }
 
     /// Reads an item with its parent's reader, without a new view.
-    fn item_bounds(writer: &mut CodeWriter, arguments: Vec<Expr>) -> Vec<Expr> {
-        writer.statement(
-            &STYLE,
-            "const item = ",
-            &call("getVectorItemBounds", arguments),
-            ";",
-        );
+    fn item_bounds(writer: &mut CodeWriter, reader: &str, arguments: Vec<Expr>) -> Vec<Expr> {
+        writer.statement(&STYLE, "const item = ", &call(reader, arguments), ";");
         writer.blank();
         vec![text("this._reader"), text("item.start"), text("item.end")]
     }
@@ -4553,6 +4561,17 @@ const fn bounded_field_reader(offset_type: OffsetType) -> &'static str {
         OffsetType::Uint8 => "fieldOffset8",
         OffsetType::Uint16 => "fieldOffset16",
         OffsetType::Uint32 => "fieldOffset32",
+    }
+}
+
+/// The count and ends use the vector's offset type, independently of
+/// the fields in each item. Only a shared item can need a run-time choice.
+const fn bounded_item_reader(offset_type: Option<OffsetType>) -> &'static str {
+    match offset_type {
+        Some(OffsetType::Uint8) => "getVectorItemBounds8",
+        Some(OffsetType::Uint16) => "getVectorItemBounds16",
+        Some(OffsetType::Uint32) => "getVectorItemBounds32",
+        None => "getVectorItemBounds",
     }
 }
 

@@ -4,6 +4,9 @@ export {
     fieldOffset32,
     getTableReader,
     getVectorItemBounds,
+    getVectorItemBounds8,
+    getVectorItemBounds16,
+    getVectorItemBounds32,
     getVectorItemEnd,
     getVectorItemReader,
     TableReader

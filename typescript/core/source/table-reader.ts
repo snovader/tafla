@@ -1218,17 +1218,100 @@ export function getVectorItemBounds(
     index: number,
     offsetSize?: OffsetSize
 ): { start: number; end: number } {
+    return boundedItem(
+        reader,
+        position,
+        count,
+        index,
+        offsetSize,
+        undefined,
+        readItemEnd
+    );
+}
+
+/**
+ * Like {@link getVectorItemBounds} for a vector whose reader has 8-bit
+ * offsets. Always limits the item to its own end. The offset type of the
+ * table inside that item is independent of the vector's.
+ */
+export function getVectorItemBounds8(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number
+): { start: number; end: number } {
+    return boundedItem(
+        reader,
+        position,
+        count,
+        index,
+        undefined,
+        SIZEOF_8,
+        readItemEnd8
+    );
+}
+
+/** Like {@link getVectorItemBounds8} for a vector with 16-bit offsets. */
+export function getVectorItemBounds16(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number
+): { start: number; end: number } {
+    return boundedItem(
+        reader,
+        position,
+        count,
+        index,
+        undefined,
+        SIZEOF_16,
+        readItemEnd16
+    );
+}
+
+/** Like {@link getVectorItemBounds8} for a vector with 32-bit offsets. */
+export function getVectorItemBounds32(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number
+): { start: number; end: number } {
+    return boundedItem(
+        reader,
+        position,
+        count,
+        index,
+        undefined,
+        SIZEOF_32,
+        readItemEnd32
+    );
+}
+
+// When every vector of this table has the same offset type, the
+// generator knows the width of both ends. Inline one function per
+// width so the consumer imports only the ones it uses. The general
+// getter compares the reader's offset size with the item's to allow
+// in-place reads. A specialized getter always stops at the item's end.
+/* @inline */
+function boundedItem(
+    reader: TableReader,
+    position: number,
+    count: number,
+    index: number,
+    offsetSize: OffsetSize | undefined,
+    vectorOffsetSize: OffsetSize | undefined,
+    read: (view: DataView, slot: number, size: OffsetSize) => number
+): { start: number; end: number } {
     if (index >>> 0 === index && index < count) {
-        const size = reader.offsetSize();
+        const size = vectorOffsetSize ?? reader.offsetSize();
         const slot = position + index * size;
         const view = reader.view();
 
         // The first item starts after the count and all the ends.
         // Every other item starts at its predecessor's end.
         const start =
-            position +
-            (index ? readItemEnd(view, slot, size) : (count + 1) * size);
-        const end = position + readItemEnd(view, slot + size, size);
+            position + (index ? read(view, slot, size) : (count + 1) * size);
+        const end = position + read(view, slot + size, size);
         const available = reader.bytes().length;
 
         if (start <= end && end <= available) {
@@ -1244,11 +1327,32 @@ export function getVectorItemBounds(
 // Keeping the try block here, out of the function returning the pair,
 // cut median lookup time by 26% across 50 layouts on JavaScriptCore.
 function readItemEnd(view: DataView, slot: number, size: OffsetSize): number {
+    return readUnsignedEnd(view, slot, size);
+}
+
+function readItemEnd8(view: DataView, slot: number): number {
+    return readUnsignedEnd(view, slot, SIZEOF_8);
+}
+
+function readItemEnd16(view: DataView, slot: number): number {
+    return readUnsignedEnd(view, slot, SIZEOF_16);
+}
+
+function readItemEnd32(view: DataView, slot: number): number {
+    return readUnsignedEnd(view, slot, SIZEOF_32);
+}
+
+/* @inline */
+function readUnsignedEnd(
+    view: DataView,
+    slot: number,
+    size: OffsetSize
+): number {
     try {
-        if (size === SIZEOF_32) {
+        if (size === 4) {
             return view.getUint32(slot, true);
         }
-        if (size === SIZEOF_16) {
+        if (size === 2) {
             return view.getUint16(slot, true);
         }
 

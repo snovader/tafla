@@ -20,6 +20,9 @@ repository's first commits, for code built from its source before the release.
 - A headerless builder can write directly into a parent of another offset type.
   Generated readers can bound an item of a different offset type and its nested
   fields by the item's end.
+- `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` read an item's bounds when the vector's offset type
+  is known. The item's fields can still have another offset type.
 - Typed views such as `Float32View` read individual elements of multibyte scalar
   arrays without copying unaligned bytes. `length()` returns the checked count
   and `get(index)` reads an element. `TableReader.offsetSize()` and

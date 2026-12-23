@@ -380,10 +380,19 @@ struct Nesting {
     different_offsets: bool,
     /// Only vectors have item ends to bound a read by.
     bounds: Option<ItemBounds>,
+    /// The common offset type of the vectors that hold this table, if any.
+    vector_offset_type: Option<OffsetType>,
 }
 
 impl Nesting {
-    fn add_vector(&mut self, different_offsets: bool) {
+    fn add_vector(&mut self, offset_type: OffsetType, different_offsets: bool) {
+        if self.bounds.is_none() {
+            self.vector_offset_type = Some(offset_type);
+        } else if self.vector_offset_type != Some(offset_type) {
+            self.vector_offset_type = None;
+        }
+
+        // Two different parent widths can both require bounded reads.
         let bounds = if different_offsets {
             ItemBounds::Bounded
         } else {
@@ -414,7 +423,7 @@ impl Schema {
                         usage.different_offsets |= different;
 
                         if matches!(field.field_type, FieldType::Vector(_)) {
-                            usage.add_vector(different);
+                            usage.add_vector(parent.offset_type(), different);
                         }
                     }
                     _ => {}
@@ -434,6 +443,12 @@ impl Schema {
     /// Whether a table has a parent whose offset type differs from its own
     pub fn changes_offsets(&self, index: usize) -> bool {
         self.nesting[index].different_offsets
+    }
+
+    /// The offset type for the count and ends, if every vector of this
+    /// table has the same one
+    pub(crate) fn vector_offset_type(&self, index: usize) -> Option<OffsetType> {
+        self.nesting[index].vector_offset_type
     }
 
     /// How far a reader of a vector's item may read
@@ -924,6 +939,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn bounded_items_can_have_one_or_several_vector_offset_types() {
+        let schema = crate::parse(
+            "table Shared (offset_type: uint8) { id: uint32; }
+             table Single (offset_type: uint8) { id: uint32; }
+             message Narrow (offset_type: uint16) { left: [Shared]; right: [Single]; }
+             message Wide { items: [Shared]; first: Single; }
+             message Another (offset_type: uint16) { left: [Shared]; right: [Single]; }",
+        )
+        .unwrap();
+
+        // Both readers stop at each item's end. Only Single's vectors all
+        // use the same type for their ends. The field in Wide has no ends.
+        assert_eq!(schema.item_bounds(0), ItemBounds::Bounded);
+        assert_eq!(schema.item_bounds(1), ItemBounds::Bounded);
+        assert_eq!(schema.vector_offset_type(0), None);
+        assert_eq!(schema.vector_offset_type(1), Some(OffsetType::Uint16));
     }
 
     #[test]

@@ -46,7 +46,8 @@ const ENTRIES: Record<string, Entry> = {
     [NESTED_LAYOUTS]: {
         exports: `{ ${CLASSES}, endTableWithLayout,
             fieldOffset8, fieldOffset16, fieldOffset32, getTableReader,
-            getVectorItemBounds, getVectorItemEnd, getVectorItemReader,
+            getVectorItemBounds, getVectorItemBounds8, getVectorItemBounds16,
+            getVectorItemBounds32, getVectorItemEnd, getVectorItemReader,
             setItemEndAligned, setVectorAligned }`,
         check: checkNestedLayouts
     },
@@ -242,6 +243,10 @@ function checkNestedLayouts(bundle: Exports): void {
     let start = position + (count + 1) * reader.offsetSize();
     for (let i = 0; i < count; i++) {
         const end = bundle.getVectorItemEnd!(reader, position, i, start);
+        assert.deepEqual(
+            bundle.getVectorItemBounds32!(reader, position, count, i),
+            { start, end }
+        );
         assert.equal(start % 8, 0);
         const field = bundle.fieldOffset8!(reader, start, 0, end, 4);
         values.push(reader.getUint32(field));
