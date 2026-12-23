@@ -599,7 +599,7 @@ export class Arrays {
         return this._reader.getUint8Array(this._reader.rootOffset(10));
     }
 
-    float16(): Float16Array {
+    float16(): globalThis.Float16Array {
         return this._reader.getFloat16Array(this._reader.rootOffset(11));
     }
 
@@ -643,7 +643,7 @@ export interface ArraysFields {
     float32: ArrayLike<number> | Float32Array;
     float64: ArrayLike<number> | Float64Array;
     bool: readonly boolean[];
-    float16: ArrayLike<number> | Float16Array;
+    float16: ArrayLike<number> | globalThis.Float16Array;
 }
 
 export class Inner {
@@ -2121,7 +2121,7 @@ export class Documented {
      * @throws {RangeError} If `view` ends before the `Documented` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: DocumentedFields
     ): void {
@@ -2357,7 +2357,7 @@ export class Point {
      * @throws {RangeError} If `view` ends before the `Point` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: PointFields
     ): void {
@@ -2490,7 +2490,7 @@ export class Segment {
      * @throws {RangeError} If `view` ends before the `Segment` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: SegmentFields
     ): void {
@@ -3081,7 +3081,11 @@ export class Turn {
      *
      * @throws {RangeError} If `view` ends before the `Turn` does.
      */
-    static writeView(view: DataView, offset: number, fields: TurnFields): void {
+    static writeView(
+        view: globalThis.DataView,
+        offset: number,
+        fields: TurnFields
+    ): void {
         view.setInt8(offset, fields.direction);
         view.setBigUint64(offset + 1, fields.mask, true);
     }
@@ -3199,7 +3203,11 @@ export class Mark {
      *
      * @throws {RangeError} If `view` ends before the `Mark` does.
      */
-    static writeView(view: DataView, offset: number, fields: MarkFields): void {
+    static writeView(
+        view: globalThis.DataView,
+        offset: number,
+        fields: MarkFields
+    ): void {
         view.setUint8(offset, fields.level);
         view.setInt16(offset + 1, fields.change, true);
         view.setFloat32(offset + 3, fields.weight, true);

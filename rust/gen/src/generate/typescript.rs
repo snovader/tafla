@@ -2134,7 +2134,7 @@ impl Generator<'_> {
                 "into bytes".to_owned(),
             ],
             &[
-                "@param {DataView} view".to_owned(),
+                "@param {globalThis.DataView} view".to_owned(),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2145,7 +2145,7 @@ impl Generator<'_> {
             writer,
             "static writeView",
             &[
-                ("view", "DataView".to_owned()),
+                ("view", "globalThis.DataView".to_owned()),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -4414,7 +4414,7 @@ const fn typed_array(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "Uint32Array",
         Scalar::Int64 => "BigInt64Array",
         Scalar::Uint64 => "BigUint64Array",
-        Scalar::Float16 => "Float16Array",
+        Scalar::Float16 => "globalThis.Float16Array",
         Scalar::Float32 => "Float32Array",
         Scalar::Float64 => "Float64Array",
     }

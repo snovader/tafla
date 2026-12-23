@@ -2189,7 +2189,7 @@ export class Measured {
         return this._reader.rootOffset(1) !== 0;
     }
 
-    ratios(): Float16Array | undefined {
+    ratios(): globalThis.Float16Array | undefined {
         const offset = this._reader.rootOffset(2);
         if (offset === 0) {
             return undefined;
@@ -2264,7 +2264,7 @@ export class Measured {
 export interface MeasuredFields {
     id: number;
     ratio?: number | undefined;
-    ratios?: ArrayLike<number> | Float16Array | undefined;
+    ratios?: ArrayLike<number> | globalThis.Float16Array | undefined;
     flags?: readonly boolean[] | undefined;
     names?: readonly string[] | undefined;
     detail?: DetailFields | undefined;
@@ -2609,7 +2609,7 @@ export class MeasuredV1 {
         return this._reader.rootOffset(1) !== 0;
     }
 
-    ratios(): Float16Array | undefined {
+    ratios(): globalThis.Float16Array | undefined {
         const offset = this._reader.rootOffset(2);
         if (offset === 0) {
             return undefined;
@@ -2661,7 +2661,7 @@ export class MeasuredV1 {
 export interface MeasuredV1Fields {
     id: number;
     ratio?: number | undefined;
-    ratios?: ArrayLike<number> | Float16Array | undefined;
+    ratios?: ArrayLike<number> | globalThis.Float16Array | undefined;
     flags?: readonly boolean[] | undefined;
     names?: readonly string[] | undefined;
     detail?: DetailV1Fields | undefined;

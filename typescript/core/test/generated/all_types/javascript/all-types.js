@@ -706,7 +706,7 @@ export class Arrays {
         return this._reader.getUint8Array(this._reader.rootOffset(10));
     }
 
-    /** @returns {Float16Array} */
+    /** @returns {globalThis.Float16Array} */
     float16() {
         return this._reader.getFloat16Array(this._reader.rootOffset(11));
     }
@@ -759,7 +759,7 @@ export class Arrays {
  * @property {ArrayLike<number> | Float32Array} float32
  * @property {ArrayLike<number> | Float64Array} float64
  * @property {readonly boolean[]} bool
- * @property {ArrayLike<number> | Float16Array} float16
+ * @property {ArrayLike<number> | globalThis.Float16Array} float16
  */
 
 export class Inner {
@@ -2473,7 +2473,7 @@ export class Documented {
      * Writes a `Documented` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {DocumentedFields} fields
      * @returns {void}
@@ -2744,7 +2744,7 @@ export class Point {
      * Writes a `Point` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {PointFields} fields
      * @returns {void}
@@ -2903,7 +2903,7 @@ export class Segment {
      * Writes a `Segment` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {SegmentFields} fields
      * @returns {void}
@@ -3582,7 +3582,7 @@ export class Turn {
      * Writes a `Turn` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {TurnFields} fields
      * @returns {void}
@@ -3727,7 +3727,7 @@ export class Mark {
      * Writes a `Mark` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {MarkFields} fields
      * @returns {void}

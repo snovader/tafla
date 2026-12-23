@@ -900,6 +900,10 @@ first commits, for code built from its source before the release.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.
+- Generated TypeScript and JavaScript name the built-in `DataView` and
+  `Float16Array` types through `globalThis`. A schema can declare a type
+  with either name without breaking the type checks for `writeView()` or
+  arrays of float16.
 - Generated TypeScript structs are written into bytes of their own.
 - The `fields()` of generated JavaScript's vectors of tables and arrays of
   structs casts its new array to the type of its items in `JSDoc`, so that

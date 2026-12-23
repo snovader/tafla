@@ -2481,7 +2481,7 @@ export class Measured {
         return this._reader.rootOffset(1) !== 0;
     }
 
-    /** @returns {Float16Array | undefined} */
+    /** @returns {globalThis.Float16Array | undefined} */
     ratios() {
         const offset = this._reader.rootOffset(2);
         if (offset === 0) {
@@ -2577,7 +2577,7 @@ export class Measured {
  * @typedef {object} MeasuredFields
  * @property {number} id
  * @property {number} [ratio]
- * @property {ArrayLike<number> | Float16Array} [ratios]
+ * @property {ArrayLike<number> | globalThis.Float16Array} [ratios]
  * @property {readonly boolean[]} [flags]
  * @property {readonly string[]} [names]
  * @property {DetailFields} [detail]
@@ -2959,7 +2959,7 @@ export class MeasuredV1 {
         return this._reader.rootOffset(1) !== 0;
     }
 
-    /** @returns {Float16Array | undefined} */
+    /** @returns {globalThis.Float16Array | undefined} */
     ratios() {
         const offset = this._reader.rootOffset(2);
         if (offset === 0) {
@@ -3024,7 +3024,7 @@ export class MeasuredV1 {
  * @typedef {object} MeasuredV1Fields
  * @property {number} id
  * @property {number} [ratio]
- * @property {ArrayLike<number> | Float16Array} [ratios]
+ * @property {ArrayLike<number> | globalThis.Float16Array} [ratios]
  * @property {readonly boolean[]} [flags]
  * @property {readonly string[]} [names]
  * @property {DetailV1Fields} [detail]
