@@ -27,7 +27,8 @@ const float32s = new Float32Array(int32s.buffer);
 // A 64-bit value's words are set little-endian, whatever the host's byte
 // order, and the value read from them. Adding an int64's words as bigints
 // allocates each of them, and took 26 ns a read rather than 5 to 10 in
-// Node 26 with a DataView.
+// Node 26. The previous inline helper also checked each word separately.
+// Sharing that work in a runtime call made readFloat64() take 6% longer.
 const words64 = new DataView(new ArrayBuffer(SIZEOF_64));
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
