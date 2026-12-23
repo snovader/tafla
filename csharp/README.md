@@ -292,6 +292,20 @@ vector of small fixed-size tables, generated code instead uses
 the ends and another for the tables. The caller fills both spans, including
 the ends relative to the start of the vector.
 
+Generated code lays out two more shapes itself. A message's first fixed
+fields, when there are two or more, are added together with
+`AddTableBytes()`, and `ReservePrefix()` returns the table's
+bytes through the last of them, for the caller to write their offsets and
+values and leave the header and the other offsets alone. A nested table
+whose fixed fields are followed only by required arrays of numbers, each of
+elements no larger than those of the array before it, has padding that its
+schema fixes, so its fixed bytes and each array's elements are added with
+`AddTableBytes()`, `ReserveTableBytes()` returns the whole table, and the
+static `WriteArray()` writes each array's padding, offset, count and
+elements at a position in it and returns the position after them. It throws
+an `ArgumentOutOfRangeException` for an array that the table's bytes don't
+hold. Such a table has 32-bit offsets, as every nested table has.
+
 A message of fixed-size fields followed by a string is written whole,
 without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted
 the string's bytes, `TableWriter.CreateTableBytes()` returns the bytes for
@@ -622,7 +636,7 @@ band. Run the commands below from this directory:
 
 ```sh
 dotnet format --verify-no-changes
-dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/struct_arrays/ tests/fixed_vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
+dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ tests/struct_arrays/ tests/array_positions/ tests/fixed_vectors/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
 dotnet build
 dotnet test
 dotnet test -p:TaflaPortable=true
@@ -867,7 +881,8 @@ off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
 of `tests/names.tafla`, `tests/cursor` that of `tests/cursor.tafla`,
-`tests/struct_arrays` that of `tests/struct_arrays.tafla` and
+`tests/struct_arrays` that of `tests/struct_arrays.tafla`,
+`tests/array_positions` that of `tests/array_positions.tafla` and
 `tests/fixed_vectors` that of `rust/gen/tests/fixed_vectors.tafla`, which
 C# shares with Go and Rust, whose items of 32, 33, 128 and 129 bytes
 `FixedVectorTests` checks with all three serializers, as it checks `Pair`,

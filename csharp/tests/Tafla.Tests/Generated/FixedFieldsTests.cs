@@ -263,6 +263,24 @@ public class FixedFieldsTests
         Assert.Throws<ArgumentNullException>(() => (longest with { Label = null! }).Serialize());
     }
 
+    [Fact]
+    public void ThePrefixAndArrayOfAHeaderFitExactlyThrough255Bytes()
+    {
+        // Three offsets, three fixed bytes and the count leave 248 elements.
+        var header = new FixedFields.HeaderFields { Kind = 1, Length = 248, Values = new byte[248] };
+        var bytes = header.Serialize();
+        Assert.Equal(255, bytes.Length);
+        Assert.Equal(248, new FixedFields.Header(bytes).Values.Length);
+
+        var longer = header with { Length = 249, Values = new byte[249] };
+        var error = Assert.Throws<BuildException>(() => longer.Serialize());
+        Assert.Equal((BuildErrorKind.TooLong, 2, 256L), (error.Kind, error.Index, error.Length));
+        var target = new BoundedBufferWriter(256);
+        Assert.Equal(256, Assert.Throws<BuildException>(() => longer.SerializeTo(target)).Length);
+        Assert.True(target.Written.IsEmpty);
+        Assert.Equal(256, Assert.Throws<BuildException>(() => longer.SerializeInto(new byte[256])).Length);
+    }
+
     private static StructField Describe(FixedFields.Vec2 vec2) => Struct(Of(vec2.X), Of(vec2.Y));
 
     private static TableField Describe(FixedFields.RangeFields range) => Nested(Of(range.Start), Of(range.End));

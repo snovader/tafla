@@ -498,6 +498,15 @@ stores fit. For a table with many such vectors, the serializers share one
 loop per item type to limit the size of the compiled methods. The generator
 counts one item and its four-byte end per eligible vector and shares the
 loops at 256 bytes in all. Larger items keep their per-item reservations.
+Where a message isn't written whole, as `SerializeInto()` never writes one,
+its first fixed fields, when there are two or more, are written with a
+private `PutTo()` into the bytes that `TableWriter.ReservePrefix()` returns,
+at constant positions, which the JIT inlines to drop the bounds checks. A nested table whose fixed fields are
+followed only by required numeric arrays of non-increasing element size
+has constant padding, so its `WriteTo()` reserves it whole and calls
+`TableWriter.WriteArray()` for each array, at the position that the one
+before returned. A table with an optional field, an array of bools or an
+array of larger elements after smaller ones keeps the field-by-field writer.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -1668,10 +1677,11 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
-- `tests/csharp_schemas.rs` checks the C# generated from three schemas in
+- `tests/csharp_schemas.rs` checks the C# generated from four schemas in
   `csharp/tests/`. The C# build compiles and runs `names.tafla` for names
-  that would clash, `cursor.tafla` for vectors of strings and
-  `struct_arrays.tafla` for arrays of structs of different layouts.
+  that would clash, `cursor.tafla` for vectors of strings,
+  `struct_arrays.tafla` for arrays of structs of different layouts and
+  `array_positions.tafla` for nested tables that end in numeric arrays.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
