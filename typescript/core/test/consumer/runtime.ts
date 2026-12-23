@@ -63,8 +63,8 @@ const ENTRIES: Record<string, Entry> = {
  * bytes. Whatever more it holds runs as the module loads, and lacks the
  * `@__PURE__` annotation that tells a bundler it's unused: the shortest,
  * `new TextEncoder()`, takes the bundle to 48 bytes, past its share of 42.
- * Rolldown drops `CHECKED` and the string scratch even without theirs, which
- * webpack needs, so this can't tell that those two are missing.
+ * Rolldown drops `CHECKED`, the string scratch and `words64` even without
+ * theirs, which webpack needs, so this can't tell that those are missing.
  *
  * `readUint32` takes about 2.5%, up to 10% if the default layout and string
  * setup stay in the bundle. `TableReader` takes about 33%, up to 64% if it

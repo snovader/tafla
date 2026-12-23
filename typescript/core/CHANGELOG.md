@@ -328,6 +328,9 @@ repository's first commits, for code built from its source before the release.
   and 0.087 µs rather than 0.108 in Node 27. `writeFloat64()`, `writeInt64()`
   and `writeUint64()` took 3% to 4% less, and `TableBuilder`'s setters 4% to 9%
   less.
+- `readFloat32()` uses the same eight-byte buffer as the other standalone
+  floating-point and 64-bit integer reads. This saves one `ArrayBuffer` per copy
+  of the runtime.
 - `readInt64()` and `readUint64()` copy a value's bytes to a scratch `DataView`
   and read it from there, as `readFloat64()` does, rather than adding its two
   32-bit words as bigints, which allocated a bigint for each. They return the
