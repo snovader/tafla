@@ -3,6 +3,7 @@
 message Trace {
     name: string?;
     series: [Series];
+    summary: Summary;
 }
 
 table Series {
@@ -10,4 +11,14 @@ table Series {
     samples: [float64];
     timestamps: [int64];
     flags: [uint16];
+}
+
+// No fixed fields come before the arrays, so the first count is padded after
+// the four offsets alone. The float16s are Halfs in C#, and the last elements
+// are single bytes, which end the table unaligned.
+table Summary {
+    totals: [int64];
+    counts: [uint32];
+    ratios: [float16];
+    levels: [int8];
 }

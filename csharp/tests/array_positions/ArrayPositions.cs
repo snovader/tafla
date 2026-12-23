@@ -37,6 +37,8 @@ public readonly ref struct Trace
     /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
     /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
     public SeriesVector Series => new(_reader.GetVector(_reader.RootOffset(1)));
+
+    public Summary Summary => new(_reader, _reader.RootOffset(2));
 }
 
 /// <summary>The fields of a <see cref="Trace"/>, to write.</summary>
@@ -46,6 +48,8 @@ public readonly record struct TraceFields
     public string? Name { get; init; }
 
     public required global::System.ReadOnlyMemory<SeriesFields> Series { get; init; }
+
+    public required SummaryFields Summary { get; init; }
 
     /// <summary>Writes a <see cref="Trace"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
@@ -58,13 +62,15 @@ public readonly record struct TraceFields
             var strings = global::Tafla.StringScratch.Rent(room);
             var end0 = Name is null ? 0 : strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-            var sizer = new global::Tafla.TableSizer(2, Trace.TableLayout);
+            var sizer = new global::Tafla.TableSizer(3, Trace.TableLayout);
             sizer.AddEncodedStrings(end0);
             sizer.AddVector(Series.Length);
             foreach (ref readonly var item in Series.Span)
             {
                 item.AddTo(ref sizer);
             }
+            sizer.AddTable(alignment: 8);
+            Summary.AddTo(ref sizer);
 
             var writer = sizer.CreateWriter();
             if (Name is null)
@@ -82,6 +88,8 @@ public readonly record struct TraceFields
                 items1[item].WriteTo(ref writer);
                 writer.SetItemEnd(vector1, item);
             }
+            writer.SetTable(2, alignment: 8);
+            Summary.WriteTo(ref writer);
             strings.Return();
 
             return writer.Bytes;
@@ -102,7 +110,7 @@ public readonly record struct TraceFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeInto(byte[] bytes)
     {
-        var sizer = new global::Tafla.TableSizer(2, Trace.TableLayout);
+        var sizer = new global::Tafla.TableSizer(3, Trace.TableLayout);
         AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
@@ -133,9 +141,10 @@ public readonly record struct TraceFields
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
         var room =
-            12L
+            23L
             + (Name is null ? 0 : global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32))
-            + 4L * Series.Length;
+            + 4L * Series.Length
+            + Summary.MaxByteLength();
         foreach (ref readonly var item in Series.Span)
         {
             room += item.MaxByteLength();
@@ -148,7 +157,7 @@ public readonly record struct TraceFields
         }
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
-        var writer = table.CreateWriter(2, Trace.TableLayout);
+        var writer = table.CreateWriter(3, Trace.TableLayout);
         if (Name is null)
         {
             writer.SetAbsent(0);
@@ -164,8 +173,10 @@ public readonly record struct TraceFields
             items1[item].WriteTo(ref writer);
             writer.SetItemEnd(vector1, item);
         }
+        writer.SetTable(2, alignment: 8);
+        Summary.WriteTo(ref writer);
 
-        return table.Finish(in writer, 2, Trace.TableLayout);
+        return table.Finish(in writer, 3, Trace.TableLayout);
     }
 
     /// <summary>
@@ -177,7 +188,7 @@ public readonly record struct TraceFields
     [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private byte[] SerializeCounted()
     {
-        var sizer = new global::Tafla.TableSizer(2, Trace.TableLayout);
+        var sizer = new global::Tafla.TableSizer(3, Trace.TableLayout);
         AddTo(ref sizer);
 
         var writer = sizer.CreateWriter();
@@ -198,6 +209,8 @@ public readonly record struct TraceFields
         {
             item.AddTo(ref sizer);
         }
+        sizer.AddTable(alignment: 8);
+        Summary.AddTo(ref sizer);
     }
 
     /// <summary>Writes the fields of a <see cref="Trace"/> with its writer, encoding its strings.</summary>
@@ -218,6 +231,8 @@ public readonly record struct TraceFields
             items1[item].WriteTo(ref writer);
             writer.SetItemEnd(vector1, item);
         }
+        writer.SetTable(2, alignment: 8);
+        Summary.WriteTo(ref writer);
     }
 }
 
@@ -327,4 +342,60 @@ public readonly ref struct SeriesVector
             return true;
         }
     }
+}
+
+public readonly ref struct Summary
+{
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Summary(global::Tafla.TableReader reader, int position)
+    {
+        _reader = reader;
+        _position = position;
+    }
+
+    public global::System.ReadOnlySpan<long> Totals => _reader.GetInt64Array(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<uint> Counts => _reader.GetUInt32Array(_reader.FieldOffset(_position, 1));
+
+    public global::System.ReadOnlySpan<global::System.Half> Ratios =>
+        _reader.GetFloat16Array(_reader.FieldOffset(_position, 2));
+
+    public global::System.ReadOnlySpan<sbyte> Levels => _reader.GetInt8Array(_reader.FieldOffset(_position, 3));
+}
+
+/// <summary>The fields of a <see cref="Summary"/>, to write.</summary>
+public readonly record struct SummaryFields
+{
+    public required global::System.ReadOnlyMemory<long> Totals { get; init; }
+
+    public required global::System.ReadOnlyMemory<uint> Counts { get; init; }
+
+    public required global::System.ReadOnlyMemory<global::System.Half> Ratios { get; init; }
+
+    public required global::System.ReadOnlyMemory<sbyte> Levels { get; init; }
+
+    /// <summary>Adds a <see cref="Summary"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        sizer.AddTableBytes(1, 36);
+        sizer.AddTableBytes(Totals.Length, 8);
+        sizer.AddTableBytes(Counts.Length, 4);
+        sizer.AddTableBytes(Ratios.Length, 2);
+        sizer.AddTableBytes(Levels.Length, 1);
+    }
+
+    /// <summary>Writes a <see cref="Summary"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        var position = global::Tafla.TableWriter.WriteArray(bytes, 0, 16, Totals.Span, padding: 4);
+        position = global::Tafla.TableWriter.WriteArray(bytes, 4, position, Counts.Span);
+        position = global::Tafla.TableWriter.WriteArray(bytes, 8, position, Ratios.Span);
+        global::Tafla.TableWriter.WriteArray(bytes, 12, position, Levels.Span);
+    }
+
+    /// <summary>Returns the most bytes that a <see cref="Summary"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() => 36L + 8L * Totals.Length + 4L * Counts.Length + 2L * Ratios.Length + Levels.Length;
 }

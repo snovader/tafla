@@ -6,7 +6,7 @@ using static Tafla.Tests.Generated.Values;
 
 namespace Tafla.Tests.Generated;
 
-/// <summary>Independent arrays of different widths in the items of a vector.</summary>
+/// <summary>Independent arrays of different widths in the items of a vector and in a field's table.</summary>
 public class ArrayPositionTests
 {
     private static readonly Gen<SeriesFields> Series = Gen.Select(
@@ -23,26 +23,50 @@ public class ArrayPositionTests
         }
     );
 
+    private static readonly Gen<SummaryFields> Summaries = Gen.Select(
+        ArraysOf(Int64s),
+        ArraysOf(UInt32s),
+        ArraysOf(Float16s),
+        ArraysOf(Int8s),
+        (totals, counts, ratios, levels) => new SummaryFields
+        {
+            Totals = totals,
+            Counts = counts,
+            Ratios = ratios,
+            Levels = levels
+        }
+    );
+
     public static readonly GeneratedMessage TraceMessage = new GeneratedMessage<TraceFields>(
         "array_positions.Trace",
         Gen.Select(
             Gen.Bool,
             Strings,
             ArraysOf(Series, 4),
-            (present, name, series) => new TraceFields { Name = present ? name : null, Series = series }
+            Summaries,
+            (present, name, series, summary) =>
+                new TraceFields
+                {
+                    Name = present ? name : null,
+                    Series = series,
+                    Summary = summary
+                }
         ),
-        fields => Describe(fields.Name, fields.Series.ToArray().Select(DescribeSeries)),
+        fields => Describe(fields.Name, fields.Series.ToArray().Select(DescribeSeries), DescribeSummary(fields.Summary)),
         fields => fields.Serialize(),
         (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
         (fields, bytes) => fields.SerializeInto(bytes),
         bytes => Describe(new Trace(bytes))
     );
 
-    private static Table Describe(string? name, IEnumerable<TableField> series) =>
-        Message(DefaultLayout, name is null ? new Absent() : Of(name), Vector(series));
+    private static Table Describe(string? name, IEnumerable<TableField> series, TableField summary) =>
+        Message(DefaultLayout, name is null ? new Absent() : Of(name), Vector(series), summary);
 
     private static TableField DescribeSeries(SeriesFields series) =>
         Nested(Of(series.Channel), Of(series.Samples.Span), Of(series.Timestamps.Span), Of(series.Flags.Span));
+
+    private static TableField DescribeSummary(SummaryFields summary) =>
+        Nested(Of(summary.Totals.Span), Of(summary.Counts.Span), Of(summary.Ratios.Span), Of(summary.Levels.Span));
 
     private static Table Describe(Trace trace)
     {
@@ -52,7 +76,12 @@ public class ArrayPositionTests
             series.Add(Nested(Of(item.Channel), Of(item.Samples), Of(item.Timestamps), Of(item.Flags)));
         }
 
-        return Describe(trace.Name, series);
+        var summary = trace.Summary;
+        return Describe(
+            trace.Name,
+            series,
+            Nested(Of(summary.Totals), Of(summary.Counts), Of(summary.Ratios), Of(summary.Levels))
+        );
     }
 
     [Fact]
@@ -60,7 +89,7 @@ public class ArrayPositionTests
     {
         // Count 2 GiB of samples without allocating that much input.
         var item = new SeriesFields { Channel = 1, Samples = new double[65536], Timestamps = default, Flags = default };
-        var trace = new TraceFields { Series = Enumerable.Repeat(item, 4096).ToArray() };
+        var trace = new TraceFields { Series = Enumerable.Repeat(item, 4096).ToArray(), Summary = default };
         byte[] destination = [0xAF];
         var buffer = new BoundedBufferWriter(1);
 

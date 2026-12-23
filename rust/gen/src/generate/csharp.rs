@@ -1744,7 +1744,10 @@ impl Generator<'_> {
     }
 
     /// Writes a nested table's prefix at fixed positions, then advances by
-    /// the actual length of each array. Its parent has already aligned it.
+    /// the actual length of each array. The padding is counted from the
+    /// table's own start, as the runtime's writer counts it, so it's the same
+    /// for a field's table, which its parent pads, and a vector's item, which
+    /// nothing pads.
     fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
         writer.line("var bytes = writer.ReserveTableBytes((int)MaxByteLength());");
         Self::write_prefix(writer, definition, &tail.prefix);
@@ -2675,8 +2678,11 @@ struct ArrayTail {
     length: usize,
 }
 
+/// An array of an [`ArrayTail`], whose count follows a constant padding
 struct NumericArray {
+    /// The property of the fields that holds the elements
     property: String,
+    /// The byte length of an element, which is its alignment too
     size: usize,
     /// Zero bytes before the count
     padding: usize,
