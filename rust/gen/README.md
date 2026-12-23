@@ -612,6 +612,12 @@ so a struct written from members holds them as given, and one read from
 bytes holds integers; the generated code never calls the enum, which would
 reject an integer that it doesn't name.
 
+In TypeScript and JavaScript, the call that freezes an enum's object is
+marked with a `/* @__PURE__ */` annotation, as a message's layout is, so a
+bundler leaves out an enum that a consumer doesn't read. Freezing the object
+has no side effects whichever `--runtime` the code imports, so the
+annotation is always there.
+
 ### Views
 
 In TypeScript and JavaScript, an array of multibyte scalars such as

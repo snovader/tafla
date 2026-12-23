@@ -267,6 +267,16 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The TypeScript and JavaScript that tafla-gen generates mark the call that
+  freezes an enum's object as removable, with a `/* @__PURE__ */`
+  annotation, so that a consumer's bundle leaves out the enums that it
+  doesn't read, which most bundlers kept for the call's possible side
+  effects. The annotation doesn't depend on `--runtime`, since the call
+  isn't the runtime's. With rolldown 1.5, a minified bundle of `Sample`
+  alone from the code generated from `schemas/shapes.tafla`, which has two
+  enums, shrank from 6,738 bytes to 6,621, 2,431 to 2,369 with gzip, and one
+  of every export grew by 32 bytes. An enum whose name takes 23 characters
+  or more is broken over lines as oxfmt breaks it.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
   files are unchanged.
