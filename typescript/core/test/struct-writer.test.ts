@@ -191,6 +191,34 @@ function sizeOf(fields: Field[]): number {
     return fields.reduce((size, { setter }) => size + SCALARS[setter].size, 0);
 }
 
+it('should reject a missing byte at either end of a two-byte read', () => {
+    const bytes = Uint8Array.of(0xff, 0, 0x80, 0xff).subarray(1, 3);
+
+    for (const read of [readInt16, readUint16, readFloat16]) {
+        for (const offset of [-1, -Number.MIN_VALUE, 0.5, 1]) {
+            expect(() => read(bytes, offset)).toThrow(
+                expect.objectContaining({
+                    detail: { kind: 'out-of-range', position: offset, byteLength: 2, available: 2 }
+                })
+            );
+        }
+    }
+
+    expect(readUint8(bytes, -0)).toBe(0);
+    expect(readInt16(bytes, -0)).toBe(-0x8000);
+    expect(readUint16(bytes, -0)).toBe(0x8000);
+    expect(readFloat16(bytes, 0)).toBe(-0);
+});
+
+it('should reject one- and two-byte reads after a transfer', () => {
+    const bytes = new Uint8Array(4).subarray(1, 3);
+    bytes.buffer.transfer();
+
+    for (const read of [readInt8, readUint8, readInt16, readUint16, readFloat16]) {
+        expect(() => read(bytes, 0)).toThrow(DecodeError);
+    }
+});
+
 /** Each read helper, the size it reads and DataView's little-endian read */
 const READS: Array<
     [

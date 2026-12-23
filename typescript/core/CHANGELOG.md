@@ -335,6 +335,9 @@ repository's first commits, for code built from its source before the release.
   took 2.75 ns, as before. The code that tafla-gen generates for a struct of
   every scalar type, which has one field of each, read its fields in 0.050 µs
   rather than 0.089.
+- The byte and 16-bit integer readers spend less time checking positions in a
+  loop. The 16-bit readers share the little-endian load with `readFloat16()` and
+  keep the same `DecodeError` details for out-of-range positions.
 - The write functions, `writeInt8()` to `writeFloat64()`, and `TableWriter`'s
   scalar setters, offsets and lengths write through one set of little-endian
   stores, and write the same bytes. A write that doesn't fit now throws its
