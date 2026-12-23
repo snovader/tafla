@@ -67,10 +67,10 @@ const SMALL_TARGET_BYTES = 64;
  * Node's `Buffer.prototype.copy()`, which copies a range of a `Uint8Array`
  * without a view of it, and `undefined` elsewhere, such as in a browser
  */
-const bufferCopy = findBufferCopy();
+const bufferCopy = /* @__PURE__ */ findBufferCopy();
 
 /** The scratch, which isn't zero, and is replaced by a longer one */
-let scratch = new Uint8Array(INITIAL_BYTES);
+let scratch = /* @__PURE__ */ new Uint8Array(INITIAL_BYTES);
 
 /** The number of the last take, within {@link TAKE_MASK} */
 let takes = 0;

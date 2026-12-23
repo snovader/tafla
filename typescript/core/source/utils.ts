@@ -23,7 +23,8 @@ import type { ElementSize } from './types.ts';
 // Each throws a DecodeError if the value doesn't lie within `bytes`.
 
 const int32s = new Int32Array(1);
-const float32s = new Float32Array(int32s.buffer);
+// Marked as a whole, as IS_LITTLE_ENDIAN is, for its read of .buffer
+const float32s = /* @__PURE__ */ (() => new Float32Array(int32s.buffer))();
 // A 64-bit value's words are set little-endian, whatever the host's byte
 // order, and the value read from them. Adding an int64's words as bigints
 // allocates each of them, and took 26 ns a read rather than 5 to 10 in
