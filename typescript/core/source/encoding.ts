@@ -24,13 +24,13 @@ const SHORT_STRING = 32;
 const TINY_STRING = 8;
 
 /**
- * An array of each length up to {@link SHORT_STRING}, which
- * `decodeShortAscii()` and `decodeUtf8()` fill with a string's code units for
- * `String.fromCharCode()`, rather than an array of its own for each string
+ * Scratch arrays for `String.fromCharCode()`. `tinyString()` passes up to
+ * {@link TINY_STRING} UTF-16 code units directly as arguments, so the first
+ * array holds one more unit than that and the last holds {@link SHORT_STRING}.
  */
 const codesOfLength = /* @__PURE__ */ Array.from(
-    { length: SHORT_STRING + 1 },
-    (_, length) => new Array<number>(length)
+    { length: SHORT_STRING - TINY_STRING },
+    (_, index) => new Array<number>(TINY_STRING + 1 + index)
 );
 
 /**
@@ -443,7 +443,7 @@ function decodeUtf8(
     // of their number. Shortening one array to it with pop() instead took
     // 1.15–1.2 times as long to read strings of varying lengths in Node 24,
     // 26 and 27, and apply() of a subarray() of the units 1.5–2 times.
-    const codes = codesOfLength[size];
+    const codes = codesOfLength[size - (TINY_STRING + 1)];
     for (let i = 0; i < size; i++) {
         codes[i] = codeUnits[i];
     }
@@ -489,13 +489,14 @@ export function decodeShortAscii(
     // Above TINY_STRING and up to SHORT_STRING, in one unsigned comparison:
     // with two, Node 26 read the comparison suite's record, whose string has
     // 16 bytes, in 113–118 ns rather than 100–104 in 6 of 20 processes
-    if ((length - (TINY_STRING + 1)) >>> 0 > SHORT_STRING - (TINY_STRING + 1)) {
+    const index = (length - (TINY_STRING + 1)) >>> 0;
+    if (index >= SHORT_STRING - TINY_STRING) {
         return undefined;
     }
 
     // Every one of its codes is written before fromCharCode() reads them, so
     // that none is left from another string of the same length
-    const codes = codesOfLength[length];
+    const codes = codesOfLength[index];
     for (let i = 0; i < length; i++) {
         const byte = bytes[start + i];
         if (byte >= 0x80) {

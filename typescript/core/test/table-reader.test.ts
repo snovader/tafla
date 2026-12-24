@@ -278,7 +278,7 @@ describe('strings', () => {
         }
     });
 
-    it.each([9, 16, 32])(
+    it.each([8, 9, 10, 16, 32])(
         'should read strings of %i bytes one after another, with one that is not ASCII between them',
         length => {
             const strings = [

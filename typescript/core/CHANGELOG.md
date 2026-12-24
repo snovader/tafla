@@ -294,6 +294,8 @@ repository's first commits, for code built from its source before the release.
   that starts with a character outside ASCII takes longer: tables of 16 strings
   of 8 to 48 characters of 3 bytes took 1.00–1.07 times as long, up to 11 ns a
   string.
+- The string readers share scratch arrays for lengths of 9 to 32 UTF-16 code
+  units. The module skips the nine arrays for shorter strings at startup.
 - `TableReader.getString()` reads a short string of 9 to 32 bytes into an array
   of its length that the module keeps, rather than a new one, which it also
   allocated for a string that it then left to another read at its first
