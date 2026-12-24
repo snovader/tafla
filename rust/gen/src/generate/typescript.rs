@@ -2342,12 +2342,13 @@ impl Generator<'_> {
             ";",
         );
 
+        writer.blank();
+
         if let Some(limit) = short_array_limit(definition) {
             writer.open(format!("if (items.length > {limit}) {{"));
             write_long_array(writer, name);
-            writer.close("}");
-            writer.blank();
-
+            writer.close("} else {");
+            writer.indent();
             writer.line("let offset = 0;");
             writer.open("for (const fields of items) {");
             writer.statement(
@@ -2361,11 +2362,13 @@ impl Generator<'_> {
             );
             writer.line(format!("offset += {name}.SIZE;"));
             writer.close("}");
-            writer.blank();
-            writer.line("return bytes;");
+            writer.close("}");
         } else {
             write_long_array(writer, name);
         }
+
+        writer.blank();
+        writer.line("return bytes;");
         writer.close("}");
     }
 
@@ -4267,14 +4270,12 @@ fn short_array_limit(definition: &Definition) -> Option<usize> {
 }
 
 /// The loop of `serializeArray()` that writes every struct through one
-/// `StructWriter` over `bytes`, and its return of them
+/// `StructWriter` over `bytes`
 fn write_long_array(writer: &mut CodeWriter, name: &str) {
     writer.line("const writer = new StructWriter(bytes);");
     writer.open("for (const fields of items) {");
     writer.line(format!("{name}.write(writer, fields);"));
     writer.close("}");
-    writer.blank();
-    writer.line("return bytes;");
 }
 
 /// The writes of field `index`, an array of structs or a vector of tables of

@@ -88,19 +88,18 @@ export class Uint8 {
         items: readonly Uint8Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
+
         if (items.length > 16) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Uint8.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Uint8.writeAt(bytes, offset, fields);
-            offset += Uint8.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Uint8.writeAt(bytes, offset, fields);
+                offset += Uint8.SIZE;
+            }
         }
 
         return bytes;
@@ -298,19 +297,18 @@ export class Uint16 {
         items: readonly Uint16Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
+
         if (items.length > 16) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Uint16.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Uint16.writeAt(bytes, offset, fields);
-            offset += Uint16.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Uint16.writeAt(bytes, offset, fields);
+                offset += Uint16.SIZE;
+            }
         }
 
         return bytes;
@@ -490,19 +488,18 @@ export class Uint32 {
         items: readonly Uint32Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
+
         if (items.length > 16) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Uint32.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Uint32.writeAt(bytes, offset, fields);
-            offset += Uint32.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Uint32.writeAt(bytes, offset, fields);
+                offset += Uint32.SIZE;
+            }
         }
 
         return bytes;
@@ -682,19 +679,18 @@ export class BigInt64 {
         items: readonly BigInt64Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
+
         if (items.length > 8) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 BigInt64.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            BigInt64.writeAt(bytes, offset, fields);
-            offset += BigInt64.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                BigInt64.writeAt(bytes, offset, fields);
+                offset += BigInt64.SIZE;
+            }
         }
 
         return bytes;
@@ -874,19 +870,18 @@ export class BigUint64 {
         items: readonly BigUint64Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
+
         if (items.length > 8) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 BigUint64.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            BigUint64.writeAt(bytes, offset, fields);
-            offset += BigUint64.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                BigUint64.writeAt(bytes, offset, fields);
+                offset += BigUint64.SIZE;
+            }
         }
 
         return bytes;
@@ -1066,19 +1061,18 @@ export class Float16 {
         items: readonly Float16Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Float16.SIZE);
+
         if (items.length > 16) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Float16.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Float16.writeAt(bytes, offset, fields);
-            offset += Float16.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Float16.writeAt(bytes, offset, fields);
+                offset += Float16.SIZE;
+            }
         }
 
         return bytes;
@@ -1258,19 +1252,18 @@ export class Float32 {
         items: readonly Float32Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
+
         if (items.length > 16) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Float32.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Float32.writeAt(bytes, offset, fields);
-            offset += Float32.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Float32.writeAt(bytes, offset, fields);
+                offset += Float32.SIZE;
+            }
         }
 
         return bytes;
@@ -1450,19 +1443,18 @@ export class Float64 {
         items: readonly Float64Fields[]
     ): globalThis.Uint8Array {
         const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
+
         if (items.length > 8) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Float64.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Float64.writeAt(bytes, offset, fields);
-            offset += Float64.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Float64.writeAt(bytes, offset, fields);
+                offset += Float64.SIZE;
+            }
         }
 
         return bytes;

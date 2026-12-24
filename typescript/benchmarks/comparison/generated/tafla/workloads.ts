@@ -1027,19 +1027,18 @@ export class Triple {
     /** Writes `Triple`s one after another, as an array of them holds them */
     static serializeArray(items: readonly TripleFields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Triple.SIZE);
+
         if (items.length > 5) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Triple.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Triple.writeAt(bytes, offset, fields);
-            offset += Triple.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Triple.writeAt(bytes, offset, fields);
+                offset += Triple.SIZE;
+            }
         }
 
         return bytes;
@@ -1388,19 +1387,18 @@ export class Sample {
     /** Writes `Sample`s one after another, as an array of them holds them */
     static serializeArray(items: readonly SampleFields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Sample.SIZE);
+
         if (items.length > 5) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Sample.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Sample.writeAt(bytes, offset, fields);
-            offset += Sample.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Sample.writeAt(bytes, offset, fields);
+                offset += Sample.SIZE;
+            }
         }
 
         return bytes;

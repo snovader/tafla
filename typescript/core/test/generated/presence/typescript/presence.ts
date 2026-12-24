@@ -347,19 +347,18 @@ export class Extent {
     /** Writes `Extent`s one after another, as an array of them holds them */
     static serializeArray(items: readonly ExtentFields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Extent.SIZE);
+
         if (items.length > 8) {
             const writer = new StructWriter(bytes);
             for (const fields of items) {
                 Extent.write(writer, fields);
             }
-
-            return bytes;
-        }
-
-        let offset = 0;
-        for (const fields of items) {
-            Extent.writeAt(bytes, offset, fields);
-            offset += Extent.SIZE;
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Extent.writeAt(bytes, offset, fields);
+                offset += Extent.SIZE;
+            }
         }
 
         return bytes;
