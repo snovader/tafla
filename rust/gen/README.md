@@ -975,6 +975,20 @@ On little-endian hosts, a writer can then copy the structs as bytes, and
 may be shared. The wire bytes may be unaligned. Bools, float16s, enums, nested structs, mixed widths and
 big-endian hosts keep the field-by-field conversion.
 
+### Large messages that end in arrays
+
+In TypeScript and JavaScript, the `serialize()` of a message that ends in
+numeric arrays, its own or those of the required tables that end it, writes a
+message of 128 KiB or more with its private `#serializeLarge()`. If each of
+those arrays is a typed array of its field's type, and there's a `Buffer`, the
+new bytes are zeroed only up to the arrays, which are then copied over the
+rest. `Buffer.allocUnsafeSlow()` allocates them, so the message still has an
+`ArrayBuffer` of its own length. The arrays are copied from views that only
+the serializer holds, so that every byte is written, or `serialize()` throws,
+even if a getter or a `valueOf()` changes an array on the way. The message's
+fields are read again for it, so their getters run once more. Other messages,
+and those with vectors of strings or narrower offsets, are written as before.
+
 ### Writing into reused bytes
 
 In TypeScript and JavaScript, a message's `serializeInto(fields, bytes)`
