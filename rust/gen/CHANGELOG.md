@@ -919,10 +919,6 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
-- A declaration named `Infinity` no longer hides the numeric infinity that
-  generated TypeScript and JavaScript return when a nested table's size
-  estimate exceeds its offset limit. The generated code now type-checks
-  and `room()` returns a number for these schemas.
 - Generated Rust puts the `{` of a method whose parameters lie on lines of
   their own on a line of its own when the line of its result is wider than
   rustfmt allows it to share, as for the `iter()` of a vector of a table
@@ -939,6 +935,10 @@ first commits, for code built from its source before the release.
   that doesn't fit on a line of its own takes a block too. The vectors of
   `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
   `required_items`, check it.
+- A declaration named `Infinity` no longer hides the numeric infinity that
+  generated TypeScript and JavaScript return when a nested table's size
+  estimate exceeds its offset limit. The generated code now type-checks
+  and `room()` returns a number for these schemas.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.
