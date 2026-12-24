@@ -742,6 +742,14 @@ checks, such as `Format_`. So does `then` in TypeScript and JavaScript, since a
 `then()` method would make a reader a thenable, which `await` calls and never settles. `MEMBERS` in each
 target's generator lists them; other targets keep the name.
 
+A schema may name a declaration `DataView` or `Float16Array`, or a struct
+after a typed array, such as `Uint8`, whose array's view is a `Uint8Array`. In
+TypeScript and JavaScript, whose generated code refers to those built-ins,
+the module declares such a class or enum with a `_` after its name and
+exports it as the schema has it, so `import { Uint8Array } from './points.ts'`
+imports the view. JavaScript exports an enum's type only with an object of its
+name, so an enum is exported by its name with the `_` too, in both languages.
+
 Each target's code is formatted as its formatter in this repository leaves
 it: oxfmt for TypeScript and JavaScript, Ruff for Python, rustfmt for Rust,
 gofmt for Go, clang-format for C++, swift-format for Swift, and
@@ -1628,15 +1636,18 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/benchmarks.rs`: the code generated from each of the benchmarks'
   shared schemas in `benchmarks/schemas/`, for each language's suites that
   run it, matches the files in the suite. So do the code generated from the
-  TypeScript suite of optional fields' schema, and from the TypeScript
-  tests' schema of runs of strings,
-  `typescript/core/test/string-runs/string-runs.tafla`, whose generated code
-  lies beside it and is run by the tests there.
+  TypeScript suite of optional fields' schema, from the TypeScript tests'
+  schema of runs of strings,
+  `typescript/core/test/string-runs/string-runs.tafla`, and from their
+  schemas of names that hide built-ins, in `typescript/core/test/built-ins/`,
+  whose generated code lies beside them and is run by the tests there.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose
   paths to their scalars take 1,024 fields generate code for every target,
-  and no declaration can take a name that the generated code imports.
+  no declaration can take a name that the generated code imports, and no
+  name of a schema can hide what the generated TypeScript and JavaScript
+  refer to.
 - `tests/properties.rs`: any input parses or fails with errors that render,
   any schema that the checker accepts generates code for every target,
   structs that contain themselves, take more than 65,536 bytes or reach their

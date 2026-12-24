@@ -1,0 +1,23 @@
+// A message and a table of fixed size that take the names of JavaScript's
+// `DataView` and `Float16Array`, beside code that refers to the built-ins.
+// rust/gen/tests/benchmarks.rs checks the generated code beside this schema,
+// and built-ins.test.ts runs it.
+
+struct Point {
+    x: float32;
+}
+
+/// A table of fixed size, which its parent writes whole
+table Float16Array {
+    x: float32;
+    count: uint32;
+}
+
+/// A message written field by field, whose constructor checks its version
+message DataView (version: 3) {
+    name: string;
+    item: Float16Array;
+    items: [Float16Array];
+    points: [Point];
+    readings: [float16];
+}

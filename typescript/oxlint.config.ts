@@ -41,6 +41,20 @@ export default defineConfig({
                 'unicorn/no-zero-fractions': 'off',
                 'unicorn/prefer-bigint-literals': 'off'
             }
+        },
+        {
+            // Enums that would hide a built-in, which tafla-gen declares by
+            // another name than it exports
+            files: ['core/test/built-ins/generated/**'],
+            rules: {
+                'eslint/no-underscore-dangle': [
+                    'error',
+                    {
+                        allow: ['DataView_', 'Float16Array_'],
+                        allowAfterThis: true
+                    }
+                ]
+            }
         }
     ]
 });

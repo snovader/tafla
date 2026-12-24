@@ -196,8 +196,9 @@ pub struct BenchmarkSuite {
 /// `benchmarks/schemas/`, so that they run the same workloads, write and
 /// read the same table of strings and the same lists. Only TypeScript has
 /// the suite of optional fields and versions and the tests of strings that
-/// follow one another, whose schemas lie beside their code.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 5] = [
+/// follow one another and of names that hide built-ins, whose schemas lie
+/// beside their code.
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 9] = [
     BenchmarkSchema {
         schema: "benchmarks/schemas/workloads.tafla",
         suites: &[
@@ -346,6 +347,69 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 5] = [
             directory: "typescript/core/test/string-runs/generated",
             package: None,
         }],
+    },
+    // The TypeScript runtime's tests type-check and run this code, whose
+    // schemas' names would hide built-ins of JavaScript. The JavaScript is
+    // kept too, since its JSDoc exports the types of enums in its own way.
+    BenchmarkSchema {
+        schema: "typescript/core/test/built-ins/nested.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/core/test/built-ins/generated/nested/typescript",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "javascript",
+                directory: "typescript/core/test/built-ins/generated/nested/javascript",
+                package: None,
+            },
+        ],
+    },
+    BenchmarkSchema {
+        schema: "typescript/core/test/built-ins/tables.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/core/test/built-ins/generated/tables/typescript",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "javascript",
+                directory: "typescript/core/test/built-ins/generated/tables/javascript",
+                package: None,
+            },
+        ],
+    },
+    BenchmarkSchema {
+        schema: "typescript/core/test/built-ins/values.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/core/test/built-ins/generated/values/typescript",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "javascript",
+                directory: "typescript/core/test/built-ins/generated/values/javascript",
+                package: None,
+            },
+        ],
+    },
+    BenchmarkSchema {
+        schema: "typescript/core/test/built-ins/views.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/core/test/built-ins/generated/views/typescript",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "javascript",
+                directory: "typescript/core/test/built-ins/generated/views/javascript",
+                package: None,
+            },
+        ],
     },
 ];
 

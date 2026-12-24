@@ -13,7 +13,7 @@ use common::{
     DIAGNOSTICS, assert_no_differences, compare_file, example_schemas, files_with_extension,
     targets, update,
 };
-use tafla_gen::{Diagnostic, Options, compile, parse};
+use tafla_gen::{Diagnostic, Options, Target, compile, parse};
 
 #[test]
 fn invalid_schemas_fail_with_the_expected_errors() {
@@ -214,6 +214,133 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
             )]
         );
     }
+}
+
+/// Whatever the generated TypeScript refers to, a global such as `DataView`
+/// or a name that it imports, a schema's name can't hide it: the checker
+/// rejects a schema that would have the module declare that name, or the
+/// module declares it by another name and exports it as the schema has it.
+/// The JavaScript refers to the same names, as `typescript/gen`'s tests
+/// check, but for those of its `JSDoc`.
+#[test]
+fn a_schemas_names_cant_hide_what_the_generated_typescript_refers_to() {
+    let mut names = BTreeSet::new();
+    for schema in example_schemas() {
+        let files = compile(
+            &schema.file_name,
+            &schema.source,
+            Target::TypeScript,
+            &Options::default(),
+        )
+        .unwrap();
+        names.extend(referred_names(&files[0].contents));
+    }
+    // A global that the code constructs, globals that only its types name,
+    // and a class of the runtime
+    for name in [
+        "Uint8Array",
+        "ArrayLike",
+        "DataView",
+        "Float16Array",
+        "TableReader",
+    ] {
+        assert!(names.contains(name), "{name} in {names:?}");
+    }
+
+    for name in &names {
+        for source in schemas_declaring(name) {
+            for target in [Target::TypeScript, Target::JavaScript] {
+                match compile("names.tafla", &source, target, &Options::default()) {
+                    Ok(files) => assert!(
+                        files[0]
+                            .contents
+                            .contains(&format!("\nexport {{ {name}_ as {name} }};\n")),
+                        "{target:?} hides `{name}`:\n{source}\n{}",
+                        files[0].contents
+                    ),
+                    Err(diagnostics) => assert!(
+                        diagnostics.iter().all(|diagnostic| diagnostic
+                            .message
+                            .ends_with("clashes with a name of the generated code")),
+                        "{source}: {diagnostics:?}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+/// A schema for each way to have a TypeScript module declare `name`: as each
+/// kind of declaration, and as the names that the code derives from one
+fn schemas_declaring(name: &str) -> Vec<String> {
+    let mut schemas = vec![
+        format!("message {name} {{ x: uint8; }}"),
+        format!("table {name} {{ x: uint8; }}"),
+        format!("struct {name} {{ x: uint8; }}"),
+        format!("enum {name}: uint8 {{ first = 0; }}"),
+    ];
+    for (suffix, keyword) in [
+        ("Array", "struct"),
+        ("Vector", "table"),
+        ("Fields", "struct"),
+    ] {
+        if let Some(item) = name.strip_suffix(suffix).filter(|item| !item.is_empty()) {
+            schemas.push(format!(
+                "{keyword} {item} {{ x: uint8; }} message Root {{ items: [{item}]; }}"
+            ));
+        }
+    }
+
+    schemas
+}
+
+/// The names that a TypeScript module refers to without declaring them and
+/// that a declaration could take, those that start with a capital letter:
+/// globals, and what it imports. Members, which follow a `.` or a `#`, and
+/// the keys of an enum's object can't be hidden.
+fn referred_names(module: &str) -> BTreeSet<String> {
+    let is_word = |character: char| character.is_ascii_alphanumeric() || "_$".contains(character);
+    let mut declared = BTreeSet::new();
+    let mut referred = BTreeSet::new();
+
+    let code = module.lines().map(str::trim).filter(|line| {
+        !["//", "/*", "*"]
+            .iter()
+            .any(|comment| line.starts_with(comment))
+    });
+    for line in code {
+        let mut rest = line;
+        while let Some(start) = rest.find(is_word) {
+            let before = &line[..line.len() - rest.len() + start];
+            let word = &rest[start..];
+            let end = word
+                .find(|character| !is_word(character))
+                .unwrap_or(word.len());
+            let (name, after) = word.split_at(end);
+            rest = after;
+
+            let is_member = before.ends_with(['.', '#']) || before.ends_with("static readonly ");
+            let is_key = before.is_empty() && after.starts_with(": ");
+            if !name.starts_with(|first: char| first.is_ascii_uppercase()) || is_member || is_key {
+                continue;
+            }
+
+            let is_declared = [
+                "export class ",
+                "export interface ",
+                "export const ",
+                "export type ",
+            ]
+            .contains(&before);
+            if is_declared {
+                declared.insert(name.to_owned());
+            } else {
+                referred.insert(name.to_owned());
+            }
+        }
+    }
+
+    referred.difference(&declared).cloned().collect()
 }
 
 /// C#'s generated code names the runtime and the standard library in full, so
