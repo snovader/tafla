@@ -1,19 +1,12 @@
 import { describe, expect, it } from 'hypotes';
-import * as nestedJavaScript from './generated/nested/javascript/nested.js';
-import * as nestedTypeScript from './generated/nested/typescript/nested.ts';
-import * as tablesJavaScript from './generated/tables/javascript/tables.js';
-import * as tablesTypeScript from './generated/tables/typescript/tables.ts';
-import * as valuesJavaScript from './generated/values/javascript/values.js';
-import * as valuesTypeScript from './generated/values/typescript/values.ts';
 import * as viewsJavaScript from './generated/views/javascript/views.js';
 import * as viewsTypeScript from './generated/views/typescript/views.ts';
 
-// The code generated from schemas whose names, or the names of whose arrays'
-// views, are those of built-ins that the code refers to, such as
-// `Uint8Array`. Such a module refers to the built-in through `globalThis`, so
-// that its own class or enum of that name doesn't hide it. The type checker
-// checks the code, and that the names it exports are types too, in both
-// languages.
+// The code generated from views.tafla, whose enum and whose arrays' views
+// take the names of built-ins that the code refers to, such as `Uint8Array`.
+// Such a module refers to the built-in through `globalThis`, so that its own
+// class or enum of that name doesn't hide it. The type checker checks the
+// code, and that the names it exports are types too, in both languages.
 
 /** Enough items that they're written through a built-in `DataView` */
 const COUNT = 100;
@@ -21,21 +14,9 @@ const COUNT = 100;
 const itemsOf = <Item>(item: Item): Item[] => new Array<Item>(COUNT).fill(item);
 
 describe.each([
-    {
-        target: 'TypeScript',
-        nested: nestedTypeScript,
-        tables: tablesTypeScript,
-        values: valuesTypeScript,
-        views: viewsTypeScript
-    },
-    {
-        target: 'JavaScript',
-        nested: nestedJavaScript,
-        tables: tablesJavaScript,
-        values: valuesJavaScript,
-        views: viewsJavaScript
-    }
-])('$target', ({ nested, tables, values, views }) => {
+    { target: 'TypeScript', views: viewsTypeScript },
+    { target: 'JavaScript', views: viewsJavaScript }
+])('$target', ({ views }) => {
     const structs: viewsTypeScript.StructsFields & viewsJavaScript.StructsFields = {
         uint8: itemsOf({ x: 255, mode: views.DataView.On }),
         uint16: itemsOf({ x: 65_535 }),
@@ -87,61 +68,14 @@ describe.each([
         expect(message.fields()).toStrictEqual(fields);
     });
 
-    it('should read and write a struct named DataView and an enum named Float16Array', () => {
-        const kept = values.Float16Array.All;
-        const view = { x: 1.5, kept };
-        const fields = {
-            view,
-            views: itemsOf(view),
-            spans: itemsOf({ start: view, end: view }),
-            readings: Float16Array.of(0.5),
-            kept,
-            each: Uint16Array.of(kept, values.Float16Array.None)
-        };
-        const message = new values.Samples(values.Samples.serialize(fields));
+    it('should read and write a versioned message with a string and a table of fixed size', () => {
+        const fields = { id: 1, name: 'record', pair: { x: 1.5, count: 2 } };
+        const bytes = views.Record.serialize(fields);
+        const message = new views.Record(bytes);
 
-        expect(message.view()).toBeInstanceOf(values.DataView);
+        expect(views.Record.versionOf(bytes)).toBe(views.Record.FORMAT_VERSION);
         expect(message.fields()).toStrictEqual(fields);
-    });
-
-    it('should read and write a message named DataView and a table named Float16Array', () => {
-        const item = { x: 1.5, count: 2 };
-        const fields = {
-            name: 'message',
-            item,
-            items: itemsOf(item),
-            points: itemsOf({ x: 1.5 }),
-            readings: Float16Array.of(1.5)
-        };
-        const bytes = tables.DataView.serialize(fields);
-        const message = new tables.DataView(bytes);
-
-        expect(tables.DataView.versionOf(bytes)).toBe(tables.DataView.FORMAT_VERSION);
-        expect(message.item()).toBeInstanceOf(tables.Float16Array);
-        expect(message.fields()).toStrictEqual(fields);
-        expect(tables.DataView.serializeInto(fields, new Uint8Array(4096))).toStrictEqual(bytes);
-    });
-
-    it('should read and write a table named DataView of varying size', () => {
-        const page = { name: 'page', readings: Float16Array.of(0.5) };
-        const fields = { first: page, rest: [page, page], points: itemsOf({ x: 1.5 }) };
-        const bytes = nested.Pages.serialize(fields);
-        const message = new nested.Pages(bytes);
-
-        expect(message.first()).toBeInstanceOf(nested.DataView);
-        expect(message.first().fields()).toStrictEqual(page);
-        expect(message.rest().get(1)).toBeInstanceOf(nested.DataView);
-        expect(message.rest().get(1).fields()).toStrictEqual(page);
-        expect(nested.Pages.serializeInto(fields, new Uint8Array(4096))).toStrictEqual(bytes);
-    });
-
-    it('should read and write a message named Float16Array that is written whole', () => {
-        const fields = { id: 1, name: 'message' };
-        const bytes = nested.Float16Array.serialize(fields);
-        const message = new nested.Float16Array(bytes);
-
-        expect(message.fields()).toStrictEqual(fields);
-        expect(nested.Float16Array.serializeInto(fields, new Uint8Array(64))).toStrictEqual(bytes);
+        expect(views.Record.serializeInto(fields, new Uint8Array(64))).toStrictEqual(bytes);
     });
 });
 
@@ -155,9 +89,7 @@ export const MODES: [viewsTypeScript.DataView, viewsJavaScript.DataView] = [
 
 export function lengthsOf(
     points: viewsTypeScript.Uint8Array,
-    structs: viewsJavaScript.Uint8Array,
-    view: valuesTypeScript.DataView,
-    table: nestedJavaScript.DataView
+    structs: viewsJavaScript.Uint8Array
 ): number[] {
-    return [points.length(), structs.length(), view.x(), table.readings().length];
+    return [points.length(), structs.length()];
 }

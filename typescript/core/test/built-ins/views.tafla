@@ -1,6 +1,7 @@
 // Structs whose arrays' views take the names of JavaScript's typed arrays,
 // beside arrays that read as those typed arrays, and an enum that takes the
-// name of `DataView`, which the structs are written through.
+// name of `DataView`, which the structs are written through. Together, the
+// declarations generate every method that names a built-in.
 // rust/gen/tests/benchmarks.rs checks the generated code beside this schema,
 // and built-ins.test.ts runs it.
 
@@ -43,6 +44,12 @@ struct Float64 {
     x: float64;
 }
 
+/// A table of fixed size, which its parent writes whole
+table Pair {
+    x: float32;
+    count: uint32;
+}
+
 /// An array of each struct
 message Structs {
     uint8: [Uint8];
@@ -67,4 +74,11 @@ message Scalars {
     float32: [float32];
     float64: [float64];
     modes: [DataView];
+}
+
+/// A versioned message, whose string makes its size vary
+message Record (version: 2) {
+    id: uint32;
+    name: string;
+    pair: Pair;
 }

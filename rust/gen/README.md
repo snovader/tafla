@@ -1637,8 +1637,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   TypeScript suite of optional fields' schema, from the TypeScript tests'
   schema of runs of strings,
   `typescript/core/test/string-runs/string-runs.tafla`, and from their
-  schemas of names that hide built-ins, in `typescript/core/test/built-ins/`,
-  whose generated code lies beside them and is run by the tests there.
+  schema of names that hide built-ins,
+  `typescript/core/test/built-ins/views.tafla`, whose generated code lies
+  beside them and is run by the tests there.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose

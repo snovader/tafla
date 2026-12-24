@@ -198,7 +198,7 @@ pub struct BenchmarkSuite {
 /// the suite of optional fields and versions and the tests of strings that
 /// follow one another and of names that hide built-ins, whose schemas lie
 /// beside their code.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 9] = [
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
     BenchmarkSchema {
         schema: "benchmarks/schemas/workloads.tafla",
         suites: &[
@@ -349,53 +349,8 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 9] = [
         }],
     },
     // The TypeScript runtime's tests type-check and run this code, whose
-    // schemas' names would hide built-ins of JavaScript. The JavaScript is
+    // schema's names would hide built-ins of JavaScript. The JavaScript is
     // kept too, since only its JSDoc names some of them.
-    BenchmarkSchema {
-        schema: "typescript/core/test/built-ins/nested.tafla",
-        suites: &[
-            BenchmarkSuite {
-                target: "typescript",
-                directory: "typescript/core/test/built-ins/generated/nested/typescript",
-                package: None,
-            },
-            BenchmarkSuite {
-                target: "javascript",
-                directory: "typescript/core/test/built-ins/generated/nested/javascript",
-                package: None,
-            },
-        ],
-    },
-    BenchmarkSchema {
-        schema: "typescript/core/test/built-ins/tables.tafla",
-        suites: &[
-            BenchmarkSuite {
-                target: "typescript",
-                directory: "typescript/core/test/built-ins/generated/tables/typescript",
-                package: None,
-            },
-            BenchmarkSuite {
-                target: "javascript",
-                directory: "typescript/core/test/built-ins/generated/tables/javascript",
-                package: None,
-            },
-        ],
-    },
-    BenchmarkSchema {
-        schema: "typescript/core/test/built-ins/values.tafla",
-        suites: &[
-            BenchmarkSuite {
-                target: "typescript",
-                directory: "typescript/core/test/built-ins/generated/values/typescript",
-                package: None,
-            },
-            BenchmarkSuite {
-                target: "javascript",
-                directory: "typescript/core/test/built-ins/generated/values/javascript",
-                package: None,
-            },
-        ],
-    },
     BenchmarkSchema {
         schema: "typescript/core/test/built-ins/views.tafla",
         suites: &[

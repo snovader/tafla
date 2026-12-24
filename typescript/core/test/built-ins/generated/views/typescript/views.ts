@@ -3,6 +3,9 @@
 import * as views from 'tafla';
 import {
     arrayRoom,
+    copyScratchStrings,
+    encodeScratchString,
+    holdsScratchStrings,
     readFloat16,
     readFloat32,
     readFloat64,
@@ -11,6 +14,7 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    takeStringScratch,
     viewOf,
     writeFloat16,
     writeFloat32,
@@ -20,6 +24,7 @@ import {
     writeUint16,
     writeUint32,
     writeUint64,
+    DecodeError,
     StructWriter,
     TableLayout,
     TableReader,
@@ -1513,6 +1518,111 @@ export class Float64Array {
     }
 }
 
+/** A table of fixed size, which its parent writes whole */
+export class Pair {
+    /**
+     * The alignment that a parent pads a `Pair` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    /**
+     * The byte length of a `Pair`: its offsets and its fields, whose sizes
+     * the schema fixes, so that its parent writes it whole
+     */
+    static readonly SIZE = 16;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `Pair`
+     */
+    static read(reader: TableReader, position: number): PairFields {
+        return {
+            x: reader.getFloat32(reader.fieldOffset(position, 0)),
+            count: reader.getUint32(reader.fieldOffset(position, 1))
+        };
+    }
+
+    /**
+     * Adds a `Pair` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, _fields: PairFields): void {
+        sizer.addTableBytes(1, Pair.SIZE);
+    }
+
+    /**
+     * Writes a `Pair` where its parent's writer is, after the
+     * field that holds it
+     */
+    static write(writer: TableWriter, fields: PairFields): void {
+        Pair.writeAt(
+            writer.target(),
+            writer.reserveTableBytes(Pair.SIZE),
+            fields
+        );
+    }
+
+    /**
+     * Writes a `Pair` at `offset` in `bytes`, as its parent holds it: its
+     * offsets, and then its fields at them
+     *
+     * @throws {RangeError} If `bytes` end before the `Pair` does.
+     */
+    static writeAt(
+        bytes: globalThis.Uint8Array,
+        offset: number,
+        fields: PairFields
+    ): void {
+        bytes[offset] = 8;
+        bytes[offset + 1] = 0;
+        bytes[offset + 2] = 0;
+        bytes[offset + 3] = 0;
+        bytes[offset + 4] = 12;
+        bytes[offset + 5] = 0;
+        bytes[offset + 6] = 0;
+        bytes[offset + 7] = 0;
+
+        writeFloat32(bytes, offset + 8, fields.x);
+        writeUint32(bytes, offset + 12, fields.count);
+    }
+
+    x(): number {
+        return this._reader.getFloat32(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    count(): number {
+        return this._reader.getUint32(
+            this._reader.fieldOffset(this._position, 1)
+        );
+    }
+
+    /**
+     * Reads every field into the `PairFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): PairFields {
+        return Pair.read(this._reader, this._position);
+    }
+}
+
+/** The fields of a `Pair`, to write */
+export interface PairFields {
+    x: number;
+    count: number;
+}
+
 /** An array of each struct */
 export class Structs {
     static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
@@ -2169,4 +2279,181 @@ export interface ScalarsFields {
     float32: ArrayLike<number> | globalThis.Float32Array;
     float64: ArrayLike<number> | globalThis.Float64Array;
     modes: ArrayLike<DataView> | globalThis.Uint8Array;
+}
+
+/** A versioned message, whose string makes its size vary */
+export class Record {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static readonly FORMAT_VERSION = 2;
+
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Record.FORMAT_VERSION }))();
+
+    declare private readonly _reader: TableReader;
+
+    /** @throws {DecodeError} If `bytes` are in another format version. */
+    constructor(bytes: globalThis.Uint8Array) {
+        this._reader = new TableReader(bytes, Record.#LAYOUT);
+
+        const version = this._reader.version();
+        if (version !== Record.FORMAT_VERSION) {
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Record.FORMAT_VERSION
+            });
+        }
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes: globalThis.Uint8Array): number {
+        return new TableReader(bytes, Record.#LAYOUT).version();
+    }
+
+    /** Writes a `Record` with every field */
+    static serialize(fields: RecordFields): globalThis.Uint8Array {
+        const string1 = fields.name;
+        const strings = takeStringScratch(string1.length, 4);
+        if (strings === 0) {
+            return Record.#serializeSized(fields);
+        }
+        const end1 = encodeScratchString(0, string1, 4);
+
+        const sizer = new TableSizer(3, Record.#LAYOUT);
+        sizer.addUint32();
+        const run1 = sizer.addStringRun(end1);
+        sizer.addTable(Pair.ALIGNMENT);
+        Pair.size(sizer, fields.pair);
+
+        const writer = sizer.writer();
+        if (!holdsScratchStrings(strings)) {
+            return Record.#serializeSized(fields);
+        }
+        const table = writer.target();
+        copyScratchStrings(0, end1, table, run1);
+        table[8] = run1;
+        table[9] = run1 >>> 8;
+        table[10] = run1 >>> 16;
+        table[11] = run1 >>> 24;
+
+        writer.setUint32(0, fields.id);
+        writer.reserveStringRun(end1);
+        writer.setTable(2, Pair.ALIGNMENT);
+        Pair.write(writer, fields.pair);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Record` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeSized(
+        fields: RecordFields,
+        bytes?: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
+        const sizer = new TableSizer(3, Record.#LAYOUT);
+        sizer.addUint32();
+        sizer.addString(fields.name);
+        sizer.addTable(Pair.ALIGNMENT);
+        Pair.size(sizer, fields.pair);
+
+        const writer = sizer.writer(bytes);
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.name);
+        writer.setTable(2, Pair.ALIGNMENT);
+        Pair.write(writer, fields.pair);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Record` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: RecordFields,
+        bytes: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
+        const room = 44 + 3 * fields.name.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Record.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 3, Record.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.name);
+        writer.setTable(2, Pair.ALIGNMENT);
+        Pair.write(writer, fields.pair);
+
+        return writer.finish(Record.#LAYOUT);
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: globalThis.Uint8Array): RecordFields {
+        return new Record(bytes).fields();
+    }
+
+    id(): number {
+        return this._reader.getUint32(this._reader.rootOffset(0));
+    }
+
+    name(): string {
+        return this._reader.getString(this._reader.rootOffset(1));
+    }
+
+    pair(): Pair {
+        return new Pair(this._reader, this._reader.rootOffset(2));
+    }
+
+    /**
+     * Reads every field into the `RecordFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): RecordFields {
+        return {
+            id: this._reader.getUint32(this._reader.rootOffset(0)),
+            name: this._reader.getString(this._reader.rootOffset(1)),
+            pair: Pair.read(this._reader, this._reader.rootOffset(2))
+        };
+    }
+}
+
+/** The fields of a `Record`, to write */
+export interface RecordFields {
+    id: number;
+    name: string;
+    pair: PairFields;
 }
