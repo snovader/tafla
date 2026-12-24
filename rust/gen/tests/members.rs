@@ -83,6 +83,100 @@ fn javascript_renames_object_members_and_then() {
     );
 }
 
+/// The view of an array of a struct named after a typed array has a `_` after
+/// its name in a TypeScript or JavaScript module, where it would otherwise
+/// hide the built-in, and is exported without it
+#[test]
+fn typescript_and_javascript_export_views_named_after_typed_arrays() {
+    for structure in [
+        "Uint8",
+        "Uint16",
+        "Uint32",
+        "BigInt64",
+        "BigUint64",
+        "Float16",
+        "Float32",
+        "Float64",
+    ] {
+        let schema = format!(
+            "struct {structure} {{ x: uint8; }}\n\
+             message Samples {{ points: [{structure}]; readings: [float16]; }}\n"
+        );
+        let class = format!("\nclass {structure}Array_ {{");
+        let export = format!("\nexport {{ {structure}Array_ as {structure}Array }};");
+
+        assert_generates(
+            "typescript",
+            &schema,
+            &[
+                &class,
+                &export,
+                &format!("points(): {structure}Array_ {{"),
+                "readings(): Float16Array {",
+            ],
+        );
+        assert_generates(
+            "javascript",
+            &schema,
+            &[
+                &class,
+                &export,
+                &format!("@returns {{{structure}Array_}}"),
+                "@returns {Float16Array}",
+            ],
+        );
+    }
+}
+
+/// A TypeScript or JavaScript module names the built-in `DataView` and
+/// `Float16Array` through `globalThis` where its schema declares the names,
+/// and only there
+#[test]
+fn typescript_and_javascript_qualify_the_built_ins_that_a_schema_declares() {
+    let structs = "\
+struct DataView { x: float32; y: float32; }
+struct Float16Array { z: bool; }
+message Samples { points: [DataView]; readings: [float16]; enabled: Float16Array; }
+";
+    let enums = "\
+enum DataView: uint8 { off = 0; on = 1; }
+enum Float16Array: uint8 { off = 0; on = 1; }
+struct Point { x: float32; }
+message Samples { points: [Point]; readings: [float16]; enabled: Float16Array; }
+";
+    for schema in [structs, enums] {
+        assert_generates(
+            "typescript",
+            schema,
+            &[
+                "view: globalThis.DataView",
+                "readings(): globalThis.Float16Array {",
+                "readings: ArrayLike<number> | globalThis.Float16Array;",
+                "enabled(): Float16Array {",
+            ],
+        );
+        assert_generates(
+            "javascript",
+            schema,
+            &[
+                "@param {globalThis.DataView} view",
+                "@returns {globalThis.Float16Array}",
+                "@returns {Float16Array}",
+                "@property {ArrayLike<number> | globalThis.Float16Array} readings",
+            ],
+        );
+    }
+
+    let neither = "\
+struct Point { x: float32; }
+message Samples { points: [Point]; readings: [float16]; }
+";
+    for target in ["typescript", "javascript"] {
+        let code = generate(target, neither);
+        assert!(!code.contains("globalThis"), "{code}");
+    }
+}
+
 /// A TypeScript or JavaScript table reads every field with `fields()`, so a
 /// field named `fields` takes a `_`
 #[test]

@@ -927,6 +927,14 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- Generated TypeScript and JavaScript keep the built-in typed arrays and
+  `DataView` apart from a schema's names. The view of an array of a struct
+  named after a typed array, such as `Uint8` or `Float16`, is a class named
+  `Uint8Array_` in its module, which exports it as `Uint8Array`, as before.
+  It hid the built-in, so that `Uint8.serialize()` threw a `TypeError`. A
+  module whose schema declares `DataView` or `Float16Array` names the
+  built-in type `globalThis.DataView` or `globalThis.Float16Array`, rather
+  than failing to type-check. Other schemas' code is unchanged.
 - tafla-gen finds which Python messages and tables hold a field that may be
   missing, in themselves or in a table nested in them or a vector's item, in
   one pass over the schema, rather than by a search from each table, which

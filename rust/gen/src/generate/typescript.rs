@@ -151,6 +151,8 @@ pub fn generate(
         fixed,
         strings: NestedStrings::new(schema),
         standard_runtime: runtime == RUNTIME,
+        data_view: built_in("DataView", schema),
+        float16_array: built_in(typed_array(Scalar::Float16), schema),
     };
 
     let mut writer = CodeWriter::new(STYLE.indent);
@@ -337,6 +339,10 @@ struct Generator<'a> {
     /// and `TableLayout.create()` have no side effects, so that a message's
     /// layout can be marked as removable
     standard_runtime: bool,
+    /// The types of the built-in `DataView` and `Float16Array`, the only
+    /// built-ins that the module names and a declaration can take the name of
+    data_view: String,
+    float16_array: String,
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -1886,7 +1892,7 @@ impl Generator<'_> {
                     // The view's fields(), which reads every item
                     FieldType::StructArray(_) | FieldType::Vector(_) => {
                         suffix = ".fields()";
-                        let view = value_type(field, self.schema);
+                        let view = self.value_type(field);
                         call(format!("new {view}"), vec![text(reader), offset])
                     }
                 };
@@ -2134,7 +2140,7 @@ impl Generator<'_> {
                 "into bytes".to_owned(),
             ],
             &[
-                "@param {DataView} view".to_owned(),
+                format!("@param {{{}}} view", self.data_view),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2145,7 +2151,7 @@ impl Generator<'_> {
             writer,
             "static writeView",
             &[
-                ("view", "DataView".to_owned()),
+                ("view", self.data_view.clone()),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -2296,11 +2302,7 @@ impl Generator<'_> {
         ));
         writer.blank();
         for field in &definition.fields {
-            self.private_field(
-                writer,
-                &identifier(&field.name),
-                &value_type(field, self.schema),
-            );
+            self.private_field(writer, &identifier(&field.name), &self.value_type(field));
         }
         writer.blank();
 
@@ -2511,14 +2513,10 @@ impl Generator<'_> {
         for field in &definition.fields {
             let field_name = identifier(&field.name);
             writer.blank();
-            self.getter_doc(
-                writer,
-                &schema_docs(&field.docs),
-                &value_type(field, self.schema),
-            );
+            self.getter_doc(writer, &schema_docs(&field.docs), &self.value_type(field));
             writer.open(format!(
                 "{field_name}(){} {{",
-                self.annotation(&value_type(field, self.schema))
+                self.annotation(&self.value_type(field))
             ));
             writer.line(format!("return this._{field_name};"));
             writer.close("}");
@@ -2732,7 +2730,10 @@ impl Generator<'_> {
             "Its getters take a struct's index, an integer, which they check only by".to_owned(),
             "reading within the array's bytes.".to_owned(),
         ]));
-        writer.open(format!("export class {structure}Array {{"));
+        let view = struct_array_name(structure);
+        let public = format!("{structure}Array");
+        let export = if view == public { "export " } else { "" };
+        writer.open(format!("{export}class {view} {{"));
         self.private_field(writer, "bytes", "Uint8Array");
         self.private_field(writer, "length", "number");
         writer.blank();
@@ -2801,7 +2802,7 @@ impl Generator<'_> {
             ..
         } in reads
         {
-            let return_type = value_type(field, self.schema);
+            let return_type = self.value_type(field);
             writer.blank();
             self.struct_getter_doc(writer, field, &return_type);
             writer.open(format!(
@@ -2821,6 +2822,11 @@ impl Generator<'_> {
 
         self.struct_array_fields(writer, definition);
         writer.close("}");
+
+        if view != public {
+            writer.blank();
+            writer.line(format!("export {{ {view} as {public} }};"));
+        }
     }
 
     /// An array of structs' `fields()`, which reads every struct's fields
@@ -2871,7 +2877,7 @@ impl Generator<'_> {
                 writer.lines(&doc_comment(&schema_docs(&field.docs)));
                 // `undefined` too, so that a getter's result passes through
                 // where `exactOptionalPropertyTypes` holds
-                let input = input_type(field, self.schema);
+                let input = self.input_type(field);
                 writer.line(if field.optional {
                     format!("{}?: {input} | undefined;", identifier(&field.name))
                 } else {
@@ -2890,7 +2896,7 @@ impl Generator<'_> {
                 let name = identifier(&field.name);
                 let property = format!(
                     "@property {{{}}} {} {description}",
-                    input_type(field, self.schema),
+                    self.input_type(field),
                     if field.optional {
                         format!("[{name}]")
                     } else {
@@ -3223,7 +3229,7 @@ impl Generator<'_> {
                     vec![text("this._position"), text(index.to_string())],
                 )
             };
-            let return_type = value_type(field, self.schema);
+            let return_type = self.value_type(field);
             // A scalar that may be missing returns its default rather than
             // undefined, since V8 boxes a number that it merges with
             // another type, which took 1.5 times as long to read
@@ -3554,6 +3560,58 @@ impl Generator<'_> {
             format!(": {type_name}")
         } else {
             String::new()
+        }
+    }
+
+    /// The type that a getter returns. An array of enums is the typed array of
+    /// their integer type, which has no type of its elements to name the enum.
+    fn value_type(&self, field: &Field) -> String {
+        match field.field_type {
+            FieldType::Scalar(scalar) => element_type(field, scalar, self.schema).to_owned(),
+            // The bytes of an array of bools, read in place
+            FieldType::Array(scalar) => self.array_type(scalar).to_owned(),
+            FieldType::String => "string".to_owned(),
+            // A view of the strings, which reads each one when it's asked for
+            FieldType::StringVector => "StringVector".to_owned(),
+            FieldType::Struct(index) | FieldType::Table(index) => {
+                self.schema.definition(index).name.clone()
+            }
+            // A view of the items, which reads each one when it's asked for
+            FieldType::Vector(index) => format!("{}Vector", self.schema.definition(index).name),
+            FieldType::StructArray(index) => struct_array_name(&self.schema.definition(index).name),
+        }
+    }
+
+    /// The type that a field's setter takes
+    fn input_type(&self, field: &Field) -> String {
+        match field.field_type {
+            FieldType::Scalar(scalar) => element_type(field, scalar, self.schema).to_owned(),
+            // Bools, which the writer writes as bytes of 1 and 0
+            FieldType::Array(Scalar::Bool) => "readonly boolean[]".to_owned(),
+            // An array rather than any array-like, which a string is too
+            FieldType::StringVector => "readonly string[]".to_owned(),
+            FieldType::Array(scalar) => {
+                format!(
+                    "ArrayLike<{}> | {}",
+                    element_type(field, scalar, self.schema),
+                    self.array_type(scalar)
+                )
+            }
+            FieldType::String => "string".to_owned(),
+            FieldType::Struct(index) | FieldType::Table(index) => {
+                format!("{}Fields", self.schema.definition(index).name)
+            }
+            FieldType::StructArray(index) | FieldType::Vector(index) => {
+                format!("readonly {}Fields[]", self.schema.definition(index).name)
+            }
+        }
+    }
+
+    /// The typed array that holds an array of `scalar`s
+    fn array_type(&self, scalar: Scalar) -> &str {
+        match scalar {
+            Scalar::Float16 => &self.float16_array,
+            _ => typed_array(scalar),
         }
     }
 }
@@ -4158,6 +4216,47 @@ fn schema_docs(docs: &[String]) -> Vec<String> {
 /// structs' fields take a `_` after, beside those that every class does
 const VIEW_MEMBERS: [&str; 3] = ["fields", "get", "length"];
 
+/// The name, in its module, of the view of an array of `structure`s. The view
+/// of `Uint8`s would hide the built-in `Uint8Array`, which the module makes
+/// bytes with, so its class takes a `_` after, which no declaration's name
+/// holds, and is exported as `Uint8Array`.
+///
+/// Of the names that the generated code adds to a declaration's, only these
+/// can hide a built-in: none that the module refers to ends in `Fields` or
+/// `Vector`, but for the runtime's `StringVector`, and `String` is reserved.
+/// The typed arrays are those of [`typed_array`] rather than the reserved
+/// names, which every target rejects as declarations, and which lack
+/// `Float16Array` and `DataView` so that schemas can declare them.
+fn struct_array_name(structure: &str) -> String {
+    let name = format!("{structure}Array");
+    let hides_built_in = Scalar::ALL
+        .into_iter()
+        .any(|scalar| typed_array(scalar) == name);
+
+    if hides_built_in {
+        format!("{name}_")
+    } else {
+        name
+    }
+}
+
+/// The built-in type `name`, which its module names through `globalThis` if
+/// the schema declares the name, and so hides it
+fn built_in(name: &str, schema: &Schema) -> String {
+    let declared = schema
+        .definitions
+        .iter()
+        .map(|definition| &definition.name)
+        .chain(schema.enums.iter().map(|enumeration| &enumeration.name))
+        .any(|declaration| declaration == name);
+
+    if declared {
+        format!("globalThis.{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The name of the getter of its structs' field on an array of structs' view
 fn view_identifier(name: &str) -> String {
     let name = identifier(name);
@@ -4374,48 +4473,6 @@ fn getter_docs(field: &Field, default: Option<&str>) -> Vec<String> {
         ));
     }
     docs
-}
-
-/// The type that a getter returns. An array of enums is the typed array of
-/// their integer type, which has no type of its elements to name the enum.
-fn value_type(field: &Field, schema: &Schema) -> String {
-    match field.field_type {
-        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
-        // The bytes of an array of bools, read in place
-        FieldType::Array(scalar) => typed_array(scalar).to_owned(),
-        FieldType::String => "string".to_owned(),
-        // A view of the strings, which reads each one when it's asked for
-        FieldType::StringVector => "StringVector".to_owned(),
-        FieldType::Struct(index) | FieldType::Table(index) => schema.definition(index).name.clone(),
-        // A view of the items, which reads each one when it's asked for
-        FieldType::Vector(index) => format!("{}Vector", schema.definition(index).name),
-        FieldType::StructArray(index) => format!("{}Array", schema.definition(index).name),
-    }
-}
-
-/// The type that a field's setter takes
-fn input_type(field: &Field, schema: &Schema) -> String {
-    match field.field_type {
-        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
-        // Bools, which the writer writes as bytes of 1 and 0
-        FieldType::Array(Scalar::Bool) => "readonly boolean[]".to_owned(),
-        // An array rather than any array-like, which a string is too
-        FieldType::StringVector => "readonly string[]".to_owned(),
-        FieldType::Array(scalar) => {
-            format!(
-                "ArrayLike<{}> | {}",
-                element_type(field, scalar, schema),
-                typed_array(scalar)
-            )
-        }
-        FieldType::String => "string".to_owned(),
-        FieldType::Struct(index) | FieldType::Table(index) => {
-            format!("{}Fields", schema.definition(index).name)
-        }
-        FieldType::StructArray(index) | FieldType::Vector(index) => {
-            format!("readonly {}Fields[]", schema.definition(index).name)
-        }
-    }
 }
 
 /// The type of a scalar field or of an array's elements: the field's enum,
