@@ -244,7 +244,8 @@ repository's first commits, for code built from its source before the release.
   one of up to 8 units from the arguments of one `String.fromCharCode()`. Tables
   of 16 strings of 8 characters with characters outside ASCII took 0.76–0.89
   times as long to read in Node 24, 26 and 27, of 16 characters 1.04–1.10 times,
-  and of 8 characters of ASCII 1.02–1.06 times.
+  and of 8 characters of ASCII 1.02–1.06 times. Bundlers can drop that space
+  from an application that imports only numeric reads, such as `readUint32()`.
 - `TableReader.getString()` reads a string of up to 32 bytes of ASCII a byte at
   a time, without a view of its bytes or a `TextDecoder`, and any other string
   with the fatal decoder as before, so it reads the same strings and throws the
