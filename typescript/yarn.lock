@@ -1113,12 +1113,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"magic-string@npm:^1.5.1":
-  version: 1.5.1
-  resolution: "magic-string@npm:1.5.1"
+"magic-string@npm:^1.5.2":
+  version: 1.5.2
+  resolution: "magic-string@npm:1.5.2"
   dependencies:
     "@jridgewell/sourcemap-codec": "npm:^1.6.0"
-  checksum: 10c0/814ea2dc38f63d1b40a6ab1084405783d7a511878d469ac5ad1d7fdd6580f626090eaa9bb9d312557e39850c7441da7fa9c2e848d2b6e31f8a2f7f69fa6af102
+  checksum: 10c0/3c0ca03f2ca1ad49f40add403bb8d378d6a79e8f1587575cfd7ab0701a55283b4e830ef6d4f00ab505992704acfa0a580c4263a2c5c001c1b5ed670d248e6a8c
   languageName: node
   linkType: hard
 
@@ -1551,7 +1551,7 @@ __metadata:
     "@snovader/pack": "npm:^0.2.0"
     fast-check: "npm:^5.0.1"
     hypotes: "npm:^0.4.0"
-    magic-string: "npm:^1.5.1"
+    magic-string: "npm:^1.5.2"
     oxc-parser: "npm:^0.163.0"
     rolldown: "npm:^1.5.1"
     rolldown-plugin-inline-functions: "npm:^0.2.0"
