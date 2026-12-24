@@ -2492,7 +2492,7 @@ impl Generator<'_> {
         // shares, whose bytes it would copy. A call from within another, from
         // a getter of its fields or a valueOf() that a write converts, then
         // writes bytes of its own. In Node 26, writing the comparison suites'
-        // Sample took 31 ns so, and 41 ns with the shared writer.
+        // Sample took 31 ns so, and 30 ns with the shared writer.
         self.signature(
             writer,
             "static serialize",
