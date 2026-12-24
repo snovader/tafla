@@ -1,7 +1,11 @@
 {
     "extends": "../../tsconfig.node.json",
     "compilerOptions": {
-        "outDir": "../../.cache/typescript/core/test"
+        "outDir": "../../.cache/typescript/core/test",
+        // The JavaScript generated for built-ins/ is checked through its
+        // JSDoc types, as the code of a project that uses it would be
+        "allowJs": true,
+        "checkJs": true
     },
     "include": ["."],
     "exclude": ["conformance", "generated"],
