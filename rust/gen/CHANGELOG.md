@@ -332,6 +332,9 @@ first commits, for code built from its source before the release.
   or single quotes, runs of blank lines, a line alone between paragraphs or
   link definitions before other text, generate Go that needs gofmt to pass
   `gofmt -l`, as the README says.
+- `@tafla/gen` encodes the schema, file name and options in a request
+  directly into the WebAssembly module's memory. This saves an intermediate
+  byte array for each string passed to `compile()`.
 - The crate `tafla-gen` has no Cargo feature for each target: every build
   generates every target, as the WebAssembly module and every package of
   tafla-gen already did. A build of one target's generator alone, which a

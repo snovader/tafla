@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import type { GeneratedFile } from './index.ts';
 
 /**
@@ -26,12 +27,11 @@ export type OperationName =
 
 const SIZEOF_U32 = 4;
 
-const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** A request's counts and strings, in the order they were added */
 export class Request {
-    readonly #parts: Array<number | Uint8Array> = [];
+    readonly #parts: Array<number | string | Uint8Array> = [];
     #length = 0;
 
     public count(count: number): this {
@@ -40,15 +40,16 @@ export class Request {
         return this;
     }
 
-    public string(string: string): this {
-        return this.bytes(encoder.encode(string));
-    }
+    /** A string, or the bytes of a schema whose UTF-8 the compiler checks */
+    public string(value: string | Uint8Array): this {
+        const length = Buffer.byteLength(value);
+        this.count(length);
 
-    /** A string that needn't be UTF-8, such as a schema as it was read */
-    public bytes(bytes: Uint8Array): this {
-        this.count(bytes.length);
-        this.#parts.push(bytes);
-        this.#length += bytes.length;
+        if (length > 0) {
+            this.#parts.push(value);
+            this.#length += length;
+        }
+
         return this;
     }
 
@@ -58,14 +59,16 @@ export class Request {
 
     /** Writes the request into `memory` at `address` */
     public writeTo(memory: ArrayBuffer, address: number): void {
-        const view = new DataView(memory);
-        const target = new Uint8Array(memory);
-        let offset = address;
+        // Encode into the module immediately before the call that consumes
+        // the request, while the module's memory cannot grow.
+        const target = Buffer.from(memory, address, this.#length);
+        let offset = 0;
 
         for (const part of this.#parts) {
             if (typeof part === 'number') {
-                view.setUint32(offset, part, true);
-                offset += SIZEOF_U32;
+                offset = target.writeUInt32LE(part, offset);
+            } else if (typeof part === 'string') {
+                offset += target.write(part, offset);
             } else {
                 target.set(part, offset);
                 offset += part.length;

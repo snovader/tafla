@@ -104,7 +104,7 @@ function addSource(request: Request, schema: string): void {
         request.count(1).string(reasonOf(error));
         return;
     }
-    request.count(0).bytes(bytes);
+    request.count(0).string(bytes);
 }
 
 /** The response of a command that's over */

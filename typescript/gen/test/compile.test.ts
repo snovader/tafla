@@ -17,6 +17,19 @@ describe('compile()', () => {
         expect(files).toStrictEqual([{ path: 'shapes.py', contents: golden }]);
     });
 
+    it('should count UTF-8 bytes in the file name and schema before the options', () => {
+        const [file] = compile(
+            'schemas/測定/point.tafla',
+            '/// Côté 📐 \uD800\nmessage Point { x: float64; }',
+            'ts',
+            { runtime: '@example/tafla' }
+        );
+
+        expect(file?.contents).toContain('schemas/測定/point.tafla');
+        expect(file?.contents).toContain('/** Côté 📐 \uFFFD */');
+        expect(file?.contents).toContain("from '@example/tafla'");
+    });
+
     it('should name the files after the schema, and the classes after the package', () => {
         const files = compile('point.tafla', 'message Point { x: float64; }', 'java', {
             package: 'com.example.shapes'
