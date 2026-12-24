@@ -19,8 +19,8 @@ export default defineConfig({
         // and of any type
         'eslint/no-underscore-dangle': ['error', { allowAfterThis: true }],
         // The shared base's, which allows a JSDoc cast inline, and the
-        // `/* @__PURE__ */` annotation that tafla-gen writes inline before
-        // the call that creates a message's layout, where bundlers expect it
+        // `/* @__PURE__ */` annotation that goes just before a call or
+        // constructor in the runtime and generated code
         'eslint/no-inline-comments': [
             'error',
             { ignorePattern: String.raw`^\*\s*@type\s|^\s*[@#]__PURE__\s*$` }

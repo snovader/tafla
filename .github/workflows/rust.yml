@@ -98,6 +98,8 @@ jobs:
               - "csharp/tests/cursor/**"
               - "csharp/tests/struct_arrays.tafla"
               - "csharp/tests/struct_arrays/**"
+              - "csharp/tests/array_positions.tafla"
+              - "csharp/tests/array_positions/**"
               # The code of tests/fixed_vectors.tafla that the Go and C# tests
               # run, which tests/fixed_vectors.rs checks
               - "go/tests/fixedvectors/**"
@@ -112,6 +114,10 @@ jobs:
               # generated code, which tests/benchmarks.rs checks
               - "typescript/core/test/string-runs/string-runs.tafla"
               - "typescript/core/test/string-runs/generated/**"
+              # The TypeScript tests' schema of names that hide built-ins and
+              # its generated code, which it checks too
+              - "typescript/core/test/built-ins/views.tafla"
+              - "typescript/core/test/built-ins/generated/**"
               # The benchmarks' shared schemas, of the workloads, strings
               # and lists, and the code that the other languages' suites
               # generate from them

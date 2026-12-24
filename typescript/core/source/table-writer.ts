@@ -575,7 +575,7 @@ export const FLOAT64 = 9;
  * callers checked what the constructor would. Only the package can pass it,
  * so the constructor checks every other caller's arguments.
  */
-const CHECKED = Symbol('checked');
+const CHECKED = /* @__PURE__ */ Symbol('checked');
 
 /** `TableWriter`'s constructor, as `newTableWriter()` calls it */
 type CheckedTableWriter = new (

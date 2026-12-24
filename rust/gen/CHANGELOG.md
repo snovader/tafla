@@ -267,6 +267,22 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- C# writers group a message's leading fixed fields, also in the
+  `SerializeInto()` of a message that `Serialize()` writes whole, and
+  reserve a nested table in one step when only required numeric arrays
+  follow its fixed fields and the schema determines their padding. Each
+  array keeps its own count. Regenerated code uses the new `Tafla` runtime
+  helpers.
+- The TypeScript and JavaScript that tafla-gen generates mark the call that
+  freezes an enum's object as removable, with a `/* @__PURE__ */`
+  annotation, so that a consumer's bundle leaves out the enums that it
+  doesn't read, which most bundlers kept for the call's possible side
+  effects. The annotation doesn't depend on `--runtime`, since the call
+  isn't the runtime's. With rolldown 1.5, a minified bundle of `Sample`
+  alone from the code generated from `schemas/shapes.tafla`, which has two
+  enums, shrank from 3,558 bytes to 3,441, 1,359 to 1,285 with gzip, and one
+  of every export grew by 32 bytes. An enum whose name takes 23 characters
+  or more is broken over lines as oxfmt breaks it.
 - The generator writes statements that fit on one line directly into the
   output, avoiding temporary strings and lists of lines. The generated
   files are unchanged.
@@ -915,6 +931,17 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- In generated TypeScript and JavaScript, a schema's names no longer hide the
+  built-ins that the code refers to. The view of an array of a struct named
+  after a typed array, such as `Uint8`, hid the built-in `Uint8Array`, so
+  that `Uint8.serialize()` threw a `TypeError`, and a declaration named
+  `DataView` or `Float16Array`, or the view of an array of `Float16`s, kept
+  code that names the built-in from type-checking. A module that declares
+  such a name now refers to the built-in through `globalThis`, as
+  `globalThis.Uint8Array`, and still declares and exports the schema's name.
+- In generated TypeScript and JavaScript, a struct's `read()`,
+  `serialize()` and `serializeArray()` break the lines that a long name makes
+  wider than 80 characters, as oxfmt does.
 - tafla-gen finds which Python messages and tables hold a field that may be
   missing, in themselves or in a table nested in them or a vector's item, in
   one pass over the schema, rather than by a search from each table, which

@@ -80,6 +80,7 @@ public class GeneratedMessageTests
     public static readonly GeneratedMessage[] Messages =
     [
         .. ShapesTests.Messages,
+        ArrayPositionTests.TraceMessage,
         .. AllTypesTests.Messages,
         .. EnumsTests.Messages,
         .. StringVectorsTests.Messages,

@@ -14,6 +14,8 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter.ReservePrefix()` and `TableWriter.WriteArray()` let generated
+  code write a group of fixed fields and numeric arrays at known positions.
 - `TableWriter.ReserveFixedVector()` writes a vector's count and
   reserves its ends and its fixed-size tables in two spans.
 - `TableBuilder.WrittenBytes()` returns a read-only span over the finished

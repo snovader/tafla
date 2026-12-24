@@ -25,6 +25,7 @@ use crate::model::{
     Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
 };
 use crate::naming::{camel_case, pascal_case};
+use std::collections::BTreeSet;
 
 /// The runtime's module, unless [`Options::runtime`] names another
 const RUNTIME: &str = "tafla";
@@ -144,6 +145,7 @@ pub fn generate(
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
     let generator = Generator {
         schema,
+        declared: declared_names(schema),
         typed,
         reads: Reads::of(schema),
         runs: Runs::of(schema, &fixed),
@@ -318,8 +320,36 @@ fn class_order(schema: &Schema) -> Vec<Class> {
     order
 }
 
+/// The names of the enums and classes that a schema's module declares. The
+/// types of definitions' fields, such as `PointFields`, take no built-in's
+/// name.
+fn declared_names(schema: &Schema) -> BTreeSet<String> {
+    let mut names: BTreeSet<_> = schema.enums.iter().map(|item| item.name.clone()).collect();
+    for (index, definition) in schema.definitions.iter().enumerate() {
+        names.insert(definition.name.clone());
+        if schema.is_item(index) {
+            names.insert(view_name(definition));
+        }
+    }
+
+    names
+}
+
+/// The class of the view of an array of structs or a vector of tables
+fn view_name(definition: &Definition) -> String {
+    let suffix = if definition.is_struct() {
+        "Array"
+    } else {
+        "Vector"
+    };
+
+    format!("{}{suffix}", definition.name)
+}
+
 struct Generator<'a> {
     schema: &'a Schema,
+    /// The names of the enums and classes that the module declares
+    declared: BTreeSet<String>,
     /// TypeScript, rather than JavaScript with `JSDoc`
     typed: bool,
     reads: Reads,
@@ -914,7 +944,8 @@ impl Generator<'_> {
         layout: Layout,
         holds_version: bool,
     ) {
-        let mut tags = vec!["@param {Uint8Array} bytes".to_owned()];
+        let bytes = self.built_in("Uint8Array");
+        let mut tags = vec![format!("@param {{{bytes}}} bytes")];
         if layout.since.is_some() {
             tags.push("@throws {DecodeError} If `bytes` are in a format version before".to_owned());
             tags.push("`FIRST_VERSION` or after `FORMAT_VERSION`.".to_owned());
@@ -922,10 +953,7 @@ impl Generator<'_> {
             tags.push("@throws {DecodeError} If `bytes` are in another format version.".to_owned());
         }
         self.doc(writer, &[], &tags);
-        writer.open(format!(
-            "constructor(bytes{}) {{",
-            self.annotation("Uint8Array")
-        ));
+        writer.open(format!("constructor(bytes{}) {{", self.annotation(&bytes)));
         writer.statement(
             &STYLE,
             "this._reader = ",
@@ -1069,6 +1097,7 @@ impl Generator<'_> {
     /// which `serializeInto()` also calls for a message written field by
     /// field, with the caller's bytes
     fn sized_signature(&self, writer: &mut CodeWriter, index: usize) {
+        let bytes = self.built_in("Uint8Array");
         let name = &self.schema.definition(index).name;
         let fields = ("fields", format!("{name}Fields"));
 
@@ -1090,10 +1119,10 @@ impl Generator<'_> {
                 ],
                 &[
                     format!("@param {{{name}Fields}} fields"),
-                    "@returns {Uint8Array}".to_owned(),
+                    format!("@returns {{{bytes}}}"),
                 ],
             );
-            self.signature(writer, "static #serializeSized", &[fields], "Uint8Array");
+            self.signature(writer, "static #serializeSized", &[fields], &bytes);
             return;
         }
         self.doc(
@@ -1110,9 +1139,9 @@ impl Generator<'_> {
             )),
             &[
                 format!("@param {{{name}Fields}} fields"),
-                "@param {Uint8Array} [bytes] Bytes to write into from their start,".to_owned(),
+                format!("@param {{{bytes}}} [bytes] Bytes to write into from their start,"),
                 "rather than new bytes".to_owned(),
-                "@returns {Uint8Array}".to_owned(),
+                format!("@returns {{{bytes}}}"),
                 "@throws {RangeError} If `bytes` are shorter than the table, before".to_owned(),
                 "any of them is written.".to_owned(),
             ],
@@ -1120,14 +1149,15 @@ impl Generator<'_> {
         self.signature(
             writer,
             "static #serializeSized",
-            &[fields, ("bytes?", "Uint8Array".to_owned())],
-            "Uint8Array",
+            &[fields, ("bytes?", bytes.clone())],
+            &bytes,
         );
     }
 
     /// The documentation of a message's serializer, and its signature, which
     /// opens it
     fn serializer_signature(&self, writer: &mut CodeWriter, index: usize, output: Output) {
+        let bytes = self.built_in("Uint8Array");
         let name = &self.schema.definition(index).name;
         let fields = ("fields", format!("{name}Fields"));
 
@@ -1138,10 +1168,10 @@ impl Generator<'_> {
                     &[format!("Writes {} with every field", article(name))],
                     &[
                         format!("@param {{{name}Fields}} fields"),
-                        "@returns {Uint8Array}".to_owned(),
+                        format!("@returns {{{bytes}}}"),
                     ],
                 );
-                self.signature(writer, "static serialize", &[fields], "Uint8Array");
+                self.signature(writer, "static serialize", &[fields], &bytes);
             }
             Output::Sized => self.sized_signature(writer, index),
             Output::Into => {
@@ -1150,8 +1180,8 @@ impl Generator<'_> {
                     &wrap(&self.forward_doc(index)),
                     &[
                         format!("@param {{{name}Fields}} fields"),
-                        "@param {Uint8Array} bytes".to_owned(),
-                        "@returns {Uint8Array}".to_owned(),
+                        format!("@param {{{bytes}}} bytes"),
+                        format!("@returns {{{bytes}}}"),
                         "@throws {RangeError} If `bytes` are shorter than the table, before"
                             .to_owned(),
                         "any of them is written.".to_owned(),
@@ -1160,8 +1190,8 @@ impl Generator<'_> {
                 self.signature(
                     writer,
                     "static serializeInto",
-                    &[fields, ("bytes", "Uint8Array".to_owned())],
-                    "Uint8Array",
+                    &[fields, ("bytes", bytes.clone())],
+                    &bytes,
                 );
             }
             Output::IntoSized => {
@@ -1178,8 +1208,8 @@ impl Generator<'_> {
                     )),
                     &[
                         format!("@param {{{name}Fields}} fields"),
-                        "@param {Uint8Array} bytes".to_owned(),
-                        "@returns {Uint8Array}".to_owned(),
+                        format!("@param {{{bytes}}} bytes"),
+                        format!("@returns {{{bytes}}}"),
                         "@throws {RangeError} If `bytes` are shorter than the table, before"
                             .to_owned(),
                         "any of them is written.".to_owned(),
@@ -1188,8 +1218,8 @@ impl Generator<'_> {
                 self.signature(
                     writer,
                     "static #serializeIntoSized",
-                    &[fields, ("bytes", "Uint8Array".to_owned())],
-                    "Uint8Array",
+                    &[fields, ("bytes", bytes.clone())],
+                    &bytes,
                 );
             }
         }
@@ -1770,12 +1800,13 @@ impl Generator<'_> {
     /// A message's static `read()`, for callers who need every field once.
     /// The instance keeps its `DataView` for repeated reads.
     fn message_read(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let bytes = self.built_in("Uint8Array");
         let name = &definition.name;
         self.doc(
             writer,
             &["Reads every field, as `fields()` does, in one call".to_owned()],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 format!("@returns {{{name}Fields}}"),
                 "@throws {DecodeError} If the message can't be read.".to_owned(),
             ],
@@ -1783,7 +1814,7 @@ impl Generator<'_> {
         self.signature(
             writer,
             "static read",
-            &[("bytes", "Uint8Array".to_owned())],
+            &[("bytes", bytes.clone())],
             &format!("{name}Fields"),
         );
 
@@ -1907,7 +1938,7 @@ impl Generator<'_> {
                     // The view's fields(), which reads every item
                     FieldType::StructArray(_) | FieldType::Vector(_) => {
                         suffix = ".fields()";
-                        let view = value_type(field, self.schema);
+                        let view = self.value_type(field);
                         call(format!("new {view}"), vec![text(reader), offset])
                     }
                 };
@@ -2072,6 +2103,7 @@ impl Generator<'_> {
     /// A nested table's `writeAt()`, which writes its offsets, and then its
     /// fields at them, one after another, as a writer would
     fn whole_table_write_at(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let bytes = self.built_in("Uint8Array");
         let name = &definition.name;
 
         self.doc(
@@ -2084,7 +2116,7 @@ impl Generator<'_> {
                 "offsets, and then its fields at them".to_owned(),
             ],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2095,7 +2127,7 @@ impl Generator<'_> {
             writer,
             "static writeAt",
             &[
-                ("bytes", "Uint8Array".to_owned()),
+                ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -2143,6 +2175,7 @@ impl Generator<'_> {
     /// writes it through a `DataView` as `writeAt()` writes it into bytes, so
     /// that `writeItemsAt()` can write a long run of them through one
     fn write_view(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let view = self.built_in("DataView");
         let name = &definition.name;
 
         self.doc(
@@ -2155,7 +2188,7 @@ impl Generator<'_> {
                 "into bytes".to_owned(),
             ],
             &[
-                "@param {DataView} view".to_owned(),
+                format!("@param {{{view}}} view"),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2166,7 +2199,7 @@ impl Generator<'_> {
             writer,
             "static writeView",
             &[
-                ("view", "DataView".to_owned()),
+                ("view", view),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -2209,6 +2242,7 @@ impl Generator<'_> {
     /// a short run with `writeAt()`, and a long one through a `DataView` with
     /// `writeView()`
     fn write_items_at(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let bytes = self.built_in("Uint8Array");
         let name = &definition.name;
         let holder = if definition.is_struct() {
             "an array"
@@ -2226,7 +2260,7 @@ impl Generator<'_> {
                 "writes each scalar faster but takes longer to create.".to_owned(),
             ],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@param {number} offset".to_owned(),
                 format!("@param {{readonly {name}Fields[]}} items"),
                 "@returns {void}".to_owned(),
@@ -2237,7 +2271,7 @@ impl Generator<'_> {
             writer,
             "static writeItemsAt",
             &[
-                ("bytes", "Uint8Array".to_owned()),
+                ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
                 ("items", format!("readonly {name}Fields[]")),
             ],
@@ -2286,6 +2320,7 @@ impl Generator<'_> {
 
     #[allow(clippy::too_many_lines)]
     fn structure(&self, writer: &mut CodeWriter, index: usize) {
+        let bytes = self.built_in("Uint8Array");
         let definition = self.schema.definition(index);
         let name = &definition.name;
 
@@ -2317,11 +2352,7 @@ impl Generator<'_> {
         ));
         writer.blank();
         for field in &definition.fields {
-            self.private_field(
-                writer,
-                &identifier(&field.name),
-                &value_type(field, self.schema),
-            );
+            self.private_field(writer, &identifier(&field.name), &self.value_type(field));
         }
         writer.blank();
 
@@ -2335,14 +2366,14 @@ impl Generator<'_> {
                 "doesn't keep them alive".to_owned(),
             ],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@param {number} [offset]".to_owned(),
                 format!("@throws {{DecodeError}} If `bytes` end before the `{name}` does."),
             ],
         );
         writer.open(format!(
             "constructor(bytes{}, offset = 0) {{",
-            self.annotation("Uint8Array")
+            self.annotation(&bytes)
         ));
         // The runtime's read functions, which check each read, skip making a
         // TableReader and its DataView, which took five times as long
@@ -2371,17 +2402,25 @@ impl Generator<'_> {
                 format!("without creating {}", article(name)),
             ],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@param {number} [offset]".to_owned(),
                 format!("@returns {{{name}Fields}}"),
                 format!("@throws {{DecodeError}} If `bytes` end before the `{name}` does."),
             ],
         );
-        writer.open(format!(
-            "static read(bytes{}, offset = 0){} {{",
-            self.annotation("Uint8Array"),
-            self.annotation(&format!("{name}Fields"))
-        ));
+        writer.statement(
+            &STYLE,
+            "",
+            &call(
+                "static read",
+                vec![
+                    text(format!("bytes{}", self.annotation(&bytes))),
+                    text("offset = 0"),
+                ],
+            ),
+            &format!("{} {{", self.annotation(&format!("{name}Fields"))),
+        );
+        writer.indent();
         return_object(
             writer,
             &self.struct_reads(definition, StructRead::Fields, "bytes", "offset"),
@@ -2394,7 +2433,7 @@ impl Generator<'_> {
             &[format!("Writes {}", article(name))],
             &[
                 format!("@param {{{name}Fields}} fields"),
-                "@returns {Uint8Array}".to_owned(),
+                format!("@returns {{{bytes}}}"),
             ],
         );
         // Each call writes into new bytes with the runtime's write functions,
@@ -2407,9 +2446,14 @@ impl Generator<'_> {
             writer,
             "static serialize",
             &[("fields", format!("{name}Fields"))],
-            "Uint8Array",
+            &bytes,
         );
-        writer.line(format!("const bytes = new Uint8Array({name}.SIZE);"));
+        writer.statement(
+            &STYLE,
+            "const bytes = ",
+            &call(format!("new {bytes}"), vec![text(format!("{name}.SIZE"))]),
+            ";",
+        );
         writer.line(format!("{name}.writeAt(bytes, 0, fields);"));
         writer.blank();
         writer.line("return bytes;");
@@ -2423,7 +2467,7 @@ impl Generator<'_> {
             )],
             &[
                 format!("@param {{readonly {name}Fields[]}} items"),
-                "@returns {Uint8Array}".to_owned(),
+                format!("@returns {{{bytes}}}"),
             ],
         );
         // A StructWriter's DataView writes each scalar into the bytes of an
@@ -2434,11 +2478,17 @@ impl Generator<'_> {
             writer,
             "static serializeArray",
             &[("items", format!("readonly {name}Fields[]"))],
-            "Uint8Array",
+            &bytes,
         );
-        writer.line(format!(
-            "const bytes = new Uint8Array(items.length * {name}.SIZE);"
-        ));
+        writer.statement(
+            &STYLE,
+            "const bytes = ",
+            &call(
+                format!("new {bytes}"),
+                vec![text(format!("items.length * {name}.SIZE"))],
+            ),
+            ";",
+        );
         writer.line("const writer = new StructWriter(bytes);");
         writer.open("for (const fields of items) {");
         writer.line(format!("{name}.write(writer, fields);"));
@@ -2492,7 +2542,7 @@ impl Generator<'_> {
             writer,
             &[format!("Writes {} at `offset` in `bytes`", article(name))],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@param {number} offset".to_owned(),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {void}".to_owned(),
@@ -2503,7 +2553,7 @@ impl Generator<'_> {
             writer,
             "static writeAt",
             &[
-                ("bytes", "Uint8Array".to_owned()),
+                ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
                 ("fields", format!("{name}Fields")),
             ],
@@ -2532,14 +2582,10 @@ impl Generator<'_> {
         for field in &definition.fields {
             let field_name = identifier(&field.name);
             writer.blank();
-            self.getter_doc(
-                writer,
-                &schema_docs(&field.docs),
-                &value_type(field, self.schema),
-            );
+            self.getter_doc(writer, &schema_docs(&field.docs), &self.value_type(field));
             writer.open(format!(
                 "{field_name}(){} {{",
-                self.annotation(&value_type(field, self.schema))
+                self.annotation(&self.value_type(field))
             ));
             writer.line(format!("return this._{field_name};"));
             writer.close("}");
@@ -2601,7 +2647,7 @@ impl Generator<'_> {
         writer.lines(&doc_comment(&[format!(
             "A vector of `{table}`s, which reads each item when it's asked for"
         )]));
-        writer.open(format!("export class {table}Vector {{"));
+        writer.open(format!("export class {} {{", view_name(definition)));
         self.private_field(writer, "reader", "TableReader");
         self.private_field(writer, "position", "number");
         self.private_field(writer, "length", "number");
@@ -2753,8 +2799,8 @@ impl Generator<'_> {
             "Its getters take a struct's index, an integer, which they check only by".to_owned(),
             "reading within the array's bytes.".to_owned(),
         ]));
-        writer.open(format!("export class {structure}Array {{"));
-        self.private_field(writer, "bytes", "Uint8Array");
+        writer.open(format!("export class {} {{", view_name(definition)));
+        self.private_field(writer, "bytes", &self.built_in("Uint8Array"));
         self.private_field(writer, "length", "number");
         writer.blank();
 
@@ -2822,7 +2868,7 @@ impl Generator<'_> {
             ..
         } in reads
         {
-            let return_type = value_type(field, self.schema);
+            let return_type = self.value_type(field);
             writer.blank();
             self.struct_getter_doc(writer, field, &return_type);
             writer.open(format!(
@@ -2892,7 +2938,7 @@ impl Generator<'_> {
                 writer.lines(&doc_comment(&schema_docs(&field.docs)));
                 // `undefined` too, so that a getter's result passes through
                 // where `exactOptionalPropertyTypes` holds
-                let input = input_type(field, self.schema);
+                let input = self.input_type(field);
                 writer.line(if field.optional {
                     format!("{}?: {input} | undefined;", identifier(&field.name))
                 } else {
@@ -2911,7 +2957,7 @@ impl Generator<'_> {
                 let name = identifier(&field.name);
                 let property = format!(
                     "@property {{{}}} {} {description}",
-                    input_type(field, self.schema),
+                    self.input_type(field),
                     if field.optional {
                         format!("[{name}]")
                     } else {
@@ -2928,25 +2974,40 @@ impl Generator<'_> {
     /// a type of the same name, an alias of its integer type, since a field
     /// of the enum holds any integer of that type. The object is frozen, so
     /// that its values are constants, of literal types.
+    ///
+    /// Most bundlers keep a call that they don't know to have no side
+    /// effects, so the call that freezes the object is annotated, and a
+    /// bundler leaves out an enum that nothing reads. The call is the
+    /// language's own, on an object that nothing else holds, so it's
+    /// annotated whichever runtime the module imports.
     fn enumeration(&self, writer: &mut CodeWriter, enumeration: &Enum) {
         let name = &enumeration.name;
         let underlying = enumeration.underlying;
-        let is_big = scalar_type(underlying) == "bigint";
 
         writer.lines(&doc_comment(&schema_docs(&enumeration.docs)));
-        writer.open(format!("export const {name} = globalThis.Object.freeze({{"));
-        for (index, value) in enumeration.values.iter().enumerate() {
-            let last = index + 1 == enumeration.values.len();
-            writer.lines(&doc_comment(&schema_docs(&value.docs)));
-            writer.line(format!(
-                "{}: {}{}{}",
-                pascal_case(&value.name),
-                value.value,
-                if is_big { "n" } else { "" },
-                if last { "" } else { "," }
-            ));
+
+        let declaration = format!("export const {name} =");
+        let call = "/* @__PURE__ */ globalThis.Object.freeze(";
+        let flat = format!("{declaration} {call}");
+        if writer.fits(&STYLE, &format!("{flat}{{")) {
+            writer.open(format!("{flat}{{"));
+            enum_values(writer, enumeration);
+            writer.close("});");
+        } else if writer.fits(&STYLE, &flat) {
+            // As oxfmt breaks it where only the brace doesn't fit
+            writer.open(flat);
+            writer.open("{");
+            enum_values(writer, enumeration);
+            writer.close("}");
+            writer.close(");");
+        } else {
+            // As oxfmt breaks a longer one: after the `=`
+            writer.open(declaration);
+            writer.open(format!("{call}{{"));
+            enum_values(writer, enumeration);
+            writer.close("});");
+            writer.dedent();
         }
-        writer.close("});");
 
         let summary = format!(
             "A value of {{@link {name}}}: one that it names, or any other `{}`",
@@ -3229,7 +3290,7 @@ impl Generator<'_> {
                     vec![text("this._position"), text(index.to_string())],
                 )
             };
-            let return_type = value_type(field, self.schema);
+            let return_type = self.value_type(field);
             // A scalar that may be missing returns its default rather than
             // undefined, since V8 boxes a number that it merges with
             // another type, which took 1.5 times as long to read
@@ -3454,6 +3515,7 @@ impl Generator<'_> {
     /// header without checking it, so that an application can choose the
     /// reader of that version before it constructs one
     fn version_of(&self, writer: &mut CodeWriter, name: &str) {
+        let bytes = self.built_in("Uint8Array");
         self.doc(
             writer,
             &[
@@ -3461,14 +3523,14 @@ impl Generator<'_> {
                 "it, so that an application can choose the reader of that version".to_owned(),
             ],
             &[
-                "@param {Uint8Array} bytes".to_owned(),
+                format!("@param {{{bytes}}} bytes"),
                 "@returns {number}".to_owned(),
                 "@throws {DecodeError} If the header doesn't fit in `bytes`.".to_owned(),
             ],
         );
         writer.open(format!(
             "static versionOf(bytes{}){} {{",
-            self.annotation("Uint8Array"),
+            self.annotation(&bytes),
             self.annotation("number")
         ));
         writer.statement(
@@ -3560,6 +3622,71 @@ impl Generator<'_> {
             format!(": {type_name}")
         } else {
             String::new()
+        }
+    }
+
+    /// The type that a getter returns. An array of enums is the typed array of
+    /// their integer type, which has no type of its elements to name the enum.
+    fn value_type(&self, field: &Field) -> String {
+        let schema = self.schema;
+        match field.field_type {
+            FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
+            // The bytes of an array of bools, read in place
+            FieldType::Array(scalar) => self.built_in(typed_array(scalar)),
+            FieldType::String => "string".to_owned(),
+            // A view of the strings, which reads each one when it's asked for
+            FieldType::StringVector => "StringVector".to_owned(),
+            FieldType::Struct(index) | FieldType::Table(index) => {
+                schema.definition(index).name.clone()
+            }
+            // A view of the items, which reads each one when it's asked for
+            FieldType::Vector(index) | FieldType::StructArray(index) => {
+                view_name(schema.definition(index))
+            }
+        }
+    }
+
+    /// The type that a field's setter takes
+    fn input_type(&self, field: &Field) -> String {
+        let schema = self.schema;
+        match field.field_type {
+            FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
+            // Bools, which the writer writes as bytes of 1 and 0
+            FieldType::Array(Scalar::Bool) => "readonly boolean[]".to_owned(),
+            // An array rather than any array-like, which a string is too
+            FieldType::StringVector => "readonly string[]".to_owned(),
+            FieldType::Array(scalar) => {
+                format!(
+                    "ArrayLike<{}> | {}",
+                    element_type(field, scalar, schema),
+                    self.built_in(typed_array(scalar))
+                )
+            }
+            FieldType::String => "string".to_owned(),
+            FieldType::Struct(index) | FieldType::Table(index) => {
+                format!("{}Fields", schema.definition(index).name)
+            }
+            FieldType::StructArray(index) | FieldType::Vector(index) => {
+                format!("readonly {}Fields[]", schema.definition(index).name)
+            }
+        }
+    }
+
+    /// The built-in `name` of JavaScript, as the module refers to it: through
+    /// `globalThis` where the module declares a class or an enum of that
+    /// name, which would hide it.
+    ///
+    /// Every typed array and `DataView` that the code names goes through
+    /// this. A schema can declare a `DataView` or a `Float16Array`, and the
+    /// view of an array of its `Uint8`s is a `Uint8Array`. Its other names are
+    /// in `reserved.rs`, which no target lets a schema declare, and which
+    /// these stay out of, since schemas may already use them. `Object`, which
+    /// enums freeze, always goes through `globalThis`.
+    fn built_in(&self, name: &str) -> String {
+        if self.declared.contains(name) {
+            format!("globalThis.{name}")
+        } else {
+            name.to_owned()
         }
     }
 }
@@ -4133,6 +4260,23 @@ fn items_writes(writer: &mut CodeWriter, index: usize, item: &str, reserve: &Exp
     );
 }
 
+/// The values of an enum's object, by their names, with their documentation
+fn enum_values(writer: &mut CodeWriter, enumeration: &Enum) {
+    let is_big = scalar_type(enumeration.underlying) == "bigint";
+
+    for (index, value) in enumeration.values.iter().enumerate() {
+        let last = index + 1 == enumeration.values.len();
+        writer.lines(&doc_comment(&schema_docs(&value.docs)));
+        writer.line(format!(
+            "{}: {}{}{}",
+            pascal_case(&value.name),
+            value.value,
+            if is_big { "n" } else { "" },
+            if last { "" } else { "," }
+        ));
+    }
+}
+
 /// A schema's documentation for `JSDoc`, with `@` outside code spans as an
 /// HTML entity, which editors render as `@`, so that it can't start a tag,
 /// such as `@deprecated` or `@internal`, which TypeScript reads, or `@type`,
@@ -4363,48 +4507,6 @@ fn getter_docs(field: &Field, default: Option<&str>) -> Vec<String> {
         ));
     }
     docs
-}
-
-/// The type that a getter returns. An array of enums is the typed array of
-/// their integer type, which has no type of its elements to name the enum.
-fn value_type(field: &Field, schema: &Schema) -> String {
-    match field.field_type {
-        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
-        // The bytes of an array of bools, read in place
-        FieldType::Array(scalar) => typed_array(scalar).to_owned(),
-        FieldType::String => "string".to_owned(),
-        // A view of the strings, which reads each one when it's asked for
-        FieldType::StringVector => "StringVector".to_owned(),
-        FieldType::Struct(index) | FieldType::Table(index) => schema.definition(index).name.clone(),
-        // A view of the items, which reads each one when it's asked for
-        FieldType::Vector(index) => format!("{}Vector", schema.definition(index).name),
-        FieldType::StructArray(index) => format!("{}Array", schema.definition(index).name),
-    }
-}
-
-/// The type that a field's setter takes
-fn input_type(field: &Field, schema: &Schema) -> String {
-    match field.field_type {
-        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
-        // Bools, which the writer writes as bytes of 1 and 0
-        FieldType::Array(Scalar::Bool) => "readonly boolean[]".to_owned(),
-        // An array rather than any array-like, which a string is too
-        FieldType::StringVector => "readonly string[]".to_owned(),
-        FieldType::Array(scalar) => {
-            format!(
-                "ArrayLike<{}> | {}",
-                element_type(field, scalar, schema),
-                typed_array(scalar)
-            )
-        }
-        FieldType::String => "string".to_owned(),
-        FieldType::Struct(index) | FieldType::Table(index) => {
-            format!("{}Fields", schema.definition(index).name)
-        }
-        FieldType::StructArray(index) | FieldType::Vector(index) => {
-            format!("readonly {}Fields[]", schema.definition(index).name)
-        }
-    }
 }
 
 /// The type of a scalar field or of an array's elements: the field's enum,
