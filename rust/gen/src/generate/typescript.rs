@@ -2307,17 +2307,20 @@ impl Generator<'_> {
         writer.close("}");
     }
 
-    fn struct_array_signature(
-        &self,
-        writer: &mut CodeWriter,
-        name: &str,
-        bytes: &str,
-        method: &str,
-        docs: &[String],
-    ) {
+    /// `serializeArray()` writes into fresh bytes: a short array with
+    /// `writeAt()`, and a longer one through one `StructWriter`, whose faster
+    /// writes cover the cost of making its `DataView`. Both loops lie in the
+    /// method. A function of its own for the long loop adds a call to every
+    /// write, and `JavaScriptCore` inlines calls 5 deep: in its shell, 100
+    /// structs of three float16s then took 1.48 µs rather than 611 ns.
+    fn serialize_array(&self, writer: &mut CodeWriter, definition: &Definition, bytes: &str) {
+        let name = &definition.name;
+
         self.doc(
             writer,
-            docs,
+            &[format!(
+                "Writes `{name}`s one after another, as an array of them holds them"
+            )],
             &[
                 format!("@param {{readonly {name}Fields[]}} items"),
                 format!("@returns {{{bytes}}}"),
@@ -2325,38 +2328,26 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            method,
+            "static serializeArray",
             &[("items", format!("readonly {name}Fields[]"))],
             bytes,
         );
-    }
-
-    /// `serializeArray()` writes into fresh bytes. On longer runs, the
-    /// faster writes through one `StructWriter` cover the cost of making
-    /// its `DataView`.
-    fn serialize_array(&self, writer: &mut CodeWriter, name: &str, bytes: &str, limit: usize) {
-        self.struct_array_signature(
-            writer,
-            name,
-            bytes,
-            "static serializeArray",
-            &[format!(
-                "Writes `{name}`s one after another, as an array of them holds them"
-            )],
+        writer.statement(
+            &STYLE,
+            "const bytes = ",
+            &call(
+                format!("new {bytes}"),
+                vec![text(format!("items.length * {name}.SIZE"))],
+            ),
+            ";",
         );
-        if limit == 0 {
-            write_long_run(writer, name, bytes, false);
-        } else {
+
+        if let Some(limit) = short_array_limit(definition) {
             writer.open(format!("if (items.length > {limit}) {{"));
-            writer.statement(
-                &STYLE,
-                "return ",
-                &call(format!("serializeLong{name}"), vec![text("items")]),
-                ";",
-            );
+            write_long_array(writer, name);
             writer.close("}");
             writer.blank();
-            struct_array_bytes(writer, name, bytes);
+
             writer.line("let offset = 0;");
             writer.open("for (const fields of items) {");
             writer.statement(
@@ -2372,40 +2363,10 @@ impl Generator<'_> {
             writer.close("}");
             writer.blank();
             writer.line("return bytes;");
+        } else {
+            write_long_array(writer, name);
         }
         writer.close("}");
-    }
-
-    /// The long loop in a separate function takes the struct's `write`
-    /// method without its receiver. Describe that use to both type checkers.
-    fn struct_write_signature(&self, writer: &mut CodeWriter, name: &str, unbound: bool) {
-        let tags = [
-            "@this {void}".to_owned(),
-            "@param {StructWriter} writer".to_owned(),
-            format!("@param {{{name}Fields}} fields"),
-            "@returns {void}".to_owned(),
-        ];
-        self.doc(
-            writer,
-            &[format!("Writes {} at the writer's position", article(name))],
-            if unbound { &tags } else { &tags[1..] },
-        );
-
-        let parameters = [
-            ("this", "void".to_owned()),
-            ("writer", "StructWriter".to_owned()),
-            ("fields", format!("{name}Fields")),
-        ];
-        self.signature(
-            writer,
-            "static write",
-            if unbound && self.typed {
-                &parameters
-            } else {
-                &parameters[1..]
-            },
-            "void",
-        );
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2550,11 +2511,27 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
 
-        let limit = short_array_limit(definition);
-        self.serialize_array(writer, name, &bytes, limit);
+        self.serialize_array(writer, definition, &bytes);
         writer.blank();
 
-        self.struct_write_signature(writer, name, limit != 0);
+        self.doc(
+            writer,
+            &[format!("Writes {} at the writer's position", article(name))],
+            &[
+                "@param {StructWriter} writer".to_owned(),
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {void}".to_owned(),
+            ],
+        );
+        self.signature(
+            writer,
+            "static write",
+            &[
+                ("writer", "StructWriter".to_owned()),
+                ("fields", format!("{name}Fields")),
+            ],
+            "void",
+        );
         for field in &definition.fields {
             let value = format!("fields.{}", identifier(&field.name));
             match field.field_type {
@@ -2630,24 +2607,6 @@ impl Generator<'_> {
             writer.close("}");
         }
         writer.close("}");
-
-        if limit != 0 {
-            // Putting both loops in serializeArray() doubled the time to
-            // write 100 structs after short arrays on Node 24. A private
-            // static helper slowed writeItemsAt() on Node 27 alpha. A
-            // module function with a lowercase initial can't clash with
-            // the PascalCase types.
-            writer.blank();
-            self.struct_array_signature(
-                writer,
-                name,
-                &bytes,
-                &format!("function serializeLong{name}"),
-                &[],
-            );
-            write_long_run(writer, name, &bytes, true);
-            writer.close("}");
-        }
     }
 
     /// The reads of a struct's fields at `offset` in `bytes`, in order, with a
@@ -4299,54 +4258,20 @@ fn writer_fits(_writer: &CodeWriter, line: &str) -> bool {
     STYLE.indent.len() + line.len() <= STYLE.width
 }
 
-/// The most elements `serializeArray()` writes with `writeAt()`. Zero
-/// leaves the original loop alone. With the shortcut, writing 100 mixed
-/// structs with a `float16` took a third longer in `WebKit`. Changing that
-/// field to `float32` removed the cost. Keep nested structs on the original
-/// path too, since any of them can contain a `float16`.
-fn short_array_limit(definition: &Definition) -> usize {
+/// The most structs that `serializeArray()` writes with `writeAt()`, or
+/// none for a struct too long for one to stay on V8's heap
+fn short_array_limit(definition: &Definition) -> Option<usize> {
     let size = definition.struct_layout().size;
-    if size > MAX_ON_HEAP_BYTES
-        || definition.fields.iter().any(|field| {
-            matches!(
-                field.field_type,
-                FieldType::Struct(_) | FieldType::Scalar(Scalar::Float16)
-            )
-        })
-    {
-        return 0;
-    }
 
-    (MAX_ON_HEAP_BYTES / size).min(MAX_SHORT_STRUCTS)
+    (size <= MAX_ON_HEAP_BYTES).then(|| (MAX_ON_HEAP_BYTES / size).min(MAX_SHORT_STRUCTS))
 }
 
-/// Allocate the bytes for both the short and long loops.
-fn struct_array_bytes(writer: &mut CodeWriter, name: &str, bytes: &str) {
-    writer.statement(
-        &STYLE,
-        "const bytes = ",
-        &call(
-            format!("new {bytes}"),
-            vec![text(format!("items.length * {name}.SIZE"))],
-        ),
-        ";",
-    );
-}
-
-/// One `StructWriter` for the entire array
-fn write_long_run(writer: &mut CodeWriter, name: &str, bytes: &str, unbound: bool) {
-    struct_array_bytes(writer, name, bytes);
+/// The loop of `serializeArray()` that writes every struct through one
+/// `StructWriter` over `bytes`, and its return of them
+fn write_long_array(writer: &mut CodeWriter, name: &str) {
     writer.line("const writer = new StructWriter(bytes);");
-    // Outside the class, fetching its method in every iteration cost
-    // 10% for 1,000 one-byte structs in Node 27 alpha, even inlined.
-    let write = if unbound {
-        writer.line(format!("const write = {name}.write;"));
-        "write".to_owned()
-    } else {
-        format!("{name}.write")
-    };
     writer.open("for (const fields of items) {");
-    writer.line(format!("{write}(writer, fields);"));
+    writer.line(format!("{name}.write(writer, fields);"));
     writer.close("}");
     writer.blank();
     writer.line("return bytes;");

@@ -1053,11 +1053,16 @@ export class Sample {
 
     /** Writes `Sample`s one after another, as an array of them holds them */
     static serializeArray(items: readonly SampleFields[]): Uint8Array {
+        const bytes = new Uint8Array(items.length * Sample.SIZE);
         if (items.length > 5) {
-            return serializeLongSample(items);
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Sample.write(writer, fields);
+            }
+
+            return bytes;
         }
 
-        const bytes = new Uint8Array(items.length * Sample.SIZE);
         let offset = 0;
         for (const fields of items) {
             Sample.writeAt(bytes, offset, fields);
@@ -1068,7 +1073,7 @@ export class Sample {
     }
 
     /** Writes a `Sample` at the writer's position */
-    static write(this: void, writer: StructWriter, fields: SampleFields): void {
+    static write(writer: StructWriter, fields: SampleFields): void {
         writer.setUint32(fields.key);
         writer.setFloat32(fields.a);
         writer.setFloat32(fields.b);
@@ -1100,17 +1105,6 @@ export class Sample {
     b(): number {
         return this._b;
     }
-}
-
-function serializeLongSample(items: readonly SampleFields[]): Uint8Array {
-    const bytes = new Uint8Array(items.length * Sample.SIZE);
-    const writer = new StructWriter(bytes);
-    const write = Sample.write;
-    for (const fields of items) {
-        write(writer, fields);
-    }
-
-    return bytes;
 }
 
 /** The fields of a `Sample`, to write */
@@ -1168,11 +1162,16 @@ export class Step {
 
     /** Writes `Step`s one after another, as an array of them holds them */
     static serializeArray(items: readonly StepFields[]): Uint8Array {
+        const bytes = new Uint8Array(items.length * Step.SIZE);
         if (items.length > 9) {
-            return serializeLongStep(items);
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Step.write(writer, fields);
+            }
+
+            return bytes;
         }
 
-        const bytes = new Uint8Array(items.length * Step.SIZE);
         let offset = 0;
         for (const fields of items) {
             Step.writeAt(bytes, offset, fields);
@@ -1183,7 +1182,7 @@ export class Step {
     }
 
     /** Writes a `Step` at the writer's position */
-    static write(this: void, writer: StructWriter, fields: StepFields): void {
+    static write(writer: StructWriter, fields: StepFields): void {
         writer.setUint16(fields.state);
         writer.setInt8(fields.priority);
         writer.setUint32(fields.seconds);
@@ -1215,17 +1214,6 @@ export class Step {
     seconds(): number {
         return this._seconds;
     }
-}
-
-function serializeLongStep(items: readonly StepFields[]): Uint8Array {
-    const bytes = new Uint8Array(items.length * Step.SIZE);
-    const writer = new StructWriter(bytes);
-    const write = Step.write;
-    for (const fields of items) {
-        write(writer, fields);
-    }
-
-    return bytes;
 }
 
 /** The fields of a `Step`, to write */

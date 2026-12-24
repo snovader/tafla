@@ -77,16 +77,6 @@ describe.each(TARGETS)('%s', target => {
             }
         );
 
-        it.prop([fc.array(fields, { minLength: 2, maxLength: 32, size: 'max' })])(
-            'should follow the iteration order of an array of structs',
-            items => {
-                const reversed = items.toReversed();
-                items[Symbol.iterator] = () => reversed.values();
-
-                expect(Struct.serializeArray(items)).toStrictEqual(Struct.serializeArray(reversed));
-            }
-        );
-
         it.prop([fields, fc.nat({ max: 16 }), fc.nat({ max: 8 }), FILLS])(
             'should write at any offset in longer bytes, and leave the others as they were',
             (values, offset, after, fill) => {

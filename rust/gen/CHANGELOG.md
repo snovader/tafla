@@ -634,10 +634,9 @@ first commits, for code built from its source before the release.
   strings of 8 bytes and one of 256 in 0.93; lists of 100 strings or names
   took 1.01 to 1.02 times as long.
 - In generated TypeScript and JavaScript, `serializeArray()` now uses
-  `writeAt()` for up to 16 structs that together fit in 64 bytes, when
-  their fields are all scalars other than `float16`. Other standalone
-  arrays still use one `StructWriter`. Arrays and vectors inside tables
-  keep their existing choice of writer.
+  `writeAt()` for up to 16 structs that together fit in 64 bytes. Longer
+  standalone arrays still use one `StructWriter`. Arrays and vectors inside
+  tables keep their existing choice of writer.
 - Generated TypeScript and JavaScript write a nested table whose fields'
   sizes the schema fixes whole, with its `writeAt()`, where its parent's
   writer reserves its `SIZE` bytes, and size a vector of them in one call, as

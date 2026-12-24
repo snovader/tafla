@@ -417,11 +417,16 @@ export class Extent {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        const bytes = new Uint8Array(items.length * Extent.SIZE);
         if (items.length > 8) {
-            return serializeLongExtent(items);
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Extent.write(writer, fields);
+            }
+
+            return bytes;
         }
 
-        const bytes = new Uint8Array(items.length * Extent.SIZE);
         let offset = 0;
         for (const fields of items) {
             Extent.writeAt(bytes, offset, fields);
@@ -434,7 +439,6 @@ export class Extent {
     /**
      * Writes an `Extent` at the writer's position
      *
-     * @this {void}
      * @param {StructWriter} writer
      * @param {ExtentFields} fields
      * @returns {void}
@@ -467,21 +471,6 @@ export class Extent {
     height() {
         return this._height;
     }
-}
-
-/**
- * @param {readonly ExtentFields[]} items
- * @returns {Uint8Array}
- */
-function serializeLongExtent(items) {
-    const bytes = new Uint8Array(items.length * Extent.SIZE);
-    const writer = new StructWriter(bytes);
-    const write = Extent.write;
-    for (const fields of items) {
-        write(writer, fields);
-    }
-
-    return bytes;
 }
 
 /**

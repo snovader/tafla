@@ -73,11 +73,16 @@ export class Vec2 {
 
     /** Writes `Vec2`s one after another, as an array of them holds them */
     static serializeArray(items: readonly Vec2Fields[]): Uint8Array {
+        const bytes = new Uint8Array(items.length * Vec2.SIZE);
         if (items.length > 8) {
-            return serializeLongVec2(items);
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Vec2.write(writer, fields);
+            }
+
+            return bytes;
         }
 
-        const bytes = new Uint8Array(items.length * Vec2.SIZE);
         let offset = 0;
         for (const fields of items) {
             Vec2.writeAt(bytes, offset, fields);
@@ -88,7 +93,7 @@ export class Vec2 {
     }
 
     /** Writes a `Vec2` at the writer's position */
-    static write(this: void, writer: StructWriter, fields: Vec2Fields): void {
+    static write(writer: StructWriter, fields: Vec2Fields): void {
         writer.setFloat32(fields.x);
         writer.setFloat32(fields.y);
     }
@@ -114,17 +119,6 @@ export class Vec2 {
     y(): number {
         return this._y;
     }
-}
-
-function serializeLongVec2(items: readonly Vec2Fields[]): Uint8Array {
-    const bytes = new Uint8Array(items.length * Vec2.SIZE);
-    const writer = new StructWriter(bytes);
-    const write = Vec2.write;
-    for (const fields of items) {
-        write(writer, fields);
-    }
-
-    return bytes;
 }
 
 /** The fields of a `Vec2`, to write */
@@ -196,11 +190,16 @@ export class Quad {
 
     /** Writes `Quad`s one after another, as an array of them holds them */
     static serializeArray(items: readonly QuadFields[]): Uint8Array {
+        const bytes = new Uint8Array(items.length * Quad.SIZE);
         if (items.length > 1) {
-            return serializeLongQuad(items);
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Quad.write(writer, fields);
+            }
+
+            return bytes;
         }
 
-        const bytes = new Uint8Array(items.length * Quad.SIZE);
         let offset = 0;
         for (const fields of items) {
             Quad.writeAt(bytes, offset, fields);
@@ -211,7 +210,7 @@ export class Quad {
     }
 
     /** Writes a `Quad` at the writer's position */
-    static write(this: void, writer: StructWriter, fields: QuadFields): void {
+    static write(writer: StructWriter, fields: QuadFields): void {
         writer.setFloat64(fields.a);
         writer.setFloat64(fields.b);
         writer.setFloat64(fields.c);
@@ -273,17 +272,6 @@ export class Quad {
     h(): number {
         return this._h;
     }
-}
-
-function serializeLongQuad(items: readonly QuadFields[]): Uint8Array {
-    const bytes = new Uint8Array(items.length * Quad.SIZE);
-    const writer = new StructWriter(bytes);
-    const write = Quad.write;
-    for (const fields of items) {
-        write(writer, fields);
-    }
-
-    return bytes;
 }
 
 /** The fields of a `Quad`, to write */
