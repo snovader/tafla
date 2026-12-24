@@ -45,7 +45,7 @@ proptest! {
         prop_assert_eq!(table.write(), built);
     }
 
-    /// TableBuilder reports the error of a nested table too long for its
+    /// `TableBuilder` reports the error of a nested table too long for its
     /// offsets, which the sizer counts as part of the root, so only the
     /// errors' variants are the same. The sizer checks the length once, so
     /// it names the root's last field.
@@ -172,7 +172,7 @@ proptest! {
     }
 
     /// A writer given a field of another length than the sizer added fails,
-    /// and one given a field of the same length writes it as TableBuilder
+    /// and one given a field of the same length writes it as `TableBuilder`
     /// does, since the bytes come from the fields written
     #[test]
     fn test_a_writer_of_other_fields_than_those_sized_fails_or_writes_them_as_table_builder_does(
