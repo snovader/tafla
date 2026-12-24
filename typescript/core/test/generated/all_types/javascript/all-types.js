@@ -44,7 +44,7 @@ import {
  *
  * A field of it holds any `uint8`, whether it has a name here or not.
  */
-export const Level = globalThis.Object.freeze({
+export const Level = /* @__PURE__ */ globalThis.Object.freeze({
     /** The least */
     Low: 0,
     Medium: 1,
@@ -62,7 +62,7 @@ export const Level = globalThis.Object.freeze({
  */
 
 /** An enum of `int8`, with a negative value */
-export const Direction = globalThis.Object.freeze({
+export const Direction = /* @__PURE__ */ globalThis.Object.freeze({
     Backward: -1,
     None: 0,
     Forward: 1,
@@ -77,7 +77,7 @@ export const Direction = globalThis.Object.freeze({
  */
 
 /** An enum of `uint16`, whose values aren't in order */
-export const Unit = globalThis.Object.freeze({
+export const Unit = /* @__PURE__ */ globalThis.Object.freeze({
     Last: 65535,
     First: 0,
     V2: 2
@@ -89,7 +89,7 @@ export const Unit = globalThis.Object.freeze({
  * @typedef {number} Unit
  */
 
-export const Change = globalThis.Object.freeze({
+export const Change = /* @__PURE__ */ globalThis.Object.freeze({
     Least: -32768,
     Greatest: 32767
 });
@@ -100,7 +100,7 @@ export const Change = globalThis.Object.freeze({
  * @typedef {number} Change
  */
 
-export const Status = globalThis.Object.freeze({
+export const Status = /* @__PURE__ */ globalThis.Object.freeze({
     Ok: 0,
     NotFound: 404,
     Greatest: 4294967295
@@ -112,7 +112,7 @@ export const Status = globalThis.Object.freeze({
  * @typedef {number} Status
  */
 
-export const Sign = globalThis.Object.freeze({
+export const Sign = /* @__PURE__ */ globalThis.Object.freeze({
     Least: -2147483648,
     Greatest: 2147483647
 });
@@ -124,7 +124,7 @@ export const Sign = globalThis.Object.freeze({
  */
 
 /** An enum of `uint64`, with a value that a float64 can't hold exactly */
-export const Mask = globalThis.Object.freeze({
+export const Mask = /* @__PURE__ */ globalThis.Object.freeze({
     None: 0n,
     One: 1n,
     BeyondFloat64: 9007199254740993n,
@@ -137,7 +137,7 @@ export const Mask = globalThis.Object.freeze({
  * @typedef {bigint} Mask
  */
 
-export const Extent = globalThis.Object.freeze({
+export const Extent = /* @__PURE__ */ globalThis.Object.freeze({
     Least: -9223372036854775808n,
     Zero: 0n,
     Greatest: 9223372036854775807n
@@ -150,7 +150,7 @@ export const Extent = globalThis.Object.freeze({
  */
 
 /** Values named after keywords and literals of the target languages */
-export const Word = globalThis.Object.freeze({
+export const Word = /* @__PURE__ */ globalThis.Object.freeze({
     Class: 0,
     Default: 1,
     In: 2,

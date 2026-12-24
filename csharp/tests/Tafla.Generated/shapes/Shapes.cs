@@ -104,15 +104,11 @@ public readonly record struct PointFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(4, Point.TableLayout);
-        sizer.AddFloat64();
-        sizer.AddFloat64();
-        sizer.AddInt64();
+        sizer.AddTableBytes(1, 24);
         sizer.AddString(Name);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
-        writer.SetInt64(2, Id);
+        PutTo(writer.ReservePrefix(40));
         writer.SetString(3, Name);
 
         return writer.ByteLength;
@@ -186,6 +182,18 @@ public readonly record struct PointFields
 
         return table;
     }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
+    }
 }
 
 /// <summary>
@@ -254,15 +262,13 @@ public readonly record struct DocumentFields
             var end2 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
             var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
-            sizer.AddFloat64();
-            sizer.AddFloat64();
+            sizer.AddTableBytes(1, 16);
             sizer.AddEncodedStrings(end2);
             sizer.AddTable(alignment: 4);
             Columns.AddTo(ref sizer);
 
             var writer = sizer.CreateWriter();
-            writer.SetFloat64(0, X);
-            writer.SetFloat64(1, Y);
+            PutTo(writer.ReservePrefix(40));
             writer.SetEncodedStrings(2, count: 1, strings.Encoded(0, end2));
             writer.SetTable(3, alignment: 4);
             Columns.WriteTo(ref writer);
@@ -328,8 +334,7 @@ public readonly record struct DocumentFields
 
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(4, Document.TableLayout);
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
+        PutTo(writer.ReservePrefix(40));
         writer.SetString(2, Name);
         writer.SetTable(3, alignment: 4);
         Columns.WriteTo(ref writer);
@@ -358,8 +363,7 @@ public readonly record struct DocumentFields
     /// <summary>Adds the fields of a <see cref="Document"/> to its sizer, counting its strings.</summary>
     private void AddTo(ref global::Tafla.TableSizer sizer)
     {
-        sizer.AddFloat64();
-        sizer.AddFloat64();
+        sizer.AddTableBytes(1, 16);
         sizer.AddString(Name);
         sizer.AddTable(alignment: 4);
         Columns.AddTo(ref sizer);
@@ -368,11 +372,20 @@ public readonly record struct DocumentFields
     /// <summary>Writes the fields of a <see cref="Document"/> with its writer, encoding its strings.</summary>
     private void WriteTo(ref global::Tafla.TableWriter writer)
     {
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
+        PutTo(writer.ReservePrefix(40));
         writer.SetString(2, Name);
         writer.SetTable(3, alignment: 4);
         Columns.WriteTo(ref writer);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 24);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], X);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[32..], Y);
     }
 }
 
@@ -413,27 +426,25 @@ public readonly record struct ColumnsFields
     /// <summary>Adds a <see cref="Columns"/> to its parent's sizer, after the field or vector that holds it.</summary>
     internal void AddTo(ref global::Tafla.TableSizer sizer)
     {
-        var parent = sizer.StartTable(4);
-        sizer.AddInt64();
-        sizer.AddUInt32Array(Keys.Length);
-        sizer.AddFloat32Array(A.Length);
-        sizer.AddFloat32Array(B.Length);
-        sizer.EndTable(parent);
+        sizer.AddTableBytes(1, 36);
+        sizer.AddTableBytes(Keys.Length, 4);
+        sizer.AddTableBytes(A.Length, 4);
+        sizer.AddTableBytes(B.Length, 4);
     }
 
     /// <summary>Writes a <see cref="Columns"/> where its parent's writer is, after the field or vector that holds it.</summary>
     internal void WriteTo(ref global::Tafla.TableWriter writer)
     {
-        var parent = writer.StartTable(4);
-        writer.SetInt64(0, Base);
-        writer.SetUInt32Array(1, Keys.Span);
-        writer.SetFloat32Array(2, A.Span);
-        writer.SetFloat32Array(3, B.Span);
-        writer.EndTable(parent);
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[16..], Base);
+        var position = global::Tafla.TableWriter.WriteArray(bytes, 4, 24, Keys.Span);
+        position = global::Tafla.TableWriter.WriteArray(bytes, 8, position, A.Span);
+        global::Tafla.TableWriter.WriteArray(bytes, 12, position, B.Span);
     }
 
-    /// <summary>Returns the most bytes that a <see cref="Columns"/> takes in its parent, after the field or vector that holds it.</summary>
-    internal long MaxByteLength() => 45L + 4L * Keys.Length + 4L * A.Length + 4L * B.Length;
+    /// <summary>Returns the exact number of bytes that a <see cref="Columns"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() => 36L + 4L * Keys.Length + 4L * A.Length + 4L * B.Length;
 }
 
 /// <summary>A list of items, each a table of its own</summary>

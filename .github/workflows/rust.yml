@@ -98,6 +98,8 @@ jobs:
               - "csharp/tests/cursor/**"
               - "csharp/tests/struct_arrays.tafla"
               - "csharp/tests/struct_arrays/**"
+              - "csharp/tests/array_positions.tafla"
+              - "csharp/tests/array_positions/**"
               # The code of tests/fixed_vectors.tafla that the Go and C# tests
               # run, which tests/fixed_vectors.rs checks
               - "go/tests/fixedvectors/**"

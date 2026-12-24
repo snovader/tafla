@@ -877,17 +877,94 @@ fn enums_freeze_with_the_global_object_in_javascript_and_typescript() {
     for (source, declaration) in [
         (
             "enum Object: uint8 { first = 0; }",
-            "export const Object = globalThis.Object.freeze({",
+            "export const Object = /* @__PURE__ */ globalThis.Object.freeze({",
         ),
         (
             "message Object { level: Level; }\nenum Level: uint8 { low = 0; }",
-            "export const Level = globalThis.Object.freeze({",
+            "export const Level = /* @__PURE__ */ globalThis.Object.freeze({",
         ),
     ] {
         for target in ["javascript", "typescript"] {
             let files = generate("objects.tafla", source, target, &Options::default());
             assert!(
                 files[0].contents.contains(declaration),
+                "{}",
+                files[0].contents
+            );
+        }
+    }
+}
+
+/// Freezing an enum's object has no side effects, whichever runtime the module
+/// imports, unlike a layout, which only tafla's runtime creates without any
+#[test]
+fn marks_an_enum_removable_with_any_runtime() {
+    let source = "message Point { level: Level; }\nenum Level: uint8 { low = 0; }";
+    let removable = "export const Level = /* @__PURE__ */ globalThis.Object.freeze({\n";
+
+    for (target, runtime) in [
+        ("typescript", None),
+        ("javascript", None),
+        ("typescript", Some("./tafla.ts")),
+        ("javascript", Some("./tafla.js")),
+    ] {
+        let options = Options {
+            runtime: runtime.map(str::to_owned),
+            package: None,
+        };
+
+        for file in generate("point.tafla", source, target, &options) {
+            assert!(
+                file.contents.contains(removable),
+                "{target}, {runtime:?}: {}",
+                file.contents
+            );
+        }
+    }
+}
+
+#[test]
+fn breaks_an_enum_of_a_long_name_as_oxfmt_does() {
+    // oxfmt fills a line to 80 columns, which the declaration of an enum of a
+    // name of 22 characters takes with the brace that opens its object, and
+    // one of 23 without it
+    for (length, declaration) in [
+        (
+            22,
+            "export const NAME = /* @__PURE__ */ globalThis.Object.freeze({
+    Low: 0,
+    High: 1
+});
+",
+        ),
+        (
+            23,
+            "export const NAME = /* @__PURE__ */ globalThis.Object.freeze(
+    {
+        Low: 0,
+        High: 1
+    }
+);
+",
+        ),
+        (
+            24,
+            "export const NAME =
+    /* @__PURE__ */ globalThis.Object.freeze({
+        Low: 0,
+        High: 1
+    });
+",
+        ),
+    ] {
+        let name = format!("L{}", "e".repeat(length - 1));
+        let source = format!("enum {name}: uint8 {{ low = 0; high = 1; }}");
+        let declaration = declaration.replace("NAME", &name);
+
+        for target in ["javascript", "typescript"] {
+            let files = generate("levels.tafla", &source, target, &Options::default());
+            assert!(
+                files[0].contents.contains(&declaration),
                 "{}",
                 files[0].contents
             );

@@ -15,7 +15,7 @@ dependencies = [
   "flatbuffers>=26.12.11",
   "msgpack>=1.2.4",
   "numpy>=2.5.5",
-  "protobuf>=7.37.0",
+  "protobuf>=7.37.1",
   "pyperf>=2.11.0",
 ]
 

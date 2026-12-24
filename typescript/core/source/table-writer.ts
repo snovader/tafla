@@ -616,7 +616,7 @@ export const FLOAT64 = 9;
  * callers checked what the constructor would. Only the package can pass it,
  * so the constructor checks every other caller's arguments.
  */
-const CHECKED = Symbol('checked');
+const CHECKED = /* @__PURE__ */ Symbol('checked');
 
 // Keep unfinished allocations out of reach from JavaScript and from
 // getters. A #field added 8 bytes to every writer on Node 24, 26 and 27.
