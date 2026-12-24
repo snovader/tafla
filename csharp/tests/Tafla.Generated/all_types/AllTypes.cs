@@ -239,32 +239,10 @@ public readonly record struct ScalarsFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(12, Scalars.TableLayout);
-        sizer.AddInt8();
-        sizer.AddUInt8();
-        sizer.AddInt16();
-        sizer.AddUInt16();
-        sizer.AddInt32();
-        sizer.AddUInt32();
-        sizer.AddInt64();
-        sizer.AddUInt64();
-        sizer.AddFloat32();
-        sizer.AddFloat64();
-        sizer.AddUInt8();
-        sizer.AddFloat16();
+        sizer.AddTableBytes(1, 45);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetInt8(0, Int8);
-        writer.SetUInt8(1, Uint8);
-        writer.SetInt16(2, Int16);
-        writer.SetUInt16(3, Uint16);
-        writer.SetInt32(4, Int32);
-        writer.SetUInt32(5, Uint32);
-        writer.SetInt64(6, Int64);
-        writer.SetUInt64(7, Uint64);
-        writer.SetFloat32(8, Float32);
-        writer.SetFloat64(9, Float64);
-        writer.SetUInt8(10, Bool ? (byte)1 : (byte)0);
-        writer.SetFloat16(11, Float16);
+        PutTo(writer.ReservePrefix(93));
 
         return writer.ByteLength;
     }
@@ -318,6 +296,36 @@ public readonly record struct ScalarsFields
         global::System.Buffers.Binary.BinaryPrimitives.WriteHalfLittleEndian(bytes[91..], Float16);
 
         return table.Finish(12, Scalars.TableLayout, 93);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 48);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 49);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 50);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 52);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 54);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 58);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 62);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 70);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 90);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 91);
+        bytes[48] = unchecked((byte)Int8);
+        bytes[49] = Uint8;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bytes[50..], Int16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[52..], Uint16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[54..], Int32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[58..], Uint32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[62..], Int64);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes[70..], Uint64);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[78..], Float32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[82..], Float64);
+        bytes[90] = Bool ? (byte)1 : (byte)0;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteHalfLittleEndian(bytes[91..], Float16);
     }
 }
 

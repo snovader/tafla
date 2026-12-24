@@ -26,7 +26,7 @@ import {
 } from 'tafla';
 
 /** A level of a graded message */
-export const Level = globalThis.Object.freeze({
+export const Level = /* @__PURE__ */ globalThis.Object.freeze({
     Low: 0,
     /** The default of a graded message's level */
     High: 2

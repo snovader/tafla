@@ -1,6 +1,7 @@
 //! The C# tests compile and run one file per schema in `csharp/tests/`.
 //! `names.tafla` covers names that would clash and `cursor.tafla` covers
 //! vectors of strings. `struct_arrays.tafla` covers array element layouts.
+//! `array_positions.tafla` covers independent arrays in vector items.
 //! `tests/fixed_vectors.rs` checks the C# of the
 //! schema of fixed-size items that Go and Rust share.
 //! `TAFLA_GEN_UPDATE=1` rewrites each file beside its schema.
@@ -14,10 +15,11 @@ use common::{REPOSITORY, assert_no_differences, compare_tree};
 use tafla_gen::{Options, Target, compile};
 
 /// Each schema's name, and the package of its namespace
-const SCHEMAS: [(&str, &str); 3] = [
+const SCHEMAS: [(&str, &str); 4] = [
     ("names", "Names.event.global"),
     ("cursor", "Cursor"),
     ("struct_arrays", "StructArrays"),
+    ("array_positions", "ArrayPositions"),
 ];
 
 #[test]
@@ -71,5 +73,31 @@ fn explicit_layout_is_limited_to_compatible_array_elements() {
         .unwrap();
         let code = &files[0].contents;
         assert_eq!(code.contains("LayoutKind.Explicit"), explicit, "{source}");
+    }
+}
+
+/// A nested table can include padding of a known length, even when it
+/// depends on the sizes of previous elements. An optional field or a
+/// stricter alignment after a smaller element needs the ordinary writer.
+#[test]
+fn nested_array_positions_require_constant_padding() {
+    for (fields, positioned) in [
+        ("v: [uint8];", true),
+        ("x: uint8; a: [float64]; b: [int64]; c: [float16];", true),
+        ("a: [uint32]; b: [float32];", true),
+        ("a: [uint8]; b: [uint16];", false),
+        ("a: [uint32]; b: [uint64];", false),
+        ("a: uint8?; v: [int32];", false),
+        ("v: [uint32]?;", false),
+        ("v: [bool];", false),
+        ("v: [uint8]; name: string;", false),
+    ] {
+        let source = format!("table Data {{ {fields} }} message Root {{ data: Data; }}");
+        let files = compile("arrays.tafla", &source, Target::CSharp, &Options::default()).unwrap();
+        assert_eq!(
+            files[0].contents.contains("TableWriter.WriteArray("),
+            positioned,
+            "{source}"
+        );
     }
 }
