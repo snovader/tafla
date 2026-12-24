@@ -52,6 +52,7 @@ export {
 } from './utils.ts';
 export { utf8Length } from './encoding.ts';
 export { arrayRoom, stringVectorRoom } from './table-room.ts';
+export { arrayTail } from './array-tail.ts';
 export {
     copyScratchStrings,
     encodeScratchString,

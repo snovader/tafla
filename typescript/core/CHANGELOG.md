@@ -19,10 +19,9 @@ repository's first commits, for code built from its source before the release.
   and `get(index)` reads an element. `TableReader.offsetSize()` and
   `getArrayLength(position, size)` give the offset width and the array length in
   elements.
-- `TableSizer.startArrays()` and `arrayWriter()` let generated code write large
-  messages ending in numeric arrays into unpooled bytes on Node. Only the
-  completed table is returned, as an independent `Uint8Array` with an exact-size
-  buffer. The methods may change with the generator.
+- `arrayTail()`, which views the numeric arrays that a large table ends with and
+  allocates bytes for the table that Node needn't zero where they go. It's for
+  the code that tafla-gen generates, and may change with the generator.
 - `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
   into the start of bytes that hold the most that its fields may take, without a
   sizer, and its `finish(layout)`, which writes the header and returns the view

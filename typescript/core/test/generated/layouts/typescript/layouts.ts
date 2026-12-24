@@ -3,6 +3,7 @@
 import * as views from 'tafla';
 import {
     arrayRoom,
+    arrayTail,
     copyScratchStrings,
     encodeScratchString,
     holdsScratchStrings,
@@ -556,10 +557,13 @@ export class Uint32OffsetsSized {
         const sizer = new TableSizer(3, Uint32OffsetsSized.#LAYOUT);
         sizer.addUint32();
         const run1 = sizer.addStringRun(end1);
-        sizer.startArrays();
         sizer.addUint16Array(fields.values.length);
 
-        const writer = sizer.arrayWriter();
+        if (sizer.byteLength() >= 131072) {
+            return Uint32OffsetsSized.#serializeLarge(fields, sizer);
+        }
+
+        const writer = sizer.writer();
         if (!holdsScratchStrings(strings)) {
             return Uint32OffsetsSized.#serializeSized(fields);
         }
@@ -572,6 +576,31 @@ export class Uint32OffsetsSized {
 
         writer.setUint32(0, fields.id);
         writer.reserveStringRun(end1);
+        writer.setUint16Array(2, fields.values);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a large `Uint32OffsetsSized`, which `serialize()` has counted,
+     * into new bytes that aren't zeroed first where its last arrays go, if
+     * those are typed arrays and Node's `Buffer` can allocate them. It reads
+     * the fields again, so their getters run once more
+     */
+    static #serializeLarge(
+        source: Uint32OffsetsSizedFields,
+        sizer: TableSizer
+    ): Uint8Array {
+        const tail = arrayTail();
+        const fields: Uint32OffsetsSizedFields = {
+            id: source.id,
+            name: source.name,
+            values: tail.view(source.values, globalThis.Uint16Array)
+        };
+
+        const writer = sizer.writer(tail.bytes(sizer.byteLength()));
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.name);
         writer.setUint16Array(2, fields.values);
 
         return writer.bytes();

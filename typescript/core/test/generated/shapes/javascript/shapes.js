@@ -3,6 +3,7 @@
 import * as views from 'tafla';
 import {
     arrayRoom,
+    arrayTail,
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,
@@ -306,7 +307,6 @@ export class Columns {
     static size(sizer, fields) {
         const parent = sizer.startTable(4);
         sizer.addInt64();
-        sizer.startArrays();
         sizer.addUint32Array(fields.keys.length);
         sizer.addFloat32Array(fields.a.length);
         sizer.addFloat32Array(fields.b.length);
@@ -498,7 +498,11 @@ export class Document {
         sizer.addTable(Columns.ALIGNMENT);
         Columns.size(sizer, fields.columns);
 
-        const writer = sizer.arrayWriter();
+        if (sizer.byteLength() >= 131072) {
+            return Document.#serializeLarge(fields, sizer);
+        }
+
+        const writer = sizer.writer();
         if (!holdsScratchStrings(strings)) {
             return Document.#serializeSized(fields);
         }
@@ -512,6 +516,40 @@ export class Document {
         writer.setFloat64(0, fields.x);
         writer.setFloat64(1, fields.y);
         writer.reserveStringRun(end2);
+        writer.setTable(3, Columns.ALIGNMENT);
+        Columns.write(writer, fields.columns);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a large `Document`, which `serialize()` has counted, into new
+     * bytes that aren't zeroed first where its last arrays go, if those are
+     * typed arrays and Node's `Buffer` can allocate them. It reads the
+     * fields again, so their getters run once more
+     *
+     * @param {DocumentFields} source
+     * @param {TableSizer} sizer
+     * @returns {Uint8Array}
+     */
+    static #serializeLarge(source, sizer) {
+        const tail = arrayTail();
+        const fields = {
+            x: source.x,
+            y: source.y,
+            name: source.name,
+            columns: {
+                base: source.columns.base,
+                keys: tail.view(source.columns.keys, globalThis.Uint32Array),
+                a: tail.view(source.columns.a, globalThis.Float32Array),
+                b: tail.view(source.columns.b, globalThis.Float32Array)
+            }
+        };
+
+        const writer = sizer.writer(tail.bytes(sizer.byteLength()));
+        writer.setFloat64(0, fields.x);
+        writer.setFloat64(1, fields.y);
+        writer.setString(2, fields.name);
         writer.setTable(3, Columns.ALIGNMENT);
         Columns.write(writer, fields.columns);
 

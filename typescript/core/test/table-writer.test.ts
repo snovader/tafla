@@ -35,7 +35,6 @@ import {
 } from './conformance/description.ts';
 import { OFFSET_SIZES } from './conformance/format.ts';
 import {
-    addField,
     buildTable,
     nestedInPlace,
     readTable,
@@ -631,122 +630,6 @@ describe('arrays that grow after they are counted', () => {
 
         expect(() => writer.setUint8Array(0, values)).toThrow(RangeError);
         expect(buffer.subarray(4)).toStrictEqual(new Uint8Array(20).fill(99));
-    });
-});
-
-describe('a table ending in large numeric arrays', () => {
-    const samples = new Float64Array(32_768).fill(-0);
-
-    function sized(): TableSizer {
-        const sizer = new TableSizer(5, TableLayout.create({ sized: true, version: 7 }));
-        sizer.addUint8();
-        sizer.startArrays();
-        sizer.addFloat64Array(samples.length);
-        sizer.addUint16Array(0);
-        sizer.addUint8Array(3);
-        return sizer;
-    }
-
-    function start(writer: TableWriter): void {
-        writer.setUint8(0, 9);
-        writer.setAbsent(1);
-        writer.setFloat64Array(2, samples);
-        writer.setUint16Array(3, []);
-    }
-
-    it.prop([ARRAY_FIELDS, fc.boolean()])(
-        'should write each numeric array and the padding before the next as into reused bytes',
-        (field, sizedHeader) => {
-            const layout = TableLayout.create({ sized: sizedHeader });
-            const sizer = new TableSizer(2, layout);
-            sizer.startArrays();
-            addField(sizer, field);
-            sizer.addFloat64Array(samples.length);
-
-            const expected = sizer.writer(new Uint8Array(sizer.byteLength()).fill(0xa7));
-            const writer = sizer.arrayWriter();
-            for (const destination of [expected, writer]) {
-                setArray(destination, field, valuesOf(field));
-                destination.setFloat64Array(1, samples);
-            }
-
-            expect(sameBytes(writer.bytes(), expected.bytes())).toBe(true);
-        }
-    );
-
-    it('should initialize padding, an absent offset, an empty array and a shortened array-like', () => {
-        const sizer = sized();
-        const expected = sizer.writer(new Uint8Array(sizer.byteLength()).fill(0xaf));
-        start(expected);
-        expected.setUint8Array(4, [42, 0, 0]);
-
-        const writer = sizer.arrayWriter();
-        start(writer);
-        writer.setUint8Array(4, growing([42], 3));
-        expect(writer.bytes()).toStrictEqual(expected.bytes());
-    });
-
-    it('should fill the rest of a typed array whose own length exceeds its element count', () => {
-        const writer = sized().arrayWriter();
-        start(writer);
-        const values = Uint8Array.of(7);
-        Object.defineProperty(values, 'length', { value: 3 });
-        writer.setUint8Array(4, values);
-        expect(writer.bytes().slice(-3)).toStrictEqual(Uint8Array.of(7, 0, 0));
-    });
-
-    it('should copy float16s before a prototype lookup can shrink their buffer', () => {
-        const length = 65_536;
-        const size = length * Float16Array.BYTES_PER_ELEMENT;
-        const buffer = new ArrayBuffer(size, { maxByteLength: size });
-        const values = new Float16Array(buffer).fill(-0);
-        // An instanceof check may run user code even on a typed array.
-        Object.setPrototypeOf(
-            values,
-            new Proxy(Float16Array.prototype, {
-                getPrototypeOf() {
-                    buffer.resize(0);
-                    return Float16Array.prototype;
-                }
-            })
-        );
-
-        const sizer = new TableSizer(1);
-        sizer.startArrays();
-        sizer.addFloat16Array(length);
-        const writer = sizer.arrayWriter();
-        expect(() => writer.bytes()).toThrow(BuildError);
-        writer.setFloat16Array(0, values);
-
-        const read = new TableReader(writer.bytes()).getFloat16Array(4);
-        expect(read).toHaveLength(length);
-        expect(read.every(element => Object.is(element, -0))).toBe(true);
-    });
-
-    it('should reject incomplete writes and allow a retry after an element throws', () => {
-        const sizer = sized();
-        const writer = sizer.arrayWriter();
-        const target = writer.target();
-        expect(target.byteOffset).toBe(0);
-        expect(target.buffer.byteLength).toBe(target.byteLength);
-        expect(target).toStrictEqual(sizer.writer().target().subarray(0, target.length));
-        expect(() => writer.bytes()).toThrow(BuildError);
-        start(writer);
-        expect(() => writer.setUint8Array(4, growing([1, 2, 3, 4], 3))).toThrow(RangeError);
-        const failure = new Error('failed to read the next element');
-        const values = {
-            length: 3,
-            0: 42,
-            get 1(): number {
-                throw failure;
-            }
-        };
-        expect(() => writer.setUint8Array(4, values)).toThrow(failure);
-        expect(() => writer.bytes()).toThrow(BuildError);
-        writer.setUint8Array(4, [1, 2, 3]);
-        const bytes = writer.bytes();
-        expect(bytes).toHaveLength(sizer.byteLength());
-        expect(bytes.slice(-3)).toStrictEqual(Uint8Array.of(1, 2, 3));
     });
 });
 

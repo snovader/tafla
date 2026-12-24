@@ -85,36 +85,41 @@ fn marks_a_layout_removable_only_with_taflas_runtime() {
 }
 
 #[test]
-fn javascript_array_writers_need_a_final_run_of_numeric_arrays() {
-    for (schema, eligible) in [
-        ("message M { a: [uint8]; }", true),
+fn javascript_writes_large_messages_apart_only_when_they_end_in_numeric_arrays() {
+    for (schema, views) in [
+        ("message M { a: [uint8]; }", 1),
         (
             "message M (sized) { s: string; a: [int32]; b: [float64]?; }",
-            true,
+            2,
         ),
+        ("message M { a: [int32]; b: [bool]; c: [int32]; }", 1),
         (
             "message M { t: T; } table T { n: U; } table U { a: [uint64]; }",
-            true,
+            1,
         ),
-        ("message M (offset_type: uint16) { a: [int16]; }", false),
-        ("message M { a: [int32]; s: string; }", false),
-        ("message M { a: [bool]; }", false),
-        ("message M { t: T?; } table T { a: [int32]; }", false),
-        ("message M { t: [T]; } table T { a: [uint32]; }", false),
+        ("message M (offset_type: uint16) { a: [int16]; }", 0),
+        ("message M { a: [int32]; s: string; }", 0),
+        ("message M { a: [bool]; }", 0),
+        ("message M { t: T?; } table T { a: [int32]; }", 0),
+        ("message M { t: [T]; } table T { a: [uint32]; }", 0),
         (
             "message M { t: T; a: [uint8]; } table T { v: [string]; }",
-            false,
+            0,
         ),
     ] {
         for target in ["typescript", "javascript"] {
             let files = generate("arrays.tafla", schema, target, &Options::default());
             let code = &files[0].contents;
-            for call in ["sizer.startArrays();", "sizer.arrayWriter();"] {
-                assert_eq!(
-                    code.matches(call).count(),
-                    usize::from(eligible),
-                    "{target}, {schema}, {call}"
-                );
+            let context = format!("{target}, {schema}");
+
+            assert_eq!(code.matches("tail.view(").count(), views, "{context}");
+            for part in [
+                "return M.#serializeLarge(fields, sizer);",
+                "static #serializeLarge(",
+                "const tail = arrayTail();",
+            ] {
+                let expected = usize::from(views > 0);
+                assert_eq!(code.matches(part).count(), expected, "{context}, {part}");
             }
         }
     }

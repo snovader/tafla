@@ -3,6 +3,7 @@
 import * as views from 'tafla';
 import {
     arrayRoom,
+    arrayTail,
     copyScratchStrings,
     encodeScratchString,
     holdsScratchStrings,
@@ -391,10 +392,56 @@ export class Arrays {
         sizer.addFloat32Array(fields.float32.length);
         sizer.addFloat64Array(fields.float64.length);
         sizer.addBoolArray(fields.bool.length);
-        sizer.startArrays();
         sizer.addFloat16Array(fields.float16.length);
 
-        const writer = sizer.arrayWriter();
+        if (sizer.byteLength() >= 131072) {
+            return Arrays.#serializeLarge(fields, sizer);
+        }
+
+        const writer = sizer.writer();
+        writer.setInt8Array(0, fields.int8);
+        writer.setUint8Array(1, fields.uint8);
+        writer.setInt16Array(2, fields.int16);
+        writer.setUint16Array(3, fields.uint16);
+        writer.setInt32Array(4, fields.int32);
+        writer.setUint32Array(5, fields.uint32);
+        writer.setInt64Array(6, fields.int64);
+        writer.setUint64Array(7, fields.uint64);
+        writer.setFloat32Array(8, fields.float32);
+        writer.setFloat64Array(9, fields.float64);
+        writer.setBoolArray(10, fields.bool);
+        writer.setFloat16Array(11, fields.float16);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a large `Arrays`, which `serialize()` has counted, into new
+     * bytes that aren't zeroed first where its last arrays go, if those are
+     * typed arrays and Node's `Buffer` can allocate them. It reads the
+     * fields again, so their getters run once more
+     */
+    static #serializeLarge(
+        source: ArraysFields,
+        sizer: TableSizer
+    ): Uint8Array {
+        const tail = arrayTail();
+        const fields: ArraysFields = {
+            int8: source.int8,
+            uint8: source.uint8,
+            int16: source.int16,
+            uint16: source.uint16,
+            int32: source.int32,
+            uint32: source.uint32,
+            int64: source.int64,
+            uint64: source.uint64,
+            float32: source.float32,
+            float64: source.float64,
+            bool: source.bool,
+            float16: tail.view(source.float16, globalThis.Float16Array)
+        };
+
+        const writer = sizer.writer(tail.bytes(sizer.byteLength()));
         writer.setInt8Array(0, fields.int8);
         writer.setUint8Array(1, fields.uint8);
         writer.setInt16Array(2, fields.int16);

@@ -658,7 +658,7 @@ function writeFields(writer: TableWriter, table: TableDescription): Uint8Array {
 }
 
 /** Adds a field to the sizer as its description sets it out */
-export function addField(sizer: TableSizer, field: FieldDescription): void {
+function addField(sizer: TableSizer, field: FieldDescription): void {
     if (isScalarField(field)) {
         SIZER_SCALARS[field.type](sizer);
         return;

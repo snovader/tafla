@@ -1,8 +1,3 @@
-import {
-    allocateArrays,
-    type ArrayOutput,
-    type WriteElements
-} from './array-output.ts';
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 import {
     setFloat16Elements,
@@ -88,8 +83,6 @@ export class TableSizer {
      * 27 bytes of bytecode that Node 24 inlines without counting it.
      */
     private _strings = -1;
-    /** Where `startArrays()` marked the last run of arrays */
-    declare private _arrayStart: number | undefined;
 
     /**
      * @param fields - The number of fields that the table holds.
@@ -152,40 +145,6 @@ export class TableSizer {
             this._fields,
             this._layout
         );
-    }
-
-    /**
-     * Marks the start of the final run of numeric arrays for `arrayWriter()`.
-     * Their offsets, like every other field, lie before this position.
-     * For the code that tafla-gen generates. May change with it.
-     */
-    startArrays(): void {
-        this._arrayStart = this._position;
-    }
-
-    /**
-     * Like `writer()` for a new table that ends in numeric arrays. On Node
-     * only the prefix up to `startArrays()` may be available in `target()`.
-     * The setters write the arrays and `bytes()` returns the whole table.
-     * For the code that tafla-gen generates. May change with it.
-     */
-    arrayWriter(): TableWriter {
-        const length = this.byteLength();
-        const arrays = allocateArrays(this._arrayStart, length);
-        const bytes = arrays?.prefix ?? new Uint8Array(length);
-        const writer = newTableWriter(bytes, this._fields, this._layout);
-
-        if (arrays != null) {
-            // The constructor knew only the prefix length.
-            if (this._layout.isSized()) {
-                setSlot(arrays.prefix, 0, this._size, length);
-            }
-
-            arrayOutputs ??= new WeakMap();
-            arrayOutputs.set(writer, arrays);
-        }
-
-        return writer;
     }
 
     /**
@@ -618,11 +577,6 @@ export const FLOAT64 = 9;
  */
 const CHECKED = /* @__PURE__ */ Symbol('checked');
 
-// Keep unfinished allocations out of reach from JavaScript and from
-// getters. A #field added 8 bytes to every writer on Node 24, 26 and 27.
-// Only create the map on the first write that needs it.
-let arrayOutputs: WeakMap<TableWriter, ArrayOutput> | undefined;
-
 /** `TableWriter`'s constructor, as `newTableWriter()` calls it */
 type CheckedTableWriter = new (
     bytes: Uint8Array,
@@ -800,12 +754,11 @@ export class TableWriter {
      * differ from those that the sizer counted.
      */
     bytes(): Uint8Array {
-        const arrays = arrayOutputs?.get(this);
+        if (this._position !== this._bytes.length) {
+            throw notAsSized(this._position, this._bytes.length);
+        }
 
-        return (
-            arrays?.finish(this._position) ??
-            writtenBytes(this._bytes, this._position)
-        );
+        return this._bytes;
     }
 
     /**
@@ -1001,53 +954,19 @@ export class TableWriter {
     #setArray<T extends number | bigint>(
         index: number,
         values: ArrayLike<T>,
-        write: WriteElements<T>,
+        write: (
+            bytes: Uint8Array,
+            position: number,
+            values: ArrayLike<T>,
+            count: number
+        ) => void,
         elementSize: ElementSize
     ): void {
         const count = values.length;
-        // Past the prefix only numeric arrays may follow. An ordinary
-        // writer at the end of its bytes has no room even for a count.
-        if (this._position >= this._bytes.length) {
-            this.#writeTail(index, count, values, write, elementSize);
-            return;
-        }
-
         const elements = this.#arrayElements(count, elementSize, elementSize);
+
         write(this._bytes, elements, values, count);
         this.#endArray(index, count, elements, count * elementSize);
-    }
-
-    #arrayStart(alignment: ElementSize): number {
-        const start = this._position + this._size;
-        return start + padding(start - this._table, alignment);
-    }
-
-    #writeTail<T extends number | bigint>(
-        index: number,
-        count: number,
-        values: ArrayLike<T>,
-        write: WriteElements<T>,
-        elementSize: ElementSize
-    ): void {
-        const arrays = arrayOutputs?.get(this);
-        const elements = this.#arrayStart(elementSize);
-        const end = elements + count * elementSize;
-        if (arrays == null || !(end <= arrays.length)) {
-            throw tooLong(arrays ?? this._bytes, end);
-        }
-
-        arrays.write(
-            this._position,
-            elements,
-            this._size,
-            elementSize,
-            values,
-            count,
-            write
-        );
-        this._position = elements - this._size;
-        this.#setOffset(index);
-        this._position = end;
     }
 
     /**
@@ -1318,9 +1237,7 @@ export class TableWriter {
     /**
      * The bytes that the writer writes the table into, from its start, which
      * the positions that the reserving methods return are in: new bytes, or
-     * the start of those that `TableSizer.writer(bytes)` took. For a writer
-     * from `arrayWriter()` this can be just the prefix before the final
-     * arrays. Only `bytes()` returns the complete table in that case.
+     * the start of those that `TableSizer.writer(bytes)` took
      */
     target(): Uint8Array {
         return this._bytes;
@@ -1424,7 +1341,8 @@ export class TableWriter {
         elementSize: number,
         alignment: ElementSize
     ): number {
-        const elements = this.#arrayStart(alignment);
+        const start = this._position + this._size;
+        const elements = start + padding(start - this._table, alignment);
         assertFits(this._bytes, elements + count * elementSize);
 
         return elements;
@@ -1657,7 +1575,7 @@ function assertFits(bytes: Uint8Array, end: number): void {
     }
 }
 
-function tooLong(bytes: { length: number }, end: number): RangeError {
+function tooLong(bytes: Uint8Array, end: number): RangeError {
     return new RangeError(
         `The fields need ${end} bytes, more than the table's ${bytes.length}`
     );
@@ -1706,15 +1624,6 @@ function assertStructArraySize(size: number): void {
     if (!(Number.isInteger(size) && size > 0)) {
         throw structsError(0, size);
     }
-}
-
-/** Returns a single allocation once it holds the entire table. */
-function writtenBytes(bytes: Uint8Array, written: number): Uint8Array {
-    if (written !== bytes.length) {
-        throw notAsSized(written, bytes.length);
-    }
-
-    return bytes;
 }
 
 function notAsSized(written: number, length: number): BuildError {

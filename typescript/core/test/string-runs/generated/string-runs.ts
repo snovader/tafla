@@ -3,6 +3,7 @@
 import * as views from 'tafla';
 import {
     arrayRoom,
+    arrayTail,
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,
@@ -64,10 +65,13 @@ export class Runs {
         const run0 = sizer.addStringRun(end2);
         sizer.addUint32Array(fields.keys.length);
         const run4 = sizer.addStringRun(end4 - end2);
-        sizer.startArrays();
         sizer.addFloat64Array(fields.values.length);
 
-        const writer = sizer.arrayWriter();
+        if (sizer.byteLength() >= 131072) {
+            return Runs.#serializeLarge(fields, sizer);
+        }
+
+        const writer = sizer.writer();
         if (!holdsScratchStrings(strings)) {
             return Runs.#serializeSized(fields);
         }
@@ -98,6 +102,38 @@ export class Runs {
         writer.reserveStringRun(end2);
         writer.setUint32Array(3, fields.keys);
         writer.reserveStringRun(end4 - end2);
+        writer.setFloat64Array(5, fields.values);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a large `Runs`, which `serialize()` has counted, into new bytes
+     * that aren't zeroed first where its last arrays go, if those are typed
+     * arrays and Node's `Buffer` can allocate them. It reads the fields
+     * again, so their getters run once more
+     */
+    static #serializeLarge(source: RunsFields, sizer: TableSizer): Uint8Array {
+        const tail = arrayTail();
+        const fields: RunsFields = {
+            first: source.first,
+            second: source.second,
+            third: source.third,
+            keys: source.keys,
+            last: source.last,
+            values: tail.view(source.values, globalThis.Float64Array)
+        };
+
+        const writer = sizer.writer(tail.bytes(sizer.byteLength()));
+        writer.setString(0, fields.first);
+        if (fields.second == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.second);
+        }
+        writer.setString(2, fields.third);
+        writer.setUint32Array(3, fields.keys);
+        writer.setString(4, fields.last);
         writer.setFloat64Array(5, fields.values);
 
         return writer.bytes();
