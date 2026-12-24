@@ -35,7 +35,8 @@ export class StructWriter {
 
     bytes(): Uint8Array {
         this._position = 0;
-        return this._bytes.slice();
+        // Node's Buffer.slice() would share the bytes with the next struct.
+        return new Uint8Array(this._bytes);
     }
 
     setInt8(value: number): void {
