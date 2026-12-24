@@ -16,20 +16,18 @@ import {
 } from 'tafla';
 
 /** Which readings are kept */
-export const Float16Array_ = /* @__PURE__ */ globalThis.Object.freeze({
+export const Float16Array = /* @__PURE__ */ globalThis.Object.freeze({
     None: 0,
     All: 1
 });
 
 /**
- * A value of {@link Float16Array_}: one that it names, or any other `uint16`
+ * A value of {@link Float16Array}: one that it names, or any other `uint16`
  *
- * @typedef {number} Float16Array_
+ * @typedef {number} Float16Array
  */
 
-export { Float16Array_ as Float16Array };
-
-class DataView_ {
+export class DataView {
     /** The byte length of a `DataView` */
     static SIZE = 6;
 
@@ -76,8 +74,8 @@ class DataView_ {
      * @returns {Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(DataView_.SIZE);
-        DataView_.writeAt(bytes, 0, fields);
+        const bytes = new Uint8Array(DataView.SIZE);
+        DataView.writeAt(bytes, 0, fields);
 
         return bytes;
     }
@@ -89,10 +87,10 @@ class DataView_ {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * DataView_.SIZE);
+        const bytes = new Uint8Array(items.length * DataView.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
-            DataView_.write(writer, fields);
+            DataView.write(writer, fields);
         }
 
         return bytes;
@@ -128,7 +126,7 @@ class DataView_ {
      * Writes a `DataView` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {DataViewFields} fields
      * @returns {void}
@@ -153,10 +151,10 @@ class DataView_ {
      */
     static writeItemsAt(bytes, offset, items) {
         const count = items.length;
-        const length = count * DataView_.SIZE;
+        const length = count * DataView.SIZE;
         if (length < 128) {
             for (let i = 0; i < count; i++) {
-                DataView_.writeAt(bytes, offset + i * DataView_.SIZE, items[i]);
+                DataView.writeAt(bytes, offset + i * DataView.SIZE, items[i]);
             }
 
             return;
@@ -164,7 +162,7 @@ class DataView_ {
 
         const view = viewOf(bytes, offset, length);
         for (let i = 0; i < count; i++) {
-            DataView_.writeView(view, i * DataView_.SIZE, items[i]);
+            DataView.writeView(view, i * DataView.SIZE, items[i]);
         }
     }
 
@@ -173,20 +171,18 @@ class DataView_ {
         return this._x;
     }
 
-    /** @returns {Float16Array_} */
+    /** @returns {Float16Array} */
     kept() {
         return this._kept;
     }
 }
-
-export { DataView_ as DataView };
 
 /**
  * The fields of a `DataView`, to write
  *
  * @typedef {object} DataViewFields
  * @property {number} x
- * @property {Float16Array_} kept
+ * @property {Float16Array} kept
  */
 
 /**
@@ -204,8 +200,8 @@ export class DataViewArray {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader, position) {
-        this._bytes = reader.getStructArray(position, DataView_.SIZE);
-        this._length = this._bytes.length / DataView_.SIZE;
+        this._bytes = reader.getStructArray(position, DataView.SIZE);
+        this._length = this._bytes.length / DataView.SIZE;
     }
 
     /** @returns {number} The number of structs */
@@ -217,11 +213,11 @@ export class DataViewArray {
      * Reads struct `index`
      *
      * @param {number} index
-     * @returns {DataView_}
+     * @returns {DataView}
      * @throws {DecodeError} If the array has no struct `index`.
      */
     get(index) {
-        return new DataView_(this._bytes, index * 6);
+        return new DataView(this._bytes, index * 6);
     }
 
     /**
@@ -239,7 +235,7 @@ export class DataViewArray {
      * Reads `kept` of struct `index`, without reading the others
      *
      * @param {number} index
-     * @returns {Float16Array_}
+     * @returns {Float16Array}
      * @throws {DecodeError} If the array has no struct `index`.
      */
     kept(index) {
@@ -288,8 +284,8 @@ export class Span {
      * @throws {DecodeError} If `bytes` end before the `Span` does.
      */
     constructor(bytes, offset = 0) {
-        this._start = new DataView_(bytes, offset);
-        this._end = new DataView_(bytes, offset + 6);
+        this._start = new DataView(bytes, offset);
+        this._end = new DataView(bytes, offset + 6);
     }
 
     /**
@@ -303,8 +299,8 @@ export class Span {
      */
     static read(bytes, offset = 0) {
         return {
-            start: DataView_.read(bytes, offset),
-            end: DataView_.read(bytes, offset + 6)
+            start: DataView.read(bytes, offset),
+            end: DataView.read(bytes, offset + 6)
         };
     }
 
@@ -345,8 +341,8 @@ export class Span {
      * @returns {void}
      */
     static write(writer, fields) {
-        DataView_.write(writer, fields.start);
-        DataView_.write(writer, fields.end);
+        DataView.write(writer, fields.start);
+        DataView.write(writer, fields.end);
     }
 
     /**
@@ -359,23 +355,23 @@ export class Span {
      * @throws {RangeError} If `bytes` end before the `Span` does.
      */
     static writeAt(bytes, offset, fields) {
-        DataView_.writeAt(bytes, offset, fields.start);
-        DataView_.writeAt(bytes, offset + 6, fields.end);
+        DataView.writeAt(bytes, offset, fields.start);
+        DataView.writeAt(bytes, offset + 6, fields.end);
     }
 
     /**
      * Writes a `Span` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {SpanFields} fields
      * @returns {void}
      * @throws {RangeError} If `view` ends before the `Span` does.
      */
     static writeView(view, offset, fields) {
-        DataView_.writeView(view, offset, fields.start);
-        DataView_.writeView(view, offset + 6, fields.end);
+        DataView.writeView(view, offset, fields.start);
+        DataView.writeView(view, offset + 6, fields.end);
     }
 
     /**
@@ -407,12 +403,12 @@ export class Span {
         }
     }
 
-    /** @returns {DataView_} */
+    /** @returns {DataView} */
     start() {
         return this._start;
     }
 
-    /** @returns {DataView_} */
+    /** @returns {DataView} */
     end() {
         return this._end;
     }
@@ -465,22 +461,22 @@ export class SpanArray {
      * Reads `start` of struct `index`, without reading the others
      *
      * @param {number} index
-     * @returns {DataView_}
+     * @returns {DataView}
      * @throws {DecodeError} If the array has no struct `index`.
      */
     start(index) {
-        return new DataView_(this._bytes, index * 12);
+        return new DataView(this._bytes, index * 12);
     }
 
     /**
      * Reads `end` of struct `index`, without reading the others
      *
      * @param {number} index
-     * @returns {DataView_}
+     * @returns {DataView}
      * @throws {DecodeError} If the array has no struct `index`.
      */
     end(index) {
-        return new DataView_(this._bytes, index * 12 + 6);
+        return new DataView(this._bytes, index * 12 + 6);
     }
 
     /**
@@ -495,8 +491,8 @@ export class SpanArray {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 12;
             items[i] = {
-                start: DataView_.read(bytes, offset),
-                end: DataView_.read(bytes, offset + 6)
+                start: DataView.read(bytes, offset),
+                end: DataView.read(bytes, offset + 6)
             };
         }
 
@@ -520,11 +516,11 @@ export class Samples {
      */
     static serialize(fields) {
         const sizer = new TableSizer(6, Samples.#LAYOUT);
-        sizer.addStruct(DataView_.SIZE);
+        sizer.addStruct(DataView.SIZE);
         sizer.addStructArray(
             fields.views.length,
-            DataView_.SIZE,
-            DataView_.ALIGNMENT
+            DataView.SIZE,
+            DataView.ALIGNMENT
         );
         sizer.addStructArray(fields.spans.length, Span.SIZE, Span.ALIGNMENT);
         sizer.addFloat16Array(fields.readings.length);
@@ -532,14 +528,14 @@ export class Samples {
         sizer.addUint16Array(fields.each.length);
 
         const writer = sizer.writer();
-        writer.setStruct(0, DataView_.serialize(fields.view));
+        writer.setStruct(0, DataView.serialize(fields.view));
         const items1 = writer.reserveStructArray(
             1,
             fields.views.length,
-            DataView_.SIZE,
-            DataView_.ALIGNMENT
+            DataView.SIZE,
+            DataView.ALIGNMENT
         );
-        DataView_.writeItemsAt(writer.target(), items1, fields.views);
+        DataView.writeItemsAt(writer.target(), items1, fields.views);
         const items2 = writer.reserveStructArray(
             2,
             fields.spans.length,
@@ -583,14 +579,14 @@ export class Samples {
         }
 
         const writer = TableWriter.forward(bytes, 6, Samples.#LAYOUT);
-        writer.setStruct(0, DataView_.serialize(fields.view));
+        writer.setStruct(0, DataView.serialize(fields.view));
         const items1 = writer.reserveStructArray(
             1,
             fields.views.length,
-            DataView_.SIZE,
-            DataView_.ALIGNMENT
+            DataView.SIZE,
+            DataView.ALIGNMENT
         );
-        DataView_.writeItemsAt(writer.target(), items1, fields.views);
+        DataView.writeItemsAt(writer.target(), items1, fields.views);
         const items2 = writer.reserveStructArray(
             2,
             fields.spans.length,
@@ -620,11 +616,11 @@ export class Samples {
      */
     static #serializeIntoSized(fields, bytes) {
         const sizer = new TableSizer(6, Samples.#LAYOUT);
-        sizer.addStruct(DataView_.SIZE);
+        sizer.addStruct(DataView.SIZE);
         sizer.addStructArray(
             fields.views.length,
-            DataView_.SIZE,
-            DataView_.ALIGNMENT
+            DataView.SIZE,
+            DataView.ALIGNMENT
         );
         sizer.addStructArray(fields.spans.length, Span.SIZE, Span.ALIGNMENT);
         sizer.addFloat16Array(fields.readings.length);
@@ -632,14 +628,14 @@ export class Samples {
         sizer.addUint16Array(fields.each.length);
 
         const writer = sizer.writer(bytes);
-        writer.setStruct(0, DataView_.serialize(fields.view));
+        writer.setStruct(0, DataView.serialize(fields.view));
         const items1 = writer.reserveStructArray(
             1,
             fields.views.length,
-            DataView_.SIZE,
-            DataView_.ALIGNMENT
+            DataView.SIZE,
+            DataView.ALIGNMENT
         );
-        DataView_.writeItemsAt(writer.target(), items1, fields.views);
+        DataView.writeItemsAt(writer.target(), items1, fields.views);
         const items2 = writer.reserveStructArray(
             2,
             fields.spans.length,
@@ -665,9 +661,9 @@ export class Samples {
         return new Samples(bytes).fields();
     }
 
-    /** @returns {DataView_} */
+    /** @returns {DataView} */
     view() {
-        return new DataView_(this._reader.bytes(), this._reader.rootOffset(0));
+        return new DataView(this._reader.bytes(), this._reader.rootOffset(0));
     }
 
     /** @returns {DataViewArray} */
@@ -680,7 +676,7 @@ export class Samples {
         return new SpanArray(this._reader, this._reader.rootOffset(2));
     }
 
-    /** @returns {Float16Array} */
+    /** @returns {globalThis.Float16Array} */
     readings() {
         return this._reader.getFloat16Array(this._reader.rootOffset(3));
     }
@@ -694,7 +690,7 @@ export class Samples {
         return new views.Float16View(this._reader, this._reader.rootOffset(3));
     }
 
-    /** @returns {Float16Array_} */
+    /** @returns {Float16Array} */
     kept() {
         return this._reader.getUint16(this._reader.rootOffset(4));
     }
@@ -721,7 +717,7 @@ export class Samples {
      */
     fields() {
         return {
-            view: DataView_.read(
+            view: DataView.read(
                 this._reader.bytes(),
                 this._reader.rootOffset(0)
             ),
@@ -747,7 +743,7 @@ export class Samples {
  * @property {DataViewFields} view
  * @property {readonly DataViewFields[]} views
  * @property {readonly SpanFields[]} spans
- * @property {ArrayLike<number> | Float16Array} readings
- * @property {Float16Array_} kept
- * @property {ArrayLike<Float16Array_> | Uint16Array} each
+ * @property {ArrayLike<number> | globalThis.Float16Array} readings
+ * @property {Float16Array} kept
+ * @property {ArrayLike<Float16Array> | Uint16Array} each
  */

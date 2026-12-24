@@ -28,15 +28,13 @@ import {
 } from 'tafla';
 
 /** Whether a point counts */
-export const DataView_ = /* @__PURE__ */ globalThis.Object.freeze({
+export const DataView = /* @__PURE__ */ globalThis.Object.freeze({
     Off: 0,
     On: 1
 });
 
-/** A value of {@link DataView_}: one that it names, or any other `uint8` */
-export type DataView_ = number;
-
-export { DataView_ as DataView };
+/** A value of {@link DataView}: one that it names, or any other `uint8` */
+export type DataView = number;
 
 export class Uint8 {
     /** The byte length of a `Uint8` */
@@ -46,7 +44,7 @@ export class Uint8 {
     static readonly ALIGNMENT = 1;
 
     declare private readonly _x: number;
-    declare private readonly _mode: DataView_;
+    declare private readonly _mode: DataView;
 
     /**
      * Reads a `Uint8` at `offset` in `bytes`, eagerly, so that it
@@ -54,7 +52,7 @@ export class Uint8 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint8` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readUint8(bytes, offset);
         this._mode = readUint8(bytes, offset + 1);
     }
@@ -65,7 +63,7 @@ export class Uint8 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint8` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Uint8Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Uint8Fields {
         return {
             x: readUint8(bytes, offset),
             mode: readUint8(bytes, offset + 1)
@@ -73,16 +71,18 @@ export class Uint8 {
     }
 
     /** Writes a `Uint8` */
-    static serialize(fields: Uint8Fields): Uint8Array {
-        const bytes = new Uint8Array(Uint8.SIZE);
+    static serialize(fields: Uint8Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Uint8.SIZE);
         Uint8.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Uint8`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Uint8Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Uint8.SIZE);
+    static serializeArray(
+        items: readonly Uint8Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint8.write(writer, fields);
@@ -103,7 +103,7 @@ export class Uint8 {
      * @throws {RangeError} If `bytes` end before the `Uint8` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Uint8Fields
     ): void {
@@ -118,7 +118,7 @@ export class Uint8 {
      * @throws {RangeError} If `view` ends before the `Uint8` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Uint8Fields
     ): void {
@@ -135,7 +135,7 @@ export class Uint8 {
      * @throws {RangeError} If `bytes` end before the last `Uint8` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Uint8Fields[]
     ): void {
@@ -159,7 +159,7 @@ export class Uint8 {
         return this._x;
     }
 
-    mode(): DataView_ {
+    mode(): DataView {
         return this._mode;
     }
 }
@@ -167,7 +167,7 @@ export class Uint8 {
 /** The fields of a `Uint8`, to write */
 export interface Uint8Fields {
     x: number;
-    mode: DataView_;
+    mode: DataView;
 }
 
 /**
@@ -176,8 +176,8 @@ export interface Uint8Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint8Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Uint8Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -218,7 +218,7 @@ class Uint8Array_ {
      *
      * @throws {DecodeError} If the array has no struct `index`.
      */
-    mode(index: number): DataView_ {
+    mode(index: number): DataView {
         return readUint8(this._bytes, index * 2 + 1);
     }
 
@@ -239,8 +239,6 @@ class Uint8Array_ {
     }
 }
 
-export { Uint8Array_ as Uint8Array };
-
 export class Uint16 {
     /** The byte length of a `Uint16` */
     static readonly SIZE = 2;
@@ -256,7 +254,7 @@ export class Uint16 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint16` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readUint16(bytes, offset);
     }
 
@@ -266,23 +264,25 @@ export class Uint16 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint16` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Uint16Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Uint16Fields {
         return {
             x: readUint16(bytes, offset)
         };
     }
 
     /** Writes a `Uint16` */
-    static serialize(fields: Uint16Fields): Uint8Array {
-        const bytes = new Uint8Array(Uint16.SIZE);
+    static serialize(fields: Uint16Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Uint16.SIZE);
         Uint16.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Uint16`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Uint16Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Uint16.SIZE);
+    static serializeArray(
+        items: readonly Uint16Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint16.write(writer, fields);
@@ -302,7 +302,7 @@ export class Uint16 {
      * @throws {RangeError} If `bytes` end before the `Uint16` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Uint16Fields
     ): void {
@@ -316,7 +316,7 @@ export class Uint16 {
      * @throws {RangeError} If `view` ends before the `Uint16` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Uint16Fields
     ): void {
@@ -332,7 +332,7 @@ export class Uint16 {
      * @throws {RangeError} If `bytes` end before the last `Uint16` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Uint16Fields[]
     ): void {
@@ -368,8 +368,8 @@ export interface Uint16Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint16Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Uint16Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -421,8 +421,6 @@ class Uint16Array_ {
     }
 }
 
-export { Uint16Array_ as Uint16Array };
-
 export class Uint32 {
     /** The byte length of a `Uint32` */
     static readonly SIZE = 4;
@@ -438,7 +436,7 @@ export class Uint32 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint32` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readUint32(bytes, offset);
     }
 
@@ -448,23 +446,25 @@ export class Uint32 {
      *
      * @throws {DecodeError} If `bytes` end before the `Uint32` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Uint32Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Uint32Fields {
         return {
             x: readUint32(bytes, offset)
         };
     }
 
     /** Writes a `Uint32` */
-    static serialize(fields: Uint32Fields): Uint8Array {
-        const bytes = new Uint8Array(Uint32.SIZE);
+    static serialize(fields: Uint32Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Uint32.SIZE);
         Uint32.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Uint32`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Uint32Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Uint32.SIZE);
+    static serializeArray(
+        items: readonly Uint32Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint32.write(writer, fields);
@@ -484,7 +484,7 @@ export class Uint32 {
      * @throws {RangeError} If `bytes` end before the `Uint32` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Uint32Fields
     ): void {
@@ -498,7 +498,7 @@ export class Uint32 {
      * @throws {RangeError} If `view` ends before the `Uint32` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Uint32Fields
     ): void {
@@ -514,7 +514,7 @@ export class Uint32 {
      * @throws {RangeError} If `bytes` end before the last `Uint32` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Uint32Fields[]
     ): void {
@@ -550,8 +550,8 @@ export interface Uint32Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint32Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Uint32Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -603,8 +603,6 @@ class Uint32Array_ {
     }
 }
 
-export { Uint32Array_ as Uint32Array };
-
 export class BigInt64 {
     /** The byte length of a `BigInt64` */
     static readonly SIZE = 8;
@@ -620,7 +618,7 @@ export class BigInt64 {
      *
      * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readInt64(bytes, offset);
     }
 
@@ -630,23 +628,25 @@ export class BigInt64 {
      *
      * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
      */
-    static read(bytes: Uint8Array, offset = 0): BigInt64Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): BigInt64Fields {
         return {
             x: readInt64(bytes, offset)
         };
     }
 
     /** Writes a `BigInt64` */
-    static serialize(fields: BigInt64Fields): Uint8Array {
-        const bytes = new Uint8Array(BigInt64.SIZE);
+    static serialize(fields: BigInt64Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(BigInt64.SIZE);
         BigInt64.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `BigInt64`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly BigInt64Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * BigInt64.SIZE);
+    static serializeArray(
+        items: readonly BigInt64Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             BigInt64.write(writer, fields);
@@ -666,7 +666,7 @@ export class BigInt64 {
      * @throws {RangeError} If `bytes` end before the `BigInt64` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: BigInt64Fields
     ): void {
@@ -680,7 +680,7 @@ export class BigInt64 {
      * @throws {RangeError} If `view` ends before the `BigInt64` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: BigInt64Fields
     ): void {
@@ -696,7 +696,7 @@ export class BigInt64 {
      * @throws {RangeError} If `bytes` end before the last `BigInt64` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly BigInt64Fields[]
     ): void {
@@ -732,8 +732,8 @@ export interface BigInt64Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class BigInt64Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class BigInt64Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -785,8 +785,6 @@ class BigInt64Array_ {
     }
 }
 
-export { BigInt64Array_ as BigInt64Array };
-
 export class BigUint64 {
     /** The byte length of a `BigUint64` */
     static readonly SIZE = 8;
@@ -802,7 +800,7 @@ export class BigUint64 {
      *
      * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readUint64(bytes, offset);
     }
 
@@ -812,23 +810,25 @@ export class BigUint64 {
      *
      * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
      */
-    static read(bytes: Uint8Array, offset = 0): BigUint64Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): BigUint64Fields {
         return {
             x: readUint64(bytes, offset)
         };
     }
 
     /** Writes a `BigUint64` */
-    static serialize(fields: BigUint64Fields): Uint8Array {
-        const bytes = new Uint8Array(BigUint64.SIZE);
+    static serialize(fields: BigUint64Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(BigUint64.SIZE);
         BigUint64.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `BigUint64`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly BigUint64Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * BigUint64.SIZE);
+    static serializeArray(
+        items: readonly BigUint64Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             BigUint64.write(writer, fields);
@@ -848,7 +848,7 @@ export class BigUint64 {
      * @throws {RangeError} If `bytes` end before the `BigUint64` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: BigUint64Fields
     ): void {
@@ -862,7 +862,7 @@ export class BigUint64 {
      * @throws {RangeError} If `view` ends before the `BigUint64` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: BigUint64Fields
     ): void {
@@ -878,7 +878,7 @@ export class BigUint64 {
      * @throws {RangeError} If `bytes` end before the last `BigUint64` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly BigUint64Fields[]
     ): void {
@@ -914,8 +914,8 @@ export interface BigUint64Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class BigUint64Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class BigUint64Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -967,8 +967,6 @@ class BigUint64Array_ {
     }
 }
 
-export { BigUint64Array_ as BigUint64Array };
-
 export class Float16 {
     /** The byte length of a `Float16` */
     static readonly SIZE = 2;
@@ -984,7 +982,7 @@ export class Float16 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float16` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readFloat16(bytes, offset);
     }
 
@@ -994,23 +992,25 @@ export class Float16 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float16` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Float16Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Float16Fields {
         return {
             x: readFloat16(bytes, offset)
         };
     }
 
     /** Writes a `Float16` */
-    static serialize(fields: Float16Fields): Uint8Array {
-        const bytes = new Uint8Array(Float16.SIZE);
+    static serialize(fields: Float16Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Float16.SIZE);
         Float16.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Float16`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Float16Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Float16.SIZE);
+    static serializeArray(
+        items: readonly Float16Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Float16.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float16.write(writer, fields);
@@ -1030,7 +1030,7 @@ export class Float16 {
      * @throws {RangeError} If `bytes` end before the `Float16` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Float16Fields
     ): void {
@@ -1044,7 +1044,7 @@ export class Float16 {
      * @throws {RangeError} If `view` ends before the `Float16` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Float16Fields
     ): void {
@@ -1060,7 +1060,7 @@ export class Float16 {
      * @throws {RangeError} If `bytes` end before the last `Float16` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Float16Fields[]
     ): void {
@@ -1096,8 +1096,8 @@ export interface Float16Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float16Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Float16Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -1149,8 +1149,6 @@ class Float16Array_ {
     }
 }
 
-export { Float16Array_ as Float16Array };
-
 export class Float32 {
     /** The byte length of a `Float32` */
     static readonly SIZE = 4;
@@ -1166,7 +1164,7 @@ export class Float32 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float32` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readFloat32(bytes, offset);
     }
 
@@ -1176,23 +1174,25 @@ export class Float32 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float32` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Float32Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Float32Fields {
         return {
             x: readFloat32(bytes, offset)
         };
     }
 
     /** Writes a `Float32` */
-    static serialize(fields: Float32Fields): Uint8Array {
-        const bytes = new Uint8Array(Float32.SIZE);
+    static serialize(fields: Float32Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Float32.SIZE);
         Float32.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Float32`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Float32Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Float32.SIZE);
+    static serializeArray(
+        items: readonly Float32Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float32.write(writer, fields);
@@ -1212,7 +1212,7 @@ export class Float32 {
      * @throws {RangeError} If `bytes` end before the `Float32` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Float32Fields
     ): void {
@@ -1226,7 +1226,7 @@ export class Float32 {
      * @throws {RangeError} If `view` ends before the `Float32` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Float32Fields
     ): void {
@@ -1242,7 +1242,7 @@ export class Float32 {
      * @throws {RangeError} If `bytes` end before the last `Float32` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Float32Fields[]
     ): void {
@@ -1278,8 +1278,8 @@ export interface Float32Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float32Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Float32Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -1331,8 +1331,6 @@ class Float32Array_ {
     }
 }
 
-export { Float32Array_ as Float32Array };
-
 export class Float64 {
     /** The byte length of a `Float64` */
     static readonly SIZE = 8;
@@ -1348,7 +1346,7 @@ export class Float64 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float64` does.
      */
-    constructor(bytes: Uint8Array, offset = 0) {
+    constructor(bytes: globalThis.Uint8Array, offset = 0) {
         this._x = readFloat64(bytes, offset);
     }
 
@@ -1358,23 +1356,25 @@ export class Float64 {
      *
      * @throws {DecodeError} If `bytes` end before the `Float64` does.
      */
-    static read(bytes: Uint8Array, offset = 0): Float64Fields {
+    static read(bytes: globalThis.Uint8Array, offset = 0): Float64Fields {
         return {
             x: readFloat64(bytes, offset)
         };
     }
 
     /** Writes a `Float64` */
-    static serialize(fields: Float64Fields): Uint8Array {
-        const bytes = new Uint8Array(Float64.SIZE);
+    static serialize(fields: Float64Fields): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(Float64.SIZE);
         Float64.writeAt(bytes, 0, fields);
 
         return bytes;
     }
 
     /** Writes `Float64`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Float64Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Float64.SIZE);
+    static serializeArray(
+        items: readonly Float64Fields[]
+    ): globalThis.Uint8Array {
+        const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float64.write(writer, fields);
@@ -1394,7 +1394,7 @@ export class Float64 {
      * @throws {RangeError} If `bytes` end before the `Float64` does.
      */
     static writeAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         fields: Float64Fields
     ): void {
@@ -1408,7 +1408,7 @@ export class Float64 {
      * @throws {RangeError} If `view` ends before the `Float64` does.
      */
     static writeView(
-        view: DataView,
+        view: globalThis.DataView,
         offset: number,
         fields: Float64Fields
     ): void {
@@ -1424,7 +1424,7 @@ export class Float64 {
      * @throws {RangeError} If `bytes` end before the last `Float64` does.
      */
     static writeItemsAt(
-        bytes: Uint8Array,
+        bytes: globalThis.Uint8Array,
         offset: number,
         items: readonly Float64Fields[]
     ): void {
@@ -1460,8 +1460,8 @@ export interface Float64Fields {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float64Array_ {
-    declare private readonly _bytes: Uint8Array;
+export class Float64Array {
+    declare private readonly _bytes: globalThis.Uint8Array;
     declare private readonly _length: number;
 
     /**
@@ -1513,20 +1513,18 @@ class Float64Array_ {
     }
 }
 
-export { Float64Array_ as Float64Array };
-
 /** An array of each struct */
 export class Structs {
     static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
-    constructor(bytes: Uint8Array) {
+    constructor(bytes: globalThis.Uint8Array) {
         this._reader = new TableReader(bytes, Structs.#LAYOUT);
     }
 
     /** Writes a `Structs` with every field */
-    static serialize(fields: StructsFields): Uint8Array {
+    static serialize(fields: StructsFields): globalThis.Uint8Array {
         const sizer = new TableSizer(9, Structs.#LAYOUT);
         sizer.addStructArray(fields.uint8.length, Uint8.SIZE, Uint8.ALIGNMENT);
         sizer.addStructArray(
@@ -1642,7 +1640,10 @@ export class Structs {
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: StructsFields, bytes: Uint8Array): Uint8Array {
+    static serializeInto(
+        fields: StructsFields,
+        bytes: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
         const room =
             102 +
             2 * fields.uint8.length +
@@ -1731,8 +1732,8 @@ export class Structs {
      */
     static #serializeIntoSized(
         fields: StructsFields,
-        bytes: Uint8Array
-    ): Uint8Array {
+        bytes: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
         const sizer = new TableSizer(9, Structs.#LAYOUT);
         sizer.addStructArray(fields.uint8.length, Uint8.SIZE, Uint8.ALIGNMENT);
         sizer.addStructArray(
@@ -1839,43 +1840,43 @@ export class Structs {
      *
      * @throws {DecodeError} If the message can't be read.
      */
-    static read(bytes: Uint8Array): StructsFields {
+    static read(bytes: globalThis.Uint8Array): StructsFields {
         return new Structs(bytes).fields();
     }
 
-    uint8(): Uint8Array_ {
-        return new Uint8Array_(this._reader, this._reader.rootOffset(0));
+    uint8(): Uint8Array {
+        return new Uint8Array(this._reader, this._reader.rootOffset(0));
     }
 
-    uint16(): Uint16Array_ {
-        return new Uint16Array_(this._reader, this._reader.rootOffset(1));
+    uint16(): Uint16Array {
+        return new Uint16Array(this._reader, this._reader.rootOffset(1));
     }
 
-    uint32(): Uint32Array_ {
-        return new Uint32Array_(this._reader, this._reader.rootOffset(2));
+    uint32(): Uint32Array {
+        return new Uint32Array(this._reader, this._reader.rootOffset(2));
     }
 
-    int64(): BigInt64Array_ {
-        return new BigInt64Array_(this._reader, this._reader.rootOffset(3));
+    int64(): BigInt64Array {
+        return new BigInt64Array(this._reader, this._reader.rootOffset(3));
     }
 
-    uint64(): BigUint64Array_ {
-        return new BigUint64Array_(this._reader, this._reader.rootOffset(4));
+    uint64(): BigUint64Array {
+        return new BigUint64Array(this._reader, this._reader.rootOffset(4));
     }
 
-    float16(): Float16Array_ {
-        return new Float16Array_(this._reader, this._reader.rootOffset(5));
+    float16(): Float16Array {
+        return new Float16Array(this._reader, this._reader.rootOffset(5));
     }
 
-    float32(): Float32Array_ {
-        return new Float32Array_(this._reader, this._reader.rootOffset(6));
+    float32(): Float32Array {
+        return new Float32Array(this._reader, this._reader.rootOffset(6));
     }
 
-    float64(): Float64Array_ {
-        return new Float64Array_(this._reader, this._reader.rootOffset(7));
+    float64(): Float64Array {
+        return new Float64Array(this._reader, this._reader.rootOffset(7));
     }
 
-    mode(): DataView_ {
+    mode(): DataView {
         return this._reader.getUint8(this._reader.rootOffset(8));
     }
 
@@ -1885,35 +1886,35 @@ export class Structs {
      */
     fields(): StructsFields {
         return {
-            uint8: new Uint8Array_(
+            uint8: new Uint8Array(
                 this._reader,
                 this._reader.rootOffset(0)
             ).fields(),
-            uint16: new Uint16Array_(
+            uint16: new Uint16Array(
                 this._reader,
                 this._reader.rootOffset(1)
             ).fields(),
-            uint32: new Uint32Array_(
+            uint32: new Uint32Array(
                 this._reader,
                 this._reader.rootOffset(2)
             ).fields(),
-            int64: new BigInt64Array_(
+            int64: new BigInt64Array(
                 this._reader,
                 this._reader.rootOffset(3)
             ).fields(),
-            uint64: new BigUint64Array_(
+            uint64: new BigUint64Array(
                 this._reader,
                 this._reader.rootOffset(4)
             ).fields(),
-            float16: new Float16Array_(
+            float16: new Float16Array(
                 this._reader,
                 this._reader.rootOffset(5)
             ).fields(),
-            float32: new Float32Array_(
+            float32: new Float32Array(
                 this._reader,
                 this._reader.rootOffset(6)
             ).fields(),
-            float64: new Float64Array_(
+            float64: new Float64Array(
                 this._reader,
                 this._reader.rootOffset(7)
             ).fields(),
@@ -1932,7 +1933,7 @@ export interface StructsFields {
     float16: readonly Float16Fields[];
     float32: readonly Float32Fields[];
     float64: readonly Float64Fields[];
-    mode: DataView_;
+    mode: DataView;
 }
 
 /** An array of each struct's scalar */
@@ -1941,12 +1942,12 @@ export class Scalars {
 
     declare private readonly _reader: TableReader;
 
-    constructor(bytes: Uint8Array) {
+    constructor(bytes: globalThis.Uint8Array) {
         this._reader = new TableReader(bytes, Scalars.#LAYOUT);
     }
 
     /** Writes a `Scalars` with every field */
-    static serialize(fields: ScalarsFields): Uint8Array {
+    static serialize(fields: ScalarsFields): globalThis.Uint8Array {
         const sizer = new TableSizer(9, Scalars.#LAYOUT);
         sizer.addUint8Array(fields.uint8.length);
         sizer.addUint16Array(fields.uint16.length);
@@ -1986,7 +1987,10 @@ export class Scalars {
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: ScalarsFields, bytes: Uint8Array): Uint8Array {
+    static serializeInto(
+        fields: ScalarsFields,
+        bytes: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
         const room =
             105 +
             arrayRoom(fields.uint8.length, 1) +
@@ -2028,8 +2032,8 @@ export class Scalars {
      */
     static #serializeIntoSized(
         fields: ScalarsFields,
-        bytes: Uint8Array
-    ): Uint8Array {
+        bytes: globalThis.Uint8Array
+    ): globalThis.Uint8Array {
         const sizer = new TableSizer(9, Scalars.#LAYOUT);
         sizer.addUint8Array(fields.uint8.length);
         sizer.addUint16Array(fields.uint16.length);
@@ -2060,15 +2064,15 @@ export class Scalars {
      *
      * @throws {DecodeError} If the message can't be read.
      */
-    static read(bytes: Uint8Array): ScalarsFields {
+    static read(bytes: globalThis.Uint8Array): ScalarsFields {
         return new Scalars(bytes).fields();
     }
 
-    uint8(): Uint8Array {
+    uint8(): globalThis.Uint8Array {
         return this._reader.getUint8Array(this._reader.rootOffset(0));
     }
 
-    uint16(): Uint16Array {
+    uint16(): globalThis.Uint16Array {
         return this._reader.getUint16Array(this._reader.rootOffset(1));
     }
 
@@ -2077,7 +2081,7 @@ export class Scalars {
         return new views.Uint16View(this._reader, this._reader.rootOffset(1));
     }
 
-    uint32(): Uint32Array {
+    uint32(): globalThis.Uint32Array {
         return this._reader.getUint32Array(this._reader.rootOffset(2));
     }
 
@@ -2086,7 +2090,7 @@ export class Scalars {
         return new views.Uint32View(this._reader, this._reader.rootOffset(2));
     }
 
-    int64(): BigInt64Array {
+    int64(): globalThis.BigInt64Array {
         return this._reader.getInt64Array(this._reader.rootOffset(3));
     }
 
@@ -2095,7 +2099,7 @@ export class Scalars {
         return new views.Int64View(this._reader, this._reader.rootOffset(3));
     }
 
-    uint64(): BigUint64Array {
+    uint64(): globalThis.BigUint64Array {
         return this._reader.getUint64Array(this._reader.rootOffset(4));
     }
 
@@ -2104,7 +2108,7 @@ export class Scalars {
         return new views.Uint64View(this._reader, this._reader.rootOffset(4));
     }
 
-    float16(): Float16Array {
+    float16(): globalThis.Float16Array {
         return this._reader.getFloat16Array(this._reader.rootOffset(5));
     }
 
@@ -2113,7 +2117,7 @@ export class Scalars {
         return new views.Float16View(this._reader, this._reader.rootOffset(5));
     }
 
-    float32(): Float32Array {
+    float32(): globalThis.Float32Array {
         return this._reader.getFloat32Array(this._reader.rootOffset(6));
     }
 
@@ -2122,7 +2126,7 @@ export class Scalars {
         return new views.Float32View(this._reader, this._reader.rootOffset(6));
     }
 
-    float64(): Float64Array {
+    float64(): globalThis.Float64Array {
         return this._reader.getFloat64Array(this._reader.rootOffset(7));
     }
 
@@ -2131,7 +2135,7 @@ export class Scalars {
         return new views.Float64View(this._reader, this._reader.rootOffset(7));
     }
 
-    modes(): Uint8Array {
+    modes(): globalThis.Uint8Array {
         return this._reader.getUint8Array(this._reader.rootOffset(8));
     }
 
@@ -2156,13 +2160,13 @@ export class Scalars {
 
 /** The fields of a `Scalars`, to write */
 export interface ScalarsFields {
-    uint8: ArrayLike<number> | Uint8Array;
-    uint16: ArrayLike<number> | Uint16Array;
-    uint32: ArrayLike<number> | Uint32Array;
-    int64: ArrayLike<bigint> | BigInt64Array;
-    uint64: ArrayLike<bigint> | BigUint64Array;
-    float16: ArrayLike<number> | Float16Array;
-    float32: ArrayLike<number> | Float32Array;
-    float64: ArrayLike<number> | Float64Array;
-    modes: ArrayLike<DataView_> | Uint8Array;
+    uint8: ArrayLike<number> | globalThis.Uint8Array;
+    uint16: ArrayLike<number> | globalThis.Uint16Array;
+    uint32: ArrayLike<number> | globalThis.Uint32Array;
+    int64: ArrayLike<bigint> | globalThis.BigInt64Array;
+    uint64: ArrayLike<bigint> | globalThis.BigUint64Array;
+    float16: ArrayLike<number> | globalThis.Float16Array;
+    float32: ArrayLike<number> | globalThis.Float32Array;
+    float64: ArrayLike<number> | globalThis.Float64Array;
+    modes: ArrayLike<DataView> | globalThis.Uint8Array;
 }

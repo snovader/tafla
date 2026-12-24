@@ -281,9 +281,8 @@ between them: the author does.
   typed arrays, `unicorn/escape-case`, and `snovader/no-readonly-types`, for
   the readonly types that the guideline above allows, the `@__PURE__`
   annotations that `eslint/no-inline-comments` allows inline, in the runtime
-  and in the code that tafla-gen writes, the rules that the FlatBuffers
-  codec written in flatc's shape breaks, and the names of the enums that
-  tafla-gen keeps from hiding a built-in. Each has its comment.
+  and in the code that tafla-gen writes, and the rules that the FlatBuffers
+  codec written in flatc's shape breaks. Each has its comment.
   The shared base already allows the idioms above and turns off what tafla
   used to turn off itself, such as `new Array(length)`, code units, and
   awaits in loops, so don't repeat its rules here. Change a shared setting

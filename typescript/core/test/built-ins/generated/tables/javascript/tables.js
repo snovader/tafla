@@ -114,7 +114,7 @@ export class Point {
      * Writes a `Point` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {PointFields} fields
      * @returns {void}
@@ -233,7 +233,7 @@ export class PointArray {
 }
 
 /** A table of fixed size, which its parent writes whole */
-class Float16Array_ {
+export class Float16Array {
     /**
      * The alignment that a parent pads a `Float16Array` to: the largest
      * alignment of its arrays and nested tables, or 1
@@ -283,7 +283,7 @@ class Float16Array_ {
      * @returns {void}
      */
     static size(sizer, _fields) {
-        sizer.addTableBytes(1, Float16Array_.SIZE);
+        sizer.addTableBytes(1, Float16Array.SIZE);
     }
 
     /**
@@ -295,9 +295,9 @@ class Float16Array_ {
      * @returns {void}
      */
     static write(writer, fields) {
-        Float16Array_.writeAt(
+        Float16Array.writeAt(
             writer.target(),
-            writer.reserveTableBytes(Float16Array_.SIZE),
+            writer.reserveTableBytes(Float16Array.SIZE),
             fields
         );
     }
@@ -330,7 +330,7 @@ class Float16Array_ {
      * Writes a `Float16Array` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Float16ArrayFields} fields
      * @returns {void}
@@ -357,12 +357,12 @@ class Float16Array_ {
      */
     static writeItemsAt(bytes, offset, items) {
         const count = items.length;
-        const length = count * Float16Array_.SIZE;
+        const length = count * Float16Array.SIZE;
         if (length < 128) {
             for (let i = 0; i < count; i++) {
-                Float16Array_.writeAt(
+                Float16Array.writeAt(
                     bytes,
-                    offset + i * Float16Array_.SIZE,
+                    offset + i * Float16Array.SIZE,
                     items[i]
                 );
             }
@@ -372,7 +372,7 @@ class Float16Array_ {
 
         const view = viewOf(bytes, offset, length);
         for (let i = 0; i < count; i++) {
-            Float16Array_.writeView(view, i * Float16Array_.SIZE, items[i]);
+            Float16Array.writeView(view, i * Float16Array.SIZE, items[i]);
         }
     }
 
@@ -397,11 +397,9 @@ class Float16Array_ {
      * @returns {Float16ArrayFields}
      */
     fields() {
-        return Float16Array_.read(this._reader, this._position);
+        return Float16Array.read(this._reader, this._position);
     }
 }
-
-export { Float16Array_ as Float16Array };
 
 /**
  * The fields of a `Float16Array`, to write
@@ -436,12 +434,12 @@ export class Float16ArrayVector {
      * Reads item `index`, without reading the others
      *
      * @param {number} index
-     * @returns {Float16Array_}
+     * @returns {Float16Array}
      * @throws {RangeError} If the vector has no item `index`.
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index) {
-        return new Float16Array_(
+        return new Float16Array(
             this._reader,
             this._reader.getVectorItemOffset(
                 this._position,
@@ -464,7 +462,7 @@ export class Float16ArrayVector {
         );
 
         for (let i = 0; i < offsets.length; i++) {
-            items[i] = Float16Array_.read(this._reader, offsets[i]);
+            items[i] = Float16Array.read(this._reader, offsets[i]);
         }
 
         return items;
@@ -472,7 +470,7 @@ export class Float16ArrayVector {
 }
 
 /** A message written field by field, whose constructor checks its version */
-class DataView_ {
+export class DataView {
     /**
      * The version of the format, which the header carries and the
      * constructor checks
@@ -480,21 +478,21 @@ class DataView_ {
     static FORMAT_VERSION = 3;
 
     static #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ version: DataView_.FORMAT_VERSION }))();
+        TableLayout.create({ version: DataView.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
      * @throws {DecodeError} If `bytes` are in another format version.
      */
     constructor(bytes) {
-        this._reader = new TableReader(bytes, DataView_.#LAYOUT);
+        this._reader = new TableReader(bytes, DataView.#LAYOUT);
 
         const version = this._reader.version();
-        if (version !== DataView_.FORMAT_VERSION) {
+        if (version !== DataView.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
                 version,
-                supported: DataView_.FORMAT_VERSION
+                supported: DataView.FORMAT_VERSION
             });
         }
     }
@@ -508,7 +506,7 @@ class DataView_ {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes) {
-        return new TableReader(bytes, DataView_.#LAYOUT).version();
+        return new TableReader(bytes, DataView.#LAYOUT).version();
     }
 
     /**
@@ -521,22 +519,22 @@ class DataView_ {
         const string0 = fields.name;
         const strings = takeStringScratch(string0.length, 4);
         if (strings === 0) {
-            return DataView_.#serializeSized(fields);
+            return DataView.#serializeSized(fields);
         }
         const end0 = encodeScratchString(0, string0, 4);
 
-        const sizer = new TableSizer(5, DataView_.#LAYOUT);
+        const sizer = new TableSizer(5, DataView.#LAYOUT);
         const run0 = sizer.addStringRun(end0);
-        sizer.addTable(Float16Array_.ALIGNMENT);
-        Float16Array_.size(sizer, fields.item);
+        sizer.addTable(Float16Array.ALIGNMENT);
+        Float16Array.size(sizer, fields.item);
         sizer.addVector(fields.items.length);
-        sizer.addTableBytes(fields.items.length, Float16Array_.SIZE);
+        sizer.addTableBytes(fields.items.length, Float16Array.SIZE);
         sizer.addStructArray(fields.points.length, Point.SIZE, Point.ALIGNMENT);
         sizer.addFloat16Array(fields.readings.length);
 
         const writer = sizer.writer();
         if (!holdsScratchStrings(strings)) {
-            return DataView_.#serializeSized(fields);
+            return DataView.#serializeSized(fields);
         }
         const table = writer.target();
         copyScratchStrings(0, end0, table, run0);
@@ -546,14 +544,14 @@ class DataView_ {
         table[7] = run0 >>> 24;
 
         writer.reserveStringRun(end0);
-        writer.setTable(1, Float16Array_.ALIGNMENT);
-        Float16Array_.write(writer, fields.item);
+        writer.setTable(1, Float16Array.ALIGNMENT);
+        Float16Array.write(writer, fields.item);
         const items2 = writer.reserveTableVector(
             2,
             fields.items.length,
-            Float16Array_.SIZE
+            Float16Array.SIZE
         );
-        Float16Array_.writeItemsAt(writer.target(), items2, fields.items);
+        Float16Array.writeItemsAt(writer.target(), items2, fields.items);
         const items3 = writer.reserveStructArray(
             3,
             fields.points.length,
@@ -583,25 +581,25 @@ class DataView_ {
      * any of them is written.
      */
     static #serializeSized(fields, bytes) {
-        const sizer = new TableSizer(5, DataView_.#LAYOUT);
+        const sizer = new TableSizer(5, DataView.#LAYOUT);
         sizer.addString(fields.name);
-        sizer.addTable(Float16Array_.ALIGNMENT);
-        Float16Array_.size(sizer, fields.item);
+        sizer.addTable(Float16Array.ALIGNMENT);
+        Float16Array.size(sizer, fields.item);
         sizer.addVector(fields.items.length);
-        sizer.addTableBytes(fields.items.length, Float16Array_.SIZE);
+        sizer.addTableBytes(fields.items.length, Float16Array.SIZE);
         sizer.addStructArray(fields.points.length, Point.SIZE, Point.ALIGNMENT);
         sizer.addFloat16Array(fields.readings.length);
 
         const writer = sizer.writer(bytes);
         writer.setString(0, fields.name);
-        writer.setTable(1, Float16Array_.ALIGNMENT);
-        Float16Array_.write(writer, fields.item);
+        writer.setTable(1, Float16Array.ALIGNMENT);
+        Float16Array.write(writer, fields.item);
         const items2 = writer.reserveTableVector(
             2,
             fields.items.length,
-            Float16Array_.SIZE
+            Float16Array.SIZE
         );
-        Float16Array_.writeItemsAt(writer.target(), items2, fields.items);
+        Float16Array.writeItemsAt(writer.target(), items2, fields.items);
         const items3 = writer.reserveStructArray(
             3,
             fields.points.length,
@@ -641,19 +639,19 @@ class DataView_ {
             4 * fields.points.length +
             arrayRoom(fields.readings.length, 2);
         if (!(room <= bytes.length && room <= 4294967295)) {
-            return DataView_.#serializeSized(fields, bytes);
+            return DataView.#serializeSized(fields, bytes);
         }
 
-        const writer = TableWriter.forward(bytes, 5, DataView_.#LAYOUT);
+        const writer = TableWriter.forward(bytes, 5, DataView.#LAYOUT);
         writer.setString(0, fields.name);
-        writer.setTable(1, Float16Array_.ALIGNMENT);
-        Float16Array_.write(writer, fields.item);
+        writer.setTable(1, Float16Array.ALIGNMENT);
+        Float16Array.write(writer, fields.item);
         const items2 = writer.reserveTableVector(
             2,
             fields.items.length,
-            Float16Array_.SIZE
+            Float16Array.SIZE
         );
-        Float16Array_.writeItemsAt(writer.target(), items2, fields.items);
+        Float16Array.writeItemsAt(writer.target(), items2, fields.items);
         const items3 = writer.reserveStructArray(
             3,
             fields.points.length,
@@ -663,7 +661,7 @@ class DataView_ {
         Point.writeItemsAt(writer.target(), items3, fields.points);
         writer.setFloat16Array(4, fields.readings);
 
-        return writer.finish(DataView_.#LAYOUT);
+        return writer.finish(DataView.#LAYOUT);
     }
 
     /**
@@ -674,7 +672,7 @@ class DataView_ {
      * @throws {DecodeError} If the message can't be read.
      */
     static read(bytes) {
-        return new DataView_(bytes).fields();
+        return new DataView(bytes).fields();
     }
 
     /** @returns {string} */
@@ -682,9 +680,9 @@ class DataView_ {
         return this._reader.getString(this._reader.rootOffset(0));
     }
 
-    /** @returns {Float16Array_} */
+    /** @returns {Float16Array} */
     item() {
-        return new Float16Array_(this._reader, this._reader.rootOffset(1));
+        return new Float16Array(this._reader, this._reader.rootOffset(1));
     }
 
     /** @returns {Float16ArrayVector} */
@@ -697,7 +695,7 @@ class DataView_ {
         return new PointArray(this._reader, this._reader.rootOffset(3));
     }
 
-    /** @returns {Float16Array} */
+    /** @returns {globalThis.Float16Array} */
     readings() {
         return this._reader.getFloat16Array(this._reader.rootOffset(4));
     }
@@ -720,7 +718,7 @@ class DataView_ {
     fields() {
         return {
             name: this._reader.getString(this._reader.rootOffset(0)),
-            item: Float16Array_.read(this._reader, this._reader.rootOffset(1)),
+            item: Float16Array.read(this._reader, this._reader.rootOffset(1)),
             items: new Float16ArrayVector(
                 this._reader,
                 this._reader.rootOffset(2)
@@ -734,8 +732,6 @@ class DataView_ {
     }
 }
 
-export { DataView_ as DataView };
-
 /**
  * The fields of a `DataView`, to write
  *
@@ -744,5 +740,5 @@ export { DataView_ as DataView };
  * @property {Float16ArrayFields} item
  * @property {readonly Float16ArrayFields[]} items
  * @property {readonly PointFields[]} points
- * @property {ArrayLike<number> | Float16Array} readings
+ * @property {ArrayLike<number> | globalThis.Float16Array} readings
  */

@@ -28,18 +28,16 @@ import {
 } from 'tafla';
 
 /** Whether a point counts */
-export const DataView_ = /* @__PURE__ */ globalThis.Object.freeze({
+export const DataView = /* @__PURE__ */ globalThis.Object.freeze({
     Off: 0,
     On: 1
 });
 
 /**
- * A value of {@link DataView_}: one that it names, or any other `uint8`
+ * A value of {@link DataView}: one that it names, or any other `uint8`
  *
- * @typedef {number} DataView_
+ * @typedef {number} DataView
  */
-
-export { DataView_ as DataView };
 
 export class Uint8 {
     /** The byte length of a `Uint8` */
@@ -56,7 +54,7 @@ export class Uint8 {
      * Reads a `Uint8` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Uint8` does.
      */
@@ -69,7 +67,7 @@ export class Uint8 {
      * Reads the fields of a `Uint8` at `offset` in `bytes`,
      * without creating a `Uint8`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Uint8Fields}
      * @throws {DecodeError} If `bytes` end before the `Uint8` does.
@@ -85,10 +83,10 @@ export class Uint8 {
      * Writes a `Uint8`
      *
      * @param {Uint8Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Uint8.SIZE);
+        const bytes = new globalThis.Uint8Array(Uint8.SIZE);
         Uint8.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -98,10 +96,10 @@ export class Uint8 {
      * Writes `Uint8`s one after another, as an array of them holds them
      *
      * @param {readonly Uint8Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Uint8.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint8.write(writer, fields);
@@ -125,7 +123,7 @@ export class Uint8 {
     /**
      * Writes a `Uint8` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Uint8Fields} fields
      * @returns {void}
@@ -140,7 +138,7 @@ export class Uint8 {
      * Writes a `Uint8` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Uint8Fields} fields
      * @returns {void}
@@ -157,7 +155,7 @@ export class Uint8 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Uint8Fields[]} items
      * @returns {void}
@@ -185,7 +183,7 @@ export class Uint8 {
         return this._x;
     }
 
-    /** @returns {DataView_} */
+    /** @returns {DataView} */
     mode() {
         return this._mode;
     }
@@ -196,7 +194,7 @@ export class Uint8 {
  *
  * @typedef {object} Uint8Fields
  * @property {number} x
- * @property {DataView_} mode
+ * @property {DataView} mode
  */
 
 /**
@@ -205,7 +203,7 @@ export class Uint8 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint8Array_ {
+export class Uint8Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -249,7 +247,7 @@ class Uint8Array_ {
      * Reads `mode` of struct `index`, without reading the others
      *
      * @param {number} index
-     * @returns {DataView_}
+     * @returns {DataView}
      * @throws {DecodeError} If the array has no struct `index`.
      */
     mode(index) {
@@ -277,8 +275,6 @@ class Uint8Array_ {
     }
 }
 
-export { Uint8Array_ as Uint8Array };
-
 export class Uint16 {
     /** The byte length of a `Uint16` */
     static SIZE = 2;
@@ -294,7 +290,7 @@ export class Uint16 {
      * Reads a `Uint16` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Uint16` does.
      */
@@ -306,7 +302,7 @@ export class Uint16 {
      * Reads the fields of a `Uint16` at `offset` in `bytes`,
      * without creating a `Uint16`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Uint16Fields}
      * @throws {DecodeError} If `bytes` end before the `Uint16` does.
@@ -321,10 +317,10 @@ export class Uint16 {
      * Writes a `Uint16`
      *
      * @param {Uint16Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Uint16.SIZE);
+        const bytes = new globalThis.Uint8Array(Uint16.SIZE);
         Uint16.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -334,10 +330,10 @@ export class Uint16 {
      * Writes `Uint16`s one after another, as an array of them holds them
      *
      * @param {readonly Uint16Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Uint16.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint16.write(writer, fields);
@@ -360,7 +356,7 @@ export class Uint16 {
     /**
      * Writes a `Uint16` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Uint16Fields} fields
      * @returns {void}
@@ -374,7 +370,7 @@ export class Uint16 {
      * Writes a `Uint16` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Uint16Fields} fields
      * @returns {void}
@@ -390,7 +386,7 @@ export class Uint16 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Uint16Fields[]} items
      * @returns {void}
@@ -432,7 +428,7 @@ export class Uint16 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint16Array_ {
+export class Uint16Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -492,8 +488,6 @@ class Uint16Array_ {
     }
 }
 
-export { Uint16Array_ as Uint16Array };
-
 export class Uint32 {
     /** The byte length of a `Uint32` */
     static SIZE = 4;
@@ -509,7 +503,7 @@ export class Uint32 {
      * Reads a `Uint32` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Uint32` does.
      */
@@ -521,7 +515,7 @@ export class Uint32 {
      * Reads the fields of a `Uint32` at `offset` in `bytes`,
      * without creating a `Uint32`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Uint32Fields}
      * @throws {DecodeError} If `bytes` end before the `Uint32` does.
@@ -536,10 +530,10 @@ export class Uint32 {
      * Writes a `Uint32`
      *
      * @param {Uint32Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Uint32.SIZE);
+        const bytes = new globalThis.Uint8Array(Uint32.SIZE);
         Uint32.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -549,10 +543,10 @@ export class Uint32 {
      * Writes `Uint32`s one after another, as an array of them holds them
      *
      * @param {readonly Uint32Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Uint32.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Uint32.write(writer, fields);
@@ -575,7 +569,7 @@ export class Uint32 {
     /**
      * Writes a `Uint32` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Uint32Fields} fields
      * @returns {void}
@@ -589,7 +583,7 @@ export class Uint32 {
      * Writes a `Uint32` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Uint32Fields} fields
      * @returns {void}
@@ -605,7 +599,7 @@ export class Uint32 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Uint32Fields[]} items
      * @returns {void}
@@ -647,7 +641,7 @@ export class Uint32 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Uint32Array_ {
+export class Uint32Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -707,8 +701,6 @@ class Uint32Array_ {
     }
 }
 
-export { Uint32Array_ as Uint32Array };
-
 export class BigInt64 {
     /** The byte length of a `BigInt64` */
     static SIZE = 8;
@@ -724,7 +716,7 @@ export class BigInt64 {
      * Reads a `BigInt64` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
      */
@@ -736,7 +728,7 @@ export class BigInt64 {
      * Reads the fields of a `BigInt64` at `offset` in `bytes`,
      * without creating a `BigInt64`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {BigInt64Fields}
      * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
@@ -751,10 +743,10 @@ export class BigInt64 {
      * Writes a `BigInt64`
      *
      * @param {BigInt64Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(BigInt64.SIZE);
+        const bytes = new globalThis.Uint8Array(BigInt64.SIZE);
         BigInt64.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -764,10 +756,10 @@ export class BigInt64 {
      * Writes `BigInt64`s one after another, as an array of them holds them
      *
      * @param {readonly BigInt64Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * BigInt64.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             BigInt64.write(writer, fields);
@@ -790,7 +782,7 @@ export class BigInt64 {
     /**
      * Writes a `BigInt64` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {BigInt64Fields} fields
      * @returns {void}
@@ -804,7 +796,7 @@ export class BigInt64 {
      * Writes a `BigInt64` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {BigInt64Fields} fields
      * @returns {void}
@@ -820,7 +812,7 @@ export class BigInt64 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly BigInt64Fields[]} items
      * @returns {void}
@@ -862,7 +854,7 @@ export class BigInt64 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class BigInt64Array_ {
+export class BigInt64Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -922,8 +914,6 @@ class BigInt64Array_ {
     }
 }
 
-export { BigInt64Array_ as BigInt64Array };
-
 export class BigUint64 {
     /** The byte length of a `BigUint64` */
     static SIZE = 8;
@@ -939,7 +929,7 @@ export class BigUint64 {
      * Reads a `BigUint64` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
      */
@@ -951,7 +941,7 @@ export class BigUint64 {
      * Reads the fields of a `BigUint64` at `offset` in `bytes`,
      * without creating a `BigUint64`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {BigUint64Fields}
      * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
@@ -966,10 +956,10 @@ export class BigUint64 {
      * Writes a `BigUint64`
      *
      * @param {BigUint64Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(BigUint64.SIZE);
+        const bytes = new globalThis.Uint8Array(BigUint64.SIZE);
         BigUint64.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -979,10 +969,10 @@ export class BigUint64 {
      * Writes `BigUint64`s one after another, as an array of them holds them
      *
      * @param {readonly BigUint64Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * BigUint64.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             BigUint64.write(writer, fields);
@@ -1005,7 +995,7 @@ export class BigUint64 {
     /**
      * Writes a `BigUint64` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {BigUint64Fields} fields
      * @returns {void}
@@ -1019,7 +1009,7 @@ export class BigUint64 {
      * Writes a `BigUint64` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {BigUint64Fields} fields
      * @returns {void}
@@ -1035,7 +1025,7 @@ export class BigUint64 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly BigUint64Fields[]} items
      * @returns {void}
@@ -1077,7 +1067,7 @@ export class BigUint64 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class BigUint64Array_ {
+export class BigUint64Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -1139,8 +1129,6 @@ class BigUint64Array_ {
     }
 }
 
-export { BigUint64Array_ as BigUint64Array };
-
 export class Float16 {
     /** The byte length of a `Float16` */
     static SIZE = 2;
@@ -1156,7 +1144,7 @@ export class Float16 {
      * Reads a `Float16` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Float16` does.
      */
@@ -1168,7 +1156,7 @@ export class Float16 {
      * Reads the fields of a `Float16` at `offset` in `bytes`,
      * without creating a `Float16`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Float16Fields}
      * @throws {DecodeError} If `bytes` end before the `Float16` does.
@@ -1183,10 +1171,10 @@ export class Float16 {
      * Writes a `Float16`
      *
      * @param {Float16Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Float16.SIZE);
+        const bytes = new globalThis.Uint8Array(Float16.SIZE);
         Float16.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -1196,10 +1184,10 @@ export class Float16 {
      * Writes `Float16`s one after another, as an array of them holds them
      *
      * @param {readonly Float16Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Float16.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Float16.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float16.write(writer, fields);
@@ -1222,7 +1210,7 @@ export class Float16 {
     /**
      * Writes a `Float16` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Float16Fields} fields
      * @returns {void}
@@ -1236,7 +1224,7 @@ export class Float16 {
      * Writes a `Float16` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Float16Fields} fields
      * @returns {void}
@@ -1252,7 +1240,7 @@ export class Float16 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Float16Fields[]} items
      * @returns {void}
@@ -1294,7 +1282,7 @@ export class Float16 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float16Array_ {
+export class Float16Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -1354,8 +1342,6 @@ class Float16Array_ {
     }
 }
 
-export { Float16Array_ as Float16Array };
-
 export class Float32 {
     /** The byte length of a `Float32` */
     static SIZE = 4;
@@ -1371,7 +1357,7 @@ export class Float32 {
      * Reads a `Float32` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Float32` does.
      */
@@ -1383,7 +1369,7 @@ export class Float32 {
      * Reads the fields of a `Float32` at `offset` in `bytes`,
      * without creating a `Float32`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Float32Fields}
      * @throws {DecodeError} If `bytes` end before the `Float32` does.
@@ -1398,10 +1384,10 @@ export class Float32 {
      * Writes a `Float32`
      *
      * @param {Float32Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Float32.SIZE);
+        const bytes = new globalThis.Uint8Array(Float32.SIZE);
         Float32.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -1411,10 +1397,10 @@ export class Float32 {
      * Writes `Float32`s one after another, as an array of them holds them
      *
      * @param {readonly Float32Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Float32.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float32.write(writer, fields);
@@ -1437,7 +1423,7 @@ export class Float32 {
     /**
      * Writes a `Float32` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Float32Fields} fields
      * @returns {void}
@@ -1451,7 +1437,7 @@ export class Float32 {
      * Writes a `Float32` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Float32Fields} fields
      * @returns {void}
@@ -1467,7 +1453,7 @@ export class Float32 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Float32Fields[]} items
      * @returns {void}
@@ -1509,7 +1495,7 @@ export class Float32 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float32Array_ {
+export class Float32Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -1569,8 +1555,6 @@ class Float32Array_ {
     }
 }
 
-export { Float32Array_ as Float32Array };
-
 export class Float64 {
     /** The byte length of a `Float64` */
     static SIZE = 8;
@@ -1586,7 +1570,7 @@ export class Float64 {
      * Reads a `Float64` at `offset` in `bytes`, eagerly, so that it
      * doesn't keep them alive
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @throws {DecodeError} If `bytes` end before the `Float64` does.
      */
@@ -1598,7 +1582,7 @@ export class Float64 {
      * Reads the fields of a `Float64` at `offset` in `bytes`,
      * without creating a `Float64`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} [offset]
      * @returns {Float64Fields}
      * @throws {DecodeError} If `bytes` end before the `Float64` does.
@@ -1613,10 +1597,10 @@ export class Float64 {
      * Writes a `Float64`
      *
      * @param {Float64Fields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
-        const bytes = new Uint8Array(Float64.SIZE);
+        const bytes = new globalThis.Uint8Array(Float64.SIZE);
         Float64.writeAt(bytes, 0, fields);
 
         return bytes;
@@ -1626,10 +1610,10 @@ export class Float64 {
      * Writes `Float64`s one after another, as an array of them holds them
      *
      * @param {readonly Float64Fields[]} items
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
-        const bytes = new Uint8Array(items.length * Float64.SIZE);
+        const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Float64.write(writer, fields);
@@ -1652,7 +1636,7 @@ export class Float64 {
     /**
      * Writes a `Float64` at `offset` in `bytes`
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {Float64Fields} fields
      * @returns {void}
@@ -1666,7 +1650,7 @@ export class Float64 {
      * Writes a `Float64` at `offset` in `view`, as `writeAt()` writes it
      * into bytes
      *
-     * @param {DataView} view
+     * @param {globalThis.DataView} view
      * @param {number} offset
      * @param {Float64Fields} fields
      * @returns {void}
@@ -1682,7 +1666,7 @@ export class Float64 {
      * runtime's write functions, and a longer one through a `DataView`, which
      * writes each scalar faster but takes longer to create.
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @param {number} offset
      * @param {readonly Float64Fields[]} items
      * @returns {void}
@@ -1724,7 +1708,7 @@ export class Float64 {
  * Its getters take a struct's index, an integer, which they check only by
  * reading within the array's bytes.
  */
-class Float64Array_ {
+export class Float64Array {
     /**
      * Views the array at `position`, as its parent's getter finds it
      *
@@ -1784,13 +1768,11 @@ class Float64Array_ {
     }
 }
 
-export { Float64Array_ as Float64Array };
-
 /** An array of each struct */
 export class Structs {
     static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
-    /** @param {Uint8Array} bytes */
+    /** @param {globalThis.Uint8Array} bytes */
     constructor(bytes) {
         this._reader = new TableReader(bytes, Structs.#LAYOUT);
     }
@@ -1799,7 +1781,7 @@ export class Structs {
      * Writes a `Structs` with every field
      *
      * @param {StructsFields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
         const sizer = new TableSizer(9, Structs.#LAYOUT);
@@ -1915,8 +1897,8 @@ export class Structs {
      * values each time.
      *
      * @param {StructsFields} fields
-     * @param {Uint8Array} bytes
-     * @returns {Uint8Array}
+     * @param {globalThis.Uint8Array} bytes
+     * @returns {globalThis.Uint8Array}
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
@@ -2005,8 +1987,8 @@ export class Structs {
      * lengths, so their getters run once more
      *
      * @param {StructsFields} fields
-     * @param {Uint8Array} bytes
-     * @returns {Uint8Array}
+     * @param {globalThis.Uint8Array} bytes
+     * @returns {globalThis.Uint8Array}
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
@@ -2115,7 +2097,7 @@ export class Structs {
     /**
      * Reads every field, as `fields()` does, in one call
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @returns {StructsFields}
      * @throws {DecodeError} If the message can't be read.
      */
@@ -2123,47 +2105,47 @@ export class Structs {
         return new Structs(bytes).fields();
     }
 
-    /** @returns {Uint8Array_} */
+    /** @returns {Uint8Array} */
     uint8() {
-        return new Uint8Array_(this._reader, this._reader.rootOffset(0));
+        return new Uint8Array(this._reader, this._reader.rootOffset(0));
     }
 
-    /** @returns {Uint16Array_} */
+    /** @returns {Uint16Array} */
     uint16() {
-        return new Uint16Array_(this._reader, this._reader.rootOffset(1));
+        return new Uint16Array(this._reader, this._reader.rootOffset(1));
     }
 
-    /** @returns {Uint32Array_} */
+    /** @returns {Uint32Array} */
     uint32() {
-        return new Uint32Array_(this._reader, this._reader.rootOffset(2));
+        return new Uint32Array(this._reader, this._reader.rootOffset(2));
     }
 
-    /** @returns {BigInt64Array_} */
+    /** @returns {BigInt64Array} */
     int64() {
-        return new BigInt64Array_(this._reader, this._reader.rootOffset(3));
+        return new BigInt64Array(this._reader, this._reader.rootOffset(3));
     }
 
-    /** @returns {BigUint64Array_} */
+    /** @returns {BigUint64Array} */
     uint64() {
-        return new BigUint64Array_(this._reader, this._reader.rootOffset(4));
+        return new BigUint64Array(this._reader, this._reader.rootOffset(4));
     }
 
-    /** @returns {Float16Array_} */
+    /** @returns {Float16Array} */
     float16() {
-        return new Float16Array_(this._reader, this._reader.rootOffset(5));
+        return new Float16Array(this._reader, this._reader.rootOffset(5));
     }
 
-    /** @returns {Float32Array_} */
+    /** @returns {Float32Array} */
     float32() {
-        return new Float32Array_(this._reader, this._reader.rootOffset(6));
+        return new Float32Array(this._reader, this._reader.rootOffset(6));
     }
 
-    /** @returns {Float64Array_} */
+    /** @returns {Float64Array} */
     float64() {
-        return new Float64Array_(this._reader, this._reader.rootOffset(7));
+        return new Float64Array(this._reader, this._reader.rootOffset(7));
     }
 
-    /** @returns {DataView_} */
+    /** @returns {DataView} */
     mode() {
         return this._reader.getUint8(this._reader.rootOffset(8));
     }
@@ -2176,35 +2158,35 @@ export class Structs {
      */
     fields() {
         return {
-            uint8: new Uint8Array_(
+            uint8: new Uint8Array(
                 this._reader,
                 this._reader.rootOffset(0)
             ).fields(),
-            uint16: new Uint16Array_(
+            uint16: new Uint16Array(
                 this._reader,
                 this._reader.rootOffset(1)
             ).fields(),
-            uint32: new Uint32Array_(
+            uint32: new Uint32Array(
                 this._reader,
                 this._reader.rootOffset(2)
             ).fields(),
-            int64: new BigInt64Array_(
+            int64: new BigInt64Array(
                 this._reader,
                 this._reader.rootOffset(3)
             ).fields(),
-            uint64: new BigUint64Array_(
+            uint64: new BigUint64Array(
                 this._reader,
                 this._reader.rootOffset(4)
             ).fields(),
-            float16: new Float16Array_(
+            float16: new Float16Array(
                 this._reader,
                 this._reader.rootOffset(5)
             ).fields(),
-            float32: new Float32Array_(
+            float32: new Float32Array(
                 this._reader,
                 this._reader.rootOffset(6)
             ).fields(),
-            float64: new Float64Array_(
+            float64: new Float64Array(
                 this._reader,
                 this._reader.rootOffset(7)
             ).fields(),
@@ -2225,14 +2207,14 @@ export class Structs {
  * @property {readonly Float16Fields[]} float16
  * @property {readonly Float32Fields[]} float32
  * @property {readonly Float64Fields[]} float64
- * @property {DataView_} mode
+ * @property {DataView} mode
  */
 
 /** An array of each struct's scalar */
 export class Scalars {
     static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
-    /** @param {Uint8Array} bytes */
+    /** @param {globalThis.Uint8Array} bytes */
     constructor(bytes) {
         this._reader = new TableReader(bytes, Scalars.#LAYOUT);
     }
@@ -2241,7 +2223,7 @@ export class Scalars {
      * Writes a `Scalars` with every field
      *
      * @param {ScalarsFields} fields
-     * @returns {Uint8Array}
+     * @returns {globalThis.Uint8Array}
      */
     static serialize(fields) {
         const sizer = new TableSizer(9, Scalars.#LAYOUT);
@@ -2281,8 +2263,8 @@ export class Scalars {
      * values each time.
      *
      * @param {ScalarsFields} fields
-     * @param {Uint8Array} bytes
-     * @returns {Uint8Array}
+     * @param {globalThis.Uint8Array} bytes
+     * @returns {globalThis.Uint8Array}
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
@@ -2324,8 +2306,8 @@ export class Scalars {
      * lengths, so their getters run once more
      *
      * @param {ScalarsFields} fields
-     * @param {Uint8Array} bytes
-     * @returns {Uint8Array}
+     * @param {globalThis.Uint8Array} bytes
+     * @returns {globalThis.Uint8Array}
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
@@ -2358,7 +2340,7 @@ export class Scalars {
     /**
      * Reads every field, as `fields()` does, in one call
      *
-     * @param {Uint8Array} bytes
+     * @param {globalThis.Uint8Array} bytes
      * @returns {ScalarsFields}
      * @throws {DecodeError} If the message can't be read.
      */
@@ -2366,12 +2348,12 @@ export class Scalars {
         return new Scalars(bytes).fields();
     }
 
-    /** @returns {Uint8Array} */
+    /** @returns {globalThis.Uint8Array} */
     uint8() {
         return this._reader.getUint8Array(this._reader.rootOffset(0));
     }
 
-    /** @returns {Uint16Array} */
+    /** @returns {globalThis.Uint16Array} */
     uint16() {
         return this._reader.getUint16Array(this._reader.rootOffset(1));
     }
@@ -2385,7 +2367,7 @@ export class Scalars {
         return new views.Uint16View(this._reader, this._reader.rootOffset(1));
     }
 
-    /** @returns {Uint32Array} */
+    /** @returns {globalThis.Uint32Array} */
     uint32() {
         return this._reader.getUint32Array(this._reader.rootOffset(2));
     }
@@ -2399,7 +2381,7 @@ export class Scalars {
         return new views.Uint32View(this._reader, this._reader.rootOffset(2));
     }
 
-    /** @returns {BigInt64Array} */
+    /** @returns {globalThis.BigInt64Array} */
     int64() {
         return this._reader.getInt64Array(this._reader.rootOffset(3));
     }
@@ -2413,7 +2395,7 @@ export class Scalars {
         return new views.Int64View(this._reader, this._reader.rootOffset(3));
     }
 
-    /** @returns {BigUint64Array} */
+    /** @returns {globalThis.BigUint64Array} */
     uint64() {
         return this._reader.getUint64Array(this._reader.rootOffset(4));
     }
@@ -2427,7 +2409,7 @@ export class Scalars {
         return new views.Uint64View(this._reader, this._reader.rootOffset(4));
     }
 
-    /** @returns {Float16Array} */
+    /** @returns {globalThis.Float16Array} */
     float16() {
         return this._reader.getFloat16Array(this._reader.rootOffset(5));
     }
@@ -2441,7 +2423,7 @@ export class Scalars {
         return new views.Float16View(this._reader, this._reader.rootOffset(5));
     }
 
-    /** @returns {Float32Array} */
+    /** @returns {globalThis.Float32Array} */
     float32() {
         return this._reader.getFloat32Array(this._reader.rootOffset(6));
     }
@@ -2455,7 +2437,7 @@ export class Scalars {
         return new views.Float32View(this._reader, this._reader.rootOffset(6));
     }
 
-    /** @returns {Float64Array} */
+    /** @returns {globalThis.Float64Array} */
     float64() {
         return this._reader.getFloat64Array(this._reader.rootOffset(7));
     }
@@ -2469,7 +2451,7 @@ export class Scalars {
         return new views.Float64View(this._reader, this._reader.rootOffset(7));
     }
 
-    /** @returns {Uint8Array} */
+    /** @returns {globalThis.Uint8Array} */
     modes() {
         return this._reader.getUint8Array(this._reader.rootOffset(8));
     }
@@ -2499,13 +2481,13 @@ export class Scalars {
  * The fields of a `Scalars`, to write
  *
  * @typedef {object} ScalarsFields
- * @property {ArrayLike<number> | Uint8Array} uint8
- * @property {ArrayLike<number> | Uint16Array} uint16
- * @property {ArrayLike<number> | Uint32Array} uint32
- * @property {ArrayLike<bigint> | BigInt64Array} int64
- * @property {ArrayLike<bigint> | BigUint64Array} uint64
- * @property {ArrayLike<number> | Float16Array} float16
- * @property {ArrayLike<number> | Float32Array} float32
- * @property {ArrayLike<number> | Float64Array} float64
- * @property {ArrayLike<DataView_> | Uint8Array} modes
+ * @property {ArrayLike<number> | globalThis.Uint8Array} uint8
+ * @property {ArrayLike<number> | globalThis.Uint16Array} uint16
+ * @property {ArrayLike<number> | globalThis.Uint32Array} uint32
+ * @property {ArrayLike<bigint> | globalThis.BigInt64Array} int64
+ * @property {ArrayLike<bigint> | globalThis.BigUint64Array} uint64
+ * @property {ArrayLike<number> | globalThis.Float16Array} float16
+ * @property {ArrayLike<number> | globalThis.Float32Array} float32
+ * @property {ArrayLike<number> | globalThis.Float64Array} float64
+ * @property {ArrayLike<DataView> | globalThis.Uint8Array} modes
  */

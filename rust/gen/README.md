@@ -744,11 +744,9 @@ target's generator lists them; other targets keep the name.
 
 A schema may name a declaration `DataView` or `Float16Array`, or a struct
 after a typed array, such as `Uint8`, whose array's view is a `Uint8Array`. In
-TypeScript and JavaScript, whose generated code refers to those built-ins,
-the module declares such a class or enum with a `_` after its name and
-exports it as the schema has it, so `import { Uint8Array } from './points.ts'`
-imports the view. JavaScript exports an enum's type only with an object of its
-name, so an enum is exported by its name with the `_` too, in both languages.
+TypeScript and JavaScript, the module declares and exports such a class or
+enum by its name, and refers to the built-in that it hides through
+`globalThis`, as `globalThis.Uint8Array`.
 
 Each target's code is formatted as its formatter in this repository leaves
 it: oxfmt for TypeScript and JavaScript, Ruff for Python, rustfmt for Rust,

@@ -350,7 +350,7 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 9] = [
     },
     // The TypeScript runtime's tests type-check and run this code, whose
     // schemas' names would hide built-ins of JavaScript. The JavaScript is
-    // kept too, since its JSDoc exports the types of enums in its own way.
+    // kept too, since only its JSDoc names some of them.
     BenchmarkSchema {
         schema: "typescript/core/test/built-ins/nested.tafla",
         suites: &[

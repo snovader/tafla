@@ -219,21 +219,17 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
 /// Whatever the generated TypeScript refers to, a global such as `DataView`
 /// or a name that it imports, a schema's name can't hide it: the checker
 /// rejects a schema that would have the module declare that name, or the
-/// module declares it by another name and exports it as the schema has it.
-/// The JavaScript refers to the same names, as `typescript/gen`'s tests
-/// check, but for those of its `JSDoc`.
+/// module refers to the built-in through `globalThis`, and is otherwise the
+/// one that any other name gives. The JavaScript refers to the same names,
+/// those of its `JSDoc` included.
 #[test]
 fn a_schemas_names_cant_hide_what_the_generated_typescript_refers_to() {
     let mut names = BTreeSet::new();
     for schema in example_schemas() {
-        let files = compile(
-            &schema.file_name,
+        names.extend(referred_names(&module_of(
             &schema.source,
             Target::TypeScript,
-            &Options::default(),
-        )
-        .unwrap();
-        names.extend(referred_names(&files[0].contents));
+        )));
     }
     // A global that the code constructs, globals that only its types name,
     // and a class of the runtime
@@ -247,51 +243,133 @@ fn a_schemas_names_cant_hide_what_the_generated_typescript_refers_to() {
         assert!(names.contains(name), "{name} in {names:?}");
     }
 
+    let mut accepted = BTreeSet::new();
     for name in &names {
-        for source in schemas_declaring(name) {
+        for (declared, keyword) in declarations_of(name) {
+            let source = schema_declaring(declared, keyword);
+            if let Err(diagnostics) = parse(&source) {
+                assert!(
+                    diagnostics.iter().all(|diagnostic| diagnostic
+                        .message
+                        .ends_with("clashes with a name of the generated code")),
+                    "{source}: {diagnostics:?}"
+                );
+                continue;
+            }
+            accepted.insert(name.as_str());
+
+            // As long as the name, so that comments wrap alike
+            let other = format!("Z{}", &declared[1..]);
+            let other_source = schema_declaring(&other, keyword);
             for target in [Target::TypeScript, Target::JavaScript] {
-                match compile("names.tafla", &source, target, &Options::default()) {
-                    Ok(files) => assert!(
-                        files[0]
-                            .contents
-                            .contains(&format!("\nexport {{ {name}_ as {name} }};\n")),
-                        "{target:?} hides `{name}`:\n{source}\n{}",
-                        files[0].contents
-                    ),
-                    Err(diagnostics) => assert!(
-                        diagnostics.iter().all(|diagnostic| diagnostic
-                            .message
-                            .ends_with("clashes with a name of the generated code")),
-                        "{source}: {diagnostics:?}"
-                    ),
+                let module = module_of(&other_source, target);
+                if target == Target::TypeScript {
+                    assert!(referred_names(&module).contains(name), "{name}: {module}");
                 }
+
+                let expected = qualified(&module, name).replace(&other, declared);
+                let actual = module_of(&source, target);
+                assert_eq!(
+                    without_whitespace(&actual),
+                    without_whitespace(&expected),
+                    "{target:?} hides `{name}`:\n{actual}"
+                );
             }
         }
     }
+    for name in ["Uint8Array", "DataView", "Float16Array"] {
+        assert!(accepted.contains(name), "{name} in {accepted:?}");
+    }
 }
 
-/// A schema for each way to have a TypeScript module declare `name`: as each
-/// kind of declaration, and as the names that the code derives from one
-fn schemas_declaring(name: &str) -> Vec<String> {
-    let mut schemas = vec![
-        format!("message {name} {{ x: uint8; }}"),
-        format!("table {name} {{ x: uint8; }}"),
-        format!("struct {name} {{ x: uint8; }}"),
-        format!("enum {name}: uint8 {{ first = 0; }}"),
-    ];
+/// The module that `source` generates for `target`
+fn module_of(source: &str, target: Target) -> String {
+    let files = compile("names.tafla", source, target, &Options::default()).unwrap();
+
+    files[0].contents.clone()
+}
+
+/// The declarations that have a TypeScript module declare `name`: one of each
+/// kind that has the name itself, and those whose items' view or fields' type
+/// the code gives that name
+fn declarations_of(name: &str) -> Vec<(&str, &'static str)> {
+    let mut declarations: Vec<_> = ["message", "table", "struct", "enum"]
+        .map(|keyword| (name, keyword))
+        .to_vec();
     for (suffix, keyword) in [
         ("Array", "struct"),
         ("Vector", "table"),
         ("Fields", "struct"),
     ] {
         if let Some(item) = name.strip_suffix(suffix).filter(|item| !item.is_empty()) {
-            schemas.push(format!(
-                "{keyword} {item} {{ x: uint8; }} message Root {{ items: [{item}]; }}"
-            ));
+            declarations.push((item, keyword));
         }
     }
 
-    schemas
+    declarations
+}
+
+/// A schema that declares `name`, holds it wherever its kind can be held, and
+/// has the generated code refer to every built-in that it can: from arrays of
+/// each scalar, and from messages written field by field, with strings and
+/// without, and whole
+fn schema_declaring(name: &str, keyword: &str) -> String {
+    let (declaration, fields) = match keyword {
+        "message" => (format!("message {name} {{ x: uint8; }}"), String::new()),
+        "enum" => (
+            format!("enum {name}: uint8 {{ first = 0; }}"),
+            format!("item: {name}; items: [{name}];"),
+        ),
+        _ => (
+            format!("{keyword} {name} {{ x: uint8; }}"),
+            format!("item: {name}; items: [{name}];"),
+        ),
+    };
+    let arrays = [
+        "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float16",
+        "float32", "float64",
+    ]
+    .map(|scalar| format!("{scalar}s: [{scalar}];"))
+    .join(" ");
+
+    format!(
+        "{declaration}
+        struct Point {{ x: float32; }}
+        table Pair {{ x: float32; }}
+        message Root {{ {arrays} points: [Point]; pair: Pair; name: string; names: [string]; {fields} }}
+        message Whole (version: 1) {{ id: uint32; name: string; }}
+        message Numbers {{ numbers: [uint8]; }}"
+    )
+}
+
+/// `module` with each reference to the built-in `name` through `globalThis`,
+/// but for its mentions in prose, in backticks
+fn qualified(module: &str, name: &str) -> String {
+    let mut result = String::new();
+    let mut rest = module;
+    while let Some(start) = rest.find(name) {
+        let (before, found) = rest.split_at(start);
+        let after = &found[name.len()..];
+        result.push_str(before);
+        if !before.ends_with(|character| is_word(character) || ".`".contains(character))
+            && !after.starts_with(is_word)
+        {
+            result.push_str("globalThis.");
+        }
+        result.push_str(name);
+        rest = after;
+    }
+    result.push_str(rest);
+
+    result
+}
+
+fn without_whitespace(code: &str) -> String {
+    code.split_whitespace().collect()
+}
+
+const fn is_word(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
 }
 
 /// The names that a TypeScript module refers to without declaring them and
@@ -299,7 +377,6 @@ fn schemas_declaring(name: &str) -> Vec<String> {
 /// globals, and what it imports. Members, which follow a `.` or a `#`, and
 /// the keys of an enum's object can't be hidden.
 fn referred_names(module: &str) -> BTreeSet<String> {
-    let is_word = |character: char| character.is_ascii_alphanumeric() || "_$".contains(character);
     let mut declared = BTreeSet::new();
     let mut referred = BTreeSet::new();
 

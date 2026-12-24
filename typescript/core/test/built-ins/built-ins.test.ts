@@ -10,10 +10,10 @@ import * as viewsTypeScript from './generated/views/typescript/views.ts';
 
 // The code generated from schemas whose names, or the names of whose arrays'
 // views, are those of built-ins that the code refers to, such as
-// `Uint8Array`. A module declares such a class or enum by another name, so
-// that the built-in keeps its own, and exports it as the schema names it.
-// The type checker checks the code, and that the names it exports are types
-// too, in both languages.
+// `Uint8Array`. Such a module refers to the built-in through `globalThis`, so
+// that its own class or enum of that name doesn't hide it. The type checker
+// checks the code, and that the names it exports are types too, in both
+// languages.
 
 /** Enough items that they're written through a built-in `DataView` */
 const COUNT = 100;
