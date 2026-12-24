@@ -839,7 +839,7 @@ export class Page {
             }
         }
 
-        return room <= 255 ? room : Infinity;
+        return room <= 255 ? room : 1 / 0;
     }
 
     values(): Float64Array {

@@ -1512,8 +1512,10 @@ impl Generator<'_> {
             self.room_loops(writer, definition);
             writer.blank();
             if check {
+                // A schema can declare Infinity. Use the same numeric
+                // expression that bundlers emit for the unshadowed global.
                 writer.line(format!(
-                    "return room <= {} ? room : Infinity;",
+                    "return room <= {} ? room : 1 / 0;",
                     max_length(width)
                 ));
             } else {
