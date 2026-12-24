@@ -145,8 +145,8 @@ it('should copy each struct written into a slice of a Node Buffer', () => {
     const second = writer.bytes();
     bytes.fill(0);
 
-    expect([...first]).toStrictEqual([1, 2]);
-    expect([...second]).toStrictEqual([3, 4]);
+    expect(first).toStrictEqual(Uint8Array.of(1, 2));
+    expect(second).toStrictEqual(Uint8Array.of(3, 4));
 });
 
 it.prop([fc.array(FIELD_PAIRS, { minLength: 1, maxLength: 8 })])(
