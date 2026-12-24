@@ -81,6 +81,10 @@ const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
 /** The longest that an array can be, 2^32 - 1 */
 const MAX_ARRAY_LENGTH = 0xffff_ffff;
 
+// A written builder rejects every setter before it can store a record.
+// Replacing the array leaves it intact for a write already in progress.
+const NO_RECORDS: unknown[] = [];
+
 /**
  * The fields of a table that a {@link TableBuilder} records in place, which
  * its `setTableInPlace()` and `setVectorInPlace()` give to `fill`: the
@@ -882,7 +886,7 @@ export class TableBuilder {
         const bytes = writer.bytes();
 
         // Release the values, which may be large arrays
-        this._records = [];
+        this._records = NO_RECORDS;
         this._written = bytes;
 
         return bytes;

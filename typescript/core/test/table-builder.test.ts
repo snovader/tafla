@@ -680,6 +680,32 @@ describe('builders written at the same time', () => {
         );
     });
 
+    it('should finish a write when an array element reads the same table', () => {
+        const builder = new TableBuilder(2);
+        let reading = false;
+        let nested: Uint8Array | undefined;
+        builder.setUint16Array({
+            length: 1,
+            get 0(): number {
+                if (!reading) {
+                    reading = true;
+                    nested = builder.bytes();
+                }
+                return 42;
+            }
+        });
+        builder.setString('after');
+
+        const expected = writeTable(
+            tableOf([
+                { type: 'uint16[]', value: [42] },
+                { type: 'string', value: 'after' }
+            ])
+        );
+        expect(builder.bytes()).toStrictEqual(expected);
+        expect(nested).toStrictEqual(expected);
+    });
+
     // Numbers and elements whose conversion makes and writes other builders,
     // whenever the builder reads them
     it('should write tables whose values make and write other builders as they are read', () => {
