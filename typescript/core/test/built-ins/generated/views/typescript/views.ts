@@ -87,17 +87,22 @@ export class Uint8 {
     static serializeArray(
         items: readonly Uint8Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 16) {
+            return serializeLongUint8(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint8.write(writer, fields);
+            Uint8.writeAt(bytes, offset, fields);
+            offset += Uint8.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Uint8` at the writer's position */
-    static write(writer: StructWriter, fields: Uint8Fields): void {
+    static write(this: void, writer: StructWriter, fields: Uint8Fields): void {
         writer.setUint8(fields.x);
         writer.setUint8(fields.mode);
     }
@@ -167,6 +172,19 @@ export class Uint8 {
     mode(): DataView {
         return this._mode;
     }
+}
+
+function serializeLongUint8(
+    items: readonly Uint8Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint8.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Uint8`, to write */
@@ -287,17 +305,22 @@ export class Uint16 {
     static serializeArray(
         items: readonly Uint16Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 16) {
+            return serializeLongUint16(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint16.write(writer, fields);
+            Uint16.writeAt(bytes, offset, fields);
+            offset += Uint16.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Uint16` at the writer's position */
-    static write(writer: StructWriter, fields: Uint16Fields): void {
+    static write(this: void, writer: StructWriter, fields: Uint16Fields): void {
         writer.setUint16(fields.x);
     }
 
@@ -360,6 +383,19 @@ export class Uint16 {
     x(): number {
         return this._x;
     }
+}
+
+function serializeLongUint16(
+    items: readonly Uint16Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint16.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Uint16`, to write */
@@ -469,17 +505,22 @@ export class Uint32 {
     static serializeArray(
         items: readonly Uint32Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 16) {
+            return serializeLongUint32(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint32.write(writer, fields);
+            Uint32.writeAt(bytes, offset, fields);
+            offset += Uint32.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Uint32` at the writer's position */
-    static write(writer: StructWriter, fields: Uint32Fields): void {
+    static write(this: void, writer: StructWriter, fields: Uint32Fields): void {
         writer.setUint32(fields.x);
     }
 
@@ -542,6 +583,19 @@ export class Uint32 {
     x(): number {
         return this._x;
     }
+}
+
+function serializeLongUint32(
+    items: readonly Uint32Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint32.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Uint32`, to write */
@@ -651,17 +705,26 @@ export class BigInt64 {
     static serializeArray(
         items: readonly BigInt64Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 8) {
+            return serializeLongBigInt64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            BigInt64.write(writer, fields);
+            BigInt64.writeAt(bytes, offset, fields);
+            offset += BigInt64.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `BigInt64` at the writer's position */
-    static write(writer: StructWriter, fields: BigInt64Fields): void {
+    static write(
+        this: void,
+        writer: StructWriter,
+        fields: BigInt64Fields
+    ): void {
         writer.setInt64(fields.x);
     }
 
@@ -724,6 +787,19 @@ export class BigInt64 {
     x(): bigint {
         return this._x;
     }
+}
+
+function serializeLongBigInt64(
+    items: readonly BigInt64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = BigInt64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `BigInt64`, to write */
@@ -833,17 +909,26 @@ export class BigUint64 {
     static serializeArray(
         items: readonly BigUint64Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 8) {
+            return serializeLongBigUint64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            BigUint64.write(writer, fields);
+            BigUint64.writeAt(bytes, offset, fields);
+            offset += BigUint64.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `BigUint64` at the writer's position */
-    static write(writer: StructWriter, fields: BigUint64Fields): void {
+    static write(
+        this: void,
+        writer: StructWriter,
+        fields: BigUint64Fields
+    ): void {
         writer.setUint64(fields.x);
     }
 
@@ -906,6 +991,19 @@ export class BigUint64 {
     x(): bigint {
         return this._x;
     }
+}
+
+function serializeLongBigUint64(
+    items: readonly BigUint64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = BigUint64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `BigUint64`, to write */
@@ -1197,17 +1295,26 @@ export class Float32 {
     static serializeArray(
         items: readonly Float32Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 16) {
+            return serializeLongFloat32(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Float32.write(writer, fields);
+            Float32.writeAt(bytes, offset, fields);
+            offset += Float32.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Float32` at the writer's position */
-    static write(writer: StructWriter, fields: Float32Fields): void {
+    static write(
+        this: void,
+        writer: StructWriter,
+        fields: Float32Fields
+    ): void {
         writer.setFloat32(fields.x);
     }
 
@@ -1270,6 +1377,19 @@ export class Float32 {
     x(): number {
         return this._x;
     }
+}
+
+function serializeLongFloat32(
+    items: readonly Float32Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Float32.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Float32`, to write */
@@ -1379,17 +1499,26 @@ export class Float64 {
     static serializeArray(
         items: readonly Float64Fields[]
     ): globalThis.Uint8Array {
+        if (items.length > 8) {
+            return serializeLongFloat64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Float64.write(writer, fields);
+            Float64.writeAt(bytes, offset, fields);
+            offset += Float64.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Float64` at the writer's position */
-    static write(writer: StructWriter, fields: Float64Fields): void {
+    static write(
+        this: void,
+        writer: StructWriter,
+        fields: Float64Fields
+    ): void {
         writer.setFloat64(fields.x);
     }
 
@@ -1452,6 +1581,19 @@ export class Float64 {
     x(): number {
         return this._x;
     }
+}
+
+function serializeLongFloat64(
+    items: readonly Float64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Float64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Float64`, to write */

@@ -1214,10 +1214,15 @@ export class Sample {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 5) {
+            return serializeLongSample(items);
+        }
+
         const bytes = new Uint8Array(items.length * Sample.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Sample.write(writer, fields);
+            Sample.writeAt(bytes, offset, fields);
+            offset += Sample.SIZE;
         }
 
         return bytes;
@@ -1226,6 +1231,7 @@ export class Sample {
     /**
      * Writes a `Sample` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {SampleFields} fields
      * @returns {void}
@@ -1265,6 +1271,21 @@ export class Sample {
     b() {
         return this._b;
     }
+}
+
+/**
+ * @param {readonly SampleFields[]} items
+ * @returns {Uint8Array}
+ */
+function serializeLongSample(items) {
+    const bytes = new Uint8Array(items.length * Sample.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Sample.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -1339,10 +1360,15 @@ export class Step {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 9) {
+            return serializeLongStep(items);
+        }
+
         const bytes = new Uint8Array(items.length * Step.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Step.write(writer, fields);
+            Step.writeAt(bytes, offset, fields);
+            offset += Step.SIZE;
         }
 
         return bytes;
@@ -1351,6 +1377,7 @@ export class Step {
     /**
      * Writes a `Step` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {StepFields} fields
      * @returns {void}
@@ -1390,6 +1417,21 @@ export class Step {
     seconds() {
         return this._seconds;
     }
+}
+
+/**
+ * @param {readonly StepFields[]} items
+ * @returns {Uint8Array}
+ */
+function serializeLongStep(items) {
+    const bytes = new Uint8Array(items.length * Step.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Step.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**

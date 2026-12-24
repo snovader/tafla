@@ -68,12 +68,22 @@ describe.each(TARGETS)('%s', target => {
             expect(() => Struct.read(bytes, offset)).toThrow(DecodeError);
         });
 
-        it.prop([fc.array(fields, { maxLength: 8 })])(
-            'should write an array of structs one after another',
+        it.prop([fc.array(fields, { maxLength: 32, size: 'max' })])(
+            'should write short and long arrays of structs one after another',
             items => {
                 const expected = new Uint8Array(items.flatMap(values => [...bytesOf(values)]));
 
                 expect(Struct.serializeArray(items)).toStrictEqual(expected);
+            }
+        );
+
+        it.prop([fc.array(fields, { minLength: 2, maxLength: 32, size: 'max' })])(
+            'should follow the iteration order of an array of structs',
+            items => {
+                const reversed = items.toReversed();
+                items[Symbol.iterator] = () => reversed.values();
+
+                expect(Struct.serializeArray(items)).toStrictEqual(Struct.serializeArray(reversed));
             }
         );
 

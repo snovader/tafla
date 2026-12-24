@@ -104,10 +104,15 @@ export class Uint8 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 16) {
+            return serializeLongUint8(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint8.write(writer, fields);
+            Uint8.writeAt(bytes, offset, fields);
+            offset += Uint8.SIZE;
         }
 
         return bytes;
@@ -116,6 +121,7 @@ export class Uint8 {
     /**
      * Writes a `Uint8` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {Uint8Fields} fields
      * @returns {void}
@@ -192,6 +198,21 @@ export class Uint8 {
     mode() {
         return this._mode;
     }
+}
+
+/**
+ * @param {readonly Uint8Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongUint8(items) {
+    const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint8.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -338,10 +359,15 @@ export class Uint16 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 16) {
+            return serializeLongUint16(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint16.write(writer, fields);
+            Uint16.writeAt(bytes, offset, fields);
+            offset += Uint16.SIZE;
         }
 
         return bytes;
@@ -350,6 +376,7 @@ export class Uint16 {
     /**
      * Writes a `Uint16` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {Uint16Fields} fields
      * @returns {void}
@@ -418,6 +445,21 @@ export class Uint16 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly Uint16Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongUint16(items) {
+    const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint16.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -551,10 +593,15 @@ export class Uint32 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 16) {
+            return serializeLongUint32(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Uint32.write(writer, fields);
+            Uint32.writeAt(bytes, offset, fields);
+            offset += Uint32.SIZE;
         }
 
         return bytes;
@@ -563,6 +610,7 @@ export class Uint32 {
     /**
      * Writes a `Uint32` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {Uint32Fields} fields
      * @returns {void}
@@ -631,6 +679,21 @@ export class Uint32 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly Uint32Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongUint32(items) {
+    const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Uint32.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -764,10 +827,15 @@ export class BigInt64 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 8) {
+            return serializeLongBigInt64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            BigInt64.write(writer, fields);
+            BigInt64.writeAt(bytes, offset, fields);
+            offset += BigInt64.SIZE;
         }
 
         return bytes;
@@ -776,6 +844,7 @@ export class BigInt64 {
     /**
      * Writes a `BigInt64` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {BigInt64Fields} fields
      * @returns {void}
@@ -844,6 +913,21 @@ export class BigInt64 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly BigInt64Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongBigInt64(items) {
+    const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = BigInt64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -977,10 +1061,15 @@ export class BigUint64 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 8) {
+            return serializeLongBigUint64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            BigUint64.write(writer, fields);
+            BigUint64.writeAt(bytes, offset, fields);
+            offset += BigUint64.SIZE;
         }
 
         return bytes;
@@ -989,6 +1078,7 @@ export class BigUint64 {
     /**
      * Writes a `BigUint64` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {BigUint64Fields} fields
      * @returns {void}
@@ -1057,6 +1147,21 @@ export class BigUint64 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly BigUint64Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongBigUint64(items) {
+    const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = BigUint64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -1405,10 +1510,15 @@ export class Float32 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 16) {
+            return serializeLongFloat32(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Float32.write(writer, fields);
+            Float32.writeAt(bytes, offset, fields);
+            offset += Float32.SIZE;
         }
 
         return bytes;
@@ -1417,6 +1527,7 @@ export class Float32 {
     /**
      * Writes a `Float32` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {Float32Fields} fields
      * @returns {void}
@@ -1485,6 +1596,21 @@ export class Float32 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly Float32Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongFloat32(items) {
+    const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Float32.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -1618,10 +1744,15 @@ export class Float64 {
      * @returns {globalThis.Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 8) {
+            return serializeLongFloat64(items);
+        }
+
         const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Float64.write(writer, fields);
+            Float64.writeAt(bytes, offset, fields);
+            offset += Float64.SIZE;
         }
 
         return bytes;
@@ -1630,6 +1761,7 @@ export class Float64 {
     /**
      * Writes a `Float64` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {Float64Fields} fields
      * @returns {void}
@@ -1698,6 +1830,21 @@ export class Float64 {
     x() {
         return this._x;
     }
+}
+
+/**
+ * @param {readonly Float64Fields[]} items
+ * @returns {globalThis.Uint8Array}
+ */
+function serializeLongFloat64(items) {
+    const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Float64.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**

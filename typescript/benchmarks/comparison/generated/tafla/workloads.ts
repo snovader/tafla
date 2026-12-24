@@ -1026,17 +1026,22 @@ export class Triple {
 
     /** Writes `Triple`s one after another, as an array of them holds them */
     static serializeArray(items: readonly TripleFields[]): Uint8Array {
+        if (items.length > 5) {
+            return serializeLongTriple(items);
+        }
+
         const bytes = new Uint8Array(items.length * Triple.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Triple.write(writer, fields);
+            Triple.writeAt(bytes, offset, fields);
+            offset += Triple.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Triple` at the writer's position */
-    static write(writer: StructWriter, fields: TripleFields): void {
+    static write(this: void, writer: StructWriter, fields: TripleFields): void {
         writer.setFloat32(fields.value);
         writer.setFloat32(fields.first);
         writer.setFloat32(fields.second);
@@ -1113,6 +1118,17 @@ export class Triple {
     second(): number {
         return this._second;
     }
+}
+
+function serializeLongTriple(items: readonly TripleFields[]): Uint8Array {
+    const bytes = new Uint8Array(items.length * Triple.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Triple.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Triple`, to write */
@@ -1377,17 +1393,22 @@ export class Sample {
 
     /** Writes `Sample`s one after another, as an array of them holds them */
     static serializeArray(items: readonly SampleFields[]): Uint8Array {
+        if (items.length > 5) {
+            return serializeLongSample(items);
+        }
+
         const bytes = new Uint8Array(items.length * Sample.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Sample.write(writer, fields);
+            Sample.writeAt(bytes, offset, fields);
+            offset += Sample.SIZE;
         }
 
         return bytes;
     }
 
     /** Writes a `Sample` at the writer's position */
-    static write(writer: StructWriter, fields: SampleFields): void {
+    static write(this: void, writer: StructWriter, fields: SampleFields): void {
         writer.setUint32(fields.key);
         writer.setFloat32(fields.a);
         writer.setFloat32(fields.b);
@@ -1419,6 +1440,17 @@ export class Sample {
     b(): number {
         return this._b;
     }
+}
+
+function serializeLongSample(items: readonly SampleFields[]): Uint8Array {
+    const bytes = new Uint8Array(items.length * Sample.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Sample.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /** The fields of a `Sample`, to write */

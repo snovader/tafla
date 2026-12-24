@@ -2432,10 +2432,15 @@ export class Documented {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 9) {
+            return serializeLongDocumented(items);
+        }
+
         const bytes = new Uint8Array(items.length * Documented.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Documented.write(writer, fields);
+            Documented.writeAt(bytes, offset, fields);
+            offset += Documented.SIZE;
         }
 
         return bytes;
@@ -2444,6 +2449,7 @@ export class Documented {
     /**
      * Writes a `Documented` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {DocumentedFields} fields
      * @returns {void}
@@ -2537,6 +2543,21 @@ export class Documented {
     undocumented() {
         return this._undocumented;
     }
+}
+
+/**
+ * @param {readonly DocumentedFields[]} items
+ * @returns {Uint8Array}
+ */
+function serializeLongDocumented(items) {
+    const bytes = new Uint8Array(items.length * Documented.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Documented.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -2705,10 +2726,15 @@ export class Point {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 8) {
+            return serializeLongPoint(items);
+        }
+
         const bytes = new Uint8Array(items.length * Point.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Point.write(writer, fields);
+            Point.writeAt(bytes, offset, fields);
+            offset += Point.SIZE;
         }
 
         return bytes;
@@ -2717,6 +2743,7 @@ export class Point {
     /**
      * Writes a `Point` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {PointFields} fields
      * @returns {void}
@@ -2793,6 +2820,21 @@ export class Point {
     y() {
         return this._y;
     }
+}
+
+/**
+ * @param {readonly PointFields[]} items
+ * @returns {Uint8Array}
+ */
+function serializeLongPoint(items) {
+    const bytes = new Uint8Array(items.length * Point.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Point.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
@@ -3543,10 +3585,15 @@ export class Turn {
      * @returns {Uint8Array}
      */
     static serializeArray(items) {
+        if (items.length > 7) {
+            return serializeLongTurn(items);
+        }
+
         const bytes = new Uint8Array(items.length * Turn.SIZE);
-        const writer = new StructWriter(bytes);
+        let offset = 0;
         for (const fields of items) {
-            Turn.write(writer, fields);
+            Turn.writeAt(bytes, offset, fields);
+            offset += Turn.SIZE;
         }
 
         return bytes;
@@ -3555,6 +3602,7 @@ export class Turn {
     /**
      * Writes a `Turn` at the writer's position
      *
+     * @this {void}
      * @param {StructWriter} writer
      * @param {TurnFields} fields
      * @returns {void}
@@ -3602,6 +3650,21 @@ export class Turn {
     mask() {
         return this._mask;
     }
+}
+
+/**
+ * @param {readonly TurnFields[]} items
+ * @returns {Uint8Array}
+ */
+function serializeLongTurn(items) {
+    const bytes = new Uint8Array(items.length * Turn.SIZE);
+    const writer = new StructWriter(bytes);
+    const write = Turn.write;
+    for (const fields of items) {
+        write(writer, fields);
+    }
+
+    return bytes;
 }
 
 /**
