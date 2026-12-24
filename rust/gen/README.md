@@ -548,8 +548,9 @@ once. Keep a reader for repeated access or to read only some fields. Each
 static `read` returns the fields of its type from the given starting point.
 
 - `Message.read(bytes)` reads the root of a message that has `fields()`.
-  For one to eight required scalars and strings in the default layout it
-  reads the offsets and values directly. Other messages with `fields()`
+  In the default layout it reads offsets and values directly for one to
+  eight required scalars and strings, or up to twelve if each is a required
+  `bool`, `uint8`, enum of `uint8` or `string`. Other messages with `fields()`
   delegate to `new Message(bytes).fields()`.
 - `Table.read(reader, position)` reads a nested table at its position in
   a reader, without constructing a reader for the table.

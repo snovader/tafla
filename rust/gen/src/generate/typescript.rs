@@ -3706,14 +3706,21 @@ fn forward_string_length(
     local
 }
 
-/// The range checks and byte loads of a few fields cost less than a reader
-/// and a `DataView`. In wider messages they cost more, especially for int64s.
+/// A few checked loads cost less than constructing a reader and its
+/// `DataView`. Up to twelve fields paid off for strings and single-byte
+/// unsigned loads. Wider loads took longer in `WebKit`, and signed loads
+/// could allocate more in V8.
 fn reads_from_bytes(definition: &Definition) -> bool {
+    let count = definition.fields.len();
     matches!(definition.kind, Kind::Message(layout) if layout.is_default())
-        && (1..=8).contains(&definition.fields.len())
+        && (1..=12).contains(&count)
         && definition.fields.iter().all(|field| {
             !field.may_be_missing()
-                && matches!(field.field_type, FieldType::Scalar(_) | FieldType::String)
+                && match field.field_type {
+                    FieldType::String => true,
+                    FieldType::Scalar(scalar) => count <= 8 || scalar.stored() == Scalar::Uint8,
+                    _ => false,
+                }
         })
 }
 

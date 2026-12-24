@@ -84,6 +84,42 @@ fn marks_a_layout_removable_only_with_taflas_runtime() {
     }
 }
 
+/// A message that reads its fields directly imports `readUint32` for the
+/// stored offsets, even when none of the fields is a uint32.
+#[test]
+fn direct_message_reads_import_the_offset_reader() {
+    for (count, last, layout, direct) in [
+        (8, "float64", "", true),
+        (9, "int8", "", false),
+        (9, "uint32", "", false),
+        (9, "string", "", true),
+        (12, "string", "", true),
+        (12, "Level", "", true),
+        (12, "uint16", "", false),
+        (12, "bool", "", true),
+        (12, "string?", "", false),
+        (12, "uint8", " (sized)", false),
+        (13, "bool", "", false),
+    ] {
+        let mut source =
+            format!("enum Level: uint8 {{ low = 0; high = 1; }} message Row{layout} {{ ");
+        for i in 1..count {
+            let scalar = ["bool", "uint8"][i % 2];
+            write!(source, "f{i}: {scalar}; ").unwrap();
+        }
+        write!(source, "last: {last}; }}").unwrap();
+
+        for target in ["typescript", "javascript"] {
+            let files = generate("row.tafla", &source, target, &Options::default());
+            assert_eq!(
+                files[0].contents.contains("readUint32"),
+                direct,
+                "{target}: {source}"
+            );
+        }
+    }
+}
+
 #[test]
 fn imports_taflas_runtimes_by_default() {
     for (target, import) in [
