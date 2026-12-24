@@ -121,10 +121,6 @@ export class TableBuilder {
     declare private _written: Uint8Array | TableReader | undefined;
 
     declare private readonly _layout: TableLayout;
-    /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
-    /** The longest table that the layout's offsets and lengths address */
-    declare private readonly _maxLength: number;
 
     // What the builder counts of the table whose fields it's recording: its
     // own, or, while a `fill` runs, those of the table that it records in
@@ -175,8 +171,6 @@ export class TableBuilder {
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
         this._layout = layout;
-        this._size = layout.offsetSize();
-        this._maxLength = layout.maxLength();
         this._fields = fields;
         this._offset = headerLength(fields, layout);
 
@@ -566,6 +560,16 @@ export class TableBuilder {
         fill: (item: TableItem, index: number) => void
     ): void {
         this.#recordVector(count, fields, fill);
+    }
+
+    /** The offset size, the width of offsets, lengths and header slots */
+    private get _size(): OffsetSize {
+        return this._layout.offsetSize();
+    }
+
+    /** The longest table that the layout's offsets and lengths address */
+    private get _maxLength(): number {
+        return this._layout.maxLength();
     }
 
     /** `setTableInPlace()` */

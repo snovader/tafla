@@ -357,6 +357,8 @@ repository's first commits, for code built from its source before the release.
   the write functions take 3.7–4.3 times as long for the rest of the process, as
   V8 stopped inlining the `DataView` setter that they called; the stores call
   none.
+- `TableBuilder` reads the offset size and maximum table length from its layout.
+  This saves 32 bytes per builder in Node 26.
 - `TableBuilder` writes its scalars with less bytecode, so that V8 inlines the
   write of every type into its loop over the fields, rather than only some of
   the ten `TableWriter` setters that it called. One internal step of the
