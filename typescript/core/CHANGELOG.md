@@ -227,6 +227,8 @@ repository's first commits, for code built from its source before the release.
   now specifies, including an item whose offsets point past its end.
 - `TableReader.getVectorOffsets()` returns a `number[]` rather than a
   `Uint32Array`, so that positions past 4 GiB are exact.
+- `TableReader` reads the slice's length directly in its range check. This saves
+  22 bytes in the minified reader.
 - `TableReader` checks each read against its bytes' length at the time of the
   read, so bytes made over a resizable buffer without a length follow the buffer
   as it's resized. A read past them still throws a `DecodeError`.

@@ -1024,8 +1024,20 @@ export class TableReader {
         return itemRangeError(position, start, end, this._bytes.length);
     }
 
+    /**
+     * Checks the range against the slice's current length. A length-tracking
+     * Uint8Array follows the buffer as it resizes. The reader's DataView
+     * keeps the original length. On detachment or when the view falls out
+     * of bounds, the array reports 0 and the DataView's `byteLength` throws.
+     *
+     * Reading the length took 3–4 ns with the DataView and 1 ns with the
+     * Uint8Array. When vectors still used this check, the array's length cut
+     * the time to read 100 nested tables in the comparison suite from 1.64
+     * to 1.33 µs on Node 27 and from 1.63 to 1.32 µs on Node 26. In d8 15.7
+     * the DataView took 1.31–1.33 µs and the Uint8Array took 2–4% longer.
+     */
     #assertRange(position: number, byteLength: number): void {
-        const available = this.#byteLength();
+        const available = this._bytes.length;
         if (
             !Number.isSafeInteger(position) ||
             position < 0 ||
@@ -1035,23 +1047,6 @@ export class TableReader {
         ) {
             throw outOfRange(position, byteLength, available);
         }
-    }
-
-    /**
-     * The number of bytes that reads may use: the slice's length, which is
-     * 0 once its buffer is detached or has shrunk below it. A view that
-     * tracks a resizable buffer's length follows the buffer, where the
-     * DataView keeps the slice's length when the reader was made.
-     *
-     * The DataView's `byteLength` getter, which throws in those cases, took
-     * 3-4 ns a read against 1 ns for the Uint8Array's length. Reading the
-     * vector of 100 nested tables of the comparison suite took 1.33 µs
-     * rather than 1.64 µs in Node 27, and 1.32 µs rather than 1.63 µs in
-     * Node 26. d8 15.7 took 1.31-1.33 µs with the DataView's, and 2-4% longer
-     * with the Uint8Array's.
-     */
-    #byteLength(): number {
-        return this._bytes.length;
     }
 
     /**
