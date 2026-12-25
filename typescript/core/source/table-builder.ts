@@ -391,7 +391,7 @@ export class TableBuilder {
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
-        this.#addField(STRING, string, stringBytes(string, this._size));
+        this.#addField(STRING, string, stringBytes(string, this.#size()));
     }
 
     /**
@@ -410,7 +410,7 @@ export class TableBuilder {
         this.#addField(
             STRING_VECTOR,
             strings,
-            stringVectorBytes(strings, this._size)
+            stringVectorBytes(strings, this.#size())
         );
     }
 
@@ -455,7 +455,7 @@ export class TableBuilder {
         this.#addField(
             STRUCT_ARRAY,
             [bytes, size],
-            arrayBytes(this._offset, this._size, bytes.length, alignment),
+            arrayBytes(this._offset, this.#size(), bytes.length, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -513,7 +513,7 @@ export class TableBuilder {
      * @throws {BuildError} If a builder has fields left to set.
      */
     setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
-        let byteLength = vectorBytes(vector.length, this._size);
+        let byteLength = vectorBytes(vector.length, this.#size());
         for (let i = 0; i < vector.length; i++) {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
@@ -563,7 +563,7 @@ export class TableBuilder {
     }
 
     /** The offset size, the width of offsets, lengths and header slots */
-    private get _size(): OffsetSize {
+    #size(): OffsetSize {
         return this._layout.offsetSize();
     }
 
@@ -621,7 +621,7 @@ export class TableBuilder {
         const header = nestedHeaderLength(fields, this._layout);
         const index = this._count;
         const offset = this._offset;
-        const start = offset + vectorBytes(count, this._size);
+        const start = offset + vectorBytes(count, this.#size());
         const headers = start + count * header;
         if (!(headers <= this._layout.maxLength())) {
             throw tooLong(index, headers, this._layout);
@@ -753,7 +753,7 @@ export class TableBuilder {
         this.#addField(
             kind,
             values,
-            arrayBytes(this._offset, this._size, byteLength, alignment),
+            arrayBytes(this._offset, this.#size(), byteLength, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -1012,7 +1012,7 @@ export class TableBuilder {
             TableWriter.copyTable(writer, table);
         } else if (
             table._written === undefined &&
-            table._size === this._size &&
+            table.#size() === this.#size() &&
             table._layout.headerSize() === 0
         ) {
             const parent = writer.startTable(table._fields);
