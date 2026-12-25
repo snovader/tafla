@@ -196,9 +196,9 @@ pub struct BenchmarkSuite {
 /// `benchmarks/schemas/`, so that they run the same workloads, write and
 /// read the same table of strings and the same lists. Only TypeScript has
 /// the suite of optional fields and versions and the tests of strings that
-/// follow one another and of names that hide built-ins, whose schemas lie
-/// beside their code.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
+/// follow one another, of messages read straight from their bytes and of
+/// names that hide built-ins, whose schemas lie beside their code.
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 7] = [
     BenchmarkSchema {
         schema: "benchmarks/schemas/workloads.tafla",
         suites: &[
@@ -345,6 +345,17 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
         suites: &[BenchmarkSuite {
             target: "typescript",
             directory: "typescript/core/test/string-runs/generated",
+            package: None,
+        }],
+    },
+    // The TypeScript runtime's tests run this code, since only the
+    // TypeScript that tafla-gen generates reads small messages without a
+    // reader
+    BenchmarkSchema {
+        schema: "typescript/core/test/direct-reads/direct-reads.tafla",
+        suites: &[BenchmarkSuite {
+            target: "typescript",
+            directory: "typescript/core/test/direct-reads/generated",
             package: None,
         }],
     },

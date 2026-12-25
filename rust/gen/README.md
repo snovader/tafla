@@ -1637,7 +1637,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   run it, matches the files in the suite. So do the code generated from the
   TypeScript suite of optional fields' schema, from the TypeScript tests'
   schema of runs of strings,
-  `typescript/core/test/string-runs/string-runs.tafla`, and from their
+  `typescript/core/test/string-runs/string-runs.tafla`, from their schema
+  of messages read straight from their bytes,
+  `typescript/core/test/direct-reads/direct-reads.tafla`, and from their
   schema of names that hide built-ins,
   `typescript/core/test/built-ins/views.tafla`, whose generated code lies
   beside them and is run by the tests there.

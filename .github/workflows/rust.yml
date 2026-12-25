@@ -114,6 +114,10 @@ jobs:
               # generated code, which tests/benchmarks.rs checks
               - "typescript/core/test/string-runs/string-runs.tafla"
               - "typescript/core/test/string-runs/generated/**"
+              # The TypeScript tests' schema of messages read straight from
+              # their bytes and its generated code, which it checks too
+              - "typescript/core/test/direct-reads/direct-reads.tafla"
+              - "typescript/core/test/direct-reads/generated/**"
               # The TypeScript tests' schema of names that hide built-ins and
               # its generated code, which it checks too
               - "typescript/core/test/built-ins/views.tafla"
