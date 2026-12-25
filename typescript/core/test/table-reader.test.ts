@@ -239,9 +239,16 @@ describe('strings', () => {
         }
     );
 
+    it('should accept a one-byte string exactly when its byte is ASCII', () => {
+        for (let byte = 0; byte <= 0xff; byte++) {
+            const bytes = Uint8Array.of(byte);
+            expectDecoded(readString(bytes), bytes);
+        }
+    });
+
     // Either side of the longest strings read from the arguments of one call,
     // 8 bytes, and a byte at a time, 32 bytes
-    it.each([0, 1, 8, 9, 31, 32, 33, 64])(
+    it.each([0, 1, 2, 8, 9, 31, 32, 33, 64])(
         'should read %i bytes of ASCII, or with a character of 2 bytes first or last, as UTF-8',
         length => {
             const ascii = 'tafla-0123456789'.repeat(4).slice(0, length);
