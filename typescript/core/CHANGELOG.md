@@ -182,12 +182,15 @@ repository's first commits, for code built from its source before the release.
   did. `TableLayout`'s `sized()` and `versioned()` are `isSized()` and
   `isVersioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
   layout.
+- `readInt8()` to `readFloat64()` each check their own range. All but the 8-bit
+  reads do so through one helper that the build inlines, as the write functions
+  do, and the 64-bit reads check all 8 bytes at once rather than each 32-bit
+  word again. They return the same values and throw the same `DecodeError`.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
-  writes share helpers within each group. The 64-bit reads and stores also share
+  reads and writes share helpers within each group. The 64-bit stores also share
   the code that copies each value's two 32-bit words. The build inlines these
-  helpers into their callers with `rolldown-plugin-inline-functions`, so the
-  published JavaScript and declarations are unchanged.
+  helpers into their callers with `rolldown-plugin-inline-functions`.
 - `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
   `BuildError`, which extends `RangeError`, with the same message as before, for
   a version too large for its slots, a header too long for its offset type, a
