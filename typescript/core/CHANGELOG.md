@@ -169,6 +169,9 @@ repository's first commits, for code built from its source before the release.
   last string is read, even when it ends a pair of ASCII strings. Within a run
   read one string at a time, equal ends identify empty strings without another
   range check.
+- `TableReader.getStrings()` and `StringVector.toArray()` read where the next
+  chunk of strings starts only when there is one, rather than after the last
+  chunk too.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.
