@@ -165,6 +165,10 @@ repository's first commits, for code built from its source before the release.
   presence read and rebuild their valid and invalid tables with one runner. An
   invalid case of presence checks its DecodeError's detail too, as the suite's
   do. The runtime and the checked-in files are unchanged.
+- `TableReader.getStrings()` and `StringVector.toArray()` stop as soon as the
+  last string is read, even when it ends a pair of ASCII strings. Within a run
+  read one string at a time, equal ends identify empty strings without another
+  range check.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.

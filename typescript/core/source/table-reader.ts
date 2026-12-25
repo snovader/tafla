@@ -722,10 +722,6 @@ export class TableReader {
         let end = start;
         let ascii = 0;
         while (ascii < 2) {
-            if (index === count) {
-                return index;
-            }
-
             const next = this.#getSize(position + (index + 1) * size);
             const string = this.#itemString(
                 this.#itemOffset(position, end, next),
@@ -733,6 +729,9 @@ export class TableReader {
             );
             strings[index] = string;
             index++;
+            if (index === count) {
+                return count;
+            }
 
             // Fewer characters than bytes, when any character isn't ASCII
             ascii = string.length === next - end ? ascii + 1 : 0;
@@ -812,10 +811,15 @@ export class TableReader {
         let from = start;
         for (let i = first; i < last; i++) {
             const end = this.#getSize(position + (i + 1) * this._size);
-            strings[i] = this.#itemString(
-                this.#itemOffset(position, from, end),
-                end - from
-            );
+            // The previous end is already in bounds. An equal end
+            // gives an empty string without another range or UTF-8 check.
+            strings[i] =
+                end === from
+                    ? ''
+                    : this.#itemString(
+                          this.#itemOffset(position, from, end),
+                          end - from
+                      );
             from = end;
         }
 
