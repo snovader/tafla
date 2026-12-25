@@ -9,7 +9,12 @@ import {
     type TableItem
 } from 'tafla';
 import { fitsItsLayout, tables, MAX_VALUES } from './conformance/arbitraries.ts';
-import type { FieldDescription, ScalarType, TableDescription } from './conformance/description.ts';
+import type {
+    FieldDescription,
+    NestedTable,
+    ScalarType,
+    TableDescription
+} from './conformance/description.ts';
 import {
     alignmentOf,
     buildTable,
@@ -558,6 +563,101 @@ describe('tables recorded in place', () => {
 
         builder.setTableInPlace(0, () => {});
         expect(builder.bytes()).toStrictEqual(new Uint8Array([4, 0, 0, 0]));
+    });
+
+    // Builders that have written their tables share the array of records that
+    // they're left with, so a write that succeeded while `fill` ran would let
+    // the builder record the rest of its fields for every one of them
+    describe('writing a builder from a fill', () => {
+        const UINT8S = tableOf([
+            { type: 'uint8', value: 1 },
+            { type: 'uint8', value: 2 }
+        ]);
+        const NESTED: NestedTable = { from: 'builder', table: UINT8S };
+        const WRITES: Array<[string, (builder: TableBuilder) => unknown]> = [
+            ['bytes()', builder => builder.bytes()],
+            ['finalize()', builder => builder.finalize()]
+        ];
+
+        /** Sets the fields of `UINT8S`, and tries the write after each */
+        function setUint8s(item: TableItem, tryWrite: () => void): void {
+            tryWrite();
+            item.setUint8(1);
+            tryWrite();
+            item.setUint8(2);
+            tryWrite();
+        }
+
+        /** Tables written later, by other builders, separately and in place */
+        function expectOthersWritten(): void {
+            const table = tableOf([
+                { type: 'uint8', value: 3 },
+                { type: 'string', value: 'other' },
+                { type: 'table', ...NESTED },
+                { type: 'vector', items: [NESTED, NESTED] }
+            ]);
+            const expected = writeTable(table);
+
+            expect(buildTable(table).bytes()).toStrictEqual(expected);
+            expect(buildTableInPlace(table).bytes()).toStrictEqual(expected);
+        }
+
+        for (const [name, write] of WRITES) {
+            it(`should reject ${name} in a table, even once its fields are all set, and write it and later tables as they are`, () => {
+                const builder = new TableBuilder(2);
+                const tryWrite = (): void => {
+                    expect(() => write(builder)).toThrow(TypeError);
+                };
+                builder.setTableInPlace(2, table => setUint8s(table, tryWrite));
+                builder.setString('after');
+
+                expect(builder.bytes()).toStrictEqual(
+                    writeTable(
+                        tableOf([
+                            { type: 'table', ...NESTED },
+                            { type: 'string', value: 'after' }
+                        ])
+                    )
+                );
+                expectOthersWritten();
+            });
+
+            it(`should reject ${name} in a vector, even once an item's fields are all set, and write it and later tables as they are`, () => {
+                const builder = new TableBuilder(2);
+                const tryWrite = (): void => {
+                    expect(() => write(builder)).toThrow(TypeError);
+                };
+                builder.setVectorInPlace(2, 2, item => setUint8s(item, tryWrite));
+                builder.setString('after');
+
+                expect(builder.bytes()).toStrictEqual(
+                    writeTable(
+                        tableOf([
+                            { type: 'vector', items: [NESTED, NESTED] },
+                            { type: 'string', value: 'after' }
+                        ])
+                    )
+                );
+                expectOthersWritten();
+            });
+
+            it(`should leave the builder as it was when fill passes on what ${name} throws, and write later tables as they are`, () => {
+                const builder = new TableBuilder(1);
+
+                expect(() =>
+                    builder.setTableInPlace(2, table => setUint8s(table, () => write(builder)))
+                ).toThrow(TypeError);
+                expect(() =>
+                    builder.setVectorInPlace(2, 2, item => setUint8s(item, () => write(builder)))
+                ).toThrow(TypeError);
+
+                builder.setTableInPlace(2, table => setUint8s(table, () => {}));
+                expect(builder.bytes()).toStrictEqual(
+                    writeTable(tableOf([{ type: 'table', ...NESTED }]))
+                );
+                expectOthersWritten();
+            });
+        }
     });
 });
 

@@ -385,6 +385,8 @@ repository's first commits, for code built from its source before the release.
   one type took 0.80–0.96 times as long to build in Node 26 and 27, whether
   their integers were held as Smis or as doubles: 100 `setInt32()`s took 1.60 µs
   rather than 1.98 in Node 26, and 1.40 µs rather than 1.76 in Node 27.
+- `TableBuilder` shares an empty array among builders that have written their
+  bytes. This saves one allocation per written table.
 - `TableBuilder`'s scalar setters take 27 bytes of bytecode rather than 31,
   since the step that records a field takes its bytes with their padding rather
   than the two apart, and takes no alignment for a field that isn't padded.
