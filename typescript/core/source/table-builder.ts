@@ -81,8 +81,14 @@ const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
 /** The longest that an array can be, 2^32 - 1 */
 const MAX_ARRAY_LENGTH = 0xffff_ffff;
 
-// A written builder rejects every setter before it can store a record.
-// Replacing the array leaves it intact for a write already in progress.
+// What `_records` is in every builder that has written its table. No setter
+// stores into it: each of them rejects a written builder, and a `fill` can't
+// write the builder that it's recording in, as `#assertComplete()` checks.
+//
+// Replacing the records, rather than emptying them, lets a write go on after
+// a value's getter has written the same builder, since `#writeFields()` holds
+// on to the array. It looks the array up again for each table or vector
+// recorded in place, though, so if one follows such a value, the write throws.
 const NO_RECORDS: unknown[] = [];
 
 /**
