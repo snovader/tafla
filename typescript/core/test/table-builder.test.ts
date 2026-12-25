@@ -18,6 +18,7 @@ import {
     nestedInPlace,
     readTable,
     setField,
+    setFieldInPlace,
     writeTable
 } from './conformance/tables.ts';
 
@@ -745,6 +746,106 @@ describe('builders written at the same time', () => {
             );
         }
     });
+});
+
+describe('builders that write themselves', () => {
+    const OWN_VALUE: FieldDescription = { type: 'uint16[]', value: [42] };
+    const UINT8S = tableOf([{ type: 'uint8', value: 7 }]);
+    const EMPTY = tableOf([{ type: 'table', from: 'builder', table: tableOf([]) }]);
+    const WRITES: Array<[string, (builder: TableBuilder) => Uint8Array]> = [
+        ['bytes()', builder => builder.bytes()],
+        ['finalize()', builder => builder.finalize().bytes()]
+    ];
+    const FIELDS_IN_PLACE: Array<[string, FieldDescription]> = [
+        ['a table', { type: 'table', from: 'builder', table: UINT8S }],
+        [
+            'a vector',
+            {
+                type: 'vector',
+                items: [
+                    { from: 'builder', table: UINT8S },
+                    { from: 'builder', table: UINT8S }
+                ]
+            }
+        ],
+        // Takes no bytes, so only its offset tells it from an absent field
+        ['a table of an empty table', { type: 'table', from: 'builder', table: EMPTY }]
+    ];
+
+    /**
+     * Builds the table, recording nested tables in place, with an array
+     * before its fields, `OWN_VALUE`, whose element writes the builder the
+     * first time that it's read. Returns the builder, and what it wrote then.
+     */
+    function buildWritingItself(
+        table: TableDescription,
+        write: (builder: TableBuilder) => Uint8Array
+    ): { builder: TableBuilder; written: Uint8Array[] } {
+        const written: Uint8Array[] = [];
+        const builder = createBuilder(withOwnValue(table));
+        let reading = false;
+        builder.setUint16Array({
+            length: 1,
+            get 0(): number {
+                if (!reading) {
+                    reading = true;
+                    written.push(write(builder));
+                }
+                return 42;
+            }
+        });
+        for (const field of table.fields) {
+            setFieldInPlace(builder, field, table.layout.offsetType);
+        }
+
+        return { builder, written };
+    }
+
+    function withOwnValue(table: TableDescription): TableDescription {
+        return { ...table, fields: [OWN_VALUE, ...table.fields] };
+    }
+
+    for (const [name, write] of WRITES) {
+        for (const [field, description] of FIELDS_IN_PLACE) {
+            it(`should write ${field} recorded in place after a value that calls ${name}, in both writes`, () => {
+                const table = tableOf([description]);
+                const { builder, written } = buildWritingItself(table, write);
+                const expected = writeTable(withOwnValue(table));
+
+                expect(write(builder)).toStrictEqual(expected);
+                expect(written).toStrictEqual([expected]);
+                expect(write(builder)).toStrictEqual(expected);
+            });
+        }
+    }
+
+    it("should write a nested builder's fields after a value of its own that writes it", () => {
+        const table = tableOf([FIELDS_IN_PLACE[0][1]]);
+        const { builder: child, written } = buildWritingItself(table, builder => builder.bytes());
+        const parent = new TableBuilder(1);
+        parent.setTable(child);
+
+        const nested = withOwnValue(table);
+        expect(parent.bytes()).toStrictEqual(
+            writeTable(tableOf([{ type: 'table', from: 'builder', table: nested }]))
+        );
+        expect(written).toStrictEqual([writeTable(nested)]);
+    });
+
+    it.prop([
+        tables()
+            .map(nestedInPlace)
+            .filter(table => fitsItsLayout(withOwnValue(table)))
+    ])(
+        'should write any fields after a value that writes the same builder, in both writes',
+        table => {
+            const { builder, written } = buildWritingItself(table, own => own.bytes());
+            const expected = writeTable(withOwnValue(table));
+
+            expect(builder.bytes()).toStrictEqual(expected);
+            expect(written).toStrictEqual([expected]);
+        }
+    );
 });
 
 /**

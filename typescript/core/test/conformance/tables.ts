@@ -129,7 +129,7 @@ export function buildTableInPlace(table: TableDescription): TableBuilder {
  * offsets or a table that it records in place, and records the tables nested
  * in it in place as {@link buildTableInPlace} does
  */
-function setFieldInPlace(
+export function setFieldInPlace(
     target: TableItem,
     field: FieldDescription,
     offsetType: OffsetType

@@ -878,7 +878,7 @@ export class TableBuilder {
             this._fields,
             this._layout
         );
-        this.#writeFields(writer, 0, this._fields);
+        this.#writeFields(writer, this._records, 0, this._fields);
         const bytes = writer.bytes();
 
         // Release the values, which may be large arrays
@@ -890,11 +890,20 @@ export class TableBuilder {
 
     /**
      * Writes the `fields` fields of a table, whose records start at slot
-     * `start`, in order, each with its index in the table, and returns where
-     * their records, and those of the tables recorded in place in them, end
+     * `start` of `records`, in order, each with its index in the table, and
+     * returns where their records, and those of the tables recorded in place
+     * in them, end.
+     *
+     * The caller passes the builder's records, rather than each table reading
+     * them from the builder, since reading a value may run a getter that
+     * writes the same builder, which releases them before this write ends.
      */
-    #writeFields(writer: TableWriter, start: number, fields: number): number {
-        const records = this._records;
+    #writeFields(
+        writer: TableWriter,
+        records: unknown[],
+        start: number,
+        fields: number
+    ): number {
         let record = start;
 
         for (let index = 0; index < fields; index++) {
@@ -958,13 +967,23 @@ export class TableBuilder {
                 );
             } else if (kind === TABLE_IN_PLACE) {
                 writer.setTable(index, alignment);
-                record = this.#writeInPlace(writer, record, value as number);
+                record = this.#writeInPlace(
+                    writer,
+                    records,
+                    record,
+                    value as number
+                );
             } else if (kind === VECTOR_IN_PLACE) {
                 // A vector recorded in place holds its items' fields in
                 // place of an alignment
                 const vector = writer.setVector(index, value as number);
                 for (let item = 0; item < (value as number); item++) {
-                    record = this.#writeInPlace(writer, record, alignment);
+                    record = this.#writeInPlace(
+                        writer,
+                        records,
+                        record,
+                        alignment
+                    );
                     writer.setItemEnd(vector, item);
                 }
             } else {
@@ -977,11 +996,16 @@ export class TableBuilder {
 
     /**
      * Writes a table recorded in place, of `fields` fields whose records
-     * start at slot `start`, and returns where they end
+     * start at slot `start` of `records`, and returns where they end
      */
-    #writeInPlace(writer: TableWriter, start: number, fields: number): number {
+    #writeInPlace(
+        writer: TableWriter,
+        records: unknown[],
+        start: number,
+        fields: number
+    ): number {
         const parent = writer.startTable(fields);
-        const end = this.#writeFields(writer, start, fields);
+        const end = this.#writeFields(writer, records, start, fields);
         writer.endTable(parent);
 
         return end;
@@ -1016,7 +1040,7 @@ export class TableBuilder {
             table._layout.headerSize() === 0
         ) {
             const parent = writer.startTable(table._fields);
-            table.#writeFields(writer, 0, table._fields);
+            table.#writeFields(writer, table._records, 0, table._fields);
             writer.endTable(parent);
         } else {
             TableWriter.copyTable(writer, table.bytes());

@@ -429,6 +429,10 @@ repository's first commits, for code built from its source before the release.
   strings of ASCII with pairs outside it took linear time, but many times as
   long, since the reader left each run of up to 16 KiB after two strings and
   then scanned and decoded the rest of it again.
+- `TableBuilder` writes tables and vectors recorded in place as they were set
+  when they follow a value whose getter writes the same builder. Such a write
+  threw a `BuildError`, or left out a nested table that takes no bytes, as one
+  of no fields, without an error.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.
