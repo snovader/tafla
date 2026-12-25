@@ -38,7 +38,7 @@ import {
     UINT32,
     UINT64
 } from './table-writer.ts';
-import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
+import type { ElementSize, OffsetSize } from './types.ts';
 
 // The kinds of field, which finalize() switches on to write each value: the
 // writer's scalar types, INT8 to FLOAT64, which are 0 to 9, and then the
@@ -567,11 +567,6 @@ export class TableBuilder {
         return this._layout.offsetSize();
     }
 
-    /** The longest table that the layout's offsets and lengths address */
-    private get _maxLength(): number {
-        return this._layout.maxLength();
-    }
-
     /** `setTableInPlace()` */
     #recordTable(fields: number, fill: (table: TableItem) => void): void {
         this.#assertRoom();
@@ -601,9 +596,9 @@ export class TableBuilder {
 
         // Padded from this table's length, as a nested builder is
         const total = offset + padding(offset, tableAlignment) + length;
-        if (!(total <= this._maxLength)) {
+        if (!(total <= this._layout.maxLength())) {
             this.#truncate(record, reserved);
-            throw tooLong(count, total, this._layout.offsetType());
+            throw tooLong(count, total, this._layout);
         }
 
         this._records[record + 1] = tableAlignment;
@@ -628,8 +623,8 @@ export class TableBuilder {
         const offset = this._offset;
         const start = offset + vectorBytes(count, this._size);
         const headers = start + count * header;
-        if (!(headers <= this._maxLength)) {
-            throw tooLong(index, headers, this._layout.offsetType());
+        if (!(headers <= this._layout.maxLength())) {
+            throw tooLong(index, headers, this._layout);
         }
 
         const parentFields = this._fields;
@@ -663,9 +658,9 @@ export class TableBuilder {
         }
 
         this.#restore(parentFields, index, offset, alignment);
-        if (!(length <= this._maxLength)) {
+        if (!(length <= this._layout.maxLength())) {
             this.#truncate(record, reserved);
-            throw tooLong(index, length, this._layout.offsetType());
+            throw tooLong(index, length, this._layout);
         }
 
         this._offset = length;
@@ -853,8 +848,9 @@ export class TableBuilder {
         }
 
         const length = this._offset + byteLength;
-        if (!(length <= this._maxLength)) {
-            throw tooLong(index, length, this._layout.offsetType());
+        const layout = this._layout;
+        if (!(length <= layout.maxLength())) {
+            throw tooLong(index, length, layout);
         }
 
         const records = this._records;
@@ -1134,9 +1130,14 @@ function tooManyFields(fields: number): BuildError {
 function tooLong(
     index: number,
     length: number,
-    offsetType: OffsetType
+    layout: TableLayout
 ): BuildError {
-    return new BuildError({ kind: 'too-long', index, length, offsetType });
+    return new BuildError({
+        kind: 'too-long',
+        index,
+        length,
+        offsetType: layout.offsetType()
+    });
 }
 
 function incomplete(set: number, fields: number): BuildError {
