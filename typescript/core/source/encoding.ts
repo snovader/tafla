@@ -267,12 +267,6 @@ export function decodeShortUtf8(
         return '';
     }
 
-    // A single UTF-8 byte is valid only for ASCII.
-    if (length === 1) {
-        const value = bytes[start];
-        return value < 0x80 ? String.fromCharCode(value) : undefined;
-    }
-
     if (length > SHORT_STRING) {
         return undefined;
     }
