@@ -139,12 +139,19 @@ describe('versioned tables', () => {
         }
     );
 
-    it('should reject reading the version of an unversioned table', () => {
-        const layout = TableLayout.create({ sized: true });
-        const reader = new TableReader(new TableBuilder(0, layout).bytes(), layout);
+    it.each(['uint8', 'uint16', 'uint32'] as const)(
+        'should distinguish a version of zero from a missing version with %s offsets',
+        offsetType => {
+            for (const sized of [false, true]) {
+                const layout = TableLayout.create({ sized, offsetType });
+                const plain = new TableBuilder(0, layout).finalize();
+                const versioned = new TableBuilder(0, layout.withVersion(0)).finalize();
 
-        expect(() => reader.version()).toThrow(new TypeError('The table has no version'));
-    });
+                expect(() => plain.version()).toThrow(new TypeError('The table has no version'));
+                expect(versioned.version()).toBe(0);
+            }
+        }
+    );
 
     it("should read a table's version whatever the version of the reader's layout", () => {
         const first = TableLayout.create({ sized: true, version: 1 });
