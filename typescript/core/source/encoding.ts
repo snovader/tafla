@@ -282,19 +282,17 @@ export function decodeShortUtf8(
 }
 
 /**
- * Returns the first `length` of the UTF-16 code units, up to
+ * Returns the first `length` of the UTF-16 code units, from 1 to
  * {@link TINY_STRING}, as a string, from the arguments of one
  * `String.fromCharCode()`, which takes less time than an array of them:
- * `TableReader` read tables of 16 empty strings in 0.75–0.79 times the time
- * of `decodeShortAscii()`'s array, and of 16 strings of 8 characters in
- * 0.74–0.86, in Node 24, 26 and 27.
+ * `TableReader` read tables of 16 strings of 8 characters of ASCII in
+ * 0.74–0.86 times the time of `decodeShortAscii()`'s array in Node 24, 26
+ * and 27.
  */
 function tinyString(units: Uint16Array, length: number): string {
     // Loaded once, rather than at each call, which takes less bytecode
     const fromCharCode = String.fromCharCode;
     switch (length) {
-        case 0:
-            return '';
         case 1:
             return fromCharCode(units[0]);
         case 2:
@@ -363,10 +361,24 @@ function decodeUtf8(
     start: number,
     length: number
 ): string | undefined {
+    // The ASCII at the start has a loop of its own. The loop below has
+    // branches that a process reading only ASCII never runs, with which V8 in
+    // Node 24 and 26 repeats the checks of both arrays for every byte, so
+    // that 8 bytes of ASCII took 1.5 times as long to read. It does so here
+    // too if this loop's exit leads straight into the next loop, without the
+    // statements between them.
     let size = 0;
-    const end = start + length;
-    let position = start;
+    while (size < length) {
+        const byte = bytes[start + size];
+        if (byte >= 0x80) {
+            break;
+        }
 
+        codeUnits[size++] = byte;
+    }
+
+    const end = start + length;
+    let position = start + size;
     while (position < end) {
         const lead = bytes[position];
 
