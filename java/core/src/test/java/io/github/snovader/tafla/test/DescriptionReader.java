@@ -52,16 +52,25 @@ final class DescriptionReader {
      * counts the fields that it's missing when it describes some
      */
     TableDescription readTable(TableDescription table) {
-        var version = readHeader();
+        return readTable(table, 1);
+    }
+
+    private TableDescription readTable(TableDescription table, int alignment) {
+        var version = readHeader(alignment);
         return new TableDescription(layout, version, readRootFields(table.fields()), countMissing(0, table));
     }
 
     /** Reads the header's slots, checking a strict reader's size, and returns the version */
     OptionalLong readHeader() {
+        return readHeader(1);
+    }
+
+    private OptionalLong readHeader(int alignment) {
         if (layout.sized()) {
             var size = reader.size();
             if (strict) {
-                assertEquals(reader.bytes().length, size, "The size slot doesn't hold the table's length");
+                var padding = Math.floorMod(-size, alignment);
+                assertEquals(reader.bytes().length, size + padding, "The size slot doesn't hold the table's length");
             }
         }
 
@@ -108,7 +117,7 @@ final class DescriptionReader {
             case StructField struct -> StructBytes.read(reader, position, struct.types());
             case StructArrayField array -> StructBytes.readArray(reader, position, array.fields());
             case TableField table -> new TableField(table.from(), readNested(position, table.table()), table.alignment());
-            case VectorField vector -> new VectorField(readVector(position, vector.items()));
+            case VectorField vector -> new VectorField(readVector(position, vector), vector.alignment());
             case StringVectorField ignored -> new StringVectorField(readStringVector(position));
         };
     }
@@ -181,7 +190,8 @@ final class DescriptionReader {
         return new TableDescription(table.layout(), version, fields, nestedReader.countMissing(0, table));
     }
 
-    private List<NestedTable> readVector(int position, List<NestedTable> items) {
+    private List<NestedTable> readVector(int position, VectorField field) {
+        var items = field.items();
         var offsets = reader.getVectorOffsets(position);
         var vector = reader.getVectorItemBytes(position);
         if (strict) {
@@ -203,9 +213,10 @@ final class DescriptionReader {
         var read = new ArrayList<NestedTable>(items.size());
         for (int index = 0; index < Math.min(items.size(), offsets.length); index++) {
             var item = items.get(index);
+            var alignment = index + 1 < offsets.length ? field.alignment() : 1;
             var table = readsInPlace(item.table().layout())
                 ? readInPlace(offsets[index], item.table())
-                : new DescriptionReader(vector[index], item.table().layout(), strict).readTable(item.table());
+                : new DescriptionReader(vector[index], item.table().layout(), strict).readTable(item.table(), alignment);
 
             read.add(new NestedTable(item.from(), table));
         }

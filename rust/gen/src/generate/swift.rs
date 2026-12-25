@@ -49,8 +49,7 @@
 //! type's layout: a function that takes a view as a parameter, as a caller's
 //! helper that reads an item does, would otherwise load the stored reader's
 //! layout and switch on it at each read, and then grow too large to inline
-//! into its loop. Only messages of `uint32` offsets nest tables, so a table
-//! is read in the default layout.
+//! into its loop. Each nested table has its own constant offset type.
 //!
 //! An enum is a `RawRepresentable` struct of its integer, whose values are
 //! inlinable computed static properties, for the same reason, so that a value
@@ -70,12 +69,12 @@
 
 use super::fixed::FixedSizes;
 use super::inlining::{in_vector_items, inlined_tables};
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -199,7 +198,7 @@ pub fn generate(
         writer.blank();
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
             Kind::Struct(_) => generator.structure(&mut writer, definition),
         }
         if !definition.is_struct() {
@@ -212,7 +211,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, definition);
             } else {
-                vector_view(&mut writer, definition);
+                vector_view(&mut writer, definition, schema.item_bounds(index));
             }
         }
     }
@@ -378,13 +377,21 @@ impl Generator<'_> {
         writer.close("}");
 
         writer.blank();
-        // Only messages of `uint32` offsets nest tables, as the checker
-        // requires, so a nested table is read in the default layout
-        reader_property(
-            writer,
-            "TableReader(_bytes)",
-            "The reader of the bytes in the default layout, made where a getter is inlined",
-        );
+        let offsets = definition.offset_type();
+        if offsets == OffsetType::Uint32 {
+            reader_property(
+                writer,
+                "TableReader(_bytes)",
+                "The reader of the bytes in the default layout, made where a getter is inlined",
+            );
+        } else {
+            let layout = layout_expression(Layout::nested(offsets));
+            reader_property(
+                writer,
+                &format!("TableReader(_bytes, layout: {layout})"),
+                "The reader of the table's bytes, made where a getter is inlined",
+            );
+        }
         self.getters(writer, definition, false);
         writer.close("}");
     }
@@ -660,7 +667,7 @@ impl Generator<'_> {
             &[format!("The fields of {}, to write", article(name))],
         );
         writer.open(format!("public struct {name}Fields: Hashable, Sendable {{"));
-        if definition.kind == Kind::Table {
+        if definition.is_table() {
             swift_doc(
                 writer,
                 &[
@@ -684,7 +691,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => self.size_and_write(writer, index),
+            Kind::Table(_) => self.size_and_write(writer, index),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -735,8 +742,12 @@ impl Generator<'_> {
                 format!("Writes {} with every field.", article(name)),
                 String::new(),
                 format!(
-                    "Throws a `BuildError` if it's longer than its offset type, `{}`, addresses.",
-                    layout.offset_type.name()
+                    "Throws a `BuildError` if it's {}.",
+                    length_error(
+                        definition,
+                        &self.fixed,
+                        &format!("`{}`", layout.offset_type.name())
+                    )
                 ),
             ],
         );
@@ -765,6 +776,11 @@ impl Generator<'_> {
         let definition = self.schema.definition(index);
         let name = &definition.name;
         let count = definition.fields.len();
+        let offsets = if self.schema.changes_offsets(index) {
+            format!(", offsetType: .{}", definition.offset_type().name())
+        } else {
+            String::new()
+        };
         // Inlined into their parent's, so that the root's layout stays a
         // constant, but for a table that holds itself, which they'd inline
         // without end, and a table whose code inlined would be long. Sizing
@@ -783,7 +799,9 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        writer.line(format!("let parent = sizer.startTable(fields: {count})"));
+        writer.line(format!(
+            "let parent = sizer.startTable(fields: {count}{offsets})"
+        ));
         self.adds(writer, definition);
         writer.line("sizer.endTable(parent)");
         writer.close("}");
@@ -800,7 +818,9 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func write(to writer: inout TableWriter) {");
-        writer.line(format!("let parent = writer.startTable(fields: {count})"));
+        writer.line(format!(
+            "let parent = writer.startTable(fields: {count}{offsets})"
+        ));
         self.writes(writer, definition);
         writer.line("writer.endTable(parent)");
         writer.close("}");
@@ -812,7 +832,6 @@ impl Generator<'_> {
     }
 
     /// The offsets and fields of a vector item, or a table within it.
-    /// Only messages with uint32 offsets can hold nested tables.
     fn fixed_table_writer(&self, writer: &mut CodeWriter, definition: &Definition) {
         let prefix = self
             .fixed
@@ -828,9 +847,10 @@ impl Generator<'_> {
         // from the vector loop. Such a caller is @inlinable in Swift 6.3.
         writer.line("@usableFromInline");
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
+        let bits = definition.offset_type().size() * 8;
         for (index, position) in prefix.positions().iter().enumerate() {
             let slot = fixed_offset(prefix.slot(index));
-            writer.line(format!("bytes.store(UInt32({position}), at: {slot})"));
+            writer.line(format!("bytes.store(UInt{bits}({position}), at: {slot})"));
         }
         for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
             Self::store_fixed(writer, field, &fixed_offset(position));
@@ -865,7 +885,7 @@ impl Generator<'_> {
         for field in &definition.fields {
             let name = identifier(&field.name);
             if !field.optional {
-                self.add(writer, field.field_type, &format!("self.{name}"));
+                self.add(writer, field, &format!("self.{name}"));
                 continue;
             }
 
@@ -879,14 +899,14 @@ impl Generator<'_> {
             } else {
                 writer.open(format!("if let value = self.{name} {{"));
             }
-            self.add(writer, field.field_type, "value");
+            self.add(writer, field, "value");
             writer.close("}");
         }
     }
 
     /// Adds a field of `value` to `sizer`
-    fn add(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str) {
-        match field_type {
+    fn add(&self, writer: &mut CodeWriter, field: &Field, value: &str) {
+        match field.field_type {
             FieldType::StringVector => writer.line(format!("sizer.addStringVector({value})")),
             FieldType::Scalar(scalar) => {
                 writer.line(format!("sizer.add{}()", method(scalar.stored())));
@@ -929,6 +949,9 @@ impl Generator<'_> {
                 } else {
                     writer.line(format!("sizer.addVector(count: {value}.count)"));
                     writer.open(format!("for item in {value} {{"));
+                    if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                        writer.line(format!("sizer.addTable(alignment: {alignment})"));
+                    }
                     writer.line("item.add(to: &sizer)");
                     writer.close("}");
                 }
@@ -1012,9 +1035,22 @@ impl Generator<'_> {
             FieldType::Vector(table) => {
                 // Named after the field's index, since a table may hold
                 // several vectors
-                writer.line(format!(
-                    "let vector{index} = writer.setVector({index}, count: {value}.count)"
-                ));
+                let mut start = vec![
+                    text(index.to_string()),
+                    text(format!("count: {value}.count")),
+                ];
+                let mut end = vec![text(format!("vector{index}")), text("item: index")];
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    start.push(text(format!("alignment: {alignment}")));
+                    end.push(text(format!("count: {value}.count")));
+                    end.push(text(format!("alignment: {alignment}")));
+                }
+                writer.statement(
+                    &STYLE,
+                    &format!("let vector{index} = "),
+                    &call("writer.setVector", start),
+                    "",
+                );
                 writer.open(format!("for (index, item) in {value}.enumerated() {{"));
                 if let Some(size) = self.fixed.table(table) {
                     writer.line(format!(
@@ -1023,7 +1059,7 @@ impl Generator<'_> {
                 } else {
                     writer.line("item.write(to: &writer)");
                 }
-                writer.line(format!("writer.setItemEnd(vector{index}, item: index)"));
+                writer.statement(&STYLE, "", &call("writer.setItemEnd", end), "");
                 writer.close("}");
             }
         }
@@ -1368,7 +1404,7 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
 
 /// The view of a vector of a table, which reads each item in place when it's
 /// asked for
-fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
+fn vector_view(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
     let name = &definition.name;
 
     swift_doc(
@@ -1413,10 +1449,19 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.open(format!("public subscript(index: Int) -> {name} {{"));
     writer.line("@_lifetime(copy self)");
     writer.open("get throws(DecodeError) {");
-    // In place, from the item's bytes and those after it in its parent's
-    writer.line(format!(
-        "try {name}(bytes: vector.itemInPlace(at: index), position: 0)"
-    ));
+    let item = match bounds {
+        ItemBounds::InPlace => "vector.itemInPlace(at: index)".to_owned(),
+        ItemBounds::Bounded => "vector.item(at: index)".to_owned(),
+        ItemBounds::ByOffsetType => format!(
+            "vector.item(at: index, offsetType: .{})",
+            definition.offset_type().name()
+        ),
+    };
+    let read = call(
+        name.clone(),
+        vec![text(format!("bytes: {item}")), text("position: 0")],
+    );
+    writer.statement(&STYLE, "try ", &read, "");
     writer.close("}");
     writer.close("}");
     writer.close("}");

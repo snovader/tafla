@@ -5,7 +5,7 @@ import java.util.*;
 /**
  * The header and offset type of a table. A format creates its layout once and passes it to both
  * the {@link TableBuilder} that writes the table and the {@link TableReader} that reads it, so that
- * the two can't disagree. Nested tables use {@link #DEFAULT}.
+ * the two can't disagree. A nested table can have its own offset type.
  *
  * {@snippet :
  * // The response's length and format version, then its field offsets
@@ -165,6 +165,14 @@ public final class TableLayout {
         return (int) length;
     }
 
+    static void checkAlignment(int alignment) {
+        if (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) {
+            throw new IllegalArgumentException(
+                String.format("An alignment of %d isn't 1, 2, 4 or 8 bytes", alignment)
+            );
+        }
+    }
+
     /**
      * The padding that brings {@code offset} from a table's start to a multiple of
      * {@code alignment}
@@ -172,11 +180,7 @@ public final class TableLayout {
      * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
      */
     static int padding(long offset, int alignment) {
-        if (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) {
-            throw new IllegalArgumentException(
-                String.format("An alignment of %d isn't 1, 2, 4 or 8 bytes", alignment)
-            );
-        }
+        checkAlignment(alignment);
 
         // The alignment is a power of 2, so its mask is the remainder's
         return (int) (-offset & (alignment - 1));

@@ -1128,6 +1128,7 @@ READS = [
     "get_vector_length",
     "get_vector_offset",
     "get_vector_item_offset",
+    "get_vector_item",
     "get_vector_offsets",
     "get_vector_item_bytes",
     "get_fields",
@@ -1135,6 +1136,7 @@ READS = [
     "iter_vector_fields",
     "get_strings",
     "get_string_vector_item",
+    "offset_size",
     "size",
     "version",
     "bytes",
@@ -1154,6 +1156,7 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     "get_vector_offset": tuples(POSITIONS, ITEMS),
     # The item, of the vector's count, which read() reads first
     "get_vector_item_offset": tuples(POSITIONS, ITEMS),
+    "get_vector_item": tuples(POSITIONS, ITEMS),
     "get_strings": tuples(POSITIONS),
     "get_string_vector_item": tuples(POSITIONS, ITEMS),
     "get_vector_offsets": tuples(POSITIONS),
@@ -1161,6 +1164,7 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     "get_fields": tuples(POSITIONS),
     "get_vector_fields": tuples(POSITIONS),
     "iter_vector_fields": tuples(POSITIONS),
+    "offset_size": just(()),
     "size": just(()),
     "version": just(()),
     "bytes": just(()),
@@ -1183,7 +1187,11 @@ def read(
         return _items_until_error(
             reader.iter_vector_fields(*args, fields, lambda offset: ("read", offset))
         )
-    if method in {"get_vector_item_offset", "get_string_vector_item"}:
+    if method in {
+        "get_vector_item_offset",
+        "get_vector_item",
+        "get_string_vector_item",
+    }:
         # The count that get_vector_length() returns, as the contract has it
         position, index = args
         count = reader.get_vector_length(position)

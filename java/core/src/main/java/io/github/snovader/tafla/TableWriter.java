@@ -39,7 +39,7 @@ public final class TableWriter {
     /** The table's length, from the start of the bytes */
     private final int length;
     /** The offset size, the width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     private final int headerSize;
     /** Where the next field goes */
     private int position;
@@ -125,9 +125,13 @@ public final class TableWriter {
      * @throws IndexOutOfBoundsException if the table's offsets end past the bytes
      */
     public int startTable(int fields) {
+        return startNested(fields, offsetSize);
+    }
+
+    private int startNested(int fields, int width) {
         var parent = table;
         var start = position;
-        skip((long) TableSizer.checkCount(fields) * offsetSize);
+        skip((long) TableSizer.checkCount(fields) * width);
 
         table = start;
         slots = start;
@@ -140,6 +144,39 @@ public final class TableWriter {
         table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent == 0 ? headerSize : parent;
+    }
+
+    /**
+     * The state that {@link #endTableWithOffsets} restores.
+     *
+     * @param table the position of the parent table
+     * @param offsetSize the parent's offset size in bytes
+     */
+    public record Parent(int table, int offsetSize) {}
+
+    /**
+     * Starts a nested table with its own offsets, after the sizer has checked its length.
+     *
+     * @param fields the number of fields in the nested table
+     * @param type the nested table's offset type
+     * @return the state to pass to {@link #endTableWithOffsets}
+     */
+    public Parent startTableWithOffsets(int fields, OffsetType type) {
+        var parent = new Parent(table, offsetSize);
+        startNested(fields, type.size());
+        offsetSize = type.size();
+
+        return parent;
+    }
+
+    /**
+     * Ends a table started with {@link #startTableWithOffsets}.
+     *
+     * @param parent the state returned when the table started
+     */
+    public void endTableWithOffsets(Parent parent) {
+        offsetSize = parent.offsetSize();
+        endTable(parent.table());
     }
 
     public void setInt8(int index, byte value) {
@@ -557,14 +594,49 @@ public final class TableWriter {
      * @throws IndexOutOfBoundsException if the vector's count and ends end past the bytes
      */
     public int setVector(int index, int count) {
-        TableSizer.checkCount(count);
-        setOffset(index);
+        return startVector(index, count, (TableSizer.checkCount(count) + 1L) * offsetSize);
+    }
 
+    private int startVector(int index, int count, long header) {
+        setOffset(index);
         var vector = position;
         setLength(vector, count);
-        skip((count + 1L) * offsetSize);
+        skip(header);
 
         return vector;
+    }
+
+    /**
+     * Writes a vector, padding before its count to align its first item, if any.
+     *
+     * @param index the vector field's index
+     * @param count the number of items
+     * @param alignment the item alignment in bytes, one of 1, 2, 4 or 8
+     * @return the position of the count to pass to {@link #setItemEndAligned}
+     */
+    public int setVectorAligned(int index, int count, int alignment) {
+        var header = (TableSizer.checkCount(count) + 1L) * offsetSize;
+        var padding = TableLayout.padding(position - table + header, alignment);
+        if (count != 0) {
+            pad(padding);
+        }
+        return startVector(index, count, header);
+    }
+
+    /**
+     * Writes an end that includes padding before the next item, if any.
+     *
+     * @param vector the position returned by {@link #setVectorAligned}
+     * @param item the zero-based index of the item just written
+     * @param count the number of items passed to {@link #setVectorAligned}
+     * @param alignment the item alignment passed to {@link #setVectorAligned}
+     */
+    public void setItemEndAligned(int vector, int item, int count, int alignment) {
+        var padding = TableLayout.padding(position - table, alignment);
+        if (item + 1 < count) {
+            pad(padding);
+        }
+        setItemEnd(vector, item);
     }
 
     /** Writes the end of item {@code item} of the vector, which was just written */

@@ -248,7 +248,7 @@ final class Rejections {
 
     private static void setVector(TableBuilder builder, List<RejectionItem> items) {
         var builders = items.stream().map(item -> build(item.table())).toList();
-        Tables.setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER));
+        Tables.setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER), 1);
     }
 
     private static void setRepeatedVector(TableBuilder builder, RejectionField.RepeatedVector vector) {

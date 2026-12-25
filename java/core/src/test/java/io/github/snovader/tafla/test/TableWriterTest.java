@@ -395,6 +395,7 @@ public class TableWriterTest {
     void negative_counts_struct_sizes_below_1_and_alignments_other_than_1_2_4_or_8_are_rejected_and_change_nothing() {
         var sizer = new TableSizer(1);
         assertThrows(IllegalArgumentException.class, () -> sizer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> sizer.startTableWithOffsets(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> sizer.addFloat32Array(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStruct(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStructArray(-1, 4, 4));
@@ -406,6 +407,7 @@ public class TableWriterTest {
 
         var writer = sizer.writer();
         assertThrows(IllegalArgumentException.class, () -> writer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> writer.startTableWithOffsets(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[5], 2, 1));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[4], 0, 1));
         assertThrows(
@@ -414,6 +416,8 @@ public class TableWriterTest {
         );
         assertThrows(IllegalArgumentException.class, () -> writer.setTable(0, 3));
         assertThrows(IllegalArgumentException.class, () -> writer.setVector(0, -1));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, -1, 8));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, 0, 3));
         writer.setVector(0, 0);
 
         // The table's offset and the vector's count

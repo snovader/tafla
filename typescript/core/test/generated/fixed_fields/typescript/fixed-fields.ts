@@ -6,6 +6,10 @@ import {
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,
+    fieldOffset8,
+    fieldOffset32,
+    getVectorItemBounds16,
+    getVectorItemEnd,
     holdsScratchStrings,
     readFloat32,
     readFloat64,
@@ -109,6 +113,17 @@ export class Vec2 {
     ): void {
         writeFloat32(bytes, offset, fields.x);
         writeFloat32(bytes, offset + 4, fields.y);
+    }
+
+    /**
+     * Writes a `Vec2` at `offset` in `view`, as `writeAt()` writes it
+     * into bytes
+     *
+     * @throws {RangeError} If `view` ends before the `Vec2` does.
+     */
+    static writeView(view: DataView, offset: number, fields: Vec2Fields): void {
+        view.setFloat32(offset, fields.x, true);
+        view.setFloat32(offset + 4, fields.y, true);
     }
 
     x(): number {
@@ -410,21 +425,27 @@ export class Range {
 
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
+    declare private readonly _end: number;
 
     /** Reads the table at `position`, as its parent's getter finds it */
-    constructor(reader: TableReader, position: number) {
+    constructor(reader: TableReader, position: number, end: number) {
         this._reader = reader;
         this._position = position;
+        this._end = end;
     }
 
     /**
      * Reads every field of the table at `position`, as `fields()` does,
      * without creating a `Range`
      */
-    static read(reader: TableReader, position: number): RangeFields {
+    static read(
+        reader: TableReader,
+        position: number,
+        end: number
+    ): RangeFields {
         return {
-            start: reader.getUint32(reader.fieldOffset(position, 0)),
-            end: reader.getUint32(reader.fieldOffset(position, 1))
+            start: reader.getUint32(fieldOffset32(reader, position, 0, end, 4)),
+            end: reader.getUint32(fieldOffset32(reader, position, 1, end, 4))
         };
     }
 
@@ -520,13 +541,13 @@ export class Range {
 
     start(): number {
         return this._reader.getUint32(
-            this._reader.fieldOffset(this._position, 0)
+            fieldOffset32(this._reader, this._position, 0, this._end, 4)
         );
     }
 
     end(): number {
         return this._reader.getUint32(
-            this._reader.fieldOffset(this._position, 1)
+            fieldOffset32(this._reader, this._position, 1, this._end, 4)
         );
     }
 
@@ -535,7 +556,7 @@ export class Range {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): RangeFields {
-        return Range.read(this._reader, this._position);
+        return Range.read(this._reader, this._position, this._end);
     }
 }
 
@@ -581,7 +602,8 @@ export class RangeVector {
                 this._position,
                 this._length,
                 index
-            )
+            ),
+            this._reader.bytes().length
         );
     }
 
@@ -591,11 +613,18 @@ export class RangeVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): RangeFields[] {
-        const offsets = this._reader.getVectorOffsets(this._position);
-        const items = new Array<RangeFields>(offsets.length);
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const available = reader.bytes().length;
+        const items = new Array<RangeFields>(count);
+        let start = position + (count + 1) * size;
 
-        for (let i = 0; i < offsets.length; i++) {
-            items[i] = Range.read(this._reader, offsets[i]);
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = Range.read(reader, start, available);
+            start = end;
         }
 
         return items;
@@ -635,7 +664,11 @@ export class Frame {
     static read(reader: TableReader, position: number): FrameFields {
         return {
             origin: Vec2.read(reader.bytes(), reader.fieldOffset(position, 0)),
-            range: Range.read(reader, reader.fieldOffset(position, 1)),
+            range: Range.read(
+                reader,
+                reader.fieldOffset(position, 1),
+                reader.bytes().length
+            ),
             flags: reader.getUint16(reader.fieldOffset(position, 2))
         };
     }
@@ -699,7 +732,8 @@ export class Frame {
     range(): Range {
         return new Range(
             this._reader,
-            this._reader.fieldOffset(this._position, 1)
+            this._reader.fieldOffset(this._position, 1),
+            this._reader.bytes().length
         );
     }
 
@@ -1457,7 +1491,11 @@ export class Box {
     }
 
     range(): Range {
-        return new Range(this._reader, this._reader.rootOffset(2));
+        return new Range(
+            this._reader,
+            this._reader.rootOffset(2),
+            this._reader.bytes().length
+        );
     }
 
     /**
@@ -1468,7 +1506,11 @@ export class Box {
         return {
             min: Vec2.read(this._reader.bytes(), this._reader.rootOffset(0)),
             max: Vec2.read(this._reader.bytes(), this._reader.rootOffset(1)),
-            range: Range.read(this._reader, this._reader.rootOffset(2))
+            range: Range.read(
+                this._reader,
+                this._reader.rootOffset(2),
+                this._reader.bytes().length
+            )
         };
     }
 }
@@ -1932,7 +1974,11 @@ export class Span {
     }
 
     range(): Range {
-        return new Range(this._reader, this._reader.rootOffset(1));
+        return new Range(
+            this._reader,
+            this._reader.rootOffset(1),
+            this._reader.bytes().length
+        );
     }
 
     frame(): Frame {
@@ -1950,7 +1996,11 @@ export class Span {
     fields(): SpanFields {
         return {
             name: this._reader.getString(this._reader.rootOffset(0)),
-            range: Range.read(this._reader, this._reader.rootOffset(1)),
+            range: Range.read(
+                this._reader,
+                this._reader.rootOffset(1),
+                this._reader.bytes().length
+            ),
             frame: Frame.read(this._reader, this._reader.rootOffset(2)),
             ranges: new RangeVector(
                 this._reader,
@@ -2083,4 +2133,350 @@ export class Overflow {
 export interface OverflowFields {
     id: number;
     block: BlockFields;
+}
+
+export class Reading {
+    /**
+     * The alignment that a parent pads a `Reading` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    /**
+     * The byte length of a `Reading`: its offsets and its fields, whose sizes
+     * the schema fixes, so that its parent writes it whole
+     */
+    static readonly SIZE = 26;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _end: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number, end: number) {
+        this._reader = reader;
+        this._position = position;
+        this._end = end;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `Reading`
+     */
+    static read(
+        reader: TableReader,
+        position: number,
+        end: number
+    ): ReadingFields {
+        return {
+            origin: Vec2.read(
+                reader.bytes(),
+                fieldOffset8(reader, position, 0, end, 8)
+            ),
+            range: Range.read(
+                reader,
+                fieldOffset8(reader, position, 1, end),
+                end
+            )
+        };
+    }
+
+    /**
+     * Adds a `Reading` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, _fields: ReadingFields): void {
+        sizer.addTableBytes(1, Reading.SIZE);
+    }
+
+    /**
+     * Writes a `Reading` where its parent's writer is, after the
+     * field that holds it
+     */
+    static write(writer: TableWriter, fields: ReadingFields): void {
+        Reading.writeAt(
+            writer.target(),
+            writer.reserveTableBytes(Reading.SIZE),
+            fields
+        );
+    }
+
+    /**
+     * Writes a `Reading` at `offset` in `bytes`, as its parent holds it: its
+     * offsets, and then its fields at them
+     *
+     * @throws {RangeError} If `bytes` end before the `Reading` does.
+     */
+    static writeAt(
+        bytes: Uint8Array,
+        offset: number,
+        fields: ReadingFields
+    ): void {
+        bytes[offset] = 2;
+        bytes[offset + 1] = 10;
+
+        Vec2.writeAt(bytes, offset + 2, fields.origin);
+        Range.writeAt(bytes, offset + 10, fields.range);
+    }
+
+    /**
+     * Writes a `Reading` at `offset` in `view`, as `writeAt()` writes it
+     * into bytes
+     *
+     * @throws {RangeError} If `view` ends before the `Reading` does.
+     */
+    static writeView(
+        view: DataView,
+        offset: number,
+        fields: ReadingFields
+    ): void {
+        view.setUint8(offset, 2);
+        view.setUint8(offset + 1, 10);
+        Vec2.writeView(view, offset + 2, fields.origin);
+        Range.writeView(view, offset + 10, fields.range);
+    }
+
+    /**
+     * Writes `Reading`s one after another at `offset` in `bytes`, as a vector
+     * of them holds them. A run shorter than 128 bytes is written with the
+     * runtime's write functions, and a longer one through a `DataView`, which
+     * writes each scalar faster but takes longer to create.
+     *
+     * @throws {RangeError} If `bytes` end before the last `Reading` does.
+     */
+    static writeItemsAt(
+        bytes: Uint8Array,
+        offset: number,
+        items: readonly ReadingFields[]
+    ): void {
+        const count = items.length;
+        const length = count * Reading.SIZE;
+        if (length < 128) {
+            for (let i = 0; i < count; i++) {
+                Reading.writeAt(bytes, offset + i * Reading.SIZE, items[i]);
+            }
+
+            return;
+        }
+
+        const view = viewOf(bytes, offset, length);
+        for (let i = 0; i < count; i++) {
+            Reading.writeView(view, i * Reading.SIZE, items[i]);
+        }
+    }
+
+    origin(): Vec2 {
+        return new Vec2(
+            this._reader.bytes(),
+            fieldOffset8(this._reader, this._position, 0, this._end, 8)
+        );
+    }
+
+    range(): Range {
+        return new Range(
+            this._reader,
+            fieldOffset8(this._reader, this._position, 1, this._end),
+            this._end
+        );
+    }
+
+    /**
+     * Reads every field into the `ReadingFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): ReadingFields {
+        return Reading.read(this._reader, this._position, this._end);
+    }
+}
+
+/** The fields of a `Reading`, to write */
+export interface ReadingFields {
+    origin: Vec2Fields;
+    range: RangeFields;
+}
+
+/** A vector of `Reading`s, which reads each item when it's asked for */
+export class ReadingVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): Reading {
+        const item = getVectorItemBounds16(
+            this._reader,
+            this._position,
+            this._length,
+            index
+        );
+
+        return new Reading(this._reader, item.start, item.end);
+    }
+
+    /**
+     * Reads the `ReadingFields` of every item, from the first to the last
+     *
+     * @throws {DecodeError} If an item lies outside the bytes.
+     */
+    fields(): ReadingFields[] {
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const items = new Array<ReadingFields>(count);
+        let start = position + (count + 1) * size;
+
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = Reading.read(reader, start, end);
+            start = end;
+        }
+
+        return items;
+    }
+}
+
+/**
+ * The vector's count and ends are two bytes, each reading's offsets one
+ * and its nested range's four
+ */
+export class Series {
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Series.#LAYOUT);
+    }
+
+    /** Writes a `Series` with every field */
+    static serialize(fields: SeriesFields): Uint8Array {
+        const sizer = new TableSizer(1, Series.#LAYOUT);
+        sizer.addVector(fields.readings.length);
+        sizer.addTableBytes(fields.readings.length, Reading.SIZE);
+
+        const writer = sizer.writer();
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.readings.length,
+            Reading.SIZE
+        );
+        Reading.writeItemsAt(writer.target(), items0, fields.readings);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Series` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first. The getters of its fields may be read more than once, as
+     * many times as the bytes' length takes, so they're to return the same
+     * values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: SeriesFields, bytes: Uint8Array): Uint8Array {
+        const room = 8 + 28 * fields.readings.length;
+        if (!(room <= bytes.length && room <= 65535)) {
+            return Series.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 1, Series.#LAYOUT);
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.readings.length,
+            Reading.SIZE
+        );
+        Reading.writeItemsAt(writer.target(), items0, fields.readings);
+
+        return writer.finish(Series.#LAYOUT);
+    }
+
+    /**
+     * Writes a `Series` with every field into the start of `bytes`, as
+     * `serializeInto()` does when they may be shorter than the most bytes
+     * that its fields can take: it counts the table's bytes, and then writes
+     * them. It reads again the fields that `serializeInto()` read for their
+     * lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: SeriesFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(1, Series.#LAYOUT);
+        sizer.addVector(fields.readings.length);
+        sizer.addTableBytes(fields.readings.length, Reading.SIZE);
+
+        const writer = sizer.writer(bytes);
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.readings.length,
+            Reading.SIZE
+        );
+        Reading.writeItemsAt(writer.target(), items0, fields.readings);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): SeriesFields {
+        return new Series(bytes).fields();
+    }
+
+    readings(): ReadingVector {
+        return new ReadingVector(this._reader, this._reader.rootOffset(0));
+    }
+
+    /**
+     * Reads every field into the `SeriesFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): SeriesFields {
+        return {
+            readings: new ReadingVector(
+                this._reader,
+                this._reader.rootOffset(0)
+            ).fields()
+        };
+    }
+}
+
+/** The fields of a `Series`, to write */
+export interface SeriesFields {
+    readings: readonly ReadingFields[];
 }

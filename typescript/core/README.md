@@ -163,8 +163,9 @@ then the fields in the order they were set:
 - Header slots, offsets, counts, lengths and item ends are all of the layout's
   offset type, `offsetType`: `'uint8'`, `'uint16'` or `'uint32'`, whose offset
   size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
-- Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can use a
+  different offset type. Its parent writes the field offset or the vector's
+  count and ends in the parent's offset type.
 - A struct is its scalars one after another, without padding, and `setStruct()`
   writes its bytes in place, like a scalar.
 - Arrays and strings start with their element count. Typed arrays are padded so
@@ -177,6 +178,13 @@ then the fields in the order they were set:
   reading the items before it. `getVectorItemOffset()` finds it from the count
   that `getVectorLength()` returned, so that reading many items reads and checks
   the count once, as the generated views do.
+- `getVectorItemBounds(reader, position, count, index)` returns the start and
+  exclusive end of the item, both relative to the reader's bytes. Use the parent
+  reader and the count it checked. When the vector's offset type is known,
+  `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` take the same four arguments. The suffix names the
+  width of the **parent's** offsets in bits. The fields inside an item can use a
+  different width.
 - A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to it,
   `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any other
   array-like, and `getFloat16()` and `getFloat16Array()` read a number and a
@@ -218,18 +226,24 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
 - **Array reads return views when they can.** A view shares the bytes' storage,
   so it's free and reflects later changes to the bytes. An array that isn't
   aligned to its element size in the backing `ArrayBuffer` is copied instead,
-  because typed arrays can't start there. Tables that `TableBuilder` writes are
-  aligned; bytes received at an odd offset aren't. On a big-endian host, arrays
-  of multi-byte elements are always copies, with each element's bytes swapped to
-  the host's order.
+  because typed arrays can't start there. Arrays are aligned from their table's
+  start, which can itself be unaligned in a vector or stream. On a big-endian
+  host, arrays of multi-byte elements are always copies, with each element's
+  bytes swapped to the host's order.
 - **Nest builders rather than bytes.** `setTable()` and `setVector()` write a
   `TableBuilder` straight into its parent when the parent is finalized, so the
   outermost table allocates and writes all the bytes once. A table nested as
   bytes was built into a buffer of its own and is copied, as is a builder that
-  was finalized already or whose layout has a header or another offset type. In
-  Node 26 and 27, a vector of 100 tables that each nest another took 10–11 µs to
-  build from builders and 20 µs from bytes, and a table nesting 100,000 rows of
-  three columns took 31–40 µs and 80–101 µs.
+  was finalized already or whose layout has a header. A headerless builder can
+  write directly with its own offset type. In Node 26 and 27, a vector of 100
+  tables that each nest another took 10–11 µs to build from builders and 20 µs
+  from bytes, and a table nesting 100,000 rows of three columns took 31–40 µs
+  and 80–101 µs.
+- **Align vector items for typed arrays.** `setVector(pages, 8)` aligns each
+  table to 8 from its parent's start. On a little-endian host, the pages'
+  `Float64Array`s can then share an aligned message's buffer, which they keep
+  alive. Use `.slice()` to keep just one array. `setVector(pages)` skips the
+  padding. Both layouts use the parent's count and ends.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
   `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
   a vector, among the builder's own fields, rather than from a builder of its

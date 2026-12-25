@@ -123,7 +123,10 @@ _LAYOUTS_KINDS: Kinds = {
     fields_type: {"id": "uint32", "values": "uint16"} for fields_type in _LAYOUTS_FIELDS
 }
 
-REFLECTION = Reflection({**_SHAPES, **_LAYOUTS_KINDS, **_ALL_TYPES, **_FIXED_FIELDS})
+REFLECTION = Reflection(
+    {**_SHAPES, **_LAYOUTS_KINDS, **_ALL_TYPES, **_FIXED_FIELDS},
+    item_offsets={fixed_fields.ReadingFields: "uint8"},
+)
 
 
 @dataclass(frozen=True)
@@ -209,6 +212,7 @@ MESSAGES: list[Message] = [
     Message(fixed_fields.Track),
     Message(fixed_fields.Label),
     Message(fixed_fields.Span),
+    Message(fixed_fields.Series, "uint16"),
 ]
 """Every message of the example schemas but presence's"""
 

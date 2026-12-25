@@ -94,12 +94,12 @@ func shrinks(of table: Table) -> [Table] {
                 smaller.fields[index] = .table(Nested(from: nested.from, table: shrunk), alignment: alignment)
                 candidates.append(smaller)
             }
-        case .vector(let items):
+        case .vector(let items, let alignment):
             for item in items.indices {
                 var fewer = items
                 fewer.remove(at: item)
                 var smaller = table
-                smaller.fields[index] = .vector(fewer)
+                smaller.fields[index] = .vector(fewer, alignment: alignment)
                 candidates.append(smaller)
             }
             for (item, nested) in items.enumerated() {
@@ -107,7 +107,7 @@ func shrinks(of table: Table) -> [Table] {
                     var shrunkItems = items
                     shrunkItems[item].table = shrunk
                     var smaller = table
-                    smaller.fields[index] = .vector(shrunkItems)
+                    smaller.fields[index] = .vector(shrunkItems, alignment: alignment)
                     candidates.append(smaller)
                 }
             }
@@ -395,7 +395,8 @@ struct Draw: RandomNumberGenerator {
     /// A vector of tables of any layout, from their builders or bytes
     mutating func vector(depth: Int, small: Bool) -> Field {
         .vector(
-            array(most: Limits(small: small).items) { $0.nested(layouts: { $0.layout() }, depth: depth, small: small) })
+            array(most: Limits(small: small).items) { $0.nested(layouts: { $0.layout() }, depth: depth, small: small) },
+            alignment: element(of: Alignment.allCases))
     }
 
     mutating func nested(layouts: (inout Draw) -> TableLayout, depth: Int, small: Bool) -> Nested {
@@ -428,12 +429,12 @@ struct Draw: RandomNumberGenerator {
         switch field {
         case .table(let nested, let alignment):
             return .table(Nested(from: nested.from, table: leavingOut(nested.table)), alignment: alignment)
-        case .vector(let items):
+        case .vector(let items, let alignment):
             var left: [Nested] = []
             for item in items {
                 left.append(Nested(from: item.from, table: leavingOut(item.table)))
             }
-            return .vector(left)
+            return .vector(left, alignment: alignment)
         default:
             return field
         }
@@ -518,7 +519,8 @@ func longest(_ field: Field, width: UInt64) -> UInt64 {
     case .structArray(let types, let items):
         return UInt64(structAlignment(types).bytes) - 1 + width + UInt64(items.count * structSize(types))
     case .table(let nested, _): return 7 + longestTable(nested.table)
-    case .vector(let items): return items.reduce(width) { $0 + width + longestTable($1.table) }
+    case .vector(let items, let alignment):
+        return items.reduce(width) { $0 + width + UInt64(alignment.bytes - 1) + longestTable($1.table) }
     case .stringVector(let utf8): return utf8.reduce(width) { $0 + width + UInt64($1.count) }
     }
 }

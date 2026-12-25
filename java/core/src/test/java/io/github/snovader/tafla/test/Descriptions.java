@@ -143,7 +143,7 @@ final class Descriptions {
                 + (long) array.items().size() * StructBytes.size(array.fields());
             case TableField table -> Long.BYTES - 1 + maxLength(table.table());
             case VectorField vector -> width + vector.items().stream()
-                .mapToLong(item -> width + maxLength(item.table()))
+                .mapToLong(item -> width + vector.alignment() - 1 + maxLength(item.table()))
                 .sum();
             case StringVectorField vector -> width + vector.values().stream()
                 .mapToLong(string -> width + (long) string.getBytes(StandardCharsets.UTF_8).length)
@@ -233,7 +233,7 @@ final class Descriptions {
             case TableField nested -> new TableField(nested.from(), lengthened(nested.table(), times), nested.alignment());
             case VectorField vector -> new VectorField(vector.items().stream()
                 .map(item -> new NestedTable(item.from(), lengthened(item.table(), times)))
-                .toList());
+                .toList(), vector.alignment());
             case ScalarField scalar -> scalar;
             case BoolField bool -> bool;
             case StructField struct -> struct;

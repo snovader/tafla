@@ -5,7 +5,7 @@ from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .elements import byte_view, str_vector_error, struct_count
 from .errors import BuildError
 from .implementation import TableLayout, TableReader, TableWriter
-from .layout import MAX_LENGTHS, header_length, padding_to
+from .layout import ALIGNMENTS, MAX_LENGTHS, alignment_error, header_length, padding_to
 from .types import ElementSize, OffsetSize
 
 type _Write = Callable[..., object]
@@ -417,14 +417,16 @@ class TableBuilder:
         self, table: TableBuilder | Buffer, alignment: ElementSize | None = None
     ) -> None:
         """Embeds a table, from its builder or its bytes, without a length
-        prefix. Readers find its fields with ``TableReader.field_offset()`` from
-        the field's offset, so its layout must be ``TableLayout.DEFAULT``.
+        prefix. Read a headerless table of the same offset type in place
+        with ``TableReader.field_offset()``. For another layout, give the reader
+        the bytes from the field's position to the end of its parent.
 
         A builder must have all its fields set. ``finalize()`` writes it
         straight into this table, without bytes of its own. It can still be
         finalized or nested elsewhere too, since a complete builder doesn't
-        change. A builder that was finalized already, or whose layout has a
-        header or another ``offset_type``, is finalized and copied instead.
+        change. A builder with a header is finalized and copied. Call
+        ``bytes()`` on any builder before nesting it to have its bytes copied
+        on every use.
 
         The nested table's arrays are aligned from its own start, so it's
         padded to start at a multiple of ``alignment``. For a builder, the
@@ -473,30 +475,39 @@ class TableBuilder:
         if depth:
             self.__depth = depth
 
-    def set_vector(self, vector: Sequence[TableBuilder | Buffer]) -> None:
+    def set_vector(
+        self, vector: Sequence[TableBuilder | Buffer], *, alignment: ElementSize = 1
+    ) -> None:
         """Writes a vector of tables, from their builders or their bytes, after
         the end of each, which lets readers find any item without reading the
         others. Builders must have all their fields set, and are written
         straight into this table as ``set_table()`` writes them, except for
-        those finalized already and those whose layout has a header or another
-        ``offset_type``, which are finalized and copied. Items aren't padded.
+        those finalized already and those with a header, whose bytes are
+        copied. Items start at a multiple of ``alignment`` from this table's
+        start, back to back by default. Pass 2, 4 or 8 to align their arrays.
         A builder that would make the tables nest too deep is written into
         its bytes here, as ``set_table()`` writes one, once every item is
         checked and the vector is known to fit.
 
-        Raises ``BuildError`` if a builder has fields left to set.
+        Raises ``BuildError`` if a builder has fields left to set, or
+        ``ValueError`` if the alignment isn't 1, 2, 4 or 8.
         """
         # Each item is counted here, rather than by __length_of(), and bytes
         # by their length, rather than by a view of them: in CPython 3.14,
         # with the native classes, recording and writing a vector of 5,000
         # tables of 32 B took 0.36 of the time so given as bytes, and 0.95
         # given as builders. Checking for builders first made bytes take 0.43
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
         items = tuple(vector)
         byte_length = self.__size * (1 + len(items))
         level = self.__level
         depth = self.__depth
         deep: list[TableBuilder] | None = None
         for item in items:
+            if alignment > 1:
+                byte_length += -(self.__offset + byte_length) % alignment
             if type(item) is bytes:
                 byte_length += len(item)
             elif isinstance(item, TableBuilder):
@@ -520,7 +531,8 @@ class TableBuilder:
             self.__check_room(byte_length)
             for item in deep:
                 item.bytes()
-        self.__add_field(_SET_VECTOR, items, byte_length)
+        self.__add_field(_SET_VECTOR, items, byte_length, alignment=alignment)
+        self.__align_to(alignment)
         self.__depth = depth
 
     # The in-place setters record a nested table's fields in a list of their
@@ -644,8 +656,8 @@ class TableBuilder:
         """Records a vector of tables of ``fields`` fields each, one for each
         of ``values``, as ``set_table_in_place()`` records a table:
         ``fill(builder, value)`` sets the fields of the value's item in order
-        on this builder. Items aren't padded, as ``set_vector()`` doesn't pad
-        them, and the two write the same bytes. The items lie one level
+        on this builder. Items use this table's offsets and follow one another
+        without padding, as in ``set_vector(items)``. The items lie one level
         deeper than the table that holds the vector, as a table recorded in
         place does, and tables recorded in place in turn, in items or in their
         fields, recurse through ``fill`` and nest at most as deep as
@@ -892,7 +904,14 @@ class TableBuilder:
                 else:
                     self.__write_table(writer, value)
             elif write is _SET_VECTOR:
-                self.__write_vector(writer, index, value)
+                if alignment == 1:
+                    self.__write_vector(writer, index, value)
+                else:
+                    count = len(value)
+                    vector = writer.set_vector_aligned(index, count, alignment)
+                    for i, table in enumerate(value):
+                        self.__write_table(writer, table)
+                        writer.set_item_end_aligned(vector, i, count, alignment)
             elif write is _SET_STRUCT_ARRAY:
                 data, size = value
                 writer.set_struct_array(index, data, size, alignment)
@@ -932,28 +951,26 @@ class TableBuilder:
                 item += 1
 
     def __write_table(self, writer: TableWriter, table: TableBuilder | Buffer) -> None:
-        """Writes a builder straight into the writer, between ``start_table()``
-        and ``end_table()``, unless it was finalized already or its layout has
-        a header or another offset type, which a table nested in the writer's
-        doesn't. Those tables, and bytes, are copied, and a builder that
-        wasn't written is written first, by a writer of its own.
+        """Writes a headerless builder into the writer, switching offset
+        types if needed. Copies bytes, including those of a builder that
+        was finalized already or needs its own writer for a header.
         """
         if not isinstance(table, TableBuilder):
             writer._copy_table(table)
-        elif (
-            table.__written is None
-            and table.__size == self.__size
-            and not table.__layout.header_size()
-        ):
-            parent = writer.start_table(table.__fields)
-            table.__write_fields(writer, table.__records)
-            writer.end_table(parent)
-        elif table.__written is None:
+        elif table.__written is not None:
+            writer._copy_table(table.bytes())
+        elif table.__layout.header_size():
             own = _checked_writer(table.__fields, table.__layout)
             table.__write_fields(own, table.__records)
             writer._copy_table(table.__finish(own))
+        elif table.__size == self.__size:
+            parent = writer.start_table(table.__fields)
+            table.__write_fields(writer, table.__records)
+            writer.end_table(parent)
         else:
-            writer._copy_table(table.bytes())
+            offsets = writer.start_table_with_layout(table.__fields, table.__layout)
+            table.__write_fields(writer, table.__records)
+            writer.end_table_with_layout(offsets)
 
 
 def _set_absent(writer: TableWriter, index: int, _value: None) -> None:

@@ -111,12 +111,18 @@ proptest! {
                         prop_assert_eq!(&value[..width], slot_bytes(count, width));
                         prop_assert_eq!(&value[width..], elements);
                     }
-                    (Field::Vector(items), None) => {
+                    (Field::Vector(items, alignment), None) => {
                         prop_assert_eq!(&value[..width], slot_bytes(items.len(), width));
 
                         let mut end = (items.len() + 1) * width;
                         for (index, item) in items.iter().enumerate() {
+                            prop_assert_eq!((field.position + end) % alignment.bytes(), 0);
                             end += item.table.to_bytes().unwrap().len();
+                            if index + 1 < items.len() {
+                                let next = (field.position + end).next_multiple_of(alignment.bytes()) - field.position;
+                                prop_assert!(value[end..next].iter().all(|&b| b == 0));
+                                end = next;
+                            }
 
                             let position = (index + 1) * width;
                             let slot = &value[position..position + width];
@@ -241,10 +247,11 @@ fn find_tables<'a>(
                 continue;
             }
             Field::Table { nested, .. } => find_nested(bytes, position, nested, tables),
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 // The items follow the count and the ends
                 let mut end = position + (items.len() + 1) * width;
                 for item in items {
+                    end = end.next_multiple_of(alignment.bytes());
                     end += find_nested(bytes, end, item, tables);
                 }
 
@@ -347,7 +354,7 @@ impl Value {
                     .flat_map(|scalars| struct_bytes(scalars))
                     .collect(),
             },
-            Field::Table { .. } | Field::Vector(_) | Field::StringVector(_) | Field::Absent => {
+            Field::Table { .. } | Field::Vector(..) | Field::StringVector(_) | Field::Absent => {
                 return None;
             }
         })
@@ -380,8 +387,10 @@ impl Value {
 /// The padding before `field` when it would start at `end`, which aligns
 /// an array's elements, after its count, and a nested table's start
 fn padding(field: &Field, end: usize, width: usize) -> usize {
-    let start = match Value::of(field) {
-        Some(Value::Array { .. }) => end + width,
+    let start = match (field, Value::of(field)) {
+        (_, Some(Value::Array { .. })) => end + width,
+        (Field::Vector(items, _), _) if items.is_empty() => return 0,
+        (Field::Vector(items, _), _) => end + width * (items.len() + 1),
         _ => end,
     };
 
@@ -394,6 +403,7 @@ fn padding(field: &Field, end: usize, width: usize) -> usize {
 fn alignment_of(field: &Field) -> usize {
     match (field, Value::of(field)) {
         (_, Some(Value::Array { alignment, .. })) => alignment,
+        (Field::Vector(_, alignment), _) => alignment.bytes(),
         (Field::Table { nested, alignment }, _) => {
             alignment.map_or_else(|| default_alignment(nested), Alignment::bytes)
         }

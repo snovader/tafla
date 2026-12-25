@@ -47,6 +47,81 @@ import { assertStructSize } from './table-reader.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
 /**
+ * Ends a headerless nested table that uses its own offset type. Pass
+ * the start returned by `startTable(fields, layout)`, the parent's
+ * `offsetSize()` saved before that call and the same `layout`.
+ *
+ * Check the length before any padding for the next sibling.
+ *
+ * @throws {BuildError} If the child is too long for its offsets.
+ */
+export function endTableWithLayout(
+    writer: TableSizer | TableWriter,
+    parent: number,
+    parentSize: OffsetSize,
+    layout: TableLayout
+): void {
+    assertAddressable(writer.tableLength(), layout);
+    // Even an optional width argument to endTable() made V8 inline
+    // fewer field setters in vectors whose items use the parent's width.
+    writer.endTable(parent);
+    writer.restoreOffsetSize(parentSize);
+}
+
+/**
+ * Starts a vector with its first item aligned from the table's start.
+ * The padding precedes the count, so readers find the first item just
+ * after the ends as usual. An empty vector needs no padding.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer,
+ * `alignment` isn't 1, 2, 4 or 8, or the padding, count and item ends
+ * don't fit. The writer writes none of them on failure.
+ */
+export function setVectorAligned(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    alignment: ElementSize
+): number {
+    assertCount(count);
+    assertAlignment(alignment);
+
+    if (count !== 0) {
+        const header = vectorBytes(count, writer.offsetSize());
+        const pad = padding(writer.tableLength() + header, alignment);
+        if (pad) {
+            // Check both parts before changing the target. Keeping padding
+            // out of setVector also avoids slowing down ordinary vectors.
+            assertFits(writer.target(), writer.position() + pad + header);
+            writer.pad(pad);
+        }
+    }
+
+    return writer.setVector(index, count);
+}
+
+/**
+ * Includes the padding before the next item in this item's end.
+ * Pass the count and alignment given to {@link setVectorAligned}.
+ *
+ * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
+ */
+export function setItemEndAligned(
+    writer: TableWriter,
+    vector: number,
+    item: number,
+    count: number,
+    alignment: ElementSize
+): void {
+    assertAlignment(alignment);
+    if (alignment !== SIZEOF_8 && item + 1 < count) {
+        writer.pad(padding(writer.tableLength(), alignment));
+    }
+
+    writer.setItemEnd(vector, item);
+}
+
+/**
  * Counts the bytes of a table, so that a {@link TableWriter} can write it
  * into bytes of exactly that length. It's for code that knows a table's
  * fields before it writes them, such as the code that tafla-gen generates,
@@ -64,7 +139,7 @@ export class TableSizer {
     declare private readonly _layout: TableLayout;
     declare private readonly _fields: number;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     /** The table's length so far, which is where the next field goes */
     declare private _position: number;
     /** The start of the table being sized, which arrays are aligned from */
@@ -164,7 +239,7 @@ export class TableSizer {
         const writer = this.writer();
         const scratch = this._scratch;
         if (scratch != null) {
-            TableWriter.useScratchStrings(writer, scratch);
+            writer.useScratchStrings(scratch);
         }
 
         return writer;
@@ -222,15 +297,29 @@ export class TableSizer {
         return sizer;
     }
 
+    /** The width of the current table's offsets in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `addTable()` or `addVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
+     * For a headerless child with a different offset type, save the
+     * parent's `offsetSize()` first, pass the child's `layout` here and
+     * finish with {@link endTableWithLayout}.
+     *
+     * @returns The parent's start, to restore with `endTable()` or
+     * `endTableWithLayout()`.
      * @throws {RangeError} If `fields` isn't a non-negative integer.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, layout?: TableLayout): number {
         assertCount(fields);
+
+        if (layout) {
+            this._size = layout.offsetSize();
+        }
 
         const parent = this._table;
         this._table = this._position;
@@ -239,7 +328,17 @@ export class TableSizer {
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** @internal The length from the start of the current table. */
+    tableLength(): number {
+        return this._position - this._table;
+    }
+
+    /** @internal Restores the offset size after the child's length check. */
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
+    }
+
+    /** Ends a table started without an explicit layout. */
     endTable(parent: number): void {
         this._table = parent;
     }
@@ -635,7 +734,7 @@ export class TableWriter {
     // scalars took 5-15% longer, which arrays of structs write faster anyway.
     declare private readonly _bytes: Uint8Array;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     declare private readonly _headerSize: number;
     /** Where the next field goes */
     declare private _position: number;
@@ -790,15 +889,29 @@ export class TableWriter {
         return table;
     }
 
+    /** The width of the current table's offsets in bytes. */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
     /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `setTable()` or `setVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
+     * For a headerless child with a different offset type, save the
+     * parent's `offsetSize()` first, pass the child's `layout` here and
+     * finish with {@link endTableWithLayout}.
+     *
+     * @returns The parent's start, to restore with `endTable()` or
+     * `endTableWithLayout()`.
      * @throws {RangeError} If `fields` isn't a non-negative integer.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, layout?: TableLayout): number {
         assertCount(fields);
+
+        if (layout) {
+            this._size = layout.offsetSize();
+        }
 
         const parent = this._table;
         this._table = this._position;
@@ -808,7 +921,17 @@ export class TableWriter {
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** @internal The length from the start of the current table. */
+    tableLength(): number {
+        return this._position - this._table;
+    }
+
+    /** @internal Restores the offset size after the child's length check. */
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
+    }
+
+    /** Ends a table started without an explicit layout. */
     endTable(parent: number): void {
         this._table = parent;
         // Only the root starts at 0, and only its offsets follow a header
@@ -875,10 +998,11 @@ export class TableWriter {
         store: (bytes: Uint8Array, offset: number, value: T) => void,
         size: ElementSize
     ): void {
-        assertFits(this._bytes, this._position + size);
-        store(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += size;
+        const bytes = this._bytes;
+        const position = this._position;
+        assertFits(bytes, position + size);
+        store(bytes, position, value);
+        this.#setOffset(index, size);
     }
 
     setInt8Array(index: number, values: ArrayLike<number> | Int8Array): void {
@@ -1054,7 +1178,7 @@ export class TableWriter {
      */
     setTable(index: number, alignment: ElementSize): void {
         assertAlignment(alignment);
-        this.#pad(padding(this._position - this._table, alignment));
+        this.pad(padding(this._position - this._table, alignment));
         this.#setOffset(index);
     }
 
@@ -1244,43 +1368,15 @@ export class TableWriter {
     }
 
     /**
-     * Writes a table that was written already, from its bytes as they are,
-     * in place of the fields that `startTable()` and `endTable()` would
-     * enclose: after its parent's `setTable()`, or as a vector item before
-     * its `setItemEnd()`. `TableBuilder` copies the tables that it can't
-     * write in place with it: tables nested as bytes, builders that were
-     * written already, and builders whose layout has a header or another
-     * offset type. Generated code writes every nested table in place, so
-     * it's internal to the package.
-     *
-     * It and the package's other writes into a writer's fields are static
-     * methods of the class, which can reach its private fields, rather than
-     * private members that a static block assigned to module variables, so
-     * that a bundler can leave the class out of a consumer that only reads:
-     * the static block was a side effect, which kept the class and every
-     * write that it calls. They're left out of the package's declarations.
-     *
-     * @throws {RangeError} If the bytes don't fit, without writing any of
-     * them.
-     * @internal
-     */
-    static copyTable(writer: TableWriter, table: Uint8Array): void {
-        writer.#copyTable(table);
-    }
-
-    /**
      * Gives a writer the vectors of strings that its sizer encoded into the
      * string scratch, which its `setStringVector()` then copies, in order,
-     * while the scratch holds them. Internal to the package, as
-     * {@link TableWriter.copyTable} is.
+     * while the scratch holds them.
      *
      * @internal
      */
-    static useScratchStrings(
-        writer: TableWriter,
-        scratch: ScratchVectors
-    ): void {
-        writer.#useScratchStrings(scratch);
+    useScratchStrings(scratch: ScratchVectors): void {
+        this._scratch = scratch;
+        this._strings = scratch.start();
     }
 
     /**
@@ -1288,47 +1384,16 @@ export class TableWriter {
      * before it stores its value: it throws a `RangeError` if the scalar
      * doesn't fit, and otherwise writes its offset, moves past it, and
      * returns its position in `target()`, where `TableBuilder` then stores it
-     * with the setter's store. Each is a function that inlines little, so
-     * that TurboFan inlines the builder's scalars whole. Internal to the
-     * package, as {@link TableWriter.copyTable} is.
+     * with the setter's store.
      *
      * @internal
      */
-    static reserveScalar(
-        writer: TableWriter,
-        index: number,
-        size: ElementSize
-    ): number {
-        /* oxlint-disable eslint/no-underscore-dangle -- another writer's own field, which the rule allows only after `this` */
-        const bytes = writer._bytes;
-        const position = writer._position;
-        assertFits(bytes, position + size);
-
-        const offsetSize = writer._size;
-        setSlot(
-            bytes,
-            writer._slots + index * offsetSize,
-            offsetSize,
-            position - writer._table
-        );
-        writer._position = position + size;
-        /* oxlint-enable eslint/no-underscore-dangle */
+    reserveScalar(index: number, size: ElementSize): number {
+        const position = this._position;
+        assertFits(this._bytes, position + size);
+        this.#setOffset(index, size);
 
         return position;
-    }
-
-    /** {@link TableWriter.copyTable}'s write */
-    #copyTable(table: Uint8Array): void {
-        assertFits(this._bytes, this._position + table.length);
-
-        this._bytes.set(table, this._position);
-        this._position += table.length;
-    }
-
-    /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
-    #useScratchStrings(scratch: ScratchVectors): void {
-        this._scratch = scratch;
-        this._strings = scratch.start();
     }
 
     /**
@@ -1358,10 +1423,15 @@ export class TableWriter {
         elements: number,
         byteLength: number
     ): void {
-        this.#pad(elements - this._size - this._position);
+        this.pad(elements - this._size - this._position);
         this.#setOffset(index);
         this.#setLength(this._position, count);
         this._position = elements + byteLength;
+    }
+
+    /** @internal The next write position from the start of `target()`. */
+    position(): number {
+        return this._position;
     }
 
     /**
@@ -1372,8 +1442,10 @@ export class TableWriter {
      * Most arrays and nested tables need none, and calling `fill()` for no
      * bytes took a fifth of the time that writing a vector of 100 tables of
      * scalars took, in Node 27 and d8.
+     *
+     * @internal
      */
-    #pad(length: number): void {
+    pad(length: number): void {
         if (length === 0) {
             return;
         }
@@ -1383,11 +1455,21 @@ export class TableWriter {
         this._position = position + length;
     }
 
-    #setOffset(index: number): void {
-        this.#setLength(
+    // Only scalars advance here. Other fields advance separately. Adding
+    // zero for those fields or calling setSlot through #setLength slowed
+    // down writes of vectors of nested tables on Node 26.
+    #setOffset(index: number, scalarSize?: ElementSize): void {
+        const position = this._position;
+        setSlot(
+            this._bytes,
             this._slots + index * this._size,
-            this._position - this._table
+            this._size,
+            position - this._table
         );
+
+        if (scalarSize) {
+            this._position = position + scalarSize;
+        }
     }
 
     /**

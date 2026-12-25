@@ -128,13 +128,14 @@ impl Field {
                 sizer.add_table(self.alignment());
                 nested.table.add_nested(sizer);
             }
-            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+            Self::Vector(items, Alignment::One) if items.iter().all(is_scalar_item) => {
                 sizer.add_vector(items.len());
                 sizer.add_table_bytes(items.len(), 8);
             }
-            Self::Vector(items) => {
+            Self::Vector(items, alignment) => {
                 sizer.add_vector(items.len());
                 for item in items {
+                    sizer.add_table(*alignment);
                     item.table.add_nested(sizer);
                 }
             }
@@ -185,14 +186,14 @@ impl Field {
             }
             // The description has no schema. Specialize one fixed layout
             // as generated code does, including when the vector is nested.
-            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+            Self::Vector(items, Alignment::One) if items.iter().all(is_scalar_item) => {
                 writer.set_fixed_vector(index, items, scalar_item_bytes);
             }
-            Self::Vector(items) => {
-                let vector = writer.set_vector(index, items.len());
+            Self::Vector(items, alignment) => {
+                let vector = writer.set_vector_aligned(index, items.len(), *alignment);
                 for (item, nested) in items.iter().enumerate() {
                     nested.table.write_nested(writer);
-                    writer.set_item_end(vector, item);
+                    writer.set_item_end_aligned(vector, item, *alignment);
                 }
             }
             Self::StringVector(strings) => writer.set_str_vector(index, strings),
@@ -212,6 +213,7 @@ impl Field {
                 Source::Builder => nested.table.alignment(),
                 Source::Bytes => Alignment::Four,
             }),
+            Self::Vector(_, alignment) => *alignment,
             // Arrays of bytes, and the fields that aren't padded
             _ => Alignment::One,
         }
@@ -240,7 +242,9 @@ impl Field {
                 nested: in_place(nested),
                 alignment: *alignment,
             },
-            Self::Vector(items) => Self::Vector(items.iter().map(in_place).collect()),
+            Self::Vector(items, alignment) => {
+                Self::Vector(items.iter().map(in_place).collect(), *alignment)
+            }
             _ => self.clone(),
         }
     }

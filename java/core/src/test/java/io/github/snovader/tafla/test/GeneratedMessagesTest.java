@@ -133,7 +133,7 @@ public class GeneratedMessagesTest {
     @ForEveryMessage
     void writes_into_longer_bytes_what_serialize_writes_and_rejects_shorter_bytes_untouched(
         GeneratedMessage message,
-        @ForAll("fields") Object fields,
+        @ForAll("writable") Object fields,
         @ForAll @IntRange(max = 16) int extra,
         @ForAll @IntRange(min = 0) int cut,
         @ForAll byte fill
@@ -149,7 +149,7 @@ public class GeneratedMessagesTest {
     @ForEveryMessage
     void reads_back_its_fields_from_its_bytes_and_from_longer_bytes_written_into(
         GeneratedMessage message,
-        @ForAll("fields") Object fields,
+        @ForAll("writable") Object fields,
         @ForAll @IntRange(max = 16) int extra,
         @ForAll byte fill
     ) {
@@ -167,7 +167,7 @@ public class GeneratedMessagesTest {
     @ForEveryMessage
     void reads_corrupted_bytes_as_values_or_throws_DecodeException(
         GeneratedMessage message,
-        @ForAll("fields") Object fields,
+        @ForAll("writable") Object fields,
         @ForAll @Size(min = 1, max = 3) List<@From("corruptions") Corruption> corruptions
     ) {
         var bytes = message.serialize(fields);
@@ -307,6 +307,21 @@ public class GeneratedMessagesTest {
     @Provide
     Arbitrary<Object> fields() {
         return ForEveryGenerated.message().fields();
+    }
+
+    /** A recursive page or the batch holding it can exceed its own offset type. The write
+     * property checks those rejections. Round trips and corruptions need bytes to read. */
+    @Provide
+    Arbitrary<Object> writable() {
+        var message = ForEveryGenerated.message();
+        return message.fields().filter(fields -> {
+            try {
+                Tables.build(message.describe(fields));
+                return true;
+            } catch (BuildException tooLong) {
+                return false;
+            }
+        });
     }
 
     /** {@return the message's own version, the first that it reads, and any that its slot holds} */

@@ -33,7 +33,9 @@ use proptest::{
     prelude::*,
     sample::{Index, select},
 };
-use tafla::{BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout};
+use tafla::{
+    Alignment, BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout,
+};
 
 /// The message of the panics that a test's fill raises, which the panic hook
 /// keeps quiet
@@ -232,18 +234,18 @@ macro_rules! set_field {
                     None => Ok($target.set_table(table)?),
                 }
             }
-            Field::Vector(items) if $context.all_in_place(items, $offset_type) => {
+            Field::Vector(items, Alignment::One) if $context.all_in_place(items, $offset_type) => {
                 let fields = items.first().map_or(0, |item| item.table.fields.len());
                 $target.set_vector_with(items.len(), fields, |index, item| {
                     fill(item, $offset_type, &items[index].table.fields, $context)
                 })
             }
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items
                     .iter()
                     .map(|item| nest(item, $context))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok($target.set_vector(items)?)
+                Ok($target.set_vector_aligned(items, *alignment)?)
             }
             Field::I8Array(values) if owned => owned!(set_i8_array, values),
             Field::U8Array(values) if owned => owned!(set_u8_array, values),
@@ -416,7 +418,9 @@ fn of_offset_type(table: &Table, offset_type: OffsetType) -> Table {
             nested: nested(table),
             alignment: *alignment,
         },
-        Field::Vector(items) => Field::Vector(items.iter().map(nested).collect()),
+        Field::Vector(items, alignment) => {
+            Field::Vector(items.iter().map(nested).collect(), *alignment)
+        }
         field => field.clone(),
     });
 
@@ -499,13 +503,16 @@ fn long_vectors() -> impl Strategy<Value = Table> {
         let string = move || (0..=longest).prop_map(|length| Field::String("x".repeat(length)));
         let entry = string().prop_map(move |name| in_place(offset_type, vec![name]));
         let item = (string(), vec(entry, 0..=3)).prop_map(move |(name, entries)| {
-            in_place(offset_type, vec![name, Field::Vector(entries)])
+            in_place(
+                offset_type,
+                vec![name, Field::Vector(entries, Alignment::One)],
+            )
         });
 
         vec(item, 1..=40).prop_map(move |items| Table {
             layout: in_place(offset_type, Vec::new()).table.layout,
             version: None,
-            fields: vec![Field::U8(1), Field::Vector(items)],
+            fields: vec![Field::U8(1), Field::Vector(items, Alignment::One)],
             missing: None,
         })
     })
@@ -604,7 +611,7 @@ fn with_long_array(mut table: Table, at: Index, beyond: i64, holder: Holder) -> 
             nested: in_place(offset_type, vec![array]),
             alignment: None,
         },
-        Holder::Item => Field::Vector(vec![in_place(offset_type, vec![array])]),
+        Holder::Item => Field::Vector(vec![in_place(offset_type, vec![array])], Alignment::One),
     };
     table.fields.insert(at.index(table.fields.len() + 1), field);
 

@@ -131,6 +131,31 @@ const VALID_CASES: ValidCase[] = [
         }
     ),
     validCase(
+        'missing-fields-aligned-vector',
+        'The first uint16 offset points past two padding bytes to a vector with one uint8 item. The first six missing offsets in that item lie in padding before its float64 array. The next offset in each table would overlap its first count.',
+        {
+            ...table(
+                [
+                    {
+                        type: 'vector',
+                        alignment: 8,
+                        items: [
+                            fromBuilder({
+                                ...table(
+                                    [{ type: 'float64[]', value: [1.5] }],
+                                    { ...DEFAULT, offsetType: 'uint8' }
+                                ),
+                                missing: 7
+                            })
+                        ]
+                    }
+                ],
+                { ...DEFAULT, offsetType: 'uint16' }
+            ),
+            missing: 2
+        }
+    ),
+    validCase(
         'missing-fields-after-absent',
         'A table whose last two fields are absent, read by a reader that knows one more',
         { ...table([{ type: 'uint8', value: 1 }, ABSENT, ABSENT]), missing: 1 }

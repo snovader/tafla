@@ -76,8 +76,8 @@ type tableFields struct {
 
 // NewTableBuilder starts a table of fields fields in layout, which its
 // readers must use too, with the layout's version in its header when it has
-// one. Nested tables use the default layout, the zero [TableLayout]. It
-// fails with VersionTooLarge if the layout's version doesn't fit in its
+// one. A nested table can have its own offset type. The constructor fails
+// with VersionTooLarge if the layout's version doesn't fit in its
 // offset type, or with HeaderTooLong if the header alone is too long for
 // it, and panics if fields is negative.
 func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
@@ -344,15 +344,12 @@ type TableBytes []byte
 func (TableBytes) nestedTable() {}
 
 // SetTable embeds a table, from its builder or its bytes, without a length
-// prefix. Readers find its fields with [TableReader.FieldOffset] from the
-// field's position, which reads offsets of the parent's offset type, so the
-// table should have no header and the parent's offset type: that's the
-// default layout in a parent of uint32 offsets.
+// prefix. Read a headerless table of the same offset type in place with
+// [TableReader.FieldOffset]. For another layout, give the reader the bytes
+// from the field's position to the end of its parent.
 //
-// A builder must have all its fields set. Without a header and with this
-// table's offset type, it's written straight into this table when this
-// table is written, without bytes of its own. Otherwise it's written in its
-// own layout, and copied. The builder and the bytes are kept until the table
+// A builder must have all its fields set. It's written directly into this
+// table, in its own layout. The builder and the bytes are kept until the table
 // is written.
 //
 // The nested table's arrays are aligned from its own start, so it's padded
@@ -393,6 +390,16 @@ func (b *tableFields) SetTableAligned(table NestedTable, alignment Alignment) er
 // It fails with Incomplete if a builder has fields left to set, or as
 // [TableBuilder.SetInt8] does, and panics if an item is nil.
 func (b *tableFields) SetVector(items ...NestedTable) error {
+	return b.SetVectorAligned(Align1, items...)
+}
+
+// SetVectorAligned writes a vector as SetVector does, with each item at
+// a multiple of alignment from the start of the table. The first item's
+// padding goes before the count. Each later item's padding is included in
+// the previous end. It fails as SetVector does and panics if alignment
+// isn't 1, 2, 4 or 8.
+func (b *tableFields) SetVectorAligned(alignment Alignment, items ...NestedTable) error {
+	alignment.mustBeValid()
 	for _, item := range items {
 		if err := checkNested(item); err != nil {
 			return err
@@ -404,7 +411,7 @@ func (b *tableFields) SetVector(items ...NestedTable) error {
 	return b.addField(field{
 		data:      unsafe.Pointer(unsafe.SliceData(items)),
 		length:    len(items),
-		fieldType: fieldType{kind: vectorField},
+		fieldType: fieldType{kind: vectorField, alignment: alignment},
 	})
 }
 
@@ -997,7 +1004,7 @@ func (f *field) alignmentFromStart() Alignment {
 	switch f.kind {
 	case arrayField:
 		return Alignment(f.size)
-	case structArrayField, builderField, bytesField:
+	case structArrayField, builderField, bytesField, vectorField:
 		return f.alignment
 	default:
 		return Align1
@@ -1025,7 +1032,7 @@ func (f *field) byteLength(offset, width uint64) uint64 {
 	case vectorField:
 		length := vectorBytes(uint64(f.length), width)
 		for _, item := range f.items() {
-			length += nestedLength(item)
+			length += f.alignment.padding(offset+length) + nestedLength(item)
 		}
 		return length
 	case stringVectorField:
@@ -1066,10 +1073,10 @@ func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 		writer.copyTable(f.bytes())
 	case vectorField:
 		items := f.items()
-		vector := writer.SetVector(index, len(items))
+		vector := writer.SetVectorAligned(index, len(items), f.alignment)
 		for item, table := range items {
 			writeNestedTable(writer, table, offsetType)
-			writer.SetItemEnd(vector, item)
+			writer.SetItemEndAligned(vector, item, len(items), f.alignment)
 		}
 	case stringVectorField:
 		writer.SetStringVector(index, unsafe.Slice((*string)(f.data), f.length))

@@ -73,8 +73,9 @@ and then the fields in the order they were set:
   `UInt32`, to as long as a .NET array can be, `Array.MaxLength` bytes, about
   2 GiB rather than the offsets' 4 GiB. The default `TableLayout` has no
   header and `UInt32` offsets, and `OffsetType.UInt32` is 0 so that it does.
-- Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -88,6 +89,10 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  `Vector.GetTable(i, offsetType)` chooses between these bytes and
+  `Get(i)`'s for a headerless item with another offset type.
+  `SetVector(pages, alignment: 8)` aligns each item to 8 from the table's
+  start. By default items follow each other without padding.
 - A vector of strings is a vector whose items are strings' UTF-8, without a
   count of their own, one after another without padding, so a
   `StringVector`'s indexer finds any string from two ends too. It takes each
@@ -228,8 +233,8 @@ so its setters throw as that builder's would. A table recorded in place has
 no header and its parent's offset type, and is padded as `SetTable()` pads a
 builder, to the largest alignment of its arrays and nested tables. That's
 known once its fields are set, so a table that needs padding is moved by those
-few bytes once `fill` returns. A vector's items aren't padded, so they're
-never moved.
+few bytes once `fill` returns. Items set through `fill` follow one another
+without padding, so they're never moved.
 
 `TableBuilder.Item` is a `ref struct`, valid only while `fill` runs, which
 keeps a lambda from capturing it. The builder is used only through it
@@ -296,15 +301,17 @@ Generated code lays out two more shapes itself. A message's first fixed
 fields, when there are two or more, are added together with
 `AddTableBytes()`, and `ReservePrefix()` returns the table's
 bytes through the last of them, for the caller to write their offsets and
-values and leave the header and the other offsets alone. A nested table
-whose fixed fields are followed only by required arrays of numbers, each of
-elements no larger than those of the array before it, has padding that its
-schema fixes, so its fixed bytes and each array's elements are added with
-`AddTableBytes()`, `ReserveTableBytes()` returns the whole table, and the
-static `WriteArray()` writes each array's padding, offset, count and
-elements at a position in it and returns the position after them. It throws
-an `ArgumentOutOfRangeException` for an array that the table's bytes don't
-hold. Such a table has 32-bit offsets, as every nested table has.
+values and leave the header and the other offsets alone.
+
+A nested table whose fixed fields are followed only by required numeric
+arrays of non-increasing element size has padding that its schema fixes.
+When the table and all its parents use 32-bit offsets, generated code adds
+its fixed bytes and each array's elements with `AddTableBytes()`, then
+reserves the whole table with `ReserveTableBytes()`. The static
+`WriteArray()` writes each array's padding, four-byte offset and count,
+and elements. It returns the position after the elements and throws an
+`ArgumentOutOfRangeException` for an array that the table's bytes don't
+hold. Other offset types keep the field-by-field array writes.
 
 A message of fixed-size fields followed by a string is written whole,
 without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted

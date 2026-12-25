@@ -44,7 +44,10 @@ public final class Path {
     }
 
     public Point start() {
-        return Point.read(reader.bytes(), reader.fieldOffset(position, 0));
+        return Point.readUnchecked(
+            reader.getStruct(reader.fieldOffset(position, 0), Point.SIZE),
+            0
+        );
     }
 
     /**

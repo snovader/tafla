@@ -288,6 +288,31 @@ class TableWriter:
 
         return parent
 
+    def start_table_with_layout(
+        self, fields: int, layout: TableLayout
+    ) -> tuple[int, OffsetSize]:
+        """Starts a nested table with the offsets of ``layout``, without a
+        header. Pass the result to ``end_table_with_layout()``."""
+        size = self.__size
+        self.__use_offsets(layout.offset_size())
+        return self.start_table(fields), size
+
+    def end_table_with_layout(self, parent: tuple[int, OffsetSize]) -> None:
+        """Checks the nested table's length before restoring its parent.
+        Any padding before the next item belongs to the parent."""
+        length = len(self.__data) - self.__table
+        if length > self.__max_length:
+            raise self.__too_long(length)
+
+        position, size = parent
+        self.__use_offsets(size)
+        self.end_table(position)
+
+    def __use_offsets(self, size: OffsetSize) -> None:
+        self.__size = size
+        self.__length = OFFSET_STRUCTS[size]
+        self.__max_length = MAX_LENGTHS[size]
+
     def __zeros(self, slots: int) -> builtins.bytes:
         """The zeros of ``slots`` bytes of a table's slots, more than
         ``_ZEROS`` holds, unless they're longer than the offset type
@@ -768,6 +793,27 @@ class TableWriter:
 
         return vector
 
+    def set_vector_aligned(self, index: int, count: int, alignment: ElementSize) -> int:
+        """Writes a vector as ``set_vector()`` does, padding before its count
+        to align the first item, if any."""
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if count:
+            self.__pad(len(self.__data) + (count + 1) * self.__size, alignment)
+        return self.set_vector(index, count)
+
+    def set_item_end_aligned(
+        self, vector: int, item: int, count: int, alignment: ElementSize
+    ) -> None:
+        """Writes an end that includes padding before the next item, if any."""
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if item + 1 < count:
+            self.__pad(len(self.__data), alignment)
+        self.set_item_end(vector, item)
+
     def set_item_end(self, vector: int, item: int) -> None:
         """Writes the end of item ``item`` of the vector, which was just
         written"""
@@ -796,7 +842,9 @@ class TableWriter:
         count = len(items)
         vector = self.set_vector(index, count)
         has_string = fields._string
-        pack = fields._packers[self.__size]
+        size = fields._item_size(self.__size)
+        pack = fields._packers[size]
+        limit = MAX_LENGTHS[size]
         data = self.__data
 
         # write_table()'s packing, inline, which saves a call for each item
@@ -814,8 +862,23 @@ class TableWriter:
                     encoded = b""
                     packed = pack(*table)
             except _FIELD_ERRORS:
-                self.write_table(fields, table, string)
+                if size == self.__size:
+                    self.write_table(fields, table, string)
+                else:
+                    # Use the item's offsets for the individual setters too.
+                    assert fields._layout is not None
+                    parent = self.start_table_with_layout(
+                        fields._fields, fields._layout
+                    )
+                    self.__set_each(fields, iter(table), string)
+                    self.end_table_with_layout(parent)
             else:
+                if size != self.__size and len(packed) + len(encoded) > limit:
+                    raise BuildError.too_long(
+                        index=None,
+                        length=len(packed) + len(encoded),
+                        offset_type=OFFSET_TYPES[size],
+                    )
                 data += packed
                 data += encoded
 

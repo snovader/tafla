@@ -226,7 +226,11 @@ public static class Strategy
 
     /// <summary>A vector of tables of any layout, from their builders or bytes</summary>
     private static Gen<Field> Vector(int depth, bool small) =>
-        Nested(Layouts, depth, small).Array[0, LimitsOf(small).Items].Select(items => (Field)new VectorField(items));
+        Gen.Select(
+            Nested(Layouts, depth, small).Array[0, LimitsOf(small).Items],
+            Gen.OneOf(1, 2, 4, 8),
+            (items, alignment) => (Field)new VectorField(items, alignment)
+        );
 
     private static Gen<Nested> Nested(Gen<Layout> layouts, int depth, bool small) =>
         Gen.Select(Gen.OneOf(Source.Builder, Source.Bytes), Table(layouts, depth, small), (from, table) => new Nested(from, table));
@@ -277,7 +281,7 @@ public static class Strategy
             StructField value => Scalars.StructSize(value.Scalars.Select(scalar => scalar.Type)),
             StructArray array => Scalars.StructAlignment(array.Types) - 1 + width + array.Items.Count * (long)Scalars.StructSize(array.Types),
             TableField table => 7 + LongestTable(table.Nested.Table),
-            VectorField vector => width + vector.Items.Sum(item => width + LongestTable(item.Table)),
+            VectorField vector => width + vector.Items.Sum(item => width + vector.Alignment - 1 + LongestTable(item.Table)),
             Absent => 0,
             _ => throw new ArgumentException($"Unknown field {field}", nameof(field)),
         };

@@ -84,6 +84,68 @@ public class ArrayPositionTests
         );
     }
 
+    private static readonly Gen<PacketFields> Packets = Gen.Select(
+        UInt8s,
+        ArraysOf(Float64s),
+        ArraysOf(UInt8s),
+        (channel, samples, flags) => new PacketFields { Channel = channel, Samples = samples, Flags = flags }
+    );
+
+    public static readonly GeneratedMessage PacketListMessage = new GeneratedMessage<PacketListFields>(
+        "array_positions.PacketList",
+        Gen.Select(
+            UInt8s,
+            UInt16s,
+            ArraysOf(Packets, 5),
+            (tag, source, packets) => new PacketListFields { Tag = tag, Source = source, Packets = packets }
+        ),
+        fields => Describe(fields.Tag, fields.Source, fields.Packets.ToArray().Select(packet =>
+            DescribePacket(packet.Channel, packet.Samples.Span, packet.Flags.Span))),
+        fields => fields.Serialize(),
+        (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
+        (fields, bytes) => fields.SerializeInto(bytes),
+        bytes =>
+        {
+            var message = new PacketList(bytes);
+            var packets = new List<Nested>();
+            foreach (var packet in message.Packets)
+            {
+                packets.Add(DescribePacket(packet.Channel, packet.Samples, packet.Flags));
+            }
+            return Describe(message.Tag, message.Source, packets);
+        }
+    );
+
+    private static Nested DescribePacket(byte channel, ReadOnlySpan<double> samples, ReadOnlySpan<byte> flags) =>
+        new(Source.Builder, new Table(Layout.Headerless(OffsetType.UInt8), Of(channel), Of(samples), Of(flags)));
+
+    private static Table Describe(byte tag, ushort source, IEnumerable<Nested> packets) =>
+        Message(new Layout(true, false, OffsetType.UInt16), Of(tag), Of(source), new VectorField(new Seq<Nested>(packets), 8));
+
+    [Fact]
+    public void ChecksEachPacketAfterArrayPaddingAndBeforeVectorPadding()
+    {
+        // The aligned sample starts at byte 8. Its eight bytes and the flags' count leave 238 bytes.
+        var packet = new PacketFields { Channel = 3, Samples = new double[] { 1.5 }, Flags = new byte[238] };
+        PacketFields[] packets = [packet, packet];
+        var fields = new PacketListFields { Tag = 1, Source = 2, Packets = packets };
+        var bytes = fields.Serialize();
+        Assert.Equal(24 + 256 + 255, bytes.Length);
+        Assert.Equal(1.5, new PacketList(bytes).Packets[1].Samples[0]);
+
+        packets[1] = packet with { Flags = new byte[239] };
+        byte[] destination = [0xAF];
+        var buffer = new BoundedBufferWriter(1);
+        var error = Assert.Throws<BuildException>(() => fields.Serialize());
+        Assert.Equal(BuildErrorKind.TooLong, error.Kind);
+        Assert.Equal(OffsetType.UInt8, error.OffsetType);
+        Assert.Equal(256, error.Length);
+        Assert.Equal(error.Length, Assert.Throws<BuildException>(() => fields.SerializeInto(destination)).Length);
+        Assert.Equal(error.Length, Assert.Throws<BuildException>(() => fields.SerializeTo(buffer)).Length);
+        Assert.Equal(0xAF, destination[0]);
+        Assert.True(buffer.Written.IsEmpty);
+    }
+
     [Fact]
     public void RepeatedArraysPastTheMaximumLengthFailBeforeWriting()
     {

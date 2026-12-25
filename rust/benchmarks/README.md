@@ -51,8 +51,8 @@ the same items written as sized tables, whose headers hold their lengths.
 `Vector::get()` returns such an item as a table of its own, from its start
 to its end, rather than in place, and tafla reads it with `TableReader`'s
 getters by hand; `sized_items.rs` holds it. The workloads' schema has no such
-vector, and tafla-gen's views read only items in place, so tafla-gen and the
-other languages' suites don't time it.
+vector, and tafla-gen's nested tables have no headers, so tafla-gen and
+the other languages' suites don't time it.
 
 `cargo run -p tafla-benchmarks --bin encoding` prints each crate's encoded
 sizes and what it does with a truncated document, as the TypeScript comparison

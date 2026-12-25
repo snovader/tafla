@@ -1,6 +1,7 @@
 import {
     copyScratchStrings,
     encodeScratchString,
+    endTableWithLayout,
     readFloat16,
     readFloat32,
     readFloat64,
@@ -12,6 +13,8 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    setItemEndAligned,
+    setVectorAligned,
     takeStringScratch,
     StringVector,
     StructWriter,
@@ -147,6 +150,7 @@ function setFieldInPlace(
         });
     } else if (
         field.type === 'vector' &&
+        field.alignment == null &&
         itemsInPlace(field.items, offsetType)
     ) {
         const { items } = field;
@@ -249,7 +253,7 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             break;
 
         case 'vector':
-            builder.setVector(field.items.map(buildNested));
+            builder.setVector(field.items.map(buildNested), field.alignment);
             break;
     }
 }
@@ -307,8 +311,8 @@ const BUILDER_ARRAYS: Record<
 /**
  * Sizes and writes a table with `TableSizer` and `TableWriter`, as its
  * description sets it out, into new bytes or the start of `bytes`. They
- * write tables nested in it in place, so those must have no header and its
- * offset type, as {@link nestedInPlace} makes them.
+ * write the nested tables directly, so those must have no header. Each
+ * can have its own offset type.
  */
 export function writeTable(
     table: TableDescription,
@@ -326,8 +330,7 @@ export function writeTable(
  * Writes a table forward into `bytes`, which have room for it, with the
  * `TableWriter` of `TableWriter.forward()`, as the `serializeInto()` that
  * tafla-gen generates writes a message, without a sizer, and returns the
- * view of them that `finish()` returns. Its nested tables must be in place,
- * as {@link nestedInPlace} makes them.
+ * view of them that `finish()` returns. Its nested tables must have no header.
  */
 export function writeTableForward(
     table: TableDescription,
@@ -424,7 +427,8 @@ function addReserved(sizer: TableSizer, field: FieldDescription): void {
             break;
 
         case 'vector': {
-            const length = itemLength(field.items);
+            const length =
+                field.alignment == null ? itemLength(field.items) : undefined;
             if (length == null) {
                 addField(sizer, field);
                 break;
@@ -469,7 +473,8 @@ function writeReserved(
         }
 
         case 'vector': {
-            const length = itemLength(field.items);
+            const length =
+                field.alignment == null ? itemLength(field.items) : undefined;
             if (length == null) {
                 writeField(writer, index, field);
                 break;
@@ -605,9 +610,25 @@ function itemLength(items: NestedTable[]): number | undefined {
  * with the root's offset type
  */
 export function nestedInPlace(table: TableDescription): TableDescription {
-    const { offsetType } = table.layout;
-    const inPlace = (nested: TableDescription): TableDescription => {
-        const layout = { sized: false, versioned: false, offsetType };
+    return headerlessChildren(table, 'builder', table.layout.offsetType);
+}
+
+/** Write each child separately, preserving its own offset type. */
+export function nestedAsBytes(table: TableDescription): TableDescription {
+    return headerlessChildren(table, 'bytes');
+}
+
+function headerlessChildren(
+    table: TableDescription,
+    from: NestedTable['from'],
+    offsetType?: OffsetType
+): TableDescription {
+    const child = (nested: TableDescription): TableDescription => {
+        const layout = {
+            sized: false,
+            versioned: false,
+            offsetType: offsetType ?? nested.layout.offsetType
+        };
         const fields = nested.fields.map(field);
 
         return nested.missing == null
@@ -619,16 +640,16 @@ export function nestedInPlace(table: TableDescription): TableDescription {
             case 'table':
                 return {
                     ...description,
-                    from: 'builder' as const,
-                    table: inPlace(description.table)
+                    from,
+                    table: child(description.table)
                 };
 
             case 'vector':
                 return {
                     ...description,
                     items: description.items.map((item): NestedTable => ({
-                        from: 'builder',
-                        table: inPlace(item.table)
+                        from,
+                        table: child(item.table)
                     }))
                 };
 
@@ -710,6 +731,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
         case 'vector':
             sizer.addVector(field.items.length);
             for (const item of field.items) {
+                if (field.alignment != null) {
+                    sizer.addTable(field.alignment);
+                }
+
                 addTable(sizer, item.table);
             }
             break;
@@ -750,11 +775,7 @@ const SIZER_ARRAYS: Record<
 };
 
 function addTable(sizer: TableSizer, table: TableDescription): void {
-    const parent = sizer.startTable(table.fields.length);
-    for (const field of table.fields) {
-        addField(sizer, field);
-    }
-    sizer.endTable(parent);
+    withChild(sizer, table, field => addField(sizer, field));
 }
 
 /** Writes field `index` as its description sets it out */
@@ -819,10 +840,24 @@ function writeField(
             break;
 
         case 'vector': {
-            const vector = writer.setVector(index, field.items.length);
-            for (const [item, { table }] of field.items.entries()) {
+            const { items, alignment } = field;
+            const vector =
+                alignment == null
+                    ? writer.setVector(index, items.length)
+                    : setVectorAligned(writer, index, items.length, alignment);
+            for (const [item, { table }] of items.entries()) {
                 writeNested(writer, table);
-                writer.setItemEnd(vector, item);
+                if (alignment == null) {
+                    writer.setItemEnd(vector, item);
+                } else {
+                    setItemEndAligned(
+                        writer,
+                        vector,
+                        item,
+                        items.length,
+                        alignment
+                    );
+                }
             }
             break;
         }
@@ -886,11 +921,33 @@ const WRITER_ARRAYS: Record<
 };
 
 function writeNested(writer: TableWriter, table: TableDescription): void {
-    const parent = writer.startTable(table.fields.length);
+    withChild(writer, table, (field, index) =>
+        writeField(writer, index, field)
+    );
+}
+
+function withChild(
+    target: TableSizer | TableWriter,
+    table: TableDescription,
+    visit: (field: FieldDescription, index: number) => void
+): void {
+    const parentSize = target.offsetSize();
+    const layout = writtenLayoutOf(table);
+    const changes = layout.offsetSize() !== parentSize;
+    const parent = target.startTable(
+        table.fields.length,
+        changes ? layout : undefined
+    );
+
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field);
+        visit(field, index);
     }
-    writer.endTable(parent);
+
+    if (changes) {
+        endTableWithLayout(target, parent, parentSize, layout);
+    } else {
+        target.endTable(parent);
+    }
 }
 
 /** The byte length of a struct of scalars of these types */
@@ -1027,7 +1084,11 @@ function alignmentWithin(field: FieldDescription): Alignment {
         return structAlignment(field.fields);
     }
 
-    // Scalars, arrays of bools, strings, structs and vectors aren't padded
+    if (field.type === 'vector') {
+        return field.alignment ?? 1;
+    }
+
+    // Scalars, arrays of bools, strings and structs aren't padded
     return field.type === 'table' ? alignmentOf(field) : 1;
 }
 
@@ -1070,11 +1131,20 @@ export class DescriptionReader {
      * @throws {DescriptionMismatch} If the size slot doesn't hold the table's
      * length.
      */
-    readTable(table: TableDescription): TableDescription {
+    readTable(
+        table: TableDescription,
+        endAlignment: Alignment = 1
+    ): TableDescription {
         const reader = this.#reader;
         const { layout } = table;
 
-        if (layout.sized && reader.size() !== reader.bytes().length) {
+        // An aligned vector includes the padding before the next item in
+        // this item's end. The size slot holds the table's own bytes.
+        if (
+            layout.sized &&
+            Math.ceil(reader.size() / endAlignment) * endAlignment !==
+                reader.bytes().length
+        ) {
             throw new DescriptionMismatch(
                 `The size slot holds ${reader.size()}, but the table has ${reader.bytes().length} bytes`
             );
@@ -1328,7 +1398,11 @@ export class DescriptionReader {
             case 'vector':
                 return {
                     ...field,
-                    items: this.#readVector(position, field.items)
+                    items: this.#readVector(
+                        position,
+                        field.items,
+                        field.alignment
+                    )
                 };
         }
     }
@@ -1337,7 +1411,11 @@ export class DescriptionReader {
      * @throws {DescriptionMismatch} If the vector holds another number of
      * items.
      */
-    #readVector(position: number, items: NestedTable[]): NestedTable[] {
+    #readVector(
+        position: number,
+        items: NestedTable[],
+        alignment: Alignment = 1
+    ): NestedTable[] {
         const offsets = this.#reader.getVectorOffsets(position);
         if (offsets.length !== items.length) {
             throw new DescriptionMismatch(
@@ -1361,7 +1439,13 @@ export class DescriptionReader {
             ...item,
             table: this.#readsInPlace(item.table)
                 ? this.#readInPlace(offsets[index], item.table)
-                : readTable(vector[index], item.table)
+                : new DescriptionReader(
+                      vector[index],
+                      item.table.layout
+                  ).readTable(
+                      item.table,
+                      index + 1 < items.length ? alignment : 1
+                  )
         }));
     }
 

@@ -297,7 +297,8 @@ func parseField(_ json: JSON, name: String) throws -> Field {
         let alignment = json.has("alignment") ? Alignment(rawValue: try json["alignment"].int) : nil
         return .table(try parseNested(json, name: name), alignment: alignment)
     case "vector":
-        return .vector(try json["items"].array.map { try parseNested($0, name: name) })
+        let alignment = json.has("alignment") ? Alignment(rawValue: try json["alignment"].int)! : .one
+        return .vector(try json["items"].array.map { try parseNested($0, name: name) }, alignment: alignment)
     case "string[]":
         return .stringVector(try json["value"].array.map { try $0.string })
     default:

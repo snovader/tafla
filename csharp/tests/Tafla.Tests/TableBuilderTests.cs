@@ -830,6 +830,7 @@ public class TableBuilderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(1, default, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new byte[4], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new TableBuilder(0), 16));
+        Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetVector([], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], -1, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], 4, 0));
         Assert.Throws<ArgumentNullException>(() => builder.SetString(null!));

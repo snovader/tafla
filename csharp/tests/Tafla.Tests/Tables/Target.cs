@@ -71,7 +71,7 @@ public interface ITarget
 
     void SetTable<TState>(int fields, TState state, Action<TableBuilder.Item, TState> fill);
 
-    void SetVector(ReadOnlySpan<NestedTable> items);
+    void SetVector(ReadOnlySpan<NestedTable> items, int alignment);
 
     void SetVector<TState>(int count, int fields, TState state, Action<TableBuilder.Item, int, TState> fill);
 }
@@ -145,7 +145,7 @@ public readonly struct BuilderTarget(TableBuilder builder) : ITarget
     public void SetTable<TState>(int fields, TState state, Action<TableBuilder.Item, TState> fill) =>
         builder.SetTable(fields, state, fill);
 
-    public void SetVector(ReadOnlySpan<NestedTable> items) => builder.SetVector(items);
+    public void SetVector(ReadOnlySpan<NestedTable> items, int alignment) => builder.SetVector(items, alignment);
 
     public void SetVector<TState>(int count, int fields, TState state, Action<TableBuilder.Item, int, TState> fill) =>
         builder.SetVector(count, fields, state, fill);
@@ -227,7 +227,7 @@ public readonly ref struct ItemTarget : ITarget
     public void SetTable<TState>(int fields, TState state, Action<TableBuilder.Item, TState> fill) =>
         _item.SetTable(fields, state, fill);
 
-    public void SetVector(ReadOnlySpan<NestedTable> items) => _item.SetVector(items);
+    public void SetVector(ReadOnlySpan<NestedTable> items, int alignment) => _item.SetVector(items, alignment);
 
     public void SetVector<TState>(int count, int fields, TState state, Action<TableBuilder.Item, int, TState> fill) =>
         _item.SetVector(count, fields, state, fill);

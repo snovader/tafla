@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableReader, type DecodeErrorDetail } from 'tafla';
+import {
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
+    getTableReader,
+    getVectorItemBounds,
+    getVectorItemBounds32,
+    getVectorItemEnd,
+    getVectorItemReader,
+    DecodeError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    type DecodeErrorDetail
+} from 'tafla';
 
 // The conformance suite gives the kind and numbers of each decode error, and
 // these the class, its messages and what only JavaScript's numbers can be
@@ -83,7 +97,7 @@ const TABLE = (() => {
     builder.setString('🦀');
     builder.setStruct(Uint8Array.of(1, 2, 3, 4));
     builder.setStructArray(Uint8Array.of(1, 2, 3, 4), 2, 2);
-    builder.setVector([Uint8Array.of(5), Uint8Array.of(6, 7)]);
+    builder.setVector([Uint8Array.of(1, 5), Uint8Array.of(1, 7)]);
 
     return builder.bytes();
 })();
@@ -95,6 +109,8 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         table.rootOffset(index)
     );
     const count = table.getVectorLength(vector);
+    const item = table.getVectorItemOffset(vector, count, 1);
+    const layout = TableLayout.create({ offsetType: 'uint8' });
 
     return {
         'rootOffset()': () => reader.rootOffset(0),
@@ -110,6 +126,16 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorLength()': () => reader.getVectorLength(vector),
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
+        'getVectorItemBounds()': () => getVectorItemBounds(reader, vector, count, 1, 1),
+        'getVectorItemBounds32()': () => getVectorItemBounds32(reader, vector, count, 1),
+        'getVectorItemEnd()': () => getVectorItemEnd(reader, vector, 1, item),
+        'getVectorItemReader()': () =>
+            getVectorItemReader(reader, vector, count, 1, layout).rootOffset(0),
+        'getTableReader()': () => getTableReader(reader, item, layout).rootOffset(0),
+        // The root's first offset fits in the first byte of its slot.
+        'fieldOffset8()': () => fieldOffset8(reader, item, 0, TABLE.length, 1),
+        'fieldOffset16()': () => fieldOffset16(reader, 0, 0, TABLE.length, 4),
+        'fieldOffset32()': () => fieldOffset32(reader, 0, 0, TABLE.length, 4),
         'getVectorOffsets()': () => reader.getVectorOffsets(vector),
         'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
     };

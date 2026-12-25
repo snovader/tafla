@@ -202,6 +202,33 @@
             }
         },
         {
+            "name": "missing-fields-aligned-vector",
+            "description": "The first uint16 offset points past two padding bytes to a vector with one uint8 item. The first six missing offsets in that item lie in padding before its float64 array. The next offset in each table would overlap its first count.",
+            "file": "valid/missing-fields-aligned-vector.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                "fields": [
+                    {
+                        "type": "vector",
+                        "alignment": 8,
+                        "items": [
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                    "fields": [
+                                        { "type": "float64[]", "value": [1.5] }
+                                    ],
+                                    "missing": 7
+                                }
+                            }
+                        ]
+                    }
+                ],
+                "missing": 2
+            }
+        },
+        {
             "name": "missing-fields-after-absent",
             "description": "A table whose last two fields are absent, read by a reader that knows one more",
             "file": "valid/missing-fields-after-absent.bin",

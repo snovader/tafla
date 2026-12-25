@@ -124,14 +124,14 @@ public static class Build
                 target.SetTable(table.Nested.Table.Bytes(), table.Alignment ?? TableBuilder.DefaultTableAlignment);
                 break;
 
-            case VectorField vector when inPlace is { } offsetType && ItemsInPlace(vector.Items, offsetType):
+            case VectorField { Alignment: 1 } vector when inPlace is { } offsetType && ItemsInPlace(vector.Items, offsetType):
                 var fields = vector.Items.Count == 0 ? 0 : vector.Items[0].Table.Fields.Count;
                 target.SetVector(vector.Items.Count, fields, (vector.Items, offsetType), SetItemFields);
                 break;
 
             case VectorField vector:
                 NestedTable[] items = [.. vector.Items.Select(item => NestedTable(item, inPlace is not null))];
-                target.SetVector(items);
+                target.SetVector(items, vector.Alignment);
                 break;
 
             default:

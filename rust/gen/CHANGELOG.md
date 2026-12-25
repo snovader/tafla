@@ -19,6 +19,13 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- A nested table takes `offset_type: uint8`, `uint16` or `uint32`, with
+  `uint32` still the default. Messages and tables of any offset type can
+  nest it. The parent writes a vector's count and ends, and each table
+  must fit its own offset type.
+- `pages: [Page] (aligned)` aligns each page so its arrays can be read in
+  place when the message is aligned. Vectors without `aligned` keep their
+  bytes. These features need the matching runtime changes in this release.
 - TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
   scalars. The view reads the count once and individual elements without
   copying an unaligned array. A missing field has no view. These getters
@@ -270,9 +277,9 @@ first commits, for code built from its source before the release.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays
-  follow its fixed fields and the schema determines their padding. Each
-  array keeps its own count. Regenerated code uses the new `Tafla` runtime
-  helpers.
+  follow its fixed fields, the schema determines their padding and the
+  table and all its parents use 32-bit offsets. Each array keeps its
+  own count. Regenerated code uses the new `Tafla` runtime helpers.
 - The TypeScript and JavaScript that tafla-gen generates mark the call that
   freezes an enum's object as removable, with a `/* @__PURE__ */`
   annotation, so that a consumer's bundle leaves out the enums that it
@@ -293,6 +300,21 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- For small Rust vector items with 32- or 64-bit scalars whose nested
+  offsets split a field across four-byte words, tafla-gen combines the
+  offsets and field bits at each position. The writer can store consecutive
+  words, preserving the bytes and the reader's access to individual fields.
+- TypeScript and JavaScript import the runtime helpers for changes of
+  offset type and aligned vectors only where needed. The generated code
+  saves the parent's start and offset size without an object per child.
+  A vector of fixed tables with explicit bounds reads its fields in one pass.
+  Each table reads its offsets with the getter for its declared type.
+  When the vectors of a fixed table all use one offset type different
+  from the table's, indexed access reads the item's ends with the getter
+  for that vector type.
+  A variable-size vector item reuses its parent's reader when their offset
+  types match, even if another parent uses a different offset type.
+  Use the matching TypeScript runtime when regenerating these schemas.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
   of up to 128 bytes so it can see which stores fit the span. For wide
   tables the serializers share one loop per item type to limit code size.
@@ -917,6 +939,10 @@ first commits, for code built from its source before the release.
   that doesn't fit on a line of its own takes a block too. The vectors of
   `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
   `required_items`, check it.
+- A declaration named `Infinity` no longer hides the numeric infinity that
+  generated TypeScript and JavaScript return when a nested table's size
+  estimate exceeds its offset limit. The generated code now type-checks
+  and `room()` returns a number for these schemas.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.

@@ -4,6 +4,7 @@ package layouts
 
 import (
 	"encoding/binary"
+	"iter"
 
 	tafla "github.com/snovader/tafla/go"
 )
@@ -700,4 +701,345 @@ func (f Uint32OffsetsSizedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	writer.SetUint16Array(2, f.Values)
 
 	return writer.Bytes()
+}
+
+// Pages with independently sized offsets, aligned even after a short tag
+type Batch struct {
+	bytes []byte
+}
+
+// NewBatch reads a [Batch] from bytes, which it keeps rather than copying them.
+func NewBatch(bytes []byte) Batch {
+	return Batch{bytes: bytes}
+}
+
+// layout returns the layout of a [Batch], which its getters read it in
+func (Batch) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.Sized().WithOffsetType(tafla.Uint16)
+}
+
+// Tag fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Batch) Tag() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// Pages views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t Batch) Pages() (PageVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
+	if err != nil {
+		return PageVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return PageVector{vector: vector}, err
+}
+
+// Tail fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Batch) Tail() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(2)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// BatchFields are the fields of a [Batch], to write.
+type BatchFields struct {
+	Tag   uint8
+	Pages []PageFields
+	Tail  uint8
+}
+
+// MarshalBinary writes a [Batch] with every field. It fails with a
+// [*tafla.BuildError] if it's too long for its uint16 offsets or a nested table
+// is too long for its own.
+func (f BatchFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Batch] with every field to bytes, as
+// [BatchFields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f BatchFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(3, Batch{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddUint8()
+	sizer.AddVector(len(f.Pages))
+	for index := range f.Pages {
+		sizer.AddTable(tafla.Align8)
+		if err := f.Pages[index].size(&sizer); err != nil {
+			return nil, err
+		}
+	}
+	sizer.AddUint8()
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetUint8(0, f.Tag)
+	vector := writer.SetVectorAligned(1, len(f.Pages), tafla.Align8)
+	for item := range f.Pages {
+		f.Pages[item].write(&writer)
+		writer.SetItemEndAligned(vector, item, len(f.Pages), tafla.Align8)
+	}
+	writer.SetUint8(2, f.Tail)
+
+	return writer.Bytes()
+}
+
+// The same page as a field and in a vector of its own offset type
+type SmallBatch struct {
+	bytes []byte
+}
+
+// NewSmallBatch reads a [SmallBatch] from bytes, which it keeps rather than
+// copying them.
+func NewSmallBatch(bytes []byte) SmallBatch {
+	return SmallBatch{bytes: bytes}
+}
+
+// layout returns the layout of a [SmallBatch], which its getters read it in
+func (SmallBatch) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
+}
+
+// First fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t SmallBatch) First() (Page, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return Page{}, err
+	}
+	return Page{bytes: t.bytes, position: position}, nil
+}
+
+// Pages views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t SmallBatch) Pages() (PageVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
+	if err != nil {
+		return PageVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return PageVector{vector: vector}, err
+}
+
+// SmallBatchFields are the fields of a [SmallBatch], to write.
+type SmallBatchFields struct {
+	First PageFields
+	Pages []PageFields
+}
+
+// MarshalBinary writes a [SmallBatch] with every field. It fails with a
+// [*tafla.BuildError] if it's too long for its uint8 offsets or a nested table
+// is too long for its own.
+func (f SmallBatchFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [SmallBatch] with every field to bytes, as
+// [SmallBatchFields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f SmallBatchFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(2, SmallBatch{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddTable(tafla.Align8)
+	if err := f.First.size(&sizer); err != nil {
+		return nil, err
+	}
+	sizer.AddVector(len(f.Pages))
+	for index := range f.Pages {
+		if err := f.Pages[index].size(&sizer); err != nil {
+			return nil, err
+		}
+	}
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetTable(0, tafla.Align8)
+	f.First.write(&writer)
+	vector := writer.SetVector(1, len(f.Pages))
+	for item := range f.Pages {
+		f.Pages[item].write(&writer)
+		writer.SetItemEnd(vector, item)
+	}
+
+	return writer.Bytes()
+}
+
+// A page of up to 255 bytes, including any children
+type Page struct {
+	bytes    []byte
+	position int
+}
+
+// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Page) Values() (tafla.ArrayView[float64], error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return tafla.ArrayView[float64]{}, err
+	}
+	return reader.GetFloat64Array(position)
+}
+
+// Label returns the zero value and false when the table doesn't hold it. It
+// fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Page) Label() (string, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	first, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return "", false, err
+	}
+	if first-t.position < 2 {
+		return "", false, nil
+	}
+
+	position, err := reader.FieldOffset(t.position, 1)
+	if err != nil {
+		return "", false, err
+	}
+	if position == t.position {
+		return "", false, nil
+	}
+
+	value, err := reader.GetString(position)
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
+}
+
+// Children views the vector's items, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its items, lie outside the bytes. An item fails with one when it's read if
+// its own bytes are corrupt.
+func (t Page) Children() (PageVector, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	first, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return PageVector{}, false, err
+	}
+	if first-t.position < 3 {
+		return PageVector{}, false, nil
+	}
+
+	position, err := reader.FieldOffset(t.position, 2)
+	if err != nil {
+		return PageVector{}, false, err
+	}
+	if position == t.position {
+		return PageVector{}, false, nil
+	}
+
+	vector, err := reader.GetVector(position)
+	if err != nil {
+		return PageVector{}, false, err
+	}
+	return PageVector{vector: vector}, true, nil
+}
+
+// PageFields are the fields of a [Page], to write.
+type PageFields struct {
+	Values   []float64
+	Label    tafla.Optional[string]
+	Children tafla.Optional[[]PageFields]
+}
+
+// size adds a [Page] to its parent's sizer, after the field or vector that
+// holds it
+func (f *PageFields) size(outer *tafla.TableSizer) error {
+	sizer, err := tafla.NewTableSizer(3, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	if err != nil {
+		return err
+	}
+	sizer.AddFloat64Array(len(f.Values))
+	if value, ok := f.Label.Get(); ok {
+		sizer.AddString(value)
+	}
+	if value, ok := f.Children.Get(); ok {
+		sizer.AddVector(len(value))
+		for index := range value {
+			sizer.AddTable(tafla.Align8)
+			if err := value[index].size(&sizer); err != nil {
+				return err
+			}
+		}
+	}
+	length, err := sizer.ByteLength()
+	if err != nil {
+		return err
+	}
+	outer.AddTableBytes(1, length)
+	return nil
+}
+
+// write writes a [Page] where its parent's writer is, after the field or vector
+// that holds it
+func (f *PageFields) write(writer *tafla.TableWriter) {
+	parent := writer.StartTableWithOffsets(3, tafla.Uint8)
+	writer.SetFloat64Array(0, f.Values)
+	if value, ok := f.Label.Get(); ok {
+		writer.SetString(1, value)
+	} else {
+		writer.SetAbsent(1)
+	}
+	if value, ok := f.Children.Get(); ok {
+		vector := writer.SetVectorAligned(2, len(value), tafla.Align8)
+		for item := range value {
+			value[item].write(writer)
+			writer.SetItemEndAligned(vector, item, len(value), tafla.Align8)
+		}
+	} else {
+		writer.SetAbsent(2)
+	}
+	writer.EndTable(parent)
+}
+
+// PageVector is a vector of [Page]s, which reads each item when it's asked for.
+type PageVector struct {
+	vector tafla.Vector
+}
+
+// Len returns the number of items.
+func (v PageVector) Len() int {
+	return v.vector.Len()
+}
+
+// Get reads item index, without reading the others. It fails with a
+// [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
+// is out of range, as indexing a slice does.
+func (v PageVector) Get(index int) (Page, error) {
+	bytes, err := v.vector.GetTable(index, tafla.Uint8)
+	return Page{bytes: bytes}, err
+}
+
+// All returns an iterator over the items, which reads each item's end once. An
+// item that fails doesn't keep the others from being read.
+func (v PageVector) All() iter.Seq2[Page, error] {
+	return func(yield func(Page, error) bool) {
+		v.vector.Tables(tafla.Uint8)(func(bytes []byte, err error) bool {
+			return yield(Page{bytes: bytes}, err)
+		})
+	}
 }

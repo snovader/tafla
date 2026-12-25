@@ -1,4 +1,16 @@
-export { TableReader } from './table-reader.ts';
+export {
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
+    getTableReader,
+    getVectorItemBounds,
+    getVectorItemBounds8,
+    getVectorItemBounds16,
+    getVectorItemBounds32,
+    getVectorItemEnd,
+    getVectorItemReader,
+    TableReader
+} from './table-reader.ts';
 export {
     BuildError,
     DecodeError,
@@ -7,7 +19,13 @@ export {
 } from './errors.ts';
 export { TableLayout, type TableLayoutOptions } from './layout.ts';
 export { TableBuilder, type TableItem } from './table-builder.ts';
-export { TableSizer, TableWriter } from './table-writer.ts';
+export {
+    endTableWithLayout,
+    setItemEndAligned,
+    setVectorAligned,
+    TableSizer,
+    TableWriter
+} from './table-writer.ts';
 export { StringVector } from './string-vector.ts';
 export {
     Int16View,

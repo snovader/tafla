@@ -40,13 +40,19 @@ public static class Read
     /// Reads a table from its own bytes, as the root or a vector item is read: its header, whose size
     /// must be the table's byte length when it's sized, and then its fields.
     /// </summary>
-    public static Table Table(ReadOnlySpan<byte> bytes, Table table)
+    public static Table Table(ReadOnlySpan<byte> bytes, Table table, int alignment = 1)
     {
         var reader = new TableReader(bytes, table.Layout.ToTableLayout());
 
-        if (table.Layout.Sized && reader.GetSize() != bytes.Length)
+        if (table.Layout.Sized)
         {
-            throw new MismatchException($"The header holds the size {reader.GetSize()} of {bytes.Length} bytes");
+            // A non-final item can include the padding before the next item.
+            long size = reader.GetSize();
+            long padding = (alignment - size % alignment) % alignment;
+            if (size + padding != bytes.Length)
+            {
+                throw new MismatchException($"The header holds the size {size} of {bytes.Length} bytes");
+            }
         }
 
         var version = table.Layout.Versioned ? reader.GetVersion() : 0;
@@ -187,12 +193,12 @@ public static class Read
             var table = ReadsInPlace(reader, nested.Table)
                 // At its start, in a reader of its offset type, which is its parent's
                 ? InPlace(new TableReader(inPlace[index].In(bytes), nested.Table.Layout.ToTableLayout()), 0, nested.Table)
-                : Table(inOrder[index].In(bytes), nested.Table);
+                : Table(inOrder[index].In(bytes), nested.Table, index + 1 < items.Items.Count ? items.Alignment : 1);
 
             read.Add(new Nested(nested.From, table));
         }
 
-        return new VectorField(read);
+        return new VectorField(read, items.Alignment);
     }
 
     /// <summary>Reads the items in order, each item's bytes or error, as an enumerator of them moves on past an item that fails</summary>

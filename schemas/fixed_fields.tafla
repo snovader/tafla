@@ -2,9 +2,9 @@
 // such fields. Generated code may lay them out itself rather than field by
 // field: a message of only such fields, or of such fields and a string after
 // them, whole, the first such fields of other tables together, and a nested
-// table of only such fields whole, in every offset type and header, though
-// only `uint32` offsets nest tables. A message whose fixed fields alone are
-// too long for its offset type can never be written.
+// table of only such fields whole, in every offset type and header.
+// A table whose fixed fields alone are too long for its offset type can
+// never be written.
 
 /// Two coordinates
 struct Vec2 {
@@ -117,4 +117,15 @@ message Span {
 message Overflow (offset_type: uint8) {
     id: uint8;
     block: Block;
+}
+
+/// The vector's count and ends are two bytes, each reading's offsets one
+/// and its nested range's four
+message Series (offset_type: uint16) {
+    readings: [Reading];
+}
+
+table Reading (offset_type: uint8) {
+    origin: Vec2;
+    range: Range;
 }

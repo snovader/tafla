@@ -90,8 +90,7 @@ public sealed partial class TableBuilder
     /// <summary>
     /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, which its
     /// readers must use too, with the layout's version in its header when it has one, which readers
-    /// can check with <see cref="TableReader.GetVersion"/> before reading any field. Nested tables use
-    /// the default layout.
+    /// can check with <see cref="TableReader.GetVersion"/> before reading any field.
     /// </summary>
     /// <exception cref="BuildException">
     /// The layout's version doesn't fit in its offset type, or the header alone is too long for it.
@@ -466,9 +465,8 @@ public sealed partial class TableBuilder
     /// builder may be nested again, or elsewhere.
     /// </summary>
     /// <remarks>
-    /// Readers find its fields with <see cref="TableReader.FieldOffset"/> from the field's position,
-    /// which reads offsets of the parent's offset type, so the table should have no header and its
-    /// parent's offset type: that's the default layout in a parent of the default layout.
+    /// Read a headerless table of the same offset type with <see cref="TableReader.FieldOffset"/>.
+    /// For another layout, give a new reader the bytes from the field's position to the parent's end.
     /// </remarks>
     /// <exception cref="BuildException">
     /// The table has fields left to set, or as <see cref="SetInt8"/> throws it.
@@ -603,19 +601,37 @@ public sealed partial class TableBuilder
     /// A builder has fields left to set, or as <see cref="SetInt8"/> throws it.
     /// </exception>
     /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in a builder.</exception>
-    public void SetVector(params ReadOnlySpan<NestedTable> items)
+    public void SetVector(params ReadOnlySpan<NestedTable> items) => SetVector(items, 1);
+
+    /// <summary>
+    /// Sets a vector as <see cref="SetVector(ReadOnlySpan{NestedTable})"/> does, aligning each item
+    /// to <paramref name="alignment"/> bytes from the table's start. The first item's padding goes
+    /// before the count, and each later item's before the preceding end. The last item has no padding
+    /// after it. An empty vector needs no padding.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetVector(ReadOnlySpan{NestedTable})"/> throws it.</exception>
+    /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in a builder.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> isn't 1, 2, 4 or 8.</exception>
+    public void SetVector(ReadOnlySpan<NestedTable> items, int alignment)
     {
+        TableLayout.CheckAlignment(alignment);
         int width = _layout.OffsetSize;
         long itemsStart = (items.Length + 1L) * width;
+        int padding = items.IsEmpty ? 0 : TableLayout.Padding(_length - _table.Start + itemsStart, alignment);
 
         // Every item is at most as long as an array, so their sum fits in a long
         long length = itemsStart;
-        foreach (var item in items)
+        for (var index = 0; index < items.Length; index++)
         {
-            length += item.Bytes.Length;
+            var size = items[index].Bytes.Length;
+            length += size;
+            if (index + 1 < items.Length)
+            {
+                length += TableLayout.Padding(size, alignment);
+            }
         }
 
-        var vector = AddField(0, length, 1);
+        var vector = AddField(padding, length, alignment);
         WriteSlot(vector, (uint)items.Length);
 
         long end = itemsStart;
@@ -624,6 +640,10 @@ public sealed partial class TableBuilder
             var item = items[index].Bytes;
             item.CopyTo(vector[(int)end..]);
             end += item.Length;
+            if (index + 1 < items.Length)
+            {
+                end += TableLayout.Padding(item.Length, alignment);
+            }
             WriteSlot(vector[((index + 1) * width)..], (uint)end);
         }
     }

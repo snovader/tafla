@@ -52,12 +52,12 @@ use std::collections::HashSet;
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::inlining::inlined_tables;
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
-    ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
+    Scalar, ScalarValue, Schema,
 };
 
 /// The runtime's header, unless [`Options::runtime`] names another: the
@@ -336,7 +336,7 @@ pub fn generate(
         let definition = schema.definition(index);
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
             Kind::Struct(_) => unreachable!("structs are written before tables"),
         }
         writer.blank();
@@ -490,11 +490,11 @@ impl Generator<'_> {
         for &in_generic in forms {
             match definition.kind {
                 Kind::Message(layout) => self.serialize(writer, index, layout, in_generic),
-                Kind::Table => self.size_and_write(writer, index, in_generic),
+                Kind::Table(_) => self.size_and_write(writer, index, in_generic),
                 Kind::Struct(_) => unreachable!("structs are written before tables"),
             }
         }
-        if definition.kind == Kind::Table && self.fixed.table(index).is_some() {
+        if definition.is_table() && self.fixed.table(index).is_some() {
             self.table_to_bytes(writer, definition);
         }
     }
@@ -608,6 +608,14 @@ impl Generator<'_> {
         writer.line(format!("class {name} {{"));
         writer.line("public:");
         writer.indent();
+        if definition.offset_type() != OffsetType::Uint32 {
+            assignment(
+                writer,
+                "static constexpr auto LAYOUT",
+                &layout_expression(Layout::nested(definition.offset_type())),
+            );
+            writer.blank();
+        }
         cpp_doc(
             writer,
             &[
@@ -708,7 +716,7 @@ impl Generator<'_> {
     fn getter_definitions(&self, writer: &mut CodeWriter, definition: &Definition) {
         let class = &type_name(&definition.name);
         let is_root = matches!(definition.kind, Kind::Message(_));
-        let reader = if is_root {
+        let reader = if is_root || definition.offset_type() != OffsetType::Uint32 {
             "const ::tafla::TableReader reader(bytes_, LAYOUT);"
         } else {
             "const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());"
@@ -1052,10 +1060,13 @@ impl Generator<'_> {
                 cpp_doc(
                     writer,
                     &[format!(
-                        "Writes {} with every field, or throws a `tafla::BuildError` if it's longer \
-                         than its offset type, `{}`, addresses",
+                        "Writes {} with every field, or throws a `tafla::BuildError` if it's {}",
                         article(name),
-                        layout.offset_type.name()
+                        length_error(
+                            definition,
+                            &self.fixed,
+                            &format!("`{}`", layout.offset_type.name())
+                        )
                     )],
                 );
                 writer.line(format!(
@@ -1077,7 +1088,7 @@ impl Generator<'_> {
                     "[[nodiscard]] {inline}std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;"
                 ));
             }
-            Kind::Table => {
+            Kind::Table(_) => {
                 cpp_doc(
                     writer,
                     &[format!(
@@ -1378,7 +1389,13 @@ impl Generator<'_> {
     /// The functions with which a nested table's parent sizes and writes it
     fn size_and_write(&self, writer: &mut CodeWriter, index: usize, in_generic: bool) {
         let class = self.fields_class(index, in_generic);
-        let fields = self.schema.definition(index).fields.len();
+        let definition = self.schema.definition(index);
+        let fields = definition.fields.len();
+        let offsets = if self.schema.changes_offsets(index) {
+            format!(", ::tafla::OffsetType::{}", definition.offset_type().name())
+        } else {
+            String::new()
+        };
 
         writer.blank();
         self.member_template(writer, index, in_generic);
@@ -1388,7 +1405,7 @@ impl Generator<'_> {
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
-            "const auto parent_ = sizer_.start_table({fields});"
+            "const auto parent_ = sizer_.start_table({fields}{offsets});"
         ));
         self.sizes(writer, index, in_generic);
         writer.line("sizer_.end_table(parent_);");
@@ -1410,7 +1427,7 @@ impl Generator<'_> {
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
-            "const auto parent_ = writer_.start_table({fields});"
+            "const auto parent_ = writer_.start_table({fields}{offsets});"
         ));
         self.writes(writer, index, in_generic);
         writer.line("writer_.end_table(parent_);");
@@ -1511,6 +1528,9 @@ impl Generator<'_> {
                     writer.line(format!("sizer_.add_vector({});", value.member("size()")));
                     writer.line(format!("for (const auto& item_ : {}) {{", value.get()));
                 }
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    writer.line(format!("{INDENT}sizer_.add_item_padding({alignment});"));
+                }
                 writer.line(format!("{INDENT}item_.size(sizer_);"));
                 writer.line("}");
             }
@@ -1607,9 +1627,15 @@ impl Generator<'_> {
                 // Named by the field's position, so that the vectors of a
                 // table don't clash
                 let vector = format!("vector{position}_");
+                let padding = self
+                    .schema
+                    .item_alignment(field)
+                    .map(alignment)
+                    .map(|name| format!(", {name}"))
+                    .unwrap_or_default();
                 if let Some(generic) = generic {
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}));"
+                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}){padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; const auto& element_ : {get}) {{"
@@ -1617,19 +1643,19 @@ impl Generator<'_> {
                     writer.indent();
                     writer.line(format!("const {}& item_ = element_;", generic.item));
                     writer.line("item_.write(writer_);");
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                     writer.line("++index_;");
                 } else {
                     let size = value.member("size()");
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, {size});"
+                        "const auto {vector} = writer_.set_vector({position}, {size}{padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; index_ < {size}; ++index_) {{"
                     ));
                     writer.indent();
                     writer.line(format!("{}[index_].write(writer_);", value.indexed()));
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                 }
                 writer.dedent();
                 writer.line("}");
@@ -1925,7 +1951,7 @@ impl<'a> MissingChecks<'a> {
     fn of(definition: &Definition, index: usize, missing: &'a str) -> Self {
         let first = match definition.kind {
             Kind::Message(_) => "reader.root_offset(0)",
-            Kind::Table | Kind::Struct(_) => "reader.field_offset(0, 0)",
+            Kind::Table(_) | Kind::Struct(_) => "reader.field_offset(0, 0)",
         };
 
         Self {
@@ -2471,8 +2497,13 @@ fn view_aliases(writer: &mut CodeWriter, schema: &Schema) {
                     "A vector of `{name}`s, which reads each item when it's asked for"
                 )],
             );
+            let width = if schema.item_bounds(index) == ItemBounds::InPlace {
+                String::new()
+            } else {
+                format!(", {}", definition.offset_type().size())
+            };
             writer.line(format!(
-                "using {name}Vector = ::tafla::TableVector<{name}>;"
+                "using {name}Vector = ::tafla::TableVector<{name}{width}>;"
             ));
         }
     }

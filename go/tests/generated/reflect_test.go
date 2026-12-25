@@ -28,6 +28,7 @@ import (
 
 	tafla "github.com/snovader/tafla/go"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
+	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"pgregory.net/rapid"
 )
@@ -299,11 +300,14 @@ func describe(fields reflect.Value, layout tables.Layout, version uint32) tables
 }
 
 // describeField describes a field by its Go type, as the generated code
-// writes it: nested tables from their builders, with no header and the
-// default offset type, at their default alignment
+// writes it, with the offset type of each table in the example schemas
 func describeField(value reflect.Value) tables.Field {
 	nested := func(fields reflect.Value) tables.Nested {
-		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, tables.Headerless(tafla.Uint32), 0)}
+		offsetType := tafla.Uint32
+		if fields.Type() == reflect.TypeFor[fixedfields.ReadingFields]() {
+			offsetType = tafla.Uint8
+		}
+		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, tables.Headerless(offsetType), 0)}
 	}
 
 	switch value.Kind() {
@@ -319,7 +323,7 @@ func describeField(value reflect.Value) tables.Field {
 		case isFields(element):
 			vector := tables.Vector{}
 			for index := range value.Len() {
-				vector = append(vector, nested(value.Index(index)))
+				vector.Items = append(vector.Items, nested(value.Index(index)))
 			}
 			return vector
 		case isStruct(element):

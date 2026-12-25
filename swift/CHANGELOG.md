@@ -14,6 +14,11 @@ The first release.
 
 ### Added
 
+- `TableBuilder.setVector(_:alignment:)` aligns each table in a vector.
+  Padding counts towards the parent. `setVector(_:)` keeps its unpadded
+  layout.
+- `Vector.item(at:offsetType:)` returns a headerless table in place for
+  the parent's offset type and up to the item's end for a different one.
 - `TableSizer.addVector(count:tableSize:)` counts a whole vector of
   fixed-size tables, including each table's offsets.
 - `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size

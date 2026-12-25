@@ -103,7 +103,10 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fieldsOf(message.shape, SHORT), fc.nat({ max: 0xff })])(
             'should write the same bytes into bytes of exactly its length, a byte more, and room for any of its tables',
             (values, fill) => {
-                const expected = Message.serialize(values);
+                const expected = outcomeOf(() => Message.serialize(values));
+                if (typeof expected === 'string') {
+                    return;
+                }
 
                 for (const extra of [0, 1, 1 << 18]) {
                     const bytes = new Uint8Array(expected.length + extra).fill(fill);

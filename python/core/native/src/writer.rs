@@ -9,6 +9,8 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PySlice, PyString, PyTuple, PyType};
 
+use tafla::OffsetType;
+
 use crate::fixed_fields::{Description, FixedFields, Format, Plan};
 use crate::layout::{Layout, Shape, shape_of};
 use crate::python::{build_error_from, objects, utf8, with_buffer, with_bytes};
@@ -1224,6 +1226,34 @@ impl TableWriter {
         self.start(fields)
     }
 
+    /// Starts a nested table with the offsets of ``layout``, without a header
+    fn start_table_with_layout(
+        &mut self,
+        fields: usize,
+        layout: Layout,
+    ) -> PyResult<(usize, usize)> {
+        let size = self.size();
+        self.shape.offset_type = layout.shape().offset_type;
+        Ok((self.start(fields)?, size))
+    }
+
+    /// Checks the nested table's length before restoring the parent's offset type
+    fn end_table_with_layout(&mut self, parent: (usize, usize)) -> PyResult<()> {
+        let length = self.offset();
+        if length > self.shape.max_length() {
+            return Err(self.too_long(length));
+        }
+
+        self.shape.offset_type = match parent.1 {
+            1 => OffsetType::Uint8,
+            2 => OffsetType::Uint16,
+            4 => OffsetType::Uint32,
+            _ => return Err(PyValueError::new_err("Invalid parent offset size")),
+        };
+        self.end(parent.0);
+        Ok(())
+    }
+
     /// Ends the fields of the table that ``start_table()`` started
     const fn end_table(&mut self, parent: usize) {
         self.end(parent);
@@ -1470,6 +1500,36 @@ impl TableWriter {
         self.start_vector(index, count)
     }
 
+    /// Pads before a vector's count to align its first item, if any
+    fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<usize> {
+        let alignment = self::alignment(alignment)?;
+        if count > 0 {
+            let header = count.wrapping_add(1).wrapping_mul(self.size());
+            self.pad(self.len().wrapping_add(header), alignment)?;
+        }
+        self.start_vector(index, count)
+    }
+
+    /// Writes an end that includes padding before the next item, if any
+    fn set_item_end_aligned(
+        &mut self,
+        vector: usize,
+        item: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<()> {
+        let alignment = self::alignment(alignment)?;
+        if item.saturating_add(1) < count {
+            self.pad(self.len(), alignment)?;
+        }
+        self.set_item_end(vector, item)
+    }
+
     /// Writes the end of item ``item`` of the vector, which was just
     /// written
     fn set_item_end(&mut self, vector: usize, item: usize) -> PyResult<()> {
@@ -1503,11 +1563,25 @@ impl TableWriter {
         let vector = self.start_vector(index, length)?;
         let fields = fields.get();
         let has_string = fields.description().string;
+        let parent = self.shape.offset_type;
+        let offsets = fields.item_offsets(parent)?;
 
         let mut iterated = 0;
         for (item, values) in items.try_iter()?.enumerate() {
             iterated = item + 1;
-            self.write_vector_item(fields, &values?, has_string)?;
+            let values = values?;
+            if offsets == parent {
+                self.write_vector_item(fields, &values, has_string)?;
+            } else {
+                let start = self.len();
+                self.shape.offset_type = offsets;
+                self.write_vector_item(fields, &values, has_string)?;
+                let length = self.len() - start;
+                if length > self.shape.max_length() {
+                    return Err(self.too_long(length));
+                }
+                self.shape.offset_type = parent;
+            }
 
             let position = vector + (item + 1) * self.size();
             self.set_slot(Some(position), self.len() - vector)?;

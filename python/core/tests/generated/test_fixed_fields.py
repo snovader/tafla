@@ -8,6 +8,7 @@ from typing import Any
 
 from hypothesis import given
 
+from tafla import DecodeError
 from tests.generated import SETTINGS
 from tests.generated.fixed_fields.fixed_fields import (
     Box,
@@ -15,11 +16,14 @@ from tests.generated.fixed_fields.fixed_fields import (
     OverflowFields,
     Pixel,
     RangeFields,
+    ReadingFields,
+    Series,
     Tagged,
     Tiny,
     Vec2,
 )
 from tests.generated.messages import REFLECTION, Message
+from tests.suite import CONFORMANCE
 from tests.tables import build_table
 
 
@@ -52,6 +56,31 @@ class TestFixedFields(unittest.TestCase):
         ]:
             with self.subTest(call=call), self.assertRaises(ValueError):
                 call()
+
+    def test_the_nested_range_is_bounded_by_its_reading(self) -> None:
+        readings = [
+            ReadingFields(origin=Vec2(1.5, -0.0), range=RangeFields(start=7, end=42)),
+            ReadingFields(
+                origin=Vec2(-2.0, 3.0), range=RangeFields(start=42, end=0xFFFFFFFF)
+            ),
+        ]
+        data = Series.serialize(readings=readings)
+        self.assertEqual(
+            data, (CONFORMANCE / "valid/mixed-width-readings.bin").read_bytes()
+        )
+
+        cut = (CONFORMANCE / "invalid/nested-range-cut-short.bin").read_bytes()
+        items = Series(cut).readings()
+        first = items[0]
+        self.assertEqual(first.range().start(), 7)
+        for read in [
+            first.range().end,
+            first.fields,
+            first.field_values,
+            items.field_values,
+        ]:
+            with self.subTest(read=read), self.assertRaises(DecodeError):
+                read()
 
     @SETTINGS
     @given(REFLECTION.fields_strategy(OverflowFields))

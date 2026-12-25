@@ -39,7 +39,7 @@ public:
 /// Reads a table from its own bytes, as the root or a vector item is read:
 /// its header, whose size must be the table's byte length when it's sized,
 /// and then its fields
-Table read_table(std::span<const std::uint8_t> bytes, const Table& table);
+Table read_table(std::span<const std::uint8_t> bytes, const Table& table, Alignment alignment = Alignment::one);
 
 /// Reads root field `index` of a table of `layout` as `field`, without
 /// reading the header

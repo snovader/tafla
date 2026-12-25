@@ -49,18 +49,20 @@ public struct TableSizer: Sendable {
     /// so that a 32-bit host counts lengths past its `Int` too.
     @usableFromInline
     var position: UInt64
+    /// The offsets of the current table. The root keeps its own layout.
+    @usableFromInline
+    var offsetType: OffsetType
     /// The start of the table being sized, which arrays are aligned from: 0
     /// for the root, and past its header for the tables nested in it
     @usableFromInline
     var table: UInt64 = 0
-    /// The error of an array of structs that aren't positive in size
+    /// A nested table too long for its offsets or an invalid struct size
     @usableFromInline
     var failure: BuildError?
 
     /// Starts sizing a table of `fields` fields, which mustn't be negative, in
     /// `layout`, which its readers must use too, and whose version its writer
-    /// writes in the header when it has one. Nested tables use
-    /// ``TableLayout/default``.
+    /// writes in the header when it has one.
     ///
     /// Throws ``BuildError/versionTooLarge(version:offsetType:)`` if the
     /// layout's version doesn't fit in its offset type, or
@@ -78,6 +80,7 @@ public struct TableSizer: Sendable {
         let headerLength = try layout.headerLength(fields: fields)
 
         self.layout = layout
+        self.offsetType = layout.offsetType
         self.fieldCount = fields
         self.maxLength = min(UInt64(layout.offsetType.maxValue), UInt64(Int.max))
         self.position = UInt64(headerLength)
@@ -161,9 +164,18 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     public mutating func startTable(fields: Int) -> SizerParent {
-        let parent = SizerParent(table: table)
+        startTable(fields: fields, offsetType: offsetType)
+    }
+
+    /// Starts a nested table with its own offset type. Its length is checked
+    /// separately from the parent's when the table ends.
+    @inlinable
+    @inline(__always)
+    public mutating func startTable(fields: Int, offsetType: OffsetType) -> SizerParent {
+        let parent = SizerParent(table: table, offsetType: self.offsetType, fields: fields)
+        self.offsetType = offsetType
         table = position
-        position = saturating(position, plus: length(of: fields, size: layout.offsetSize))
+        position = saturating(position, plus: length(of: fields, size: offsetType.size))
 
         return parent
     }
@@ -172,6 +184,14 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     public mutating func endTable(_ parent: SizerParent) {
+        // A table with the parent's offsets fits whenever the parent does.
+        if offsetType != parent.offsetType {
+            let length = position &- table
+            if length > UInt64(offsetType.maxValue) && failure == nil {
+                failure = .tooLong(index: max(parent.fields &- 1, 0), length: length, offsetType: offsetType)
+            }
+            offsetType = parent.offsetType
+        }
         table = parent.table
     }
 
@@ -303,14 +323,14 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     public mutating func addString(_ value: String) {
-        add(saturating(UInt64(layout.offsetSize), plus: UInt64(value.utf8.count)))
+        add(saturating(UInt64(offsetType.size), plus: UInt64(value.utf8.count)))
     }
 
     /// Adds a vector of strings: its count, the end of each string, and each
     /// string's UTF-8.
     @inlinable
     public mutating func addStringVector(_ strings: [String]) {
-        add(stringVectorBytes(count: strings.count, utf8Count: utf8Count(of: strings), width: layout.offsetSize))
+        add(stringVectorBytes(count: strings.count, utf8Count: utf8Count(of: strings), width: offsetType.size))
     }
 
     /// Adds a struct field of `size` bytes, which mustn't be negative.
@@ -354,7 +374,7 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     public mutating func addVector(count: Int) {
-        add(vectorBytes(count: count, width: layout.offsetSize))
+        add(vectorBytes(count: count, width: offsetType.size))
     }
 
     /// Adds a vector of `count` tables of `tableSize` bytes each, including
@@ -382,7 +402,7 @@ public struct TableSizer: Sendable {
         // The padding that Field.padding(at:width:) counts for TableBuilder,
         // from a position that may have saturated, so the add saturates and
         // the subtraction wraps, keeping the remainder
-        let start = saturating(position, plus: UInt64(layout.offsetSize))
+        let start = saturating(position, plus: UInt64(offsetType.size))
         let padding = alignment.padding(at: start &- table)
         position = saturating(saturating(start, plus: padding), plus: byteLength)
     }
@@ -411,9 +431,15 @@ extension BuildError {
 public struct SizerParent: Sendable {
     @usableFromInline
     let table: UInt64
+    @usableFromInline
+    let offsetType: OffsetType
+    @usableFromInline
+    let fields: Int
 
     @inlinable
-    init(table: UInt64) {
+    init(table: UInt64, offsetType: OffsetType, fields: Int) {
         self.table = table
+        self.offsetType = offsetType
+        self.fields = fields
     }
 }

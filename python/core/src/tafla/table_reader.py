@@ -95,6 +95,10 @@ class TableReader:
         # The byte length of the header slots before the root's field offsets
         self.__header_size = layout.header_size()
 
+    def offset_size(self) -> OffsetSize:
+        """The width in bytes of this table's offsets, counts and item ends."""
+        return self.__size
+
     def bytes(self) -> memoryview:
         return self.__view
 
@@ -521,6 +525,29 @@ class TableReader:
 
         return self.__item_offset(position, start, end)
 
+    def get_vector_item(self, position: int, count: int, index: int) -> memoryview[int]:
+        """Returns just the bytes of item ``index``, for a reader with its own
+        offset type. ``count`` is the checked count, as for
+        ``get_vector_item_offset()``."""
+        # Keep both ends from the same read, as get_string_vector_item() does.
+        if not 0 <= index < count:
+            raise IndexError(
+                f"Item {describe_int(index)} is outside the vector of {count} "
+                f"at {position}"
+            )
+
+        size = self.__size
+        if index == 0:
+            start = (count + 1) * size
+        else:
+            start = self.__get_size(position + index * size)
+        end = self.__get_size(position + (index + 1) * size)
+
+        offset = self.__item_offset(position, start, end)
+        if offset < 0:
+            raise DecodeError.out_of_range(offset, end - start, self.__length)
+        return self.__view[offset : position + end]
+
     # get_vector_offsets() and get_vector_item_bytes() read the ends at once and check
     # each item inline, which took a third of the time that a read and a call
     # for each item took: 6 µs against 16 µs for 100 items.
@@ -585,6 +612,21 @@ class TableReader:
 
         Generated code calls it to read every field of every item at once.
         """
+        size = fields._item_size(self.__size)
+        if size != self.__size:
+            # Read up to each item's end. On a field that needs its getters,
+            # still check the remaining ends before returning None.
+            ends = self.__get_item_ends(position)
+            bounded: list[tuple[Any, ...]] = []
+            for item in self.__iter_vector_fields(
+                position, ends, fields, lambda _: None, size, False
+            ):
+                if item is None:
+                    self.get_vector_offsets(position)
+                    return None
+                bounded.append(item)
+            return bounded
+
         offsets = self.get_vector_offsets(position)
         struct, header, check, expected, values, string = fields._readers[self.__size]
         view, length = self.__view, self.__length
@@ -615,13 +657,20 @@ class TableReader:
         return items
 
     def iter_vector_fields[T](
-        self, position: int, fields: FixedFields, read: Callable[[int], T]
+        self,
+        position: int,
+        fields: FixedFields,
+        read: Callable[[int], T],
+        *,
+        by_index: bool = False,
     ) -> Iterator[tuple[Any, ...] | T]:
         """Returns an iterator over the values of every item of the vector at
         ``position``, a table whose fields ``fields`` describes whole: each
         item's as ``get_fields()`` returns them, or, for an item whose offsets
         aren't those that its writer writes, what ``read`` returns for the
-        item's position, which the item's getters read.
+        item's position, which the item's getters read. With ``by_index``,
+        ``read`` takes the item index instead, so it can also find the end of
+        an item of a different offset type.
 
         It reads each item's end when it reaches the item, after the end of
         the item before it, so it raises ``DecodeError`` for an item that
@@ -636,7 +685,9 @@ class TableReader:
         """
         ends = self.__get_item_ends(position)
 
-        return self.__iter_vector_fields(position, ends, fields, read)
+        return self.__iter_vector_fields(
+            position, ends, fields, read, fields._item_size(self.__size), by_index
+        )
 
     def __iter_vector_fields[T](
         self,
@@ -644,35 +695,48 @@ class TableReader:
         ends: memoryview[int],
         fields: FixedFields,
         read: Callable[[int], T],
+        size: OffsetSize,
+        by_index: bool,
     ) -> Iterator[tuple[Any, ...] | T]:
         # get_vector_fields()'s reads, an item at a time
-        struct, header, check, expected, values, string = fields._readers[self.__size]
+        struct, header, check, expected, values, string = fields._readers[size]
         view, length = self.__view, self.__length
+        unpack_from = struct.unpack_from
+        fixed_size = struct.size
 
-        start = (len(ends) + 1) * self.__size
-        for end in ends:
-            if start > end or position + end > length:
-                raise self.__item_error(position, start, end)
-            offset = position + start
-            start = end
+        # Carry each absolute end forward as the next item's start. For
+        # items read in place the limit stays at the end of the buffer.
+        next_offset = position + (len(ends) + 1) * self.__size
+        bounded = size != self.__size
+        limit = length
+        for index, end in enumerate(ends):
+            offset = next_offset
+            next_offset = position + end
+            if offset > next_offset or next_offset > length:
+                raise self.__item_error(position, offset - position, end)
 
             item = offset + header
+            if bounded:
+                limit = next_offset
+                if item + fixed_size > limit:
+                    yield read(index if by_index else offset)
+                    continue
             try:
-                unpacked = struct.unpack_from(view, item)
+                unpacked = unpack_from(view, item)
                 if check(unpacked) == expected:
                     if not string:
                         yield values(unpacked)
                         continue
 
-                    begin = item + struct.size
+                    begin = item + fixed_size
                     stop = begin + unpacked[-1]
-                    if stop <= length:
+                    if stop <= limit:
                         yield (*values(unpacked), str(view[begin:stop], "utf-8"))
                         continue
             except StructError, OverflowError, UnicodeDecodeError:
                 pass
 
-            yield read(offset)
+            yield read(index if by_index else offset)
 
     def get_string_vector(self, position: int) -> string_vector.StringVector:
         """Views the vector of strings at ``position``, as a ``StringVector``,

@@ -106,8 +106,9 @@ and then the fields in the order they were set:
   layout's offset type, `OffsetType::Uint8`, `Uint16` or `Uint32`, whose
   offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB.
-- Offsets count from the table's start. A table nested with `set_table()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A field that a format lets be absent has the offset 0 and no bytes, so
   that the values of the others follow one another as usual.
   `TableBuilder::set_absent()`, and `InPlaceTable`'s and `TableWriter`'s,
@@ -166,8 +167,16 @@ repository's conformance suite, which covers the whole format.
   a `TableBuilder`, owned or borrowed, and write it straight into its parent,
   so the outermost table allocates and writes all the bytes once. A table
   nested as bytes was written into an allocation of its own and is copied,
-  and so is a builder with a header or another offset type than its
-  parent's.
+  and so is a builder with a header. A headerless builder writes directly
+  even with an offset type of its own.
+- **Align vector items when borrowing typed slices.** For example,
+  `set_vector_aligned(pages, Alignment::Eight)` aligns each page to 8 from
+  the table's start. If the table starts on an eight-byte boundary too,
+  a page's `f64` array can be borrowed on little-endian hosts. `set_vector()`
+  saves the padding. An `ArrayView` can read either representation in
+  place. For a headerless page, `Vector::get_table(i, offset_type)` uses
+  the page's offset type to choose between reading it in place and stopping
+  at its end.
 - **Record nested tables in place.** `set_table_with()` and
   `set_vector_with()` record a nested table, or each item of a vector of
   them, straight among the builder's own fields, rather than from a builder

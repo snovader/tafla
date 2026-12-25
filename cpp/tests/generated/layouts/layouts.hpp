@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -15,10 +17,19 @@ class Uint8OffsetsVersioned;
 class Uint16OffsetsSized;
 class Uint16OffsetsVersioned;
 class Uint32OffsetsSized;
+class Batch;
+class Page;
+class SmallBatch;
 struct Uint8OffsetsVersionedFields;
 struct Uint16OffsetsSizedFields;
 struct Uint16OffsetsVersionedFields;
 struct Uint32OffsetsSizedFields;
+struct BatchFields;
+struct PageFields;
+struct SmallBatchFields;
+
+/** A vector of `Page`s, which reads each item when it's asked for */
+using PageVector = ::tafla::TableVector<Page, 1>;
 
 /** `uint8` offsets, after the largest version they hold */
 class Uint8OffsetsVersioned {
@@ -213,6 +224,241 @@ struct Uint32OffsetsSizedFields {
      */
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
+
+/** Pages with independently sized offsets, aligned even after a short tag */
+class Batch {
+public:
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().sized().with_offset_type(::tafla::OffsetType::uint16);
+
+    /** Reads a `Batch` from `bytes`, which it views */
+    explicit constexpr Batch(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes) {}
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t tag() const;
+
+    /**
+     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
+     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
+     * the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE PageVector pages() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t tail() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `Batch`, to write */
+struct BatchFields {
+    std::uint8_t tag{};
+    std::span<const PageFields> pages{};
+    std::uint8_t tail{};
+
+    /**
+     * Writes a `Batch` with every field, or throws a `tafla::BuildError` if it's too long for its `uint16` offsets or a
+     * nested table is too long for its own
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Batch` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
+     * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+namespace generic {
+/**
+ * The fields of a `Batch`, to write, as `BatchFields` holds them, but whose `pages` can be a view of any items that
+ * convert into its items rather than a span of them
+ */
+template <class T = std::span<const ::layouts::PageFields>>
+struct BatchFields {
+    std::uint8_t tag{};
+    /**
+     * A view of `PageFields`, or of any items that convert into them, such as `std::views::transform()` of the caller's
+     * own: a `std::span` of `PageFields` unless `T` is another
+     */
+    T pages{};
+    std::uint8_t tail{};
+
+    /**
+     * Writes a `Batch` with every field, or throws a `tafla::BuildError` if it's too long for its `uint16` offsets or a
+     * nested table is too long for its own
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Batch` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
+     * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
+
+/** A page of up to 255 bytes, including any children */
+class Page {
+public:
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_offset_type(::tafla::OffsetType::uint8);
+
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr Page(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr Page() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::ArrayView<double> values() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::string_view> label() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Views the items, reading each one when it's asked for,
+     * which throws a `tafla::DecodeError` if its bytes are corrupt, and `to_vector()` reads every item. Throws a
+     * `tafla::DecodeError` if the field, or the vector's count or the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<PageVector> children() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `Page`, to write */
+struct PageFields {
+    std::span<const double> values{};
+    std::optional<std::string_view> label{};
+    std::optional<std::span<const PageFields>> children{};
+
+    /** The alignment that a parent pads a `Page` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
+
+    /** Adds a `Page` to its parent's sizer, after the field or vector that holds it */
+    void size(::tafla::TableSizer& sizer_) const;
+
+    /**
+     * Writes a `Page` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+};
+
+namespace generic {
+/**
+ * The fields of a `Page`, to write, as `PageFields` holds them, but whose `children` can be a view of any items that
+ * convert into its items rather than a span of them
+ */
+template <class T = std::span<const ::layouts::PageFields>>
+struct PageFields {
+    std::span<const double> values{};
+    std::optional<std::string_view> label{};
+    /**
+     * A view of `PageFields`, or of any items that convert into them, such as `std::views::transform()` of the caller's
+     * own: a `std::span` of `PageFields` unless `T` is another
+     */
+    std::optional<T> children{};
+
+    /** The alignment that a parent pads a `Page` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
+
+    /** Adds a `Page` to its parent's sizer, after the field or vector that holds it */
+    void size(::tafla::TableSizer& sizer_) const;
+
+    /** Writes a `Page` where its parent's writer is, after the field or vector that holds it */
+    void write(::tafla::TableWriter& writer_) const;
+};
+
+}  // namespace generic
+
+/** The same page as a field and in a vector of its own offset type */
+class SmallBatch {
+public:
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_offset_type(::tafla::OffsetType::uint8);
+
+    /** Reads a `SmallBatch` from `bytes`, which it views */
+    explicit constexpr SmallBatch(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes) {}
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE Page first() const;
+
+    /**
+     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
+     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
+     * the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE PageVector pages() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `SmallBatch`, to write */
+struct SmallBatchFields {
+    PageFields first;
+    std::span<const PageFields> pages{};
+
+    /**
+     * Writes a `SmallBatch` with every field, or throws a `tafla::BuildError` if it's too long for its `uint8` offsets
+     * or a nested table is too long for its own
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `SmallBatch` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+namespace generic {
+/**
+ * The fields of a `SmallBatch`, to write, as `SmallBatchFields` holds them, but whose `pages` can be a view of any
+ * items that convert into its items rather than a span of them
+ */
+template <class T = std::span<const ::layouts::PageFields>>
+struct SmallBatchFields {
+    ::layouts::PageFields first;
+    /**
+     * A view of `PageFields`, or of any items that convert into them, such as `std::views::transform()` of the caller's
+     * own: a `std::span` of `PageFields` unless `T` is another
+     */
+    T pages{};
+
+    /**
+     * Writes a `SmallBatch` with every field, or throws a `tafla::BuildError` if it's too long for its `uint8` offsets
+     * or a nested table is too long for its own
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `SmallBatch` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
 
 inline Uint8OffsetsVersioned::Uint8OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
@@ -416,6 +662,348 @@ inline std::size_t Uint32OffsetsSizedFields::serialize_into(std::span<std::uint8
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
+
+    return writer_.finish_into();
+}
+
+inline std::uint8_t Batch::tag() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint8(position);
+}
+
+inline PageVector Batch::pages() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return PageVector(reader.get_vector(position));
+}
+
+inline std::uint8_t Batch::tail() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint8(position);
+}
+
+inline ::tafla::Bytes BatchFields::serialize() const {
+    ::tafla::TableSizer sizer_(3, Batch::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_vector(pages.size());
+    for (const auto& item_ : pages) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+    sizer_.add_uint8();
+
+    auto writer_ = sizer_.unchecked_writer();
+    writer_.set_uint8(0, tag);
+    const auto vector1_ = writer_.set_vector(1, pages.size(), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
+        pages[index_].write(writer_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
+    }
+    writer_.set_uint8(2, tail);
+
+    return writer_.finish();
+}
+
+inline std::size_t BatchFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(3, Batch::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_vector(pages.size());
+    for (const auto& item_ : pages) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+    sizer_.add_uint8();
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    writer_.set_uint8(0, tag);
+    const auto vector1_ = writer_.set_vector(1, pages.size(), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
+        pages[index_].write(writer_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
+    }
+    writer_.set_uint8(2, tail);
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::BatchFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    ::tafla::TableSizer sizer_(3, Batch::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_vector(std::ranges::size(pages));
+    for (const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+    sizer_.add_uint8();
+
+    auto writer_ = sizer_.writer();
+    writer_.set_uint8(0, tag);
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
+        ++index_;
+    }
+    writer_.set_uint8(2, tail);
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::BatchFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    ::tafla::TableSizer sizer_(3, Batch::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_vector(std::ranges::size(pages));
+    for (const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+    sizer_.add_uint8();
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_uint8(0, tag);
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
+        ++index_;
+    }
+    writer_.set_uint8(2, tail);
+
+    return writer_.finish_into();
+}
+
+inline ::tafla::ArrayView<double> Page::values() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_float64_array(position);
+}
+
+inline std::optional<std::string_view> Page::label() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    if (reader.field_offset(0, 0) < 2) {
+        return std::nullopt;
+    }
+
+    const auto position = reader.field_offset(0, 1);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_string(position);
+}
+
+inline std::optional<PageVector> Page::children() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    if (reader.field_offset(0, 0) < 3) {
+        return std::nullopt;
+    }
+
+    const auto position = reader.field_offset(0, 2);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return PageVector(reader.get_vector(position));
+}
+
+inline void PageFields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(3, ::tafla::OffsetType::uint8);
+    sizer_.add_float64_array(values.size());
+    if (label.has_value()) {
+        sizer_.add_string(*label);
+    }
+    if (children.has_value()) {
+        sizer_.add_vector(children->size());
+        for (const auto& item_ : *children) {
+            sizer_.add_item_padding(::tafla::Alignment::eight);
+            item_.size(sizer_);
+        }
+    }
+    sizer_.end_table(parent_);
+}
+
+template <bool Checked>
+inline void PageFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
+    const auto parent_ = writer_.start_table(3, ::tafla::OffsetType::uint8);
+    writer_.set_float64_array(0, values);
+    if (label.has_value()) {
+        writer_.set_string(1, *label);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (children.has_value()) {
+        const auto vector2_ = writer_.set_vector(2, children->size(), ::tafla::Alignment::eight);
+        for (std::size_t index_ = 0; index_ < children->size(); ++index_) {
+            (*children)[index_].write(writer_);
+            writer_.set_item_end(vector2_, index_, ::tafla::Alignment::eight);
+        }
+    } else {
+        writer_.set_absent(2);
+    }
+    writer_.end_table(parent_);
+}
+
+template <class T>
+inline void generic::PageFields<T>::size(::tafla::TableSizer& sizer_) const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    const auto parent_ = sizer_.start_table(3, ::tafla::OffsetType::uint8);
+    sizer_.add_float64_array(values.size());
+    if (label.has_value()) {
+        sizer_.add_string(*label);
+    }
+    if (children.has_value()) {
+        sizer_.add_vector(std::ranges::size(*children));
+        for (const auto& element_ : *children) {
+            const ::layouts::PageFields& item_ = element_;
+            sizer_.add_item_padding(::tafla::Alignment::eight);
+            item_.size(sizer_);
+        }
+    }
+    sizer_.end_table(parent_);
+}
+
+template <class T>
+inline void generic::PageFields<T>::write(::tafla::TableWriter& writer_) const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    const auto parent_ = writer_.start_table(3, ::tafla::OffsetType::uint8);
+    writer_.set_float64_array(0, values);
+    if (label.has_value()) {
+        writer_.set_string(1, *label);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (children.has_value()) {
+        const auto vector2_ = writer_.set_vector(2, std::ranges::size(*children), ::tafla::Alignment::eight);
+        for (std::size_t index_ = 0; const auto& element_ : *children) {
+            const ::layouts::PageFields& item_ = element_;
+            item_.write(writer_);
+            writer_.set_item_end(vector2_, index_, ::tafla::Alignment::eight);
+            ++index_;
+        }
+    } else {
+        writer_.set_absent(2);
+    }
+    writer_.end_table(parent_);
+}
+
+inline Page SmallBatch::first() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return Page(reader.get_table(position), 0);
+}
+
+inline PageVector SmallBatch::pages() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return PageVector(reader.get_vector(position));
+}
+
+inline ::tafla::Bytes SmallBatchFields::serialize() const {
+    ::tafla::TableSizer sizer_(2, SmallBatch::LAYOUT);
+    sizer_.add_table(PageFields::ALIGNMENT);
+    first.size(sizer_);
+    sizer_.add_vector(pages.size());
+    for (const auto& item_ : pages) {
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer();
+    writer_.set_table(0, PageFields::ALIGNMENT);
+    first.write(writer_);
+    const auto vector1_ = writer_.set_vector(1, pages.size());
+    for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
+        pages[index_].write(writer_);
+        writer_.set_item_end(vector1_, index_);
+    }
+
+    return writer_.finish();
+}
+
+inline std::size_t SmallBatchFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(2, SmallBatch::LAYOUT);
+    sizer_.add_table(PageFields::ALIGNMENT);
+    first.size(sizer_);
+    sizer_.add_vector(pages.size());
+    for (const auto& item_ : pages) {
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    writer_.set_table(0, PageFields::ALIGNMENT);
+    first.write(writer_);
+    const auto vector1_ = writer_.set_vector(1, pages.size());
+    for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
+        pages[index_].write(writer_);
+        writer_.set_item_end(vector1_, index_);
+    }
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::SmallBatchFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    ::tafla::TableSizer sizer_(2, SmallBatch::LAYOUT);
+    sizer_.add_table(::layouts::PageFields::ALIGNMENT);
+    first.size(sizer_);
+    sizer_.add_vector(std::ranges::size(pages));
+    for (const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer();
+    writer_.set_table(0, ::layouts::PageFields::ALIGNMENT);
+    first.write(writer_);
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages));
+    for (std::size_t index_ = 0; const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector1_, index_);
+        ++index_;
+    }
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::SmallBatchFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, ::layouts::PageFields>);
+
+    ::tafla::TableSizer sizer_(2, SmallBatch::LAYOUT);
+    sizer_.add_table(::layouts::PageFields::ALIGNMENT);
+    first.size(sizer_);
+    sizer_.add_vector(std::ranges::size(pages));
+    for (const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_table(0, ::layouts::PageFields::ALIGNMENT);
+    first.write(writer_);
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages));
+    for (std::size_t index_ = 0; const auto& element_ : pages) {
+        const ::layouts::PageFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector1_, index_);
+        ++index_;
+    }
 
     return writer_.finish_into();
 }

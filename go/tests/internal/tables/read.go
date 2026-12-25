@@ -39,6 +39,11 @@ var ErrMismatch = errors.New("the bytes don't read as described")
 // read: its header, whose size must be the table's byte length when it's
 // sized, and then its fields.
 func ReadTable(bytes []byte, table Table) (Table, error) {
+	return readItem(bytes, table, tafla.Align1)
+}
+
+// The size slot excludes padding up to the start of the next item.
+func readItem(bytes []byte, table Table, endAlignment tafla.Alignment) (Table, error) {
 	r := descriptionReader{tafla.NewTableReader(bytes, table.Layout.TableLayout())}
 
 	if table.Layout.Sized {
@@ -46,7 +51,7 @@ func ReadTable(bytes []byte, table Table) (Table, error) {
 		if err != nil {
 			return Table{}, err
 		}
-		if size != len(bytes) {
+		if size < 0 || size > len(bytes) || len(bytes)-size != -size&(endAlignment.Bytes()-1) {
 			return Table{}, fmt.Errorf("%w: the header holds the size %d of %d bytes", ErrMismatch, size, len(bytes))
 		}
 	}
@@ -300,7 +305,8 @@ type item struct {
 
 // readVector reads a vector's items, after checking that finding each from
 // its ends alone finds what iterating finds
-func (r descriptionReader) readVector(position int, items Vector) (Field, error) {
+func (r descriptionReader) readVector(position int, field Vector) (Field, error) {
+	items := field.Items
 	vector, err := r.reader.GetVector(position)
 	if err != nil {
 		return nil, err
@@ -340,7 +346,7 @@ func (r descriptionReader) readVector(position int, items Vector) (Field, error)
 		return nil, fmt.Errorf("%w: a vector of %d items, rather than %d", ErrMismatch, vector.Len(), len(items))
 	}
 
-	read := make(Vector, 0, len(items))
+	read := Vector{Items: make([]Nested, 0, len(items)), Alignment: field.Alignment}
 	for index, nested := range items {
 		var table Table
 		var err error
@@ -350,13 +356,17 @@ func (r descriptionReader) readVector(position int, items Vector) (Field, error)
 			reader := tafla.NewTableReader(inPlace[index].bytes, nested.Table.Layout.TableLayout())
 			table, err = descriptionReader{reader}.readInPlace(0, nested.Table)
 		} else {
-			table, err = ReadTable(iterated[index].bytes, nested.Table)
+			endAlignment := tafla.Align1
+			if index+1 < len(items) {
+				endAlignment = field.ItemAlignment()
+			}
+			table, err = readItem(iterated[index].bytes, nested.Table, endAlignment)
 		}
 		if err != nil {
 			return nil, err
 		}
 
-		read = append(read, Nested{From: nested.From, Table: table})
+		read.Items = append(read.Items, Nested{From: nested.From, Table: table})
 	}
 
 	return read, nil

@@ -92,13 +92,17 @@ pub enum Value {
         alignment: Alignment,
         items: Vec<Vec<Value>>,
     },
-    /// A nested table's fields, which the generated code writes in place, in
-    /// the default layout, at the alignment that `TableBuilder` pads its
-    /// builder to
-    Table(Vec<Value>),
-    /// The fields of a vector's tables, which the generated code writes in
-    /// place, in the default layout
-    Vector(Vec<Vec<Value>>),
+    /// A table and the layout its reader uses
+    Table {
+        layout: TableLayout,
+        fields: Vec<Value>,
+    },
+    /// A vector with the layout and alignment of its items
+    Vector {
+        layout: TableLayout,
+        alignment: Alignment,
+        items: Vec<Vec<Value>>,
+    },
     StringVector(Vec<String>),
     /// An optional field that the table doesn't hold, which is written with
     /// an offset of 0, or a field that a later version or revision appended
@@ -145,6 +149,21 @@ impl Value {
                 .map(|value| value.as_ref().to_owned())
                 .collect(),
         )
+    }
+
+    pub const fn table(fields: Vec<Self>) -> Self {
+        Self::Table {
+            layout: TableLayout::DEFAULT,
+            fields,
+        }
+    }
+
+    pub const fn vector(items: Vec<Vec<Self>>) -> Self {
+        Self::Vector {
+            layout: TableLayout::DEFAULT,
+            alignment: Alignment::One,
+            items,
+        }
     }
 
     pub fn struct_array(
@@ -206,7 +225,7 @@ pub fn table(fields: Fields) -> Result<Value, DecodeError> {
     fields
         .into_iter()
         .collect::<Result<_, _>>()
-        .map(Value::Table)
+        .map(Value::table)
 }
 
 /// The value of a vector, or the first error of its items' fields, after
@@ -218,7 +237,7 @@ pub fn vector(items: impl IntoIterator<Item = Fields>) -> Result<Value, DecodeEr
         .into_iter()
         .map(|fields| fields.into_iter().collect::<Result<Vec<_>, _>>())
         .collect::<Result<_, _>>()
-        .map(Value::Vector)
+        .map(Value::vector)
 }
 
 /// The value of an optional field whose getter read `field`, as
@@ -395,8 +414,7 @@ pub fn written_as_built(
 
 /// Writes a table of `values` by hand with `TableBuilder`, as the generated
 /// code writes it: in the header's layout, with nested tables and the tables
-/// of vectors from their builders in the default layout, at their default
-/// alignment
+/// of vectors from their builders in the layouts the schema gives them
 ///
 /// # Errors
 ///
@@ -412,8 +430,8 @@ pub fn build(header: Header, values: &[Value]) -> Result<Vec<u8>, BuildError> {
     builder.to_bytes()
 }
 
-fn nested(values: &[Value]) -> Result<TableBuilder<'_>, BuildError> {
-    let mut builder = TableBuilder::new(values.len(), TableLayout::DEFAULT)?;
+fn nested(values: &[Value], layout: TableLayout) -> Result<TableBuilder<'_>, BuildError> {
+    let mut builder = TableBuilder::new(values.len(), layout)?;
     set_all(&mut builder, values)?;
 
     Ok(builder)
@@ -468,13 +486,17 @@ fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), Build
                 .collect::<Vec<_>>();
             builder.set_struct_array(bytes, *size, *alignment)
         }
-        Value::Table(values) => builder.set_table(nested(values)?),
-        Value::Vector(items) => {
+        Value::Table { layout, fields } => builder.set_table(nested(fields, *layout)?),
+        Value::Vector {
+            layout,
+            alignment,
+            items,
+        } => {
             let items = items
                 .iter()
-                .map(|values| nested(values))
+                .map(|values| nested(values, *layout))
                 .collect::<Result<Vec<_>, _>>()?;
-            builder.set_vector(items)
+            builder.set_vector_aligned(items, *alignment)
         }
         Value::StringVector(strings) => {
             builder.set_str_vector(strings.iter().map(String::as_str).collect::<Vec<_>>())

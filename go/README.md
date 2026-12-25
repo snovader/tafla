@@ -83,8 +83,9 @@ and then the fields in the order they were set:
   size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB. The zero `TableLayout` has no header and `uint32` offsets, the
   default.
-- Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -107,6 +108,12 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  `Vector.GetTable(i, offsetType)` chooses between these bytes and
+  `Get(i)`'s for a headerless item of a different offset type. The parent
+  writes the count and ends. `SetVectorAligned(tafla.Align8, items...)`
+  aligns the items to 8 from the parent's start, so an array in an item
+  can share an aligned message's bytes. `SetVector(items...)` skips this
+  padding.
 - A vector of strings is laid out as a vector is, with its strings' UTF-8 as
   its items, one after another without padding.
   `TableReader.GetStringVector()` returns a `StringVector`, whose `Get()`

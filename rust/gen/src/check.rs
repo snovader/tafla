@@ -11,8 +11,8 @@ use crate::model::{
 };
 use crate::naming::{camel_case, pascal_case};
 use crate::parser::{
-    Attribute, AttributeValue, Declaration, Declarations, EnumDeclaration, FieldDeclaration,
-    Keyword, Literal, LiteralKind, Name,
+    AttributeValue, Declaration, Declarations, EnumDeclaration, FieldDeclaration, Keyword, Literal,
+    LiteralKind, Name,
 };
 
 /// What a schema declares by each name: a message, table or struct, by its
@@ -57,7 +57,6 @@ pub fn check(schema: &Declarations) -> Result<Schema, Vec<Diagnostic>> {
 
     if errors.is_empty() {
         check_cycles(&definitions, declarations, &mut errors);
-        check_nested_offsets(&definitions, declarations, &mut errors);
     }
 
     // Every struct has a size, and every table and struct a depth, once
@@ -339,23 +338,20 @@ fn check_declaration(
     errors: &mut Vec<Diagnostic>,
 ) -> Definition {
     let kind = match declaration.keyword {
-        Keyword::Message => Kind::Message(check_layout(&declaration.attributes, errors)),
-        Keyword::Table | Keyword::Struct => {
+        Keyword::Message => Kind::Message(check_layout(declaration, errors)),
+        Keyword::Table => Kind::Table(check_layout(declaration, errors).offset_type),
+        Keyword::Struct => {
             if let Some(attribute) = declaration.attributes.first() {
                 errors.push(Diagnostic::new(
-                    "only messages have attributes",
+                    "structs have no attributes",
                     attribute.name.span,
                 ));
             }
-            if declaration.keyword == Keyword::Table {
-                Kind::Table
-            } else {
-                // Measured by measure_structs() once every struct is resolved
-                Kind::Struct(StructLayout {
-                    size: 0,
-                    alignment: 1,
-                })
-            }
+            // Measured by measure_structs() once every struct is resolved
+            Kind::Struct(StructLayout {
+                size: 0,
+                alignment: 1,
+            })
         }
     };
 
@@ -388,13 +384,15 @@ fn check_declaration(
                 ));
             }
 
+            let (since, aligned) = presence.attributes(field, field_type, errors);
             fields.push(Field {
                 name: field.name.text.clone(),
                 docs: field.docs.clone(),
                 field_type,
                 enumeration,
                 optional: field.optional.is_some(),
-                since: presence.since(field, errors),
+                since,
+                aligned,
                 default: check_default(field, field_type, errors),
             });
         }
@@ -734,7 +732,7 @@ fn go_functions(definition: &Definition) -> Vec<(String, &'static str)> {
             functions
         }
         Kind::Struct(_) => vec![(format!("Read{name}"), "read")],
-        Kind::Table => Vec::new(),
+        Kind::Table(_) => Vec::new(),
     }
 }
 
@@ -832,7 +830,7 @@ fn check_go_constants(
     }
 }
 
-fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layout {
+fn check_layout(declaration: &Declaration, errors: &mut Vec<Diagnostic>) -> Layout {
     let mut layout = Layout {
         sized: false,
         version: None,
@@ -843,7 +841,7 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
     let mut since = None;
     let mut given = HashSet::new();
 
-    for attribute in attributes {
+    for attribute in &declaration.attributes {
         let name = attribute.name.text.as_str();
         if !given.insert(name) {
             errors.push(Diagnostic::new(
@@ -854,6 +852,17 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
         }
 
         match (name, &attribute.value) {
+            _ if declaration.keyword == Keyword::Table
+                && !matches!(name, "offset_type" | "offset_size") =>
+            {
+                errors.push(
+                    Diagnostic::new(
+                        format!("a table can't have the attribute `{name}`"),
+                        attribute.name.span,
+                    )
+                    .with_help("a table has no header and takes only `offset_type`"),
+                );
+            }
             ("sized", None) => layout.sized = true,
             ("version", Some(AttributeValue::Integer(value, span))) => {
                 version = Some((*value, *span));
@@ -965,6 +974,16 @@ fn check_since(
     }
 }
 
+/// The name of a field's `since`, even when its value is invalid. The
+/// presence checks are independent of any other field attributes.
+fn since_span(field: &FieldDeclaration) -> Option<Span> {
+    field
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name.text == "since")
+        .map(|attribute| attribute.name.span)
+}
+
 /// The rules of a declaration's optional fields and of the fields that its
 /// versions or revisions added, which are checked field by field, in order
 struct Presence<'a> {
@@ -999,18 +1018,18 @@ impl<'a> Presence<'a> {
             return;
         }
 
-        if let Some(attribute) = fields.first().and_then(|field| field.attributes.first()) {
+        if let Some(span) = fields.first().and_then(since_span) {
             errors.push(
                 Diagnostic::new(
                     "the first field can't be added `since` a later version",
-                    attribute.name.span,
+                    span,
                 )
                 .with_help("every version or revision of a table holds its first field"),
             );
         }
 
         let versioned = matches!(self.kind, Kind::Message(layout) if layout.version.is_some());
-        let adds_fields = fields.iter().any(|field| !field.attributes.is_empty());
+        let adds_fields = fields.iter().any(|field| since_span(field).is_some());
         if let Some(span) = fields.first().and_then(|field| field.optional)
             && adds_fields
             && !versioned
@@ -1029,13 +1048,15 @@ impl<'a> Presence<'a> {
         }
     }
 
-    /// The version or revision that added a field, from its `since`
-    /// attribute, which is the field's only one. A message with a version
-    /// adds fields after the first version that it reads, up to its own,
-    /// and any other table from its second revision, and each appends them,
-    /// so that no field comes after one that a later version added.
-    fn since(&mut self, field: &FieldDeclaration, errors: &mut Vec<Diagnostic>) -> Option<u32> {
+    /// Checks the field's attributes and the order in which fields were added.
+    fn attributes(
+        &mut self,
+        field: &FieldDeclaration,
+        field_type: FieldType,
+        errors: &mut Vec<Diagnostic>,
+    ) -> (Option<u32>, bool) {
         let mut since = None;
+        let mut aligned = false;
 
         for attribute in &field.attributes {
             let name = attribute.name.text.as_str();
@@ -1044,6 +1065,16 @@ impl<'a> Presence<'a> {
                     "a struct's fields have no attributes",
                     attribute.name.span,
                 )),
+                ("aligned", _) if !matches!(field_type, FieldType::Vector(_)) => errors.push(
+                    Diagnostic::new("only a vector of tables can be `aligned`", attribute.name.span)
+                ),
+                ("aligned", Some(value)) => errors.push(
+                    Diagnostic::new("`aligned` takes no value", value.span())
+                ),
+                ("aligned", None) if aligned => errors.push(
+                    Diagnostic::new("`aligned` is given twice", attribute.name.span)
+                ),
+                ("aligned", None) => aligned = true,
                 ("since", Some(AttributeValue::Integer(_, span))) if since.is_some() => {
                     errors.push(Diagnostic::new("`since` is given twice", *span));
                 }
@@ -1060,11 +1091,22 @@ impl<'a> Presence<'a> {
                 ),
                 (other, _) => errors.push(
                     Diagnostic::new(format!("unknown attribute `{other}`"), attribute.name.span)
-                        .with_help("a field's only attribute is `since`, such as `since: 2`"),
+                        .with_help("expected `since`, such as `since: 2`, or `aligned` on a vector of tables"),
                 ),
             }
         }
 
+        (self.since(field, since, errors), aligned)
+    }
+
+    /// A versioned message adds fields after the first version that it
+    /// reads, and other tables from their second revision. Each appends them.
+    fn since(
+        &mut self,
+        field: &FieldDeclaration,
+        since: Option<(u64, Span)>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<u32> {
         let Some((value, span)) = since else {
             if let Some(latest) = self.latest {
                 errors.push(
@@ -1154,7 +1196,7 @@ impl<'a> Presence<'a> {
     const fn layout(&self) -> Option<Layout> {
         match self.kind {
             Kind::Message(layout) => Some(layout),
-            Kind::Table | Kind::Struct(_) => None,
+            Kind::Table(_) | Kind::Struct(_) => None,
         }
     }
 }
@@ -1171,7 +1213,7 @@ fn check_default(
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ScalarValue> {
     // Syntactically, so that an error in `since` doesn't add one here
-    let may_be_missing = field.optional.is_some() || !field.attributes.is_empty();
+    let may_be_missing = field.optional.is_some() || since_span(field).is_some();
 
     let FieldType::Scalar(scalar) = field_type else {
         if let Some(literal) = &field.default {
@@ -1768,40 +1810,6 @@ fn measure_struct(definition: &Definition, layouts: &[Option<StructLayout>]) -> 
     }
 
     layout
-}
-
-/// Rejects tables nested in messages of a narrower offset type, since readers
-/// read a nested table's offsets as of its message's offset type, while
-/// tables are written with `uint32` offsets
-fn check_nested_offsets(
-    definitions: &[Definition],
-    declarations: &[Declaration],
-    errors: &mut Vec<Diagnostic>,
-) {
-    for (definition, declaration) in definitions.iter().zip(declarations) {
-        let Kind::Message(layout) = definition.kind else {
-            continue;
-        };
-        if layout.offset_type == OffsetType::Uint32 {
-            continue;
-        }
-
-        for (field, field_declaration) in definition.fields.iter().zip(&declaration.fields) {
-            if matches!(field.field_type, FieldType::Table(_) | FieldType::Vector(_)) {
-                errors.push(
-                    Diagnostic::new(
-                        format!(
-                            "`{}` can't nest tables, since its offset type is `{}`",
-                            definition.name,
-                            layout.offset_type.name()
-                        ),
-                        field_declaration.type_name.span,
-                    )
-                    .with_help("nested tables need the offset type `uint32`"),
-                );
-            }
-        }
-    }
 }
 
 /// The tables and structs that a definition holds in place, rather than in a

@@ -362,15 +362,15 @@ public final class TableBuilder {
     }
 
     /**
-     * Embeds a table from its builder, without a length prefix. Readers find its fields with
-     * {@link TableReader#fieldOffset} from the field's offset, so its layout must be
-     * {@link TableLayout#DEFAULT}.
+     * Embeds a table from its builder, without a length prefix. Read a headerless table with
+     * {@link TableReader#fieldOffset}, using {@link TableReader#withOffsetType} first if its
+     * offset type differs from its parent's.
      *
      * <p>The builder must have all its fields set. {@link #bytes()} writes it straight into this
      * table, without bytes of its own, so its arrays must not change until then either. It can
      * still be written itself or nested elsewhere too, since a complete builder doesn't change.
-     * One that was written already, or whose layout has a header or another offset type, is
-     * written to its own bytes, which are copied.</p>
+     * A table with a header is written to its own bytes and copied. Call {@link #bytes()} on
+     * any builder before nesting it to have its bytes copied on every use.</p>
      *
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
      * @throws BuildException if the builder has fields left to set
@@ -392,9 +392,8 @@ public final class TableBuilder {
     }
 
     /**
-     * Embeds a table from its bytes, without a length prefix. Readers find its fields with
-     * {@link TableReader#fieldOffset} from the field's offset, so its layout must be
-     * {@link TableLayout#DEFAULT}.
+     * Embeds a table from its bytes, without a length prefix. Read it as a table embedded with
+     * {@link #setTable(TableBuilder, int)}.
      *
      * <p>The nested table's arrays are aligned from its own start, so it's padded to start at a
      * multiple of {@code alignment}, which keeps them aligned in this table too. Pass 8 for a table
@@ -415,34 +414,63 @@ public final class TableBuilder {
      * Writes a vector of tables from their builders, after the end of each, which lets readers find
      * any item without reading the others. Builders must have all their fields set, and are written
      * straight into this table as {@link #setTable(TableBuilder)} writes them, except for those
-     * that were written already, or whose layout has a header or another offset type, which are
-     * written to their own bytes and copied. Items aren't padded.
+     * written already or with a header, whose bytes are copied. Items aren't padded.
      *
      * @throws BuildException if a builder has fields left to set
      * @throws IllegalArgumentException if a fill is recording a table in it
      */
     public void setVector(List<TableBuilder> tables) {
+        setVector(tables, 1);
+    }
+
+    /**
+     * Writes a vector as {@link #setVector(List)} does, aligning each item's start to a multiple
+     * of {@code alignment} from this table's start. Padding between items is part of the preceding
+     * item's end and counts only towards this table.
+     *
+     * @param tables the items in vector order
+     * @param alignment the item alignment in bytes
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     */
+    public void setVector(List<TableBuilder> tables, int alignment) {
         // A copy, so that the items can't change before the table is written
         var items = tables.toArray(new TableBuilder[0]);
-
-        var byteLength = offsetType.size() + (long) items.length * offsetType.size();
+        var byteLength = vectorHeader(items.length, alignment);
         for (var item : items) {
-            byteLength += lengthOf(item);
+            byteLength += TableLayout.padding(offset + byteLength, alignment) + (long) lengthOf(item);
         }
 
-        addField(byteLength, 0, new NestedBuilders(items));
+        addField(byteLength, 0, new NestedBuilders(items, alignment));
+        alignTo(alignment);
     }
 
     /** Writes a vector of tables from their bytes, after the end of each */
     public void setVector(byte[][] tables) {
-        var items = tables.clone();
+        setVector(tables, 1);
+    }
 
-        var byteLength = offsetType.size() + (long) items.length * offsetType.size();
+    /**
+     * Writes a vector from bytes, with each item aligned as in {@link #setVector(List, int)}.
+     *
+     * @param tables the bytes of each item, without inter-item padding
+     * @param alignment the item alignment in bytes
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     */
+    public void setVector(byte[][] tables, int alignment) {
+        var items = tables.clone();
+        var byteLength = vectorHeader(items.length, alignment);
         for (var item : items) {
-            byteLength += item.length;
+            byteLength += TableLayout.padding(offset + byteLength, alignment) + (long) item.length;
         }
 
-        addField(byteLength, 0, (writer, index, depth) -> writeVector(writer, index, items));
+        addField(byteLength, 0, (writer, index, depth) -> writeVector(writer, index, items, alignment));
+        alignTo(alignment);
+    }
+
+    private long vectorHeader(int count, int alignment) {
+        // Even an empty vector can decide this table's alignment when it's nested.
+        TableLayout.checkAlignment(alignment);
+        return (count + 1L) * offsetType.size();
     }
 
     /**
@@ -738,17 +766,17 @@ public final class TableBuilder {
 
     /**
      * Writes a nested builder, {@code depth} tables deep, as {@link Level#enterBuilder} does in
-     * the loop: straight into the writer, unless it was written already, which is copied, or its
-     * layout has a header or another offset type than this table's, which is written to its own
-     * bytes and copied
+     * the loop. A headerless table can use the same writer even with another offset type.
      */
     private void writeTable(TableWriter writer, TableBuilder table, int depth) {
-        if (table.written == null && table.offsetType == offsetType && table.layout.headerSize() == 0) {
-            var parent = writer.startTable(table.fields);
-            table.writeFields(writer, 0, table.fields, depth);
-            writer.endTable(parent);
-        } else {
+        if (table.written != null || table.layout.headerSize() != 0) {
             writer.copyTable(table.ownBytes(depth));
+        } else if (table.offsetType == offsetType) {
+            table.writeInPlace(writer, 0, table.fields, depth);
+        } else {
+            var parent = writer.startTableWithOffsets(table.fields, table.offsetType);
+            table.writeFields(writer, 0, table.fields, depth);
+            writer.endTableWithOffsets(parent);
         }
     }
 
@@ -774,11 +802,11 @@ public final class TableBuilder {
         writer.endTable(parent);
     }
 
-    private static void writeVector(TableWriter writer, int index, byte[][] items) {
-        var vector = writer.setVector(index, items.length);
+    private static void writeVector(TableWriter writer, int index, byte[][] items, int alignment) {
+        var vector = writer.setVectorAligned(index, items.length, alignment);
         for (int i = 0; i < items.length; i++) {
             writer.copyTable(items[i]);
-            writer.setItemEnd(vector, i);
+            writer.setItemEndAligned(vector, i, items.length, alignment);
         }
     }
 
@@ -856,8 +884,11 @@ public final class TableBuilder {
     private final class NestedBuilders extends Nesting {
         private final TableBuilder[] items;
 
-        NestedBuilders(TableBuilder[] items) {
+        private final int alignment;
+
+        NestedBuilders(TableBuilder[] items, int alignment) {
             this.items = items;
+            this.alignment = alignment;
         }
 
         @Override
@@ -867,17 +898,17 @@ public final class TableBuilder {
                 return;
             }
 
-            var vector = writer.setVector(index, items.length);
+            var vector = writer.setVectorAligned(index, items.length, alignment);
             for (int i = 0; i < items.length; i++) {
                 writeTable(writer, items[i], depth + 1);
-                writer.setItemEnd(vector, i);
+                writer.setItemEndAligned(vector, i, items.length, alignment);
             }
         }
 
         @Override
         Level enter(Level level, int index) {
-            var vector = level.writer.setVector(index, items.length);
-            return level.enterBuilders(items, vector);
+            var vector = level.writer.setVectorAligned(index, items.length, alignment);
+            return level.enterBuilders(items, vector, alignment);
         }
     }
 
@@ -970,7 +1001,7 @@ public final class TableBuilder {
                 return;
             }
             if (outer.kind != Level.TABLE) {
-                outer.writer.setItemEnd(outer.position, outer.next - 1);
+                outer.endItem(outer.next - 1);
             }
             level = outer;
         }
@@ -1006,12 +1037,15 @@ public final class TableBuilder {
          * into the outer level's writer when it ends, or null
          */
         private @Nullable TableBuilder ownBytes;
+        /** The parent to restore when writing a headerless table with another offset type */
+        private TableWriter.@Nullable Parent parent;
         private TableBuilder[] items = NO_ITEMS;
 
         /** Where the table's writes start, or the first item's */
         private int start;
         /** The number of fields of an item recorded in place */
         private int itemFields;
+        private int itemAlignment;
         /** The number of the table's fields, or of the vector's items */
         private int count;
         /** The field or item to write next */
@@ -1044,6 +1078,7 @@ public final class TableBuilder {
             inner.builder = builder;
             inner.writer = writer;
             inner.ownBytes = null;
+            inner.parent = null;
             inner.start = start;
             inner.count = count;
             inner.next = 0;
@@ -1058,10 +1093,8 @@ public final class TableBuilder {
 
         /**
          * Starts a nested builder, {@return its level}, written straight into this level's writer,
-         * unless it was written already, or its layout has a header, which
-         * {@link TableWriter#startTable} doesn't write, or another offset type than this level's,
-         * whose offsets and lengths the writer can't write. A written builder is copied, {@return
-         * null}, and the others are written to their own bytes, and copied once the level ends.
+         * unless its layout has a header, which requires its own writer. If the builder was
+         * written already, copies its bytes and returns null.
          */
         @Nullable Level enterBuilder(TableBuilder table) {
             var written = table.written;
@@ -1070,19 +1103,27 @@ public final class TableBuilder {
                 return null;
             }
 
-            if (table.offsetType == builder.offsetType && table.layout.headerSize() == 0) {
+            if (table.layout.headerSize() != 0) {
+                var own = inner(TABLE, table, table.ownWriter(), 0, table.fields, 0);
+                own.ownBytes = table;
+                return own;
+            }
+
+            if (table.offsetType == builder.offsetType) {
                 return enterTable(table, 0, table.fields);
             }
 
-            var own = inner(TABLE, table, table.ownWriter(), 0, table.fields, 0);
-            own.ownBytes = table;
-            return own;
+            var parent = writer.startTableWithOffsets(table.fields, table.offsetType);
+            var nested = inner(TABLE, table, writer, 0, table.fields, parent.table());
+            nested.parent = parent;
+            return nested;
         }
 
         /** {@return the level of a vector of builders at {@code vector}} */
-        Level enterBuilders(TableBuilder[] items, int vector) {
+        Level enterBuilders(TableBuilder[] items, int vector, int alignment) {
             var level = inner(BUILDERS, builder, writer, 0, items.length, vector);
             level.items = items;
+            level.itemAlignment = alignment;
             return level;
         }
 
@@ -1090,6 +1131,7 @@ public final class TableBuilder {
         Level enterItems(int start, int count, int fields, int vector) {
             var level = inner(ITEMS, builder, writer, start, count, vector);
             level.itemFields = fields;
+            level.itemAlignment = 1;
             return level;
         }
 
@@ -1137,10 +1179,14 @@ public final class TableBuilder {
                 if (inner != null) {
                     return inner;
                 }
-                writer.setItemEnd(position, item);
+                endItem(item);
             }
 
             return null;
+        }
+
+        void endItem(int item) {
+            writer.setItemEndAligned(position, item, count, itemAlignment);
         }
 
         /** Ends the level's table, {@return the level that holds it} */
@@ -1151,10 +1197,13 @@ public final class TableBuilder {
             }
 
             var ownBytes = this.ownBytes;
-            if (ownBytes == null) {
-                writer.endTable(position);
-            } else {
+            var parent = this.parent;
+            if (ownBytes != null) {
                 outer.writer.copyTable(ownBytes.finish(writer));
+            } else if (parent != null) {
+                writer.endTableWithOffsets(parent);
+            } else {
+                writer.endTable(position);
             }
             return outer;
         }
@@ -1315,8 +1364,16 @@ public final class TableBuilder {
             TableBuilder.this.setVector(tables);
         }
 
+        public void setVector(List<TableBuilder> tables, int alignment) {
+            TableBuilder.this.setVector(tables, alignment);
+        }
+
         public void setVector(byte[][] tables) {
             TableBuilder.this.setVector(tables);
+        }
+
+        public void setVector(byte[][] tables, int alignment) {
+            TableBuilder.this.setVector(tables, alignment);
         }
 
         public void setVector(int count, int fields, ObjIntConsumer<Item> fill) {

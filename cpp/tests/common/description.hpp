@@ -125,6 +125,7 @@ struct TableField {
 
 struct VectorField {
     std::vector<Nested> items;
+    Alignment alignment = Alignment::one;
 };
 
 /// A vector of strings, each of UTF-8

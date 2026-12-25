@@ -14,6 +14,15 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.setVector(items, alignment)` aligns each table in the vector.
+  Its default of 1 keeps the previous bytes. The parent stores the count, ends
+  and any padding.
+- A headerless builder can write directly into a parent of another offset type.
+  Generated readers can bound an item of a different offset type and its nested
+  fields by the item's end.
+- `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` read an item's bounds when the vector's offset type
+  is known. The item's fields can still have another offset type.
 - Typed views such as `Float32View` read individual elements of multibyte scalar
   arrays without copying unaligned bytes. `length()` returns the checked count
   and `get(index)` reads an element. `TableReader.offsetSize()` and
@@ -150,6 +159,24 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The helpers for reading and writing nested tables of another offset type and
+  writing aligned vectors are named exports. Bundlers can omit them when the
+  generated code doesn't use them. `TableBuilder` still supports both choices at
+  run time. Regenerate code using either feature with the matching tafla-gen.
+- `TableSizer` and `TableWriter` take an optional layout in `startTable()`. Save
+  the parent's `offsetSize()` before the call. `endTableWithLayout()` checks the
+  child's length and restores the parent's start and offset size. With the same
+  layout, `endTable()` leaves the offset size alone. Keeping the width change
+  out of that call lets V8 inline more scalar setters in some vector loops.
+- `setVectorAligned()` checks the space for padding and the vector header before
+  writing either. If they don't both fit, it throws `RangeError`. Ordinary
+  vectors use the same `TableWriter.setVector()` as before.
+- `getVectorItemEnd()` checks one end per item in a forward scan of a vector.
+  `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()` check a nested
+  table's field against the end of its item using the table's offset type.
+- `getVectorItemBounds()` handles an unreadable offset in the slot reader. This
+  speeds up indexed access on JavaScriptCore when several vector layouts share
+  the runtime. Missing ends still throw `DecodeError`.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

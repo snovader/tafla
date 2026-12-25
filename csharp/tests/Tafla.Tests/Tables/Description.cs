@@ -99,7 +99,7 @@ public sealed record StructArray(Seq<ScalarType> Types, Seq<Seq<Scalar>> Items) 
 /// <summary>A table nested with SetTable, aligned explicitly when an alignment is given.</summary>
 public sealed record TableField(Nested Nested, int? Alignment) : Field;
 
-public sealed record VectorField(Seq<Nested> Items) : Field;
+public sealed record VectorField(Seq<Nested> Items, int Alignment = 1) : Field;
 
 /// <summary>A field left out of its table, whose offset is 0, as SetAbsent sets it. Only the cases of presence have it.</summary>
 public sealed record Absent : Field;

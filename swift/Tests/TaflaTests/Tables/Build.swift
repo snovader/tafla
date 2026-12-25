@@ -85,7 +85,7 @@ extension Field {
         switch self {
         case .table(let nested, _):
             return .table(inPlace(nested.table.fields), alignment: nil)
-        case .vector(let items):
+        case .vector(let items, _):
             let shortest = items.map(\.table.fields.count).min() ?? 0
             return .vector(items.map { inPlace($0.table.fields.prefix(shortest)) })
         default:
@@ -135,7 +135,7 @@ protocol FieldTarget: ~Copyable {
     mutating func setStruct(_ bytes: [UInt8]) throws(BuildError)
     mutating func setStructArray(_ bytes: [UInt8], size: Int, alignment: Alignment) throws(BuildError)
     mutating func setTable(_ table: NestedTable, alignment: Alignment?) throws(BuildError)
-    mutating func setVector(_ items: [NestedTable]) throws(BuildError)
+    mutating func setVector(_ items: [NestedTable], alignment: Alignment) throws(BuildError)
     mutating func setTable(fields: Int, _ fill: (inout TableBuilder.Item) throws(BuildError) -> Void)
         throws(BuildError)
     mutating func setVector(count: Int, fields: Int, _ fill: (Int, inout TableBuilder.Item) throws(BuildError) -> Void)
@@ -187,17 +187,18 @@ extension FieldTarget where Self: ~Copyable {
                 try table.set(all: nested.table.fields, inPlace: inPlace)
             }
         case .table(let nested, let alignment): try setTable(nested.nestedTable(), alignment: alignment)
-        case .vector(let items) where items.allSatisfy(inPlace) && Set(items.map(\.table.fields.count)).count <= 1:
+        case .vector(let items, .one)
+        where items.allSatisfy(inPlace) && Set(items.map(\.table.fields.count)).count <= 1:
             let fields = items.first?.table.fields.count ?? 0
             try setVector(count: items.count, fields: fields) { index, item throws(BuildError) in
                 try item.set(all: items[index].table.fields, inPlace: inPlace)
             }
-        case .vector(let items):
+        case .vector(let items, let alignment):
             var tables: [NestedTable] = []
             for item in items {
                 tables.append(try item.nestedTable())
             }
-            try setVector(tables)
+            try setVector(tables, alignment: alignment)
         case .stringVector(let utf8): try setStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }

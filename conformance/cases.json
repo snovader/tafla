@@ -1318,6 +1318,183 @@
             }
         },
         {
+            "name": "aligned-pages",
+            "description": "A sized uint16 table with a tag, two aligned uint8 pages and a tail byte. Their float64 arrays include an empty one. The second page holds another aligned page. The first page ends with an empty vector.",
+            "file": "valid/aligned-pages.bin",
+            "table": {
+                "layout": { "sized": true, "versioned": false, "offsetType": "uint16" },
+                "fields": [
+                    { "type": "uint8", "value": 7 },
+                    {
+                        "type": "vector",
+                        "items": [
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                    "fields": [
+                                        { "type": "float64[]", "value": [1.5] },
+                                        { "type": "string", "value": "a" },
+                                        { "type": "vector", "items": [], "alignment": 8 }
+                                    ]
+                                }
+                            },
+                            {
+                                "from": "bytes",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                    "fields": [
+                                        { "type": "float64[]", "value": [] },
+                                        { "type": "string", "value": "" },
+                                        {
+                                            "type": "vector",
+                                            "items": [
+                                                {
+                                                    "from": "builder",
+                                                    "table": {
+                                                        "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                                        "fields": [
+                                                            { "type": "float64[]", "value": [-2] },
+                                                            { "type": "string", "value": "bc" },
+                                                            { "type": "vector", "items": [], "alignment": 8 }
+                                                        ]
+                                                    }
+                                                }
+                                            ],
+                                            "alignment": 8
+                                        }
+                                    ]
+                                }
+                            }
+                        ],
+                        "alignment": 8
+                    },
+                    { "type": "uint8", "value": 9 }
+                ]
+            }
+        },
+        {
+            "name": "aligned-sized-items",
+            "description": "A sized table of 255 bytes, the limit of its uint8 offsets. Its end includes one more byte for the next table, which has no trailing padding. Even an empty aligned vector aligns its enclosing table to eight.",
+            "file": "valid/aligned-sized-items.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "uint8", "value": 3 },
+                    {
+                        "type": "table",
+                        "from": "builder",
+                        "table": {
+                            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                            "fields": [
+                                {
+                                    "type": "vector",
+                                    "items": [
+                                        {
+                                            "from": "builder",
+                                            "table": {
+                                                "layout": { "sized": true, "versioned": false, "offsetType": "uint8" },
+                                                "fields": [
+                                                    { "type": "string", "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "from": "bytes",
+                                            "table": {
+                                                "layout": { "sized": true, "versioned": false, "offsetType": "uint8" },
+                                                "fields": [
+                                                    { "type": "string", "value": "" }
+                                                ]
+                                            }
+                                        }
+                                    ],
+                                    "alignment": 8
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "type": "table",
+                        "from": "builder",
+                        "table": {
+                            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                            "fields": [
+                                { "type": "vector", "items": [], "alignment": 8 }
+                            ]
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mixed-width-readings",
+            "description": "A vector with uint16 ends, two items with uint8 offsets and a range with uint32 offsets inside each item.",
+            "file": "valid/mixed-width-readings.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                "fields": [
+                    {
+                        "type": "vector",
+                        "items": [
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                    "fields": [
+                                        {
+                                            "type": "struct",
+                                            "fields": [
+                                                { "type": "float32", "value": 1.5 },
+                                                { "type": "float32", "value": "-0" }
+                                            ]
+                                        },
+                                        {
+                                            "type": "table",
+                                            "from": "builder",
+                                            "table": {
+                                                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                                "fields": [
+                                                    { "type": "uint32", "value": 7 },
+                                                    { "type": "uint32", "value": 42 }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            },
+                            {
+                                "from": "bytes",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                                    "fields": [
+                                        {
+                                            "type": "struct",
+                                            "fields": [
+                                                { "type": "float32", "value": -2 },
+                                                { "type": "float32", "value": 3 }
+                                            ]
+                                        },
+                                        {
+                                            "type": "table",
+                                            "from": "builder",
+                                            "table": {
+                                                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                                "fields": [
+                                                    { "type": "uint32", "value": 42 },
+                                                    { "type": "uint32", "value": 4294967295 }
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
             "name": "vector-item-layouts",
             "description": "A vector of a table read in place and then tables of other layouts, which are read from their items' bytes: of uint16 offsets, which its builder writes and the vector copies; with a size and a version, written straight into the vector; and of uint8 offsets with both, from bytes",
             "file": "valid/vector-item-layouts.bin",
@@ -1479,6 +1656,13 @@
             "file": "equivalent/bool-array-nonzero.bin",
             "case": "bool-arrays",
             "corruption": { "kind": "overwrite", "at": 20, "bytes": [2, 0, 128, 255] }
+        },
+        {
+            "name": "unaligned-pages",
+            "description": "The padding byte before the vector of aligned-pages lies after it instead. Both items and the nested page start one byte earlier. The item ends still count from the vector.",
+            "file": "equivalent/unaligned-pages.bin",
+            "case": "aligned-pages",
+            "corruption": { "kind": "overwrite", "at": 4, "bytes": [9, 0, 76, 0, 7, 2, 0, 30, 0, 66, 0, 7, 16, 18, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 248, 63, 1, 97, 0, 0, 0, 0, 0, 0, 7, 8, 14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 22, 7, 16, 19, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 192, 2, 98, 99, 0, 0] }
         }
     ],
     "invalid": [
@@ -1634,6 +1818,24 @@
             "corruption": { "kind": "overwrite", "at": 62, "bytes": [237, 160, 128] },
             "field": 3,
             "error": { "kind": "invalid-utf8", "position": 58 }
+        },
+        {
+            "name": "nested-range-cut-short",
+            "description": "The first item ends just before the second uint32 of its nested range. Both tables must stay within the item.",
+            "file": "invalid/nested-range-cut-short.bin",
+            "case": "mixed-width-readings",
+            "corruption": { "kind": "overwrite", "at": 4, "bytes": [28, 0] },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 12, "byteLength": 4, "available": 12 }
+        },
+        {
+            "name": "aligned-page-cut-short",
+            "description": "The first page ends at its array elements. Its offsets are narrower than its parent\u2019s, so the array cannot read the float64 just beyond that end.",
+            "file": "invalid/aligned-page-cut-short.bin",
+            "case": "aligned-pages",
+            "corruption": { "kind": "overwrite", "at": 12, "bytes": [14, 0] },
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 8, "available": 8 }
         },
         {
             "name": "vector-count-past-end",

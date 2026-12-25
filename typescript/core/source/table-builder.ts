@@ -24,7 +24,10 @@ import {
 } from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
+    endTableWithLayout,
     newTableWriter,
+    setItemEndAligned,
+    setVectorAligned,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -32,11 +35,11 @@ import {
     INT16,
     INT32,
     INT64,
-    TableWriter,
     UINT8,
     UINT16,
     UINT32,
-    UINT64
+    UINT64,
+    type TableWriter
 } from './table-writer.ts';
 import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
 
@@ -469,21 +472,22 @@ export class TableBuilder {
 
     /**
      * Embeds a table, from its builder or its bytes, without a length prefix.
-     * Readers find its fields with `TableReader.fieldOffset()` from the field's
-     * offset, so its layout must be {@link TableLayout.DEFAULT}.
+     * Readers use `fieldOffset()` for a headerless table of its parent's
+     * offset type and `getTableReader()` for a table of another layout.
      *
      * A builder must have all its fields set. `finalize()` writes it straight
      * into this table, without bytes of its own, so its values must not change
      * until then either. It can still be finalized or nested elsewhere too,
-     * since a complete builder doesn't change. A builder that was finalized
-     * already, or whose layout has a header or another `offsetType`, is
-     * finalized and copied instead.
+     * since a complete builder doesn't change. A builder with a header is
+     * finalized and copied. Call `bytes()` on a builder before nesting it
+     * to have its bytes copied on every use.
      *
      * The nested table's typed arrays are aligned from its own start, so it's
      * padded to start at a multiple of `alignment`, which they need to be read
      * as views rather than copies. For a builder, the default is the largest
-     * alignment of its arrays and nested tables, or 1 if it has neither. For bytes, the default of 4 suits tables of 8-, 16-
-     * and 32-bit elements; pass 8 for a table with 64-bit arrays.
+     * alignment of its arrays, nested tables and aligned vector items, or
+     * 1 if it has none. For bytes, the default of 4 suits tables of 8-, 16-
+     * and 32-bit elements. Pass 8 for a table with 64-bit arrays.
      *
      * @throws {BuildError} If the builder has fields left to set.
      * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
@@ -511,20 +515,27 @@ export class TableBuilder {
      * the end of each, which lets readers find any item without reading the
      * others. Builders must have all their fields set, and are written
      * straight into this table as `setTable()` writes them, except for those
-     * finalized already and those whose layout has a header or another
-     * `offsetType`, which are finalized and copied. Items aren't padded, so
-     * their typed arrays are read as copies when they don't happen to be
-     * aligned.
+     * finalized already and those whose layout has a header, which are
+     * finalized and copied. By default items follow each other without
+     * padding. Pass the item alignment to align every item from the start
+     * of the table, as `setTable()` aligns a single table.
      *
      * @throws {BuildError} If a builder has fields left to set.
+     * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
      */
-    setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
+    setVector(
+        vector: ReadonlyArray<TableBuilder | Uint8Array>,
+        alignment: ElementSize = SIZEOF_8
+    ): void {
+        assertAlignment(alignment);
         let byteLength = vectorBytes(vector.length, this._size);
         for (let i = 0; i < vector.length; i++) {
+            byteLength += padding(this._offset + byteLength, alignment);
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
 
-        this.#addField(VECTOR, vector, byteLength);
+        this.#addField(VECTOR, vector, byteLength, alignment);
+        this.#alignTo(alignment);
     }
 
     /**
@@ -550,8 +561,8 @@ export class TableBuilder {
     /**
      * Records a vector of `count` tables of `fields` fields each, in place,
      * as `setTableInPlace()` records one: `fill(item, index)` sets the fields
-     * of item `index`, for each in order. Items aren't padded, as
-     * `setVector()` doesn't pad them.
+     * of item `index`, for each in order. The items use this table's offsets
+     * and follow one another without padding, as in `setVector(items)`.
      *
      * @throws {RangeError} If `count` or `fields` isn't a non-negative
      * integer.
@@ -912,11 +923,7 @@ export class TableBuilder {
                 // 460 bytes of bytecode, as `yarn package:check` checks, so
                 // that V8 doesn't inline it into #writeInPlace(), where the
                 // scalars would take the budget of the nested tables' calls
-                const position = TableWriter.reserveScalar(
-                    writer,
-                    index,
-                    SIZES[kind]
-                );
+                const position = writer.reserveScalar(index, SIZES[kind]);
                 const bytes = writer.target();
                 switch (kind) {
                     case INT8:
@@ -954,7 +961,8 @@ export class TableBuilder {
                 this.#writeVector(
                     writer,
                     index,
-                    value as ReadonlyArray<TableBuilder | Uint8Array>
+                    value as ReadonlyArray<TableBuilder | Uint8Array>,
+                    alignment
                 );
             } else if (kind === TABLE_IN_PLACE) {
                 writer.setTable(index, alignment);
@@ -990,39 +998,47 @@ export class TableBuilder {
     #writeVector(
         writer: TableWriter,
         index: number,
-        items: ReadonlyArray<TableBuilder | Uint8Array>
+        items: ReadonlyArray<TableBuilder | Uint8Array>,
+        alignment: ElementSize
     ): void {
-        const vector = writer.setVector(index, items.length);
+        const vector = setVectorAligned(writer, index, items.length, alignment);
 
         for (let i = 0; i < items.length; i++) {
             this.#writeTable(writer, items[i]);
-            writer.setItemEnd(vector, i);
+            setItemEndAligned(writer, vector, i, items.length, alignment);
         }
     }
 
     /**
      * Writes a builder straight into the writer, between `startTable()` and
      * `endTable()`, unless it was finalized already or its layout has a
-     * header or another offset type, which a table nested in the writer's
-     * doesn't. Those tables, and bytes, are copied.
+     * header. Those tables, and bytes, are copied.
      */
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
         if (!(table instanceof TableBuilder)) {
-            TableWriter.copyTable(writer, table);
+            copyTable(writer, table);
         } else if (
-            table._written === undefined &&
-            table._size === this._size &&
-            table._layout.headerSize() === 0
+            table._written !== undefined ||
+            table._layout.headerSize() !== 0
         ) {
+            copyTable(writer, table.bytes());
+        } else if (table._size === this._size) {
             const parent = writer.startTable(table._fields);
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
         } else {
-            TableWriter.copyTable(writer, table.bytes());
+            const parent = writer.startTable(table._fields, table._layout);
+            table.#writeFields(writer, 0, table._fields);
+            endTableWithLayout(writer, parent, this._size, table._layout);
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }
+}
+
+/** Copy a nested table already written, including its header if it has one. */
+function copyTable(writer: TableWriter, table: Uint8Array): void {
+    writer.target().set(table, writer.reserveTableBytes(table.length));
 }
 
 /**

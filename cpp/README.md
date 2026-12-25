@@ -98,6 +98,13 @@ includes the whole runtime instead.
   shares what it owns, or writes it at once, so that it may then change or be
   destroyed, and only what it borrows must outlive the parent's
   `to_bytes()`.
+- **Each table has its own offsets.** A parent writes the count and ends
+  of a vector in its offset type. `TableVector<T>` reads headerless items
+  of that same type in place. Specify the item's offset size when it may
+  differ. For example, `TableVector<Page, 2>` reads a page with two-byte
+  offsets only up to its end in a vector with four-byte ends.
+  `set_vector(std::move(pages), Alignment::eight)` aligns each item to 8
+  from the table's start. The default writes items back to back.
 - **Nested tables can be recorded in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` record a nested table, or each item of a
   vector, straight among the builder's fields, through the

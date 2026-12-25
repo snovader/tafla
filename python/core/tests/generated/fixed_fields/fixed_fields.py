@@ -695,7 +695,9 @@ class Range:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "I", "I")
+    _LAYOUT: Final = TableLayout.DEFAULT
+
+    _FIXED_FIELDS: Final = FixedFields(2, "I", "I", layout=_LAYOUT)
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -707,7 +709,9 @@ class Range:
         """Writes a ``Range`` where its parent's writer is, after the
         field or vector that holds it
         """
-        writer.write_table(Range._FIXED_FIELDS, (fields["start"], fields["end"]))
+        parent = writer.start_table_with_layout(2, Range._LAYOUT)
+        writer.set_fields(Range._FIXED_FIELDS, (fields["start"], fields["end"]))
+        writer.end_table_with_layout(parent)
 
     def start(self) -> int:
         return self._reader.get_uint32(self._reader.field_offset(self._position, 0))
@@ -1985,3 +1989,206 @@ class OverflowFields(TypedDict):
 
 
 type OverflowFieldValues = tuple[int, Block]
+
+
+class Series:
+    """The vector's count and ends are two bytes, each reading's offsets one
+    and its nested range's four
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout(offset_type="uint16")
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data, self._LAYOUT)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[SeriesFields]) -> memoryview:
+        """Writes a ``Series`` with every field"""
+        writer = TableWriter(1, cls._LAYOUT)
+        vector = writer.set_vector(0, len(fields["readings"]))
+        for i, item in enumerate(fields["readings"]):
+            Reading.write(writer, item)
+            writer.set_item_end(vector, i)
+
+        return writer.bytes()
+
+    def readings(self) -> ReadingVector:
+        return ReadingVector(self._reader, self._reader.root_offset(0))
+
+    def field_values(self) -> SeriesFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (ReadingVector(reader, reader.root_offset(0)),)
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> SeriesFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``Series``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data, cls._LAYOUT)
+        return (ReadingVector(reader, reader.root_offset(0)),)
+
+
+class SeriesFields(TypedDict):
+    """The fields of a ``Series``, to write"""
+
+    readings: Sequence[ReadingFields]
+
+
+type SeriesFieldValues = tuple[ReadingVector]
+
+
+class Reading:
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``Reading`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    _LAYOUT: Final = TableLayout(offset_type="uint8")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: ReadingFields) -> None:
+        """Writes a ``Reading`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table_with_layout(2, Reading._LAYOUT)
+        writer.set_struct(0, fields["origin"].serialize())
+        writer.set_table(1, Range.ALIGNMENT)
+        Range.write(writer, fields["range"])
+        writer.end_table_with_layout(parent)
+
+    def origin(self) -> Vec2:
+        return Vec2.read(
+            self._reader.get_struct(
+                self._reader.field_offset(self._position, 0), Vec2.SIZE
+            )
+        )
+
+    def range(self) -> Range:
+        return Range(
+            TableReader(self._reader.bytes(), Range._LAYOUT),
+            self._reader.field_offset(self._position, 1),
+        )
+
+    def fields(self) -> ReadingFields:
+        """Reads every field at once, as ``write()`` takes them, with a nested table's
+        fields as its ``fields()`` reads them.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        origin = Vec2.read(
+            reader.get_struct(reader.field_offset(self._position, 0), Vec2.SIZE)
+        )
+        range = Range(
+            TableReader(reader.bytes(), Range._LAYOUT),
+            reader.field_offset(self._position, 1),
+        )
+        return {"origin": origin, "range": range.fields()}
+
+    def field_values(self) -> ReadingFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a nested table's: its values, in place of it when they're
+        all of fixed size, and in a tuple of their own otherwise.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        origin = Vec2.read(
+            reader.get_struct(reader.field_offset(self._position, 0), Vec2.SIZE)
+        )
+        range = Range(
+            TableReader(reader.bytes(), Range._LAYOUT),
+            reader.field_offset(self._position, 1),
+        )
+        return (origin, *range.field_values())
+
+
+class ReadingFields(TypedDict):
+    """The fields of a ``Reading``, to write"""
+
+    origin: Vec2
+    range: RangeFields
+
+
+type ReadingFieldValues = tuple[Vec2, int, int]
+
+
+class ReadingVector:
+    """A vector of ``Reading``s, which reads each item when it's asked for, so
+    an item whose bytes are corrupt raises ``DecodeError`` when it's read, rather
+    than when its parent's getter returns the vector
+    """
+
+    __slots__ = ("_length", "_position", "_reader")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Views the vector at ``position``, as its parent's getter finds it.
+
+        Raises ``DecodeError`` if the vector's count or the ends of its items lie
+        outside the bytes.
+        """
+        self._reader = reader
+        self._position = position
+        self._length = reader.get_vector_length(position)
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: int) -> Reading:
+        """Reads item ``index``, without reading the others, counting from the end if
+        it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and
+        ``DecodeError`` if the item lies outside the bytes.
+        """
+        if index < 0:
+            index += self._length
+        data = self._reader.get_vector_item(self._position, self._length, index)
+        return Reading(TableReader(data, Reading._LAYOUT), 0)
+
+    def __iter__(self) -> Iterator[Reading]:
+        """Reads the items one after another, after reading every item's end.
+
+        Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
+        """
+        reader = self._reader
+        for data in reader.get_vector_item_bytes(self._position):
+            yield Reading(TableReader(data, Reading._LAYOUT), 0)
+
+    def item_field_values(self, index: int) -> ReadingFieldValues:
+        """Reads the values of item ``index``, as ``Reading.field_values()`` reads
+        them, without reading the others, counting from the end if it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and ``DecodeError``
+        for bytes that the item's getters can't read.
+        """
+        return self[index].field_values()
+
+    def field_values(self) -> list[ReadingFieldValues]:
+        """Reads every item's values at once, as ``Reading.field_values()`` reads
+        each, in one call when the items' offsets are those that their writer
+        writes, and otherwise item by item
+        """
+        return [item.field_values() for item in self]
+
+    def iter_field_values(self) -> Iterator[ReadingFieldValues]:
+        """Reads every item's values one after another, as ``Reading.field_values()`` reads each"""
+        return (item.field_values() for item in self)

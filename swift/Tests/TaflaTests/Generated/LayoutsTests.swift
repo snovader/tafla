@@ -104,4 +104,50 @@ struct LayoutsTests {
             try fields.serialize()
         }
     }
+
+    @Test func writesAndReadsAlignedPagesWithTheirOwnOffsets() throws {
+        let first = PageFields(values: [1.5], label: "a", children: [])
+        let child = PageFields(values: [-2], label: "bc", children: [])
+        let second = PageFields(values: [], label: "", children: [child])
+        let bytes = try BatchFields(tag: 7, pages: [first, second], tail: 9).serialize()
+        let expected = try #require(Suite.shared.valid.first { $0.name == "aligned-pages" })
+        #expect(bytes == expected.bytes)
+        try withSpan(of: bytes) { span in
+            let pages = try Batch(span).pages
+            let children = try pages[1].children
+            let label = try children?[0].label
+            #expect(label == "bc")
+        }
+
+        let cut = try #require(Suite.shared.invalid.first { $0.name == "aligned-page-cut-short" })
+        #expect(throws: DecodeError.self) {
+            try withSpan(of: cut.bytes) { span in
+                _ = try Batch(span).pages[0].values
+            }
+        }
+    }
+
+    @Test func readsPagesWithTheirParentsOffsetsInPlace() throws {
+        let first = PageFields(values: [])
+        var bytes = try SmallBatchFields(first: first, pages: [PageFields(values: [1.5])]).serialize()
+        bytes[Int(bytes[1]) + 1] = 2 + 8
+        try withSpan(of: bytes) { span in
+            let value = try SmallBatch(span).pages[0].values[0]
+            #expect(value.bitPattern == Double(1.5).bitPattern)
+        }
+    }
+
+    @Test func paddingAfterAFullPageCountsOnlyTowardsItsParent() throws {
+        let empty = PageFields(values: [])
+        let full = PageFields(values: [], label: String(repeating: "a", count: 246))
+        let longer = PageFields(values: [], label: String(repeating: "a", count: 247))
+        let bytes = try BatchFields(tag: 7, pages: [full, empty], tail: 9).serialize()
+        #expect(bytes.count == 16 + 256 + 8 + 1)
+        #expect(throws: BuildError.tooLong(index: 2, length: 256, offsetType: .uint8)) {
+            try BatchFields(tag: 7, pages: [longer, empty], tail: 9).serialize()
+        }
+        #expect(throws: BuildError.self) {
+            try SmallBatchFields(first: empty, pages: [full]).serialize()
+        }
+    }
 }

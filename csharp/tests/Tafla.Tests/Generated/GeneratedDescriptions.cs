@@ -15,7 +15,7 @@ namespace Tafla.Tests.Generated;
 /// </remarks>
 public static class GeneratedDescriptions
 {
-    /// <summary>The layout of nested tables and of messages without attributes.</summary>
+    /// <summary>The layout of tables and messages without attributes.</summary>
     public static readonly Layout DefaultLayout = Layout.Headerless(OffsetType.UInt32);
 
     public static Scalar Of(sbyte value) => new(ScalarType.Int8, (byte)value);

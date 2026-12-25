@@ -27,7 +27,7 @@ final class GeneratedCode {
      * The messages of layouts.tafla, whose fields are the same: those of the layouts that the other
      * schemas don't declare, with the largest version that the offset type holds
      */
-    private static final List<GeneratedMessage> LAYOUTS = List.of(
+    static final List<GeneratedMessage> LAYOUTS = List.of(
         message("layouts.Uint8OffsetsVersioned", OffsetType.UINT8, UNSIZED, version(255)),
         message("layouts.Uint16OffsetsSized", OffsetType.UINT16, SIZED),
         message("layouts.Uint16OffsetsVersioned", OffsetType.UINT16, UNSIZED, version(65_535)),
@@ -40,6 +40,7 @@ final class GeneratedCode {
      * field. Those of {@code byte}s and {@code double}s are int8s and float64s.
      */
     static final Map<String, Map<String, ScalarType>> KINDS = withLayouts(Map.ofEntries(
+        entry("layouts.Batch.Fields", ofType(UINT8, "tag", "tail")),
         // shapes.tafla, whose enums Priority and State are an int8 and a uint16
         entry("shapes.Point.Fields", Map.of("id", INT64)),
         entry("shapes.Columns.Fields", Map.of("base", INT64, "keys", UINT32, "a", FLOAT32, "b", FLOAT32)),
@@ -113,6 +114,16 @@ final class GeneratedCode {
         entry("presence.IntervalV1.Fields", ofType(INT32, "start", "stop"))
     ));
 
+    /** The offsets of a nested table, and the alignment of the items of a vector field */
+    static final Map<String, OffsetType> OFFSETS = Map.of(
+        "layouts.Page.Fields", OffsetType.UINT8,
+        "fixed_fields.Reading.Fields", OffsetType.UINT8
+    );
+    static final Map<String, Integer> ALIGNMENTS = Map.of(
+        "layouts.Batch.Fields.pages", 8,
+        "layouts.Page.Fields.children", 8
+    );
+
     /** Every message of the example schemas, but {@link #OVERFLOW} */
     static final List<GeneratedMessage> MESSAGES = Stream.of(
         Stream.of(
@@ -123,6 +134,8 @@ final class GeneratedCode {
         ),
         LAYOUTS.stream(),
         Stream.of(
+            message("layouts.Batch", OffsetType.UINT16, SIZED),
+            message("layouts.SmallBatch", OffsetType.UINT8, UNSIZED),
             message("all_types.Scalars"),
             message("all_types.Arrays"),
             message("all_types.Nested"),
@@ -142,6 +155,7 @@ final class GeneratedCode {
             message("fixed_fields.Track"),
             message("fixed_fields.Label"),
             message("fixed_fields.Span"),
+            message("fixed_fields.Series", OffsetType.UINT16, UNSIZED),
 
             // Fields that writers leave out, and versions that read others, whose tests of their
             // own read them as one another and check the defaults of the scalars left out

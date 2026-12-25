@@ -53,7 +53,7 @@ public struct TableWriter
     /// <summary>The table's length, from the start of the bytes</summary>
     private readonly int _length;
 
-    private readonly OffsetType _offsetType;
+    private OffsetType _offsetType;
 
     /// <summary>The root's start in the bytes: 0, but for a table written forward into bytes that hold others before it</summary>
     private readonly int _start;
@@ -209,24 +209,43 @@ public struct TableWriter
     /// <returns>The parent table, which <see cref="EndTable"/> takes back.</returns>
     /// <exception cref="BuildException">The nested table's offsets end past the table.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields"/> is negative.</exception>
-    public WriterParent StartTable(int fields)
+    public WriterParent StartTable(int fields) => StartNested(fields, _offsetType);
+
+    /// <summary>
+    /// Starts a table as <see cref="StartTable"/> does, with offsets, counts and ends of
+    /// <paramref name="offsetType"/>. Its sizer must first check the length with that offset type.
+    /// </summary>
+    /// <exception cref="BuildException">The nested table's offsets end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields"/> is negative or the offset type is invalid.</exception>
+    public WriterParent StartTableWithOffsets(int fields, OffsetType offsetType)
+    {
+        if (!OffsetTypeExtensions.IsDefined(offsetType))
+        {
+            throw new ArgumentOutOfRangeException(nameof(offsetType));
+        }
+
+        return StartNested(fields, offsetType);
+    }
+
+    private WriterParent StartNested(int fields, OffsetType offsetType)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(fields);
-
-        var parent = new WriterParent(_table);
+        var parent = new WriterParent(_table, _offsetType);
         var start = _position;
-        Reserve(0, (long)fields * Width);
+        Reserve(0, (long)fields * offsetType.Size);
         _table = start;
         _slots = start;
+        _offsetType = offsetType;
 
         return parent;
     }
 
-    /// <summary>Ends the fields of the table that <see cref="StartTable"/> started.</summary>
+    /// <summary>Ends the nested table, restoring its parent's offsets.</summary>
     public void EndTable(WriterParent parent)
     {
         // Only the root starts at _start, and only its offsets follow a header
         _table = parent.Table;
+        _offsetType = parent.OffsetType;
         _slots = parent.Table == _start ? _start + _headerSize : parent.Table;
     }
 
@@ -609,8 +628,29 @@ public struct TableWriter
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
 
-        var position = _position;
-        StartField(index, 0, (count + 1L) * Width);
+        return StartVector(index, count, 0);
+    }
+
+    /// <summary>
+    /// Starts a vector as <see cref="SetVector"/> does, with padding before its count that aligns
+    /// the first item to <paramref name="alignment"/> bytes from the table's start. End each item
+    /// with <see cref="SetItemEndAligned"/> and the next item's alignment, or 1 for the last.
+    /// </summary>
+    /// <exception cref="BuildException">The vector's count and ends end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The count is negative or the alignment isn't 1, 2, 4 or 8.</exception>
+    public VectorPosition SetVectorAligned(int index, int count, int alignment)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        TableLayout.CheckAlignment(alignment);
+        long header = (count + 1L) * Width;
+        int padding = count == 0 ? 0 : TableLayout.Padding(_position - _table + header, alignment);
+        return StartVector(index, count, padding);
+    }
+
+    private VectorPosition StartVector(int index, int count, int padding)
+    {
+        var position = _position + padding;
+        StartField(index, padding, (count + 1L) * Width);
         WriteSlot(position, (uint)count);
 
         return new VectorPosition(position);
@@ -715,6 +755,19 @@ public struct TableWriter
     /// <exception cref="ArgumentOutOfRangeException">The item's end lies outside the bytes.</exception>
     public readonly void SetItemEnd(VectorPosition vector, int item) =>
         WriteSlot(vector.Position + (item + 1) * Width, (uint)(_position - vector.Position));
+
+    /// <summary>
+    /// Writes the end of an item of a vector started with <see cref="SetVectorAligned"/>, after
+    /// padding to <paramref name="nextAlignment"/> bytes. Pass 1 for the last item.
+    /// </summary>
+    /// <exception cref="BuildException">The padding ends past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The alignment isn't 1, 2, 4 or 8 or the item's end lies outside the bytes.</exception>
+    public void SetItemEndAligned(VectorPosition vector, int item, int nextAlignment)
+    {
+        TableLayout.CheckAlignment(nextAlignment);
+        Reserve(TableLayout.Padding(_position - _table, nextAlignment), 0);
+        SetItemEnd(vector, item);
+    }
 
     private void SetArray<T>(int index, ReadOnlySpan<T> values)
         where T : unmanaged
@@ -828,10 +881,13 @@ public struct TableWriter
 /// <summary>The table that a nested table or vector item was started in, which <see cref="TableWriter.EndTable"/> takes back.</summary>
 public readonly struct WriterParent
 {
-    internal WriterParent(int table)
+    internal WriterParent(int table, OffsetType offsetType)
     {
         Table = table;
+        OffsetType = offsetType;
     }
+
+    internal OffsetType OffsetType { get; }
 
     /// <summary>The parent's start, which its offsets count from</summary>
     internal int Table { get; }

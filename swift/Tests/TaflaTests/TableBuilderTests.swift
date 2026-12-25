@@ -557,8 +557,8 @@ func fromBytes(_ table: Table) -> Table {
         case .table(let nested, let alignment):
             let alignment = alignment ?? defaultAlignment(of: nested)
             return .table(Nested(from: .bytes, table: fromBytes(nested.table)), alignment: alignment)
-        case .vector(let items):
-            return .vector(items.map { Nested(from: .bytes, table: fromBytes($0.table)) })
+        case .vector(let items, let alignment):
+            return .vector(items.map { Nested(from: .bytes, table: fromBytes($0.table)) }, alignment: alignment)
         default:
             return field
         }

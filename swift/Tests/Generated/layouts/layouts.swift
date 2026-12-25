@@ -349,3 +349,347 @@ public struct Uint32OffsetsSizedFields: Hashable, Sendable {
         }
     }
 }
+
+/// Pages with independently sized offsets, aligned even after a short tag
+@frozen
+public struct Batch: ~Escapable {
+    /// The layout that a `Batch` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(sized: true, offsetType: .uint16) }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `Batch` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var tag: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(0)) }
+    }
+
+    /// A view of the items, which reads each `Page` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var pages: PageVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(1)
+            return try PageVector(_reader.vector(at: field))
+        }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var tail: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(2)) }
+    }
+}
+
+/// The fields of a `Batch`, to write
+public struct BatchFields: Hashable, Sendable {
+    public var tag: UInt8
+    public var pages: [PageFields]
+    public var tail: UInt8
+
+    public init(tag: UInt8, pages: [PageFields], tail: UInt8) {
+        self.tag = tag
+        self.pages = pages
+        self.tail = tail
+    }
+
+    /// Writes a `Batch` with every field.
+    ///
+    /// Throws a `BuildError` if it's too long for its `uint16` offsets or a nested table is too long for its own.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 3, layout: Batch.layout)
+        sizer.addUInt8()
+        sizer.addVector(count: self.pages.count)
+        for item in self.pages {
+            sizer.addTable(alignment: .eight)
+            item.add(to: &sizer)
+        }
+        sizer.addUInt8()
+
+        return try sizer.bytes { writer in
+            writer.setUInt8(0, self.tag)
+            let vector1 = writer.setVector(1, count: self.pages.count, alignment: .eight)
+            for (index, item) in self.pages.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector1, item: index, count: self.pages.count, alignment: .eight)
+            }
+            writer.setUInt8(2, self.tail)
+        }
+    }
+}
+
+/// The same page as a field and in a vector of its own offset type
+@frozen
+public struct SmallBatch: ~Escapable {
+    /// The layout that a `SmallBatch` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(offsetType: .uint8) }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `SmallBatch` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var first: Page {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return Page(bytes: _bytes, position: field)
+        }
+    }
+
+    /// A view of the items, which reads each `Page` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var pages: PageVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(1)
+            return try PageVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `SmallBatch`, to write
+public struct SmallBatchFields: Hashable, Sendable {
+    public var first: PageFields
+    public var pages: [PageFields]
+
+    public init(first: PageFields, pages: [PageFields]) {
+        self.first = first
+        self.pages = pages
+    }
+
+    /// Writes a `SmallBatch` with every field.
+    ///
+    /// Throws a `BuildError` if it's too long for its `uint8` offsets or a nested table is too long for its own.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 2, layout: SmallBatch.layout)
+        sizer.addTable(alignment: PageFields.alignment)
+        self.first.add(to: &sizer)
+        sizer.addVector(count: self.pages.count)
+        for item in self.pages {
+            item.add(to: &sizer)
+        }
+
+        return try sizer.bytes { writer in
+            writer.setTable(0, alignment: PageFields.alignment)
+            self.first.write(to: &writer)
+            let vector1 = writer.setVector(1, count: self.pages.count)
+            for (index, item) in self.pages.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector1, item: index)
+            }
+        }
+    }
+}
+
+/// A page of up to 255 bytes, including any children
+@frozen
+public struct Page: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the table's bytes, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: TableLayout(offsetType: .uint8)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var values: ArrayView<Double> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.float64Array(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var label: String? {
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 2 else {
+                return nil
+            }
+
+            let field = try _reader.fieldOffset(1, inTableAt: _position)
+            guard field != _position else {
+                return nil
+            }
+
+            return try _reader.string(at: field)
+        }
+    }
+
+    /// A view of the items, which reads each `Page` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var children: PageVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 3 else {
+                return nil
+            }
+
+            let field = try _reader.fieldOffset(2, inTableAt: _position)
+            guard field != _position else {
+                return nil
+            }
+
+            return try PageVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `Page`, to write
+public struct PageFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Page` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .eight
+
+    public var values: [Double]
+    public var label: String?
+    public var children: [PageFields]?
+
+    public init(values: [Double], label: String? = nil, children: [PageFields]? = nil) {
+        self.values = values
+        self.label = label
+        self.children = children
+    }
+
+    /// Adds a `Page` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 3, offsetType: .uint8)
+        sizer.addFloat64Array(count: self.values.count)
+        if let value = self.label {
+            sizer.addString(value)
+        }
+        if let value = self.children {
+            sizer.addVector(count: value.count)
+            for item in value {
+                sizer.addTable(alignment: .eight)
+                item.add(to: &sizer)
+            }
+        }
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Page` where its parent's writer is, after the field or vector that holds it
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 3, offsetType: .uint8)
+        writer.setFloat64Array(0, self.values)
+        if let value = self.label {
+            writer.setString(1, value)
+        } else {
+            writer.setAbsent(1)
+        }
+        if let value = self.children {
+            let vector2 = writer.setVector(2, count: value.count, alignment: .eight)
+            for (index, item) in value.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector2, item: index, count: value.count, alignment: .eight)
+            }
+        } else {
+            writer.setAbsent(2)
+        }
+        writer.endTable(parent)
+    }
+}
+
+/// A vector of `Page`s, which reads each item when it's asked for
+@frozen
+public struct PageVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public subscript(index: Int) -> Page {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try Page(bytes: vector.item(at: index, offsetType: .uint8), position: 0)
+        }
+    }
+}

@@ -2,8 +2,16 @@ package io.github.snovader.tafla.test;
 
 import io.github.snovader.tafla.*;
 import io.github.snovader.tafla.test.GeneratedFields.ViewOrder;
+import io.github.snovader.tafla.test.generated.fixed_fields.Range;
+import io.github.snovader.tafla.test.generated.fixed_fields.Reading;
+import io.github.snovader.tafla.test.generated.fixed_fields.Series;
+import io.github.snovader.tafla.test.generated.fixed_fields.Vec2;
+import io.github.snovader.tafla.test.generated.layouts.*;
 import net.jqwik.api.*;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -15,10 +23,76 @@ import static org.junit.jupiter.api.Assertions.*;
  * table's length. {@link GeneratedMessagesTest} checks each as it checks every other message.
  */
 public class LayoutsTest {
+    @Example
+    void the_end_of_a_reading_also_bounds_its_range() throws IOException {
+        var directory = Path.of(System.getProperty("tafla.conformance"));
+        var readings = List.of(
+            new Reading.Fields(new Vec2(1.5f, -0.0f), new Range.Fields(7, 42)),
+            new Reading.Fields(new Vec2(-2, 3), new Range.Fields(42, 0xffff_ffffL))
+        );
+        var expected = Files.readAllBytes(directory.resolve("valid/mixed-width-readings.bin"));
+        assertArrayEquals(expected, Series.serialize(new Series.Fields(readings)));
+
+        var cut = Files.readAllBytes(directory.resolve("invalid/nested-range-cut-short.bin"));
+        var items = new Series(cut).readings();
+        var range = items.getFirst().range();
+        assertEquals(7, range.start());
+        assertThrows(DecodeException.class, range::end);
+        assertThrows(DecodeException.class, () -> items.iterator().next().range().end());
+    }
+
+    @Example
+    void aligned_pages_have_their_own_offsets_and_ends() throws IOException {
+        var directory = Path.of(System.getProperty("tafla.conformance"));
+        var first = new Page.Fields(new double[] {1.5}, "a", List.of());
+        var child = new Page.Fields(new double[] {-2}, "bc", List.of());
+        var second = new Page.Fields(new double[0], "", List.of(child));
+        var fields = new Batch.Fields((short) 7, List.of(first, second), (short) 9);
+        var expected = Files.readAllBytes(directory.resolve("valid/aligned-pages.bin"));
+        assertArrayEquals(expected, Batch.serialize(fields));
+
+        var reused = new byte[expected.length];
+        Arrays.fill(reused, (byte) 0xff);
+        assertEquals(expected.length, Batch.serializeInto(fields, reused));
+        assertArrayEquals(expected, reused);
+        var pages = new Batch(reused).pages();
+        assertTrue(Objects.requireNonNull(pages.getFirst().children()).isEmpty());
+        assertEquals("bc", Objects.requireNonNull(pages.getLast().children()).getFirst().label());
+
+        var cut = Files.readAllBytes(directory.resolve("invalid/aligned-page-cut-short.bin"));
+        var broken = new Batch(cut).pages();
+        assertThrows(DecodeException.class, () -> broken.get(0).values());
+        assertThrows(DecodeException.class, () -> broken.iterator().next().valuesView());
+    }
+
+    @Example
+    void a_page_with_the_same_offsets_as_its_parent_reads_in_place() {
+        var first = new Page.Fields(new double[0], null, null);
+        var item = new Page.Fields(new double[] {1.5}, null, null);
+        var bytes = SmallBatch.serialize(new SmallBatch.Fields(first, List.of(item)));
+        bytes[Byte.toUnsignedInt(bytes[1]) + 1] = 2 + 8;
+        var pages = new SmallBatch(bytes).pages();
+        assertArrayEquals(item.values(), pages.getFirst().values());
+        assertArrayEquals(item.values(), pages.iterator().next().values());
+    }
+
+    @Example
+    void padding_after_a_full_page_counts_only_towards_the_parent() {
+        var empty = new Page.Fields(new double[0], null, null);
+        var full = new Page.Fields(new double[0], "a".repeat(246), null);
+        var longer = new Page.Fields(new double[0], "a".repeat(247), null);
+        var fields = new Batch.Fields((short) 7, List.of(full, empty), (short) 9);
+        assertEquals(16 + 256 + 8 + 1, Batch.serialize(fields).length);
+        var tooLong = new Batch.Fields((short) 7, List.of(longer, empty), (short) 9);
+        var error = assertThrows(BuildException.class, () -> Batch.serialize(tooLong));
+        assertEquals(256, error.length());
+        var small = new SmallBatch.Fields(empty, List.of(full));
+        assertThrows(BuildException.class, () -> SmallBatch.serialize(small));
+    }
+
     /** {@return the messages of uint8 and uint16 offsets, whose limits a test can reach} */
     private static List<GeneratedMessage> narrowMessages() {
-        return GeneratedCode.MESSAGES.stream()
-            .filter(message -> message.name().startsWith("layouts."))
+        return GeneratedCode.LAYOUTS.stream()
             .filter(message -> message.layout().offsetType() != OffsetType.UINT32)
             .toList();
     }

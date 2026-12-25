@@ -19,6 +19,13 @@ public class LayoutsTests
     private static readonly Layout Uint16Versioned = new(false, true, OffsetType.UInt16);
     private static readonly Layout Uint32Sized = new(true, false, OffsetType.UInt32);
 
+    private static readonly Layout Uint8 = Layout.Headerless(OffsetType.UInt8);
+    private static readonly Gen<PageFields> Pages = Gen.Select(
+        ArraysOf(Float64s, 4),
+        Gen.Frequency<string?>((1, Gen.Const(default(string?))), (1, Strings.Select(value => (string?)value))),
+        (values, label) => new PageFields { Values = values, Label = label }
+    );
+
     public static readonly GeneratedMessage[] Messages =
     [
         Message(
@@ -81,7 +88,104 @@ public class LayoutsTests
                 return Describe(Uint32Sized, 0, message.Id, message.Name, message.Values);
             }
         ),
+        new GeneratedMessage<BatchFields>(
+            "layouts.Batch",
+            Gen.Select(UInt8s, ArraysOf(Pages, 5), UInt8s, (tag, pages, tail) => new BatchFields { Tag = tag, Pages = pages, Tail = tail }),
+            fields => new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages, 8), Of(fields.Tail)),
+            fields => fields.Serialize(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
+            (fields, bytes) => fields.SerializeInto(bytes),
+            bytes =>
+            {
+                var message = new Batch(bytes);
+                return new Table(Uint16Sized, Of(message.Tag), ReadPages(message.Pages, 8), Of(message.Tail));
+            }
+        ),
+        new GeneratedMessage<SmallBatchFields>(
+            "layouts.SmallBatch",
+            Gen.Select(Pages, ArraysOf(Pages, 1), (first, pages) => new SmallBatchFields { First = first, Pages = pages }),
+            fields => new Table(Uint8, new TableField(DescribePage(fields.First), 8), DescribePages(fields.Pages, 1)),
+            fields => fields.Serialize(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
+            (fields, bytes) => fields.SerializeInto(bytes),
+            bytes =>
+            {
+                var message = new SmallBatch(bytes);
+                return new Table(Uint8, new TableField(ReadPage(message.First), 8), ReadPages(message.Pages, 1));
+            }
+        ),
     ];
+
+    private static Nested DescribePage(PageFields page) =>
+        new(Source.Builder, new Table(Uint8, Of(page.Values.Span), page.Label is null ? new Absent() : Of(page.Label),
+            page.Children is { } children ? DescribePages(children, 8) : new Absent()));
+
+    private static VectorField DescribePages(ReadOnlyMemory<PageFields> pages, int alignment) =>
+        new(new Seq<Nested>(pages.ToArray().Select(DescribePage)), alignment);
+
+    private static Nested ReadPage(Page page) =>
+        new(Source.Builder, new Table(Uint8, Of(page.Values), page.Label is null ? new Absent() : Of(page.Label),
+            page.HasChildren ? ReadPages(page.Children, 8) : new Absent()));
+
+    private static VectorField ReadPages(PageVector pages, int alignment)
+    {
+        var items = new List<Nested>();
+        foreach (var page in pages)
+        {
+            items.Add(ReadPage(page));
+        }
+        return new VectorField(items, alignment);
+    }
+
+    [Fact]
+    public void AlignsRecursivePagesAndBoundsOnlyItemsWithOtherOffsets()
+    {
+        PageFields[] children = [new PageFields { Values = new double[] { -2 }, Label = "bc", Children = Array.Empty<PageFields>() }];
+        PageFields[] pages =
+        [
+            new PageFields { Values = new double[] { 1.5 }, Label = "a", Children = Array.Empty<PageFields>() },
+            new PageFields { Values = default, Label = "", Children = children },
+        ];
+        var fields = new BatchFields { Tag = 7, Pages = pages, Tail = 9 };
+        var bytes = fields.Serialize();
+        Assert.Equal(Suite.Instance.Valid.Single(item => item.Name == "aligned-pages").Bytes, bytes);
+        Assert.Equal(30, bytes[12]);
+        Assert.Equal(-2, new Batch(bytes).Pages[1].Children[0].Values[0]);
+        Assert.Equal(new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages, 8), Of(fields.Tail)).Bytes(), bytes);
+
+        bytes[12] = 14;
+        Assert.Throws<DecodeException>(() => new Batch(bytes).Pages[0].Values.Length);
+        Assert.Throws<DecodeException>(() => ReadPages(new Batch(bytes).Pages, 8));
+
+        var small = new SmallBatchFields { First = new PageFields { Values = default }, Pages = pages.AsMemory(0, 1) };
+        var packed = small.Serialize();
+        packed[packed[1] + 1] = 10;
+        Assert.Equal(1.5, new SmallBatch(packed).Pages[0].Values[0]);
+        foreach (var page in new SmallBatch(packed).Pages)
+        {
+            Assert.Equal(1.5, page.Values[0]);
+        }
+    }
+
+    [Fact]
+    public void TheParentPaysForPaddingAfterAPageAtItsLimit()
+    {
+        var page = new PageFields { Values = default, Label = new string('a', 246) };
+        PageFields[] pages = [page, new PageFields { Values = default }];
+        var fields = new BatchFields { Tag = 0, Pages = pages, Tail = 0 };
+        var buffer = new ArrayBufferWriter<byte>();
+        Assert.Equal(281, fields.SerializeTo(buffer));
+        Assert.Equal(fields.Serialize(), buffer.WrittenSpan.ToArray());
+        var small = new SmallBatchFields { First = pages[1], Pages = pages };
+        Assert.Throws<BuildException>(() => small.Serialize());
+
+        pages[0] = page with { Label = new string('a', 247) };
+        var error = Assert.Throws<BuildException>(() => fields.Serialize());
+        Assert.Equal(OffsetType.UInt8, error.OffsetType);
+        Assert.Throws<BuildException>(() => fields.SerializeInto(new byte[512]));
+        Assert.Throws<BuildException>(() => fields.SerializeTo(buffer));
+        Assert.Equal(281, buffer.WrittenCount);
+    }
 
     [Fact]
     public void VersionsAreTheLimitsOfTheirOffsetTypes()

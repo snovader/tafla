@@ -1,5 +1,6 @@
 package io.github.snovader.tafla.test;
 
+import io.github.snovader.tafla.OffsetType;
 import io.github.snovader.tafla.test.FieldDescription.*;
 import net.jqwik.api.*;
 import org.jspecify.annotations.Nullable;
@@ -87,6 +88,24 @@ final class GeneratedFields {
 
         Class<?> recordType() {
             return Objects.requireNonNull(record, name);
+        }
+
+        TableDescription nested(List<FieldDescription> fields) {
+            var offsets = GeneratedCode.OFFSETS.getOrDefault(nameOf(recordType()), OffsetType.UINT32);
+            return new TableDescription(LayoutDescription.headerless(offsets), OptionalLong.empty(), fields);
+        }
+
+        TableField table(List<FieldDescription> fields) {
+            return new TableField(Source.BUILDER, nested(fields), OptionalInt.empty());
+        }
+
+        NestedTable item(List<FieldDescription> fields) {
+            return new NestedTable(Source.BUILDER, nested(fields));
+        }
+
+        VectorField vector(List<NestedTable> items) {
+            var key = nameOf(accessor.getDeclaringClass()) + "." + name;
+            return new VectorField(items, GeneratedCode.ALIGNMENTS.getOrDefault(key, 1));
         }
     }
 
@@ -310,8 +329,8 @@ final class GeneratedFields {
             case STRING_VECTOR -> stringVector((List<String>) value);
             case STRUCT -> struct(scalarsOf(value));
             case STRUCT_ARRAY -> structArray(field.recordType(), List.of((Object[]) value));
-            case TABLE -> table(describe(value));
-            case VECTOR -> vector(((List<Object>) value).stream().map(item -> vectorItem(describe(item))).toList());
+            case TABLE -> field.table(describe(value));
+            case VECTOR -> field.vector(((List<Object>) value).stream().map(item -> field.item(describe(item))).toList());
         };
     }
 
@@ -418,10 +437,10 @@ final class GeneratedFields {
             case SCALAR, BOOL, ARRAY, BOOL_ARRAY, STRING, STRUCT -> describe(field, value);
             case STRING_VECTOR -> stringVector(order.read((List<String>) value, name));
             case STRUCT_ARRAY -> structArray(field.recordType(), order.read((List<Object>) value, name));
-            case TABLE -> table(read(value, field.recordType(), order));
-            case VECTOR -> vector(
+            case TABLE -> field.table(read(value, field.recordType(), order));
+            case VECTOR -> field.vector(
                 order.read((List<Object>) value, name).stream()
-                    .map(item -> vectorItem(read(item, field.recordType(), order)))
+                    .map(item -> field.item(read(item, field.recordType(), order)))
                     .toList()
             );
         };

@@ -5,7 +5,11 @@ import {
     arrayRoom,
     copyScratchStrings,
     encodeScratchString,
+    endTableWithLayout,
+    getVectorItemReader,
     holdsScratchStrings,
+    setItemEndAligned,
+    setVectorAligned,
     takeStringScratch,
     DecodeError,
     TableLayout,
@@ -687,4 +691,482 @@ export interface Uint32OffsetsSizedFields {
     id: number;
     name: string;
     values: ArrayLike<number> | Uint16Array;
+}
+
+/** A vector of `Page`s, which reads each item when it's asked for */
+export class PageVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): Page {
+        if (this._reader.offsetSize() === 1) {
+            return new Page(
+                this._reader,
+                this._reader.getVectorItemOffset(
+                    this._position,
+                    this._length,
+                    index
+                )
+            );
+        }
+        return new Page(
+            getVectorItemReader(
+                this._reader,
+                this._position,
+                this._length,
+                index,
+                Page.LAYOUT
+            ),
+            0
+        );
+    }
+}
+
+/** A page of up to 255 bytes, including any children */
+export class Page {
+    static readonly LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
+
+    /**
+     * The alignment that a parent pads a `Page` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 8;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Adds a `Page` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, fields: PageFields): void {
+        const parentSize = sizer.offsetSize();
+        const parent = sizer.startTable(3, Page.LAYOUT);
+        sizer.addFloat64Array(fields.values.length);
+        if (fields.label != null) {
+            sizer.addString(fields.label);
+        }
+        if (fields.children != null) {
+            sizer.addVector(fields.children.length);
+            for (const item of fields.children) {
+                sizer.addTable(Page.ALIGNMENT);
+                Page.size(sizer, item);
+            }
+        }
+        endTableWithLayout(sizer, parent, parentSize, Page.LAYOUT);
+    }
+
+    /**
+     * Writes a `Page` where its parent's writer is, after the
+     * field or vector that holds it
+     */
+    static write(writer: TableWriter, fields: PageFields): void {
+        const parentSize = writer.offsetSize();
+        const parent = writer.startTable(3, Page.LAYOUT);
+        writer.setFloat64Array(0, fields.values);
+        if (fields.label == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.label);
+        }
+        if (fields.children == null) {
+            writer.setAbsent(2);
+        } else {
+            const vector2 = setVectorAligned(
+                writer,
+                2,
+                fields.children.length,
+                Page.ALIGNMENT
+            );
+            for (let i = 0; i < fields.children.length; i++) {
+                Page.write(writer, fields.children[i]);
+                setItemEndAligned(
+                    writer,
+                    vector2,
+                    i,
+                    fields.children.length,
+                    Page.ALIGNMENT
+                );
+            }
+        }
+        endTableWithLayout(writer, parent, parentSize, Page.LAYOUT);
+    }
+
+    /**
+     * The most bytes that a `Page` takes after the field or vector that
+     * holds it, for a forward write of its message
+     */
+    static room(fields: PageFields): number {
+        let room =
+            13 +
+            arrayRoom(fields.values.length, 8) +
+            (fields.label == null ? 0 : 3 * fields.label.length) +
+            (fields.children == null ? 0 : 8 * fields.children.length);
+        if (fields.children != null) {
+            for (const item of fields.children) {
+                room += Page.room(item);
+            }
+        }
+
+        return room <= 255 ? room : 1 / 0;
+    }
+
+    values(): Float64Array {
+        return this._reader.getFloat64Array(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    /** Views the elements of `values()` without copying them */
+    valuesView(): views.Float64View {
+        return new views.Float64View(
+            this._reader,
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    label(): string | undefined {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 2) {
+            return undefined;
+        }
+
+        const offset = this._reader.fieldOffset(this._position, 1);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return this._reader.getString(offset);
+    }
+
+    children(): PageVector | undefined {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 3) {
+            return undefined;
+        }
+
+        const offset = this._reader.fieldOffset(this._position, 2);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return new PageVector(this._reader, offset);
+    }
+}
+
+/** The fields of a `Page`, to write */
+export interface PageFields {
+    values: ArrayLike<number> | Float64Array;
+    label?: string | undefined;
+    children?: readonly PageFields[] | undefined;
+}
+
+/** Pages with independently sized offsets, aligned even after a short tag */
+export class Batch {
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint16' }))();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Batch.#LAYOUT);
+    }
+
+    /** Writes a `Batch` with every field */
+    static serialize(fields: BatchFields): Uint8Array {
+        const sizer = new TableSizer(3, Batch.#LAYOUT);
+        sizer.addUint8();
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            sizer.addTable(Page.ALIGNMENT);
+            Page.size(sizer, item);
+        }
+        sizer.addUint8();
+
+        const writer = sizer.writer();
+        writer.setUint8(0, fields.tag);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
+        }
+        writer.setUint8(2, fields.tail);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Batch` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: BatchFields, bytes: Uint8Array): Uint8Array {
+        let room = 16 + 9 * fields.pages.length;
+        for (const item of fields.pages) {
+            room += Page.room(item);
+        }
+        if (!(room <= bytes.length && room <= 65535)) {
+            return Batch.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 3, Batch.#LAYOUT);
+        writer.setUint8(0, fields.tag);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
+        }
+        writer.setUint8(2, fields.tail);
+
+        return writer.finish(Batch.#LAYOUT);
+    }
+
+    /**
+     * Writes a `Batch` with every field into the start of `bytes`, as
+     * `serializeInto()` does when they may be shorter than the most bytes
+     * that its fields can take: it counts the table's bytes, and then writes
+     * them. It reads again the fields that `serializeInto()` read for their
+     * lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: BatchFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(3, Batch.#LAYOUT);
+        sizer.addUint8();
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            sizer.addTable(Page.ALIGNMENT);
+            Page.size(sizer, item);
+        }
+        sizer.addUint8();
+
+        const writer = sizer.writer(bytes);
+        writer.setUint8(0, fields.tag);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
+        }
+        writer.setUint8(2, fields.tail);
+
+        return writer.bytes();
+    }
+
+    tag(): number {
+        return this._reader.getUint8(this._reader.rootOffset(0));
+    }
+
+    pages(): PageVector {
+        return new PageVector(this._reader, this._reader.rootOffset(1));
+    }
+
+    tail(): number {
+        return this._reader.getUint8(this._reader.rootOffset(2));
+    }
+}
+
+/** The fields of a `Batch`, to write */
+export interface BatchFields {
+    tag: number;
+    pages: readonly PageFields[];
+    tail: number;
+}
+
+/** The same page as a field and in a vector of its own offset type */
+export class SmallBatch {
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, SmallBatch.#LAYOUT);
+    }
+
+    /** Writes a `SmallBatch` with every field */
+    static serialize(fields: SmallBatchFields): Uint8Array {
+        const sizer = new TableSizer(2, SmallBatch.#LAYOUT);
+        sizer.addTable(Page.ALIGNMENT);
+        Page.size(sizer, fields.first);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+
+        const writer = sizer.writer();
+        writer.setTable(0, Page.ALIGNMENT);
+        Page.write(writer, fields.first);
+        const vector1 = writer.setVector(1, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector1, i);
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `SmallBatch` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables. Bytes with room for the most
+     * bytes that its fields can take are written in one pass, without
+     * counting the table first: that room counts 3 bytes of UTF-8 for each
+     * UTF-16 code unit of a string, and 4 to spare, and each string is
+     * encoded once, straight into the bytes. The getters of its fields may
+     * be read more than once, as many times as the bytes' length takes, so
+     * they're to return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: SmallBatchFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        let room = 14 + Page.room(fields.first) + fields.pages.length;
+        for (const item of fields.pages) {
+            room += Page.room(item);
+        }
+        if (!(room <= bytes.length && room <= 255)) {
+            return SmallBatch.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 2, SmallBatch.#LAYOUT);
+        writer.setTable(0, Page.ALIGNMENT);
+        Page.write(writer, fields.first);
+        const vector1 = writer.setVector(1, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector1, i);
+        }
+
+        return writer.finish(SmallBatch.#LAYOUT);
+    }
+
+    /**
+     * Writes a `SmallBatch` with every field into the start of `bytes`, as
+     * `serializeInto()` does when they may be shorter than the most bytes
+     * that its fields can take: it counts the table's bytes, and then writes
+     * them. It reads again the fields that `serializeInto()` read for their
+     * lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: SmallBatchFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(2, SmallBatch.#LAYOUT);
+        sizer.addTable(Page.ALIGNMENT);
+        Page.size(sizer, fields.first);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+
+        const writer = sizer.writer(bytes);
+        writer.setTable(0, Page.ALIGNMENT);
+        Page.write(writer, fields.first);
+        const vector1 = writer.setVector(1, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector1, i);
+        }
+
+        return writer.bytes();
+    }
+
+    first(): Page {
+        return new Page(this._reader, this._reader.rootOffset(0));
+    }
+
+    pages(): PageVector {
+        return new PageVector(this._reader, this._reader.rootOffset(1));
+    }
+}
+
+/** The fields of a `SmallBatch`, to write */
+export interface SmallBatchFields {
+    first: PageFields;
+    pages: readonly PageFields[];
 }

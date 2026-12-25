@@ -149,6 +149,9 @@ public sealed partial class TableBuilder
         /// <inheritdoc cref="TableBuilder.SetVector(ReadOnlySpan{NestedTable})"/>
         public void SetVector(params ReadOnlySpan<NestedTable> items) => _builder.SetVector(items);
 
+        /// <inheritdoc cref="TableBuilder.SetVector(ReadOnlySpan{NestedTable}, int)"/>
+        public void SetVector(ReadOnlySpan<NestedTable> items, int alignment) => _builder.SetVector(items, alignment);
+
         /// <inheritdoc cref="TableBuilder.SetVector(int, int, Action{Item, int})"/>
         public void SetVector(int count, int fields, Action<Item, int> fill) =>
             _builder.SetVector(count, fields, fill);

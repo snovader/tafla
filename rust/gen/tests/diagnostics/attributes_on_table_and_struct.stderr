@@ -1,10 +1,10 @@
-error: only messages have attributes
+error: a table can't have the attribute `sized`
  --> attributes_on_table_and_struct.tafla:1:13
   |
 1 | table Pair (sized) {
-  |             ^^^^^
+  |             ^^^^^ a table has no header and takes only `offset_type`
 
-error: only messages have attributes
+error: structs have no attributes
  --> attributes_on_table_and_struct.tafla:6:16
   |
 6 | struct Sample (version: 1, sized) {

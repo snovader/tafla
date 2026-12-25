@@ -14,13 +14,16 @@
 
 use std::ops::Range;
 
-use crate::model::{Definition, FieldType, Kind, NESTED_OFFSET_SIZE, OffsetType, Schema};
+use crate::model::{Definition, FieldType, Kind, Schema};
 
 /// The byte length of each nested table whose fields' sizes the schema
 /// fixes, which generated code may write whole: its offsets and its fields
 pub struct FixedSizes {
     /// By each definition's index, and `None` for every other definition
     tables: Vec<Option<usize>>,
+    /// Sizing a table that contains a variable-length child with its own
+    /// offset type can fail before the root's length is known.
+    checks_lengths: Vec<bool>,
 }
 
 impl FixedSizes {
@@ -33,7 +36,18 @@ impl FixedSizes {
             fixed_table_size(schema, index, max, &mut tables, &mut visited);
         }
 
-        Self { tables }
+        let checks_lengths =
+            schema.containing(|index, _| schema.changes_offsets(index) && tables[index].is_none());
+        Self {
+            tables,
+            checks_lengths,
+        }
+    }
+
+    /// Whether this definition or a nested table needs a separate size
+    /// check. A fixed-size child has already been checked when laid out.
+    pub fn checks_lengths(&self, index: usize) -> bool {
+        self.checks_lengths[index]
     }
 
     /// The byte length of the table at `index`, when its fields' sizes are
@@ -78,7 +92,7 @@ impl FixedSizes {
             .iter()
             .map(|definition| match definition.kind {
                 Kind::Message(_) => whole(definition, self.prefix(schema, definition)?),
-                Kind::Table | Kind::Struct(_) => None,
+                Kind::Table(_) | Kind::Struct(_) => None,
             })
             .collect()
     }
@@ -126,7 +140,7 @@ impl FixedPrefix {
                 layout.offset_type.size(),
                 layout.offset_type.max_value(),
             ),
-            Kind::Table => (0, NESTED_OFFSET_SIZE, OffsetType::Uint32.max_value()),
+            Kind::Table(offsets) => (0, offsets.size(), offsets.max_value()),
             Kind::Struct(_) => return None,
         };
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -239,8 +253,8 @@ impl FixedPrefix {
     }
 
     /// The byte length of a table of only fields of fixed size
-    fn table_length(&self) -> Option<usize> {
-        self.length.filter(|_| !self.string)
+    fn table_length(&self, max: usize) -> Option<usize> {
+        self.whole(max).filter(|_| !self.string)
     }
 }
 
@@ -261,13 +275,12 @@ fn fixed_table_size(
 
     let definition = schema.definition(index);
     let size = match definition.kind {
-        Kind::Table => FixedPrefix::lay_out(definition, |field_type| {
+        Kind::Table(_) => FixedPrefix::lay_out(definition, |field_type| {
             fixed_field_size(schema, field_type, |nested| {
                 fixed_table_size(schema, nested, max, sizes, visited)
             })
         })
-        .and_then(|prefix| prefix.table_length())
-        .filter(|&size| size <= max),
+        .and_then(|prefix| prefix.table_length(max)),
         Kind::Message(_) | Kind::Struct(_) => None,
     };
 
@@ -330,37 +343,43 @@ mod tests {
     }
 
     #[test]
-    fn tables_longer_than_a_usize_holds_have_no_fixed_size() {
+    fn fixed_tables_must_fit_their_own_offsets_even_with_a_wider_parent() {
+        let schema = crate::parse(
+            "table Child (offset_type: uint8) { a: Block; b: Block; c: Block; d: Block; }
+             table Parent { child: Child; }
+             struct Block { a: uint64; b: uint64; c: uint64; d: uint64;
+                            e: uint64; f: uint64; g: uint64; h: uint64; }",
+        )
+        .unwrap();
+        let fixed = FixedSizes::new(&schema, usize::MAX);
+        assert!(fixed.table(index_of(&schema, "Child")).is_none());
+        assert!(fixed.table(index_of(&schema, "Parent")).is_none());
+    }
+
+    #[test]
+    fn tables_longer_than_their_offsets_address_have_no_fixed_size() {
         // Tables nest at most 64 deep, `Top` among them, which is deep enough
-        // to overflow a 64-bit `usize`, at any maximum
+        // to overflow both 32-bit offsets and a 64-bit `usize`.
         let schema = tables_in_pairs(62, 1);
         let fixed = FixedSizes::new(&schema, usize::MAX);
 
         for index in 0..=62 {
-            let expected = usize::try_from(length_in_pairs(index)).ok();
+            let expected = u32::try_from(length_in_pairs(index))
+                .ok()
+                .map(|size| size as usize);
             let table = index_of(&schema, &format!("T{index}"));
             assert_eq!(fixed.table(table), expected, "T{index}");
         }
-        assert!(fixed.table(index_of(&schema, "T62")).is_none());
     }
 
     #[test]
     fn fields_that_end_beyond_a_usize_have_no_positions() {
-        // The longest table that a `usize` holds, twice
-        let last = (0..63)
-            .take_while(|&index| usize::try_from(length_in_pairs(index)).is_ok())
-            .last()
-            .unwrap();
-        let schema = tables_in_pairs(last, 2);
-        let fixed = FixedSizes::new(&schema, usize::MAX);
+        let schema = tables_in_pairs(0, 2);
         let top = schema.definition(index_of(&schema, "Top"));
 
-        assert!(
-            fixed
-                .table(index_of(&schema, &format!("T{last}")))
-                .is_some()
-        );
-        assert!(fixed.prefix(&schema, top).is_none());
+        // Exercise the arithmetic independently of a child's offset limit.
+        let prefix = FixedPrefix::lay_out(top, |_| Some(usize::MAX / 2));
+        assert!(prefix.is_none());
     }
 
     #[test]

@@ -74,8 +74,9 @@ then the fields in the order they were set:
   offset type, `.uint8`, `.uint16` or `.uint32`, whose offset size is 1, 2 or
   4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
   `TableLayout.default` has no header and `uint32` offsets.
-- Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `setStruct()` writes from their bytes and `struct(at:size:)` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -93,6 +94,10 @@ then the fields in the order they were set:
   from two ends without reading the others. An item without a header and with
   its parent's offset type is read in place, from the bytes that
   `Vector.itemInPlace(at:)` returns, which run on to the end of its parent's.
+  `Vector.item(at:offsetType:)` chooses between these bytes and
+  `item(at:)`'s for a headerless item with another offset type.
+  `setVector(pages, alignment: .eight)` aligns each item to 8 from the
+  table's start. By default items follow each other without padding.
 - A vector of strings is a vector whose items are the strings' UTF-8, one
   after another, without a count or padding of their own, so
   `StringVector`'s subscript finds any string from two ends without reading
@@ -220,8 +225,9 @@ try list.setVector(count: readings.count, fields: 2) { index, item throws(BuildE
 The item counts the table's own fields and length, as a builder of it would,
 so its setters throw as that builder's would. A table recorded in place has no
 header and its parent's offset type, and is padded as `setTable(_:alignment:)`
-pads a builder, to the largest alignment of its arrays and nested tables. A
-vector's items aren't padded. An item can't be copied, so it can't outlive its
+pads a builder, to the largest alignment of its arrays and nested tables.
+Items set through the closure follow one another without padding.
+An item can't be copied, so it can't outlive its
 closure, and Swift's exclusive access to the builder keeps the closure from
 using the builder itself. Whatever the closure throws is passed on, and the
 builder is left as it was, as it is when the errors below are thrown.

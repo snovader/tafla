@@ -355,11 +355,9 @@ public struct TableBuilder: Sendable {
     }
 
     /// Embeds a table, from its builder or its bytes, without a length
-    /// prefix. Readers find its fields with
-    /// `TableReader.fieldOffset(_:inTableAt:)` from the field's position,
-    /// which reads offsets of the parent's offset type, so the table should
-    /// have no header and the parent's offset type: that's
-    /// ``TableLayout/default`` in a parent of `uint32` offsets.
+    /// prefix. Read a headerless table of the same offset type in place with
+    /// `TableReader.fieldOffset(_:inTableAt:)`. For another layout, give a
+    /// new reader the bytes from the field's position to the parent's end.
     ///
     /// A builder must have all its fields set, and is written straight into
     /// this table, in its own layout. The table's arrays are aligned from its
@@ -402,6 +400,13 @@ public struct TableBuilder: Sendable {
     /// Throws ``BuildError/incomplete(set:fields:)`` if a builder has fields
     /// left to set, or as ``setInt8(_:)`` does.
     public mutating func setVector(_ items: [NestedTable]) throws(BuildError) {
+        try setVector(items, alignment: .one)
+    }
+
+    /// Writes a vector as ``setVector(_:)`` does, with each item at a
+    /// multiple of `alignment` from the start of this table. Padding before
+    /// the next item is included in each end except the last.
+    public mutating func setVector(_ items: [NestedTable], alignment: Alignment) throws(BuildError) {
         try checkRoom()
         var deepest = 0
         for item in items {
@@ -409,10 +414,10 @@ public struct TableBuilder: Sendable {
             deepest = max(deepest, item.depth)
         }
         guard fits(nesting: deepest) else {
-            return try setWritten(items)
+            return try setWritten(items, alignment: alignment)
         }
 
-        try add(.vector(items))
+        try add(.vector(items, alignment: alignment))
         depth = depth(nesting: deepest)
     }
 
@@ -638,7 +643,7 @@ public struct TableBuilder: Sendable {
     /// Nests a vector whose items don't all fit, with those that don't as
     /// their bytes
     @inline(never)
-    mutating func setWritten(_ items: [NestedTable]) throws(BuildError) {
+    mutating func setWritten(_ items: [NestedTable], alignment: Alignment) throws(BuildError) {
         var items = items
         var deepest = 0
         for index in items.indices {
@@ -648,7 +653,7 @@ public struct TableBuilder: Sendable {
             deepest = max(deepest, items[index].depth)
         }
 
-        try add(.vector(items))
+        try add(.vector(items, alignment: alignment))
         depth = depth(nesting: deepest)
     }
 

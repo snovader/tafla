@@ -6,12 +6,16 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "common/build.hpp"
+#include "common/cases.hpp"
 #include "common/given_bytes.hpp"
 #include "layouts_messages.hpp"
 #include "message_properties.hpp"
@@ -33,7 +37,7 @@ TEST(GeneratedLayouts, EveryLayoutOfShortOffsetsIsWrittenUpToItsLimitAndFailsPas
     LayoutsMessages::for_each([]<class M>() {
         using Fields = typename M::Fields;
         constexpr auto layout = M::Reader::LAYOUT;
-        if constexpr (layout.offset_type() != OffsetType::uint32) {
+        if constexpr (layout.offset_type() != OffsetType::uint32 && requires(Fields fields) { fields.values; }) {
             SCOPED_TRACE(M::kName);
             const std::size_t max = max_value(layout.offset_type());
             const auto empty = Fields{}.serialize().size();
@@ -66,6 +70,47 @@ TEST(GeneratedLayouts, EveryLayoutOfShortOffsetsIsWrittenUpToItsLimitAndFailsPas
             }
         }
     });
+}
+
+TEST(GeneratedLayouts, AlignsRecursivePagesAndBoundsOnlyTheItemsOfAnotherOffsetType) {
+    const std::array values{1.5};
+    const std::array nested_values{-2.0};
+    const std::span<const layouts::PageFields> empty;
+    const std::array children{layouts::PageFields{.values = nested_values, .label = "bc", .children = empty}};
+    const std::array pages{layouts::PageFields{.values = values, .label = "a", .children = empty},
+                           layouts::PageFields{.label = "", .children = children}};
+    const layouts::BatchFields fields{.tag = 7, .pages = pages, .tail = 9};
+    auto bytes = fields.serialize().to_vector();
+    ASSERT_EQ(bytes, read_file(conformance_directory() / "valid/aligned-pages.bin"));
+    EXPECT_EQ(layouts::Batch(bytes).pages().get(1).children()->get(0).values().to_vector(), std::vector<double>{-2.0});
+
+    bytes = read_file(conformance_directory() / "invalid/aligned-page-cut-short.bin");
+    for (auto way : kWays) {
+        const auto cut = items_of(layouts::Batch(bytes).pages(), way);
+        EXPECT_THROW(static_cast<void>(cut.front().values()), DecodeError);
+    }
+
+    const layouts::SmallBatchFields small{.first = {}, .pages = std::span(pages).first(1)};
+    auto packed = small.serialize().to_vector();
+    packed[packed[1] + 1U] = 10;
+    for (auto way : kWays) {
+        const auto cut = items_of(layouts::SmallBatch(packed).pages(), way);
+        EXPECT_EQ(cut.front().values().to_vector(), std::vector<double>{1.5});
+    }
+}
+
+TEST(GeneratedLayouts, PaddingBelongsToTheParentAndDoesNotCountAgainstThePageLimit) {
+    std::string label(246, 'a');
+    std::array pages{layouts::PageFields{.label = label}, layouts::PageFields{}};
+    const layouts::BatchFields fields{.pages = pages};
+    EXPECT_EQ(fields.serialize().size(), 281U);
+    label.push_back('b');
+    pages[0].label = label;
+    EXPECT_THROW(static_cast<void>(fields.serialize()), BuildError);
+    const layouts::SmallBatchFields small{.first = {}, .pages = pages};
+    label.pop_back();
+    pages[0].label = label;
+    EXPECT_THROW(static_cast<void>(small.serialize()), BuildError);
 }
 
 }  // namespace

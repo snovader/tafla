@@ -8,7 +8,7 @@ namespace tafla::test {
 namespace {
 
 void add_nested(const Table& table, TableSizer& sizer) {
-    const auto parent = sizer.start_table(table.fields.size());
+    const auto parent = sizer.start_table(table.fields.size(), table.layout.offset_type);
     for (const auto& field : table.fields) {
         add_field(field, sizer);
     }
@@ -17,7 +17,7 @@ void add_nested(const Table& table, TableSizer& sizer) {
 
 template <bool Checked>
 void write_nested(const Table& table, BasicTableWriter<Checked>& writer) {
-    const auto parent = writer.start_table(table.fields.size());
+    const auto parent = writer.start_table(table.fields.size(), table.layout.offset_type);
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
         write_field(table.fields[index], writer, index);
     }
@@ -41,6 +41,7 @@ Field field_in_place(const Field& field, const Layout& layout) {
 
     if (const auto* vector = std::get_if<VectorField>(&field.value)) {
         VectorField items;
+        items.alignment = vector->alignment;
         for (const auto& item : vector->items) {
             items.items.push_back(in_place(item, layout));
         }
@@ -196,6 +197,7 @@ void add_field(const Field& field, TableSizer& sizer) {
                 static_assert(std::is_same_v<T, VectorField>);
                 sizer.add_vector(value.items.size());
                 for (const auto& item : value.items) {
+                    sizer.add_item_padding(value.alignment);
                     add_nested(item.table, sizer);
                 }
             }
@@ -272,10 +274,10 @@ void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::siz
                 write_nested(value.nested.table, writer);
             } else {
                 static_assert(std::is_same_v<T, VectorField>);
-                const auto vector = writer.set_vector(index, value.items.size());
+                const auto vector = writer.set_vector(index, value.items.size(), value.alignment);
                 for (std::size_t item = 0; item < value.items.size(); ++item) {
                     write_nested(value.items[item].table, writer);
-                    writer.set_item_end(vector, item);
+                    writer.set_item_end(vector, item, value.alignment);
                 }
             }
         },

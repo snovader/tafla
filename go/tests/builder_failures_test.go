@@ -128,11 +128,12 @@ func withOffsetType(field tables.Field, offsetType tafla.OffsetType) tables.Fiel
 		value.Nested = nested(value.Nested)
 		return value
 	case tables.Vector:
-		items := make(tables.Vector, len(value))
-		for index, item := range value {
+		items := make([]tables.Nested, len(value.Items))
+		for index, item := range value.Items {
 			items[index] = nested(item)
 		}
-		return items
+		value.Items = items
+		return value
 	default:
 		return field
 	}
@@ -255,10 +256,10 @@ func (s setter) inPlaceSetter(field tables.Field) func(on tables.Target) error {
 			}
 		}
 	case tables.Vector:
-		if s.vectorInPlace(value) {
+		if value.Alignment == 0 && s.vectorInPlace(value.Items) {
 			return func(on tables.Target) error {
-				return on.SetVectorFunc(len(value), len(value[0].Table.Fields), func(index int, item tafla.Item) error {
-					return s.fill(item, value[index].Table.Fields)
+				return on.SetVectorFunc(len(value.Items), len(value.Items[0].Table.Fields), func(index int, item tafla.Item) error {
+					return s.fill(item, value.Items[index].Table.Fields)
 				})
 			}
 		}
@@ -275,7 +276,7 @@ func (s setter) recordsInPlace(nested tables.Nested) bool {
 
 // vectorInPlace returns whether every item is recorded in place, and they
 // hold as many fields, as SetVectorFunc records them
-func (s setter) vectorInPlace(vector tables.Vector) bool {
+func (s setter) vectorInPlace(vector []tables.Nested) bool {
 	if len(vector) == 0 {
 		return false
 	}
@@ -452,7 +453,7 @@ func drawRecordedInPlace(t *rapid.T, offsetType tafla.OffsetType) tables.Field {
 
 	if rapid.Bool().Draw(t, "failing vector") {
 		items := rapid.SliceOfN(rapid.Custom(nested), 1, 3).Draw(t, "failing items")
-		return fieldRecordedInPlace(tables.Vector(items))
+		return fieldRecordedInPlace(tables.Vector{Items: items})
 	}
 
 	return tables.TableField{Nested: nested(t)}

@@ -361,7 +361,7 @@ func TestPadsAStructArrayANestedTableAndAVectorAsTableBuilderCountsTheirPadding(
 				Items: [][]tables.Field{{tables.Uint16(4), tables.Float64(5)}},
 			},
 			tables.TableField{Nested: nested(tables.Float64Array{6})},
-			tables.Vector{nested(tables.String("🦀"))},
+			tables.Vector{Items: []tables.Nested{nested(tables.String("🦀"))}},
 		},
 	}
 
@@ -402,7 +402,7 @@ func TestNamesTheLastRootFieldAndTheWholeLengthOfATableTooLong(t *testing.T) {
 	}
 	table := tables.Table{
 		Layout: tables.Headerless(tafla.Uint8),
-		Fields: []tables.Field{tables.Uint8(1), tables.Vector{item, item, item}, tables.Uint8(2)},
+		Fields: []tables.Field{tables.Uint8(1), tables.Vector{Items: []tables.Nested{item, item, item}}, tables.Uint8(2)},
 	}
 
 	sized := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 315, OffsetType: tafla.Uint8}
@@ -657,7 +657,7 @@ func TestWritesTablesWhoseFixedFieldsTheCallerLaysOutAsTableBuilderDoes(t *testi
 			fixed.Layout, fixed.Version = tables.Headerless(table.Layout.OffsetType), 0
 			nested := tables.Nested{From: tables.FromBuilder, Table: fixed}
 			items := slices.Repeat([]tables.Nested{nested}, rapid.IntRange(0, 4).Draw(t, "items"))
-			table.Fields = slices.Concat([]tables.Field{tables.TableField{Nested: nested}, tables.Vector(items)}, table.Fields)
+			table.Fields = slices.Concat([]tables.Field{tables.TableField{Nested: nested}, tables.Vector{Items: items}}, table.Fields)
 		}
 		built, err := table.Bytes()
 		if err != nil {

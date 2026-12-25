@@ -95,6 +95,21 @@ public readonly ref struct Vector
     /// </summary>
     public VectorItems ItemsInPlace() => new(this, inPlace: true);
 
+    /// <summary>
+    /// Returns the bytes of a headerless table of <paramref name="offsetType"/>. Tables of the
+    /// parent's offset type read in place. Other tables read only within the item's end.
+    /// </summary>
+    /// <exception cref="DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The vector has no item at the index.</exception>
+    public ReadOnlySpan<byte> GetTable(int index, OffsetType offsetType)
+    {
+        var (start, end) = Bounds(index);
+        return Item(start, end, inPlace: _offsetType == offsetType);
+    }
+
+    /// <summary>Returns each item's bytes as <see cref="GetTable"/> does, in order.</summary>
+    public VectorItems Tables(OffsetType offsetType) => new(this, inPlace: _offsetType == offsetType);
+
     /// <summary>Returns where item <paramref name="index"/> starts and ends, from the vector's position.</summary>
     internal (long Start, long End) Bounds(int index)
     {

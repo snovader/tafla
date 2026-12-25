@@ -376,8 +376,8 @@ TEST(ConformancePresence, ReadsEveryValidTable) {
 /// `TableWriter`
 TEST(ConformancePresence, RebuildsEveryValidTableByteForByte) {
     for (const auto& test_case : valid_cases(presence_suite(), presence_directory())) {
-        const auto table = nested_in_place(test_case.table);
-        EXPECT_EQ(to_bytes(test_case.table).to_vector(), test_case.bytes) << test_case.name;
+        const auto& table = test_case.table;
+        EXPECT_EQ(to_bytes(table).to_vector(), test_case.bytes) << test_case.name;
         EXPECT_EQ(to_bytes_in_place(table).to_vector(), test_case.bytes) << test_case.name;
         EXPECT_EQ(write(table).to_vector(), test_case.bytes) << test_case.name;
     }

@@ -51,8 +51,8 @@ impl Shape {
 
 /// The header and offset type of a table. A format creates its layout once
 /// and passes it to both the ``TableBuilder`` that writes the table and the
-/// ``TableReader`` that reads it, so that the two can't disagree. Nested tables
-/// use ``TableLayout.DEFAULT``.
+/// ``TableReader`` that reads it, so that the two can't disagree. A nested table
+/// can have its own offset type.
 ///
 /// - ``sized``: whether the header starts with the table's total byte length.
 /// - ``version``: the version that the header holds, after the length when

@@ -13,9 +13,8 @@ pub struct Schema {
     /// In declaration order, apart from the definitions, none of which they
     /// depend on, so the generators declare them first
     pub enums: Vec<Enum>,
-    /// Whether a vector or an array of structs holds each definition, by its
-    /// index, found once rather than by a search of every field per definition
-    items: Vec<bool>,
+    /// How each table or struct is nested, by its index
+    nesting: Vec<Nesting>,
     /// The alignment of each message and table, by its index, and 1 for each
     /// struct, whose layout has its alignment
     table_alignments: Vec<u8>,
@@ -58,8 +57,9 @@ pub struct EnumValue {
 pub enum Kind {
     /// A table that's sent on its own: it's read from bytes, with its layout
     Message(Layout),
-    /// A table nested in a message or another table
-    Table,
+    /// A table nested in a message or another table. It has no header and
+    /// declares its own offset type, whichever parent holds it.
+    Table(OffsetType),
     /// Scalars at fixed offsets, without a header or padding, read and
     /// written on their own, as a field of a table or in an array
     Struct(StructLayout),
@@ -85,6 +85,16 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// A table has offsets of its own type, without header slots.
+    pub const fn nested(offset_type: OffsetType) -> Self {
+        Self {
+            sized: false,
+            version: None,
+            since: None,
+            offset_type,
+        }
+    }
+
     /// Whether a reader can use the default layout, with no header and
     /// 32-bit offsets
     pub fn is_default(&self) -> bool {
@@ -112,11 +122,7 @@ impl Layout {
     }
 }
 
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type
-pub const NESTED_OFFSET_SIZE: usize = OffsetType::Uint32.size();
-
-/// The offset type of a message, which its `offset_type` attribute names
+/// The offset type of a message or table, which its `offset_type` attribute names
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OffsetType {
     Uint8,
@@ -173,6 +179,8 @@ pub struct Field {
     /// Whether a writer may leave the field out, with an offset of 0, which
     /// its reader checks for
     pub optional: bool,
+    /// Whether the writer aligns the items of this vector of tables
+    pub aligned: bool,
     /// The version of its message, or the revision of its table, that added
     /// the field: a reader finds it missing from a table written before
     pub since: Option<u32>,
@@ -354,36 +362,102 @@ impl Scalar {
     }
 }
 
+/// A table can be an item of vectors with the same offset type, a
+/// different one, or both. Only in the last case does the generated view
+/// need to choose the bounds at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemBounds {
+    InPlace,
+    Bounded,
+    ByOffsetType,
+}
+
+#[derive(Clone, Default, Debug)]
+struct Nesting {
+    /// A struct held by an array needs a view of its items.
+    in_array: bool,
+    /// Counts both table fields and vectors.
+    different_offsets: bool,
+    /// Only vectors have item ends to bound a read by.
+    bounds: Option<ItemBounds>,
+    /// The common offset type of the vectors that hold this table, if any.
+    vector_offset_type: Option<OffsetType>,
+}
+
+impl Nesting {
+    fn add_vector(&mut self, offset_type: OffsetType, different_offsets: bool) {
+        if self.bounds.is_none() {
+            self.vector_offset_type = Some(offset_type);
+        } else if self.vector_offset_type != Some(offset_type) {
+            self.vector_offset_type = None;
+        }
+
+        // Two different parent widths can both require bounded reads.
+        let bounds = if different_offsets {
+            ItemBounds::Bounded
+        } else {
+            ItemBounds::InPlace
+        };
+        self.bounds = Some(match self.bounds {
+            Some(previous) if previous != bounds => ItemBounds::ByOffsetType,
+            _ => bounds,
+        });
+    }
+}
+
 impl Schema {
     /// The schema of checked definitions, whose fields' indices are their
     /// positions in `definitions`. It finds what the generators ask of each
     /// definition once, so that generating code takes time in proportion to
     /// the schema.
     pub fn new(definitions: Vec<Definition>, enums: Vec<Enum>) -> Self {
-        let mut items = vec![false; definitions.len()];
-        for field in definitions.iter().flat_map(|definition| &definition.fields) {
-            if let FieldType::Vector(item) | FieldType::StructArray(item) = field.field_type {
-                items[item] = true;
+        let mut nesting = vec![Nesting::default(); definitions.len()];
+
+        for parent in &definitions {
+            for field in &parent.fields {
+                match field.field_type {
+                    FieldType::StructArray(index) => nesting[index].in_array = true,
+                    FieldType::Table(index) | FieldType::Vector(index) => {
+                        let different = parent.offset_type() != definitions[index].offset_type();
+                        let usage = &mut nesting[index];
+                        usage.different_offsets |= different;
+
+                        if matches!(field.field_type, FieldType::Vector(_)) {
+                            usage.add_vector(parent.offset_type(), different);
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
 
-        let mut alignments = vec![None; definitions.len()];
-        let table_alignments = (0..definitions.len())
-            .map(|index| {
-                if definitions[index].is_struct() {
-                    1
-                } else {
-                    alignment_within(&definitions, index, &mut alignments)
-                }
-            })
-            .collect();
-
+        let table_alignments = table_alignments(&definitions);
         Self {
             definitions,
             enums,
-            items,
+            nesting,
             table_alignments,
         }
+    }
+
+    /// Whether a table has a parent whose offset type differs from its own
+    pub fn changes_offsets(&self, index: usize) -> bool {
+        self.nesting[index].different_offsets
+    }
+
+    /// The offset type for the count and ends, if every vector of this
+    /// table has the same one
+    pub(crate) fn vector_offset_type(&self, index: usize) -> Option<OffsetType> {
+        self.nesting[index].vector_offset_type
+    }
+
+    /// How far a reader of a vector's item may read
+    ///
+    /// # Panics
+    ///
+    /// If the table isn't an item of a vector.
+    pub fn item_bounds(&self, index: usize) -> ItemBounds {
+        self.nesting[index].bounds.expect("an item of a vector")
     }
 
     pub fn definition(&self, index: usize) -> &Definition {
@@ -397,7 +471,38 @@ impl Schema {
     /// Whether a vector or an array of structs holds the definition at
     /// `index`, so that the generators write a view of its items
     pub fn is_item(&self, index: usize) -> bool {
-        self.items[index]
+        let nested = &self.nesting[index];
+        nested.in_array || nested.bounds.is_some()
+    }
+
+    /// The definitions selected by `matches` and every definition that
+    /// contains one, directly or through nested tables or vectors. Traverse
+    /// each edge once, even for recursive vectors.
+    pub(crate) fn containing(&self, matches: impl Fn(usize, &Definition) -> bool) -> Vec<bool> {
+        let mut found = vec![false; self.definitions.len()];
+        let mut pending = Vec::new();
+        for (index, definition) in self.definitions.iter().enumerate() {
+            if matches(index, definition) {
+                pending.push(index);
+            }
+        }
+        if pending.is_empty() {
+            return found;
+        }
+
+        let mut parents = vec![Vec::new(); self.definitions.len()];
+        for (index, definition) in self.definitions.iter().enumerate() {
+            for table in definition.held_tables() {
+                parents[table].push(index);
+            }
+        }
+        while let Some(index) = pending.pop() {
+            if !found[index] {
+                found[index] = true;
+                pending.extend(&parents[index]);
+            }
+        }
+        found
     }
 
     /// The scalars of a struct in order, those of the structs in it in their
@@ -437,44 +542,61 @@ impl Schema {
         }
     }
 
-    /// The alignment that a parent pads the nested table at `index` to, so
-    /// that its arrays are aligned from the parent's start too: the largest
-    /// alignment of its arrays, of scalars and of structs, and of the tables
-    /// nested in it, or 1 if it has none. A vector's items aren't padded, so
-    /// they don't count.
+    /// The largest alignment of the table's arrays and its aligned
+    /// children, even optional ones, or 1 if it has none
     pub fn table_alignment(&self, index: usize) -> u8 {
         self.table_alignments[index]
     }
+
+    /// The alignment of the items of a vector of tables, when it needs padding
+    pub fn item_alignment(&self, field: &Field) -> Option<u8> {
+        if let FieldType::Vector(index) = field.field_type
+            && field.aligned
+            && self.table_alignment(index) > 1
+        {
+            Some(self.table_alignment(index))
+        } else {
+            None
+        }
+    }
 }
 
-/// The alignment of the message or table at `index`, as
-/// [`Schema::table_alignment()`] describes it, with those of the tables
-/// nested in it by index in `alignments` once they're known, since a table
-/// may nest another in many fields, and that one the next, and so on
-fn alignment_within(definitions: &[Definition], index: usize, alignments: &mut [Option<u8>]) -> u8 {
-    if let Some(alignment) = alignments[index] {
-        return alignment;
+/// A table inherits the alignment of tables nested in it and of items of
+/// aligned vectors. Vectors can be recursive. Propagate each increase back
+/// to the parents, at most three times per edge (2, 4 and 8).
+fn table_alignments(definitions: &[Definition]) -> Vec<u8> {
+    let mut parents = vec![Vec::new(); definitions.len()];
+    let mut alignments = vec![1; definitions.len()];
+    let mut pending = Vec::new();
+
+    for (index, definition) in definitions.iter().enumerate() {
+        let mut largest = 1;
+        for field in &definition.fields {
+            match field.field_type {
+                FieldType::Array(scalar) => largest = largest.max(scalar.size()),
+                FieldType::StructArray(item) => {
+                    largest = largest.max(definitions[item].struct_layout().alignment);
+                }
+                FieldType::Table(child) => parents[child].push(index),
+                FieldType::Vector(child) if field.aligned => parents[child].push(index),
+                _ => {}
+            }
+        }
+        if largest > 1 {
+            alignments[index] = largest;
+            pending.push(index);
+        }
     }
 
-    let mut largest = 1;
-    for field in &definitions[index].fields {
-        let alignment = match field.field_type {
-            FieldType::Array(scalar) => scalar.size(),
-            FieldType::StructArray(item) => definitions[item].struct_layout().alignment,
-            // Tables nest in place only acyclically and at most 64 deep,
-            // which the checker ensures, so this ends soon
-            FieldType::Table(nested) => alignment_within(definitions, nested, alignments),
-            FieldType::Scalar(_)
-            | FieldType::String
-            | FieldType::StringVector
-            | FieldType::Struct(_)
-            | FieldType::Vector(_) => 1,
-        };
-        largest = largest.max(alignment);
+    while let Some(child) = pending.pop() {
+        for &parent in &parents[child] {
+            if alignments[parent] < alignments[child] {
+                alignments[parent] = alignments[child];
+                pending.push(parent);
+            }
+        }
     }
-
-    alignments[index] = Some(largest);
-    largest
+    alignments
 }
 
 impl Definition {
@@ -531,8 +653,8 @@ impl Definition {
             Kind::Message(layout) => Added::Revision {
                 end: layout.header_size() + (index + 1) * layout.offset_type.size(),
             },
-            Kind::Table => Added::Revision {
-                end: (index + 1) * NESTED_OFFSET_SIZE,
+            Kind::Table(offset_type) => Added::Revision {
+                end: (index + 1) * offset_type.size(),
             },
             Kind::Struct(_) => unreachable!("the checker gives a struct's fields no `since`"),
         }
@@ -541,8 +663,25 @@ impl Definition {
     pub const fn layout(&self) -> Option<Layout> {
         match self.kind {
             Kind::Message(layout) => Some(layout),
-            Kind::Table | Kind::Struct(_) => None,
+            Kind::Table(_) | Kind::Struct(_) => None,
         }
+    }
+
+    /// The offset type of a message or table
+    ///
+    /// # Panics
+    ///
+    /// If this is a struct.
+    pub const fn offset_type(&self) -> OffsetType {
+        match self.kind {
+            Kind::Message(layout) => layout.offset_type,
+            Kind::Table(offset_type) => offset_type,
+            Kind::Struct(_) => panic!("a struct has no offsets"),
+        }
+    }
+
+    pub const fn is_table(&self) -> bool {
+        matches!(self.kind, Kind::Table(_))
     }
 
     pub const fn is_struct(&self) -> bool {
@@ -557,7 +696,7 @@ impl Definition {
     pub fn struct_layout(&self) -> StructLayout {
         match self.kind {
             Kind::Struct(layout) => layout,
-            Kind::Message(_) | Kind::Table => unreachable!("only structs have a struct layout"),
+            Kind::Message(_) | Kind::Table(_) => unreachable!("only structs have a struct layout"),
         }
     }
 }
@@ -658,6 +797,7 @@ mod tests {
             docs: Vec::new(),
             field_type: FieldType::Scalar(Scalar::Int32),
             optional,
+            aligned: false,
             since,
             default: None,
             enumeration: None,
@@ -697,7 +837,7 @@ mod tests {
         );
         assert_eq!(definition.presence(3), Presence::default());
 
-        let definition = with_fourth(Kind::Table, field(false, None));
+        let definition = with_fourth(Kind::Table(OffsetType::Uint32), field(false, None));
         assert_eq!(definition.presence(0), Presence::default());
     }
 
@@ -710,7 +850,7 @@ mod tests {
         for kind in [
             message(false, None, OffsetType::Uint8),
             message(true, Some(2), OffsetType::Uint16),
-            Kind::Table,
+            Kind::Table(OffsetType::Uint32),
         ] {
             assert_eq!(
                 with_fourth(kind, field(true, None)).presence(3),
@@ -778,26 +918,77 @@ mod tests {
         }
     }
 
-    /// A nested table has no header, and `uint32` offsets from its start
+    /// A nested table's offsets start at its first byte, each of its own
+    /// offset type, whichever parent holds it.
     #[test]
     fn a_nested_table_finds_a_later_field_by_its_offsets_end() {
-        for optional in [false, true] {
-            let presence = with_fourth(Kind::Table, field(optional, Some(2))).presence(3);
+        for (offsets, end) in [
+            (OffsetType::Uint8, 4),
+            (OffsetType::Uint16, 8),
+            (OffsetType::Uint32, 16),
+        ] {
+            for optional in [false, true] {
+                let table = with_fourth(Kind::Table(offsets), field(optional, Some(2)));
+                assert_eq!(
+                    table.presence(3),
+                    Presence {
+                        added: Some(Added::Revision { end }),
+                        checks_offset: true,
+                    },
+                    "{offsets:?}, optional: {optional}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_items_can_have_one_or_several_vector_offset_types() {
+        let schema = crate::parse(
+            "table Shared (offset_type: uint8) { id: uint32; }
+             table Single (offset_type: uint8) { id: uint32; }
+             message Narrow (offset_type: uint16) { left: [Shared]; right: [Single]; }
+             message Wide { items: [Shared]; first: Single; }
+             message Another (offset_type: uint16) { left: [Shared]; right: [Single]; }",
+        )
+        .unwrap();
+
+        // Both readers stop at each item's end. Only Single's vectors all
+        // use the same type for their ends. The field in Wide has no ends.
+        assert_eq!(schema.item_bounds(0), ItemBounds::Bounded);
+        assert_eq!(schema.item_bounds(1), ItemBounds::Bounded);
+        assert_eq!(schema.vector_offset_type(0), None);
+        assert_eq!(schema.vector_offset_type(1), Some(OffsetType::Uint16));
+    }
+
+    #[test]
+    fn an_optional_array_aligns_every_table_in_a_cycle_of_aligned_vectors() {
+        let schema = crate::parse(
+            "message Root { first: Branch; }
+             table Branch { children: [Node] (aligned); }
+             table Node { leaf: Leaf; }
+             table Leaf { branches: [Branch]? (aligned); values: [float64]?; }
+             message Packed { nodes: [Node]; }",
+        )
+        .unwrap();
+
+        for index in 0..4 {
             assert_eq!(
-                presence,
-                Presence {
-                    added: Some(Added::Revision { end: 16 }),
-                    checks_offset: true,
-                },
-                "optional: {optional}"
+                schema.table_alignment(index),
+                8,
+                "{}",
+                schema.definition(index).name
             );
         }
-
-        let second = Definition {
-            fields: vec![field(false, None), field(false, Some(2))],
-            ..with_fourth(Kind::Table, field(false, None))
-        };
-        assert_eq!(second.presence(1).added, Some(Added::Revision { end: 8 }));
+        assert_eq!(
+            schema.item_alignment(&schema.definition(1).fields[0]),
+            Some(8)
+        );
+        assert_eq!(
+            schema.item_alignment(&schema.definition(3).fields[0]),
+            Some(8)
+        );
+        assert_eq!(schema.table_alignment(4), 1);
+        assert_eq!(schema.item_alignment(&schema.definition(4).fields[0]), None);
     }
 
     #[test]
@@ -813,7 +1004,9 @@ mod tests {
         // A revision is found from the offsets, without a version
         let unversioned = message(true, None, OffsetType::Uint16);
         assert!(!with_fourth(unversioned, field(false, Some(2))).holds_version());
-        assert!(!with_fourth(Kind::Table, field(false, Some(2))).holds_version());
+        assert!(
+            !with_fourth(Kind::Table(OffsetType::Uint32), field(false, Some(2))).holds_version()
+        );
     }
 
     #[test]
@@ -837,6 +1030,5 @@ mod tests {
             assert_eq!(layout.header_slots(), slots, "{layout:?}");
             assert_eq!(layout.header_size(), size, "{layout:?}");
         }
-        assert_eq!(NESTED_OFFSET_SIZE, 4);
     }
 }

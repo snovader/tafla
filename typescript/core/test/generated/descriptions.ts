@@ -1,8 +1,10 @@
 import {
     toJsonNumber,
+    type Alignment,
     type FieldDescription,
     type JsonNumber,
     type LayoutDescription,
+    type OffsetType,
     type ScalarType,
     type TableDescription
 } from '../conformance/description.ts';
@@ -68,21 +70,29 @@ export function structArray(
 }
 
 /** A table nested from its builder at its default alignment, as generated code nests it */
-export function table(fields: FieldDescription[]): FieldDescription {
+export function table(
+    fields: FieldDescription[],
+    offsetType: OffsetType = 'uint32'
+): FieldDescription {
     return {
         type: 'table',
         from: 'builder',
-        table: { layout: DEFAULT_LAYOUT, fields }
+        table: { layout: { ...DEFAULT_LAYOUT, offsetType }, fields }
     };
 }
 
 /** A vector of tables from their builders, as generated code writes it */
-export function vector(items: FieldDescription[][]): FieldDescription {
+export function vector(
+    items: FieldDescription[][],
+    offsetType: OffsetType = 'uint32',
+    alignment?: Alignment
+): FieldDescription {
     return {
         type: 'vector',
+        alignment,
         items: items.map(fields => ({
             from: 'builder',
-            table: { layout: DEFAULT_LAYOUT, fields }
+            table: { layout: { ...DEFAULT_LAYOUT, offsetType }, fields }
         }))
     };
 }

@@ -115,10 +115,18 @@ public class FormatTests
                 {
                     Assert.Equal(Bytes.SlotBytes(vector.Items.Count, width), bytes[..width]);
 
-                    long end = (vector.Items.Count + 1) * width;
+                    int end = (vector.Items.Count + 1) * width;
                     for (var index = 0; index < vector.Items.Count; index++)
                     {
+                        int alignment = vector.Alignment;
+                        Assert.Equal(0, (field.Position + end) % alignment);
                         end += vector.Items[index].Table.Bytes().Length;
+                        if (index + 1 < vector.Items.Count)
+                        {
+                            int padding = (alignment - (field.Position + end) % alignment) % alignment;
+                            Assert.All(bytes[end..(end + padding)], value => Assert.Equal(0, value));
+                            end += padding;
+                        }
                         Assert.Equal(Bytes.SlotBytes(end, width), bytes[((index + 1) * width)..((index + 2) * width)]);
                     }
                 }
@@ -220,6 +228,7 @@ public class FormatTests
                     int end = position + (vector.Items.Count + 1) * width;
                     foreach (var item in vector.Items)
                     {
+                        end += (vector.Alignment - end % vector.Alignment) % vector.Alignment;
                         end += FindNested(bytes, end, item, found);
                     }
 
@@ -283,6 +292,15 @@ public class FormatTests
     private static int Padding(Field field, int end, int width)
     {
         int start = ValueOf(field) is { IsArray: true } ? end + width : end;
+        if (field is VectorField vector)
+        {
+            if (vector.Items.Count == 0)
+            {
+                return 0;
+            }
+            start += (vector.Items.Count + 1) * width;
+        }
+
         int alignment = AlignmentOf(field);
 
         return (alignment - start % alignment) % alignment;
@@ -297,6 +315,7 @@ public class FormatTests
         {
             _ when ValueOf(field) is { IsArray: true } value => value.Alignment,
             TableField { Alignment: { } alignment } => alignment,
+            VectorField vector => vector.Alignment,
             TableField { Nested.From: Source.Bytes } => TableBuilder.DefaultTableAlignment,
             // A builder's is the largest alignment of its fields
             TableField nested => nested.Nested.Table.Fields.Select(AlignmentOf).DefaultIfEmpty(1).Max(),

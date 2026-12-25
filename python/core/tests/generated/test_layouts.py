@@ -5,8 +5,10 @@ each offset type addresses, beyond the properties of every message in
 
 import unittest
 
+from tafla import BuildError, DecodeError
 from tests.generated.layouts import layouts
 from tests.generated.messages import MESSAGES
+from tests.suite import CONFORMANCE
 from tests.tables import LONGEST
 
 _LAYOUTS = [
@@ -41,6 +43,63 @@ class TestLimits(unittest.TestCase):
 
                 with self.assertRaises(ValueError):
                     message.reader.serialize(id=1, name=f"{name}aa", values=values)
+
+
+class TestNestedLayouts(unittest.TestCase):
+    def test_reads_and_writes_aligned_pages_with_their_own_offsets(self) -> None:
+        data = layouts.Batch.serialize(
+            tag=7,
+            tail=9,
+            pages=[
+                {"values": [1.5], "label": "a", "children": []},
+                {
+                    "values": [],
+                    "label": "",
+                    "children": [{"values": [-2.0], "label": "bc", "children": []}],
+                },
+            ],
+        )
+        self.assertEqual(data, (CONFORMANCE / "valid/aligned-pages.bin").read_bytes())
+        pages = layouts.Batch(data).pages()
+        self.assertEqual([page.label() for page in pages], ["a", ""])
+        children = pages[-1].children()
+        assert children is not None
+        self.assertEqual(children[0].label(), "bc")
+
+        cut = (CONFORMANCE / "invalid/aligned-page-cut-short.bin").read_bytes()
+        pages = layouts.Batch(cut).pages()
+        with self.assertRaises(DecodeError):
+            pages[0].values()
+        with self.assertRaises(DecodeError):
+            next(iter(pages)).values()
+
+    def test_reads_a_page_with_its_parents_offset_type_in_place(self) -> None:
+        data = bytearray(
+            layouts.SmallBatch.serialize(
+                first={"values": []}, pages=[{"values": [1.5]}]
+            )
+        )
+        data[data[1] + 1] = 2 + 8
+        pages = layouts.SmallBatch(data).pages()
+        self.assertEqual(pages[0].values().tolist(), [1.5])
+        self.assertEqual(next(iter(pages)).values().tolist(), [1.5])
+
+    def test_padding_after_a_full_page_counts_only_towards_the_parent(self) -> None:
+        def write(length: int) -> int:
+            data = layouts.Batch.serialize(
+                tag=7,
+                tail=9,
+                pages=[{"values": [], "label": "a" * length}, {"values": []}],
+            )
+            return len(data)
+
+        self.assertEqual(write(246), 16 + 256 + 8 + 1)
+        with self.assertRaises(BuildError):
+            write(247)
+        with self.assertRaises(BuildError):
+            layouts.SmallBatch.serialize(
+                first={"values": []}, pages=[{"values": [], "label": "a" * 246}]
+            )
 
 
 if __name__ == "__main__":

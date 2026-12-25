@@ -53,8 +53,8 @@
  *     {@code uint8}, {@code uint16} or {@code uint32}, whose offset size of 1, 2 or 4 bytes limits
  *     the table to 255 bytes, 64 KiB or 4 GiB. A Java array holds about 2 GiB, so that's as long
  *     as a table that Java writes or reads can be.</li>
- *   <li>Offsets count from the table's start. A table nested with {@code setTable()} has no
- *     header, and its offsets count from its own start.</li>
+ *   <li>Offsets count from the start of their own table. A nested table can use a different
+ *     offset type. Its parent writes the field offset or vector count and ends in its own type.</li>
  *   <li>Arrays and strings start with their element count. Arrays are padded so that their
  *     elements are aligned to their size from the table's start. {@code setTable()} aligns a nested
  *     table to the largest alignment of its arrays, arrays of structs and nested tables when given
@@ -74,7 +74,10 @@
  *     {@code getStructArray()} return read-only views of their bytes.</li>
  *   <li>A vector starts with its item count, then the end of each item, counted from the vector's
  *     position, and then the items, one after another. {@code getVectorOffset()} finds any item
- *     from two ends, without reading the items before it.</li>
+ *     from two ends, without reading the items before it. For a headerless item of a different
+ *     offset type, {@code forVectorItem(type, end)} gives a reader that stops at the item's end.
+ *     {@code setVector(pages, 8)} aligns the items to 8 from the table's start. The default writes
+ *     them back to back.</li>
  *   <li>A vector of strings is a vector whose items are strings' UTF-8, without counts of their
  *     own. {@code getStringVector()} returns a {@link io.github.snovader.tafla.StringVector}, which
  *     reads each string from its two ends when it's asked for, so a string throws only when it's
@@ -111,7 +114,7 @@
  *     {@code TableBuilder} straight into its parent when the parent is written, so the outermost
  *     table allocates and writes all the bytes once. A table nested as bytes was built into an
  *     array of its own and is copied, as is a builder written already, or one whose layout has
- *     a header or another offset type than its parent's. A vector of 100 tables that each nest
+ *     a header. A vector of 100 tables that each nest
  *     another took 4.3 µs to build from builders and 5.3 µs from bytes, and a table nesting
  *     100,000 rows of three columns took 40 µs and 90 µs.</li>
  *   <li><b>Record nested tables in place.</b> {@code setTable(int, Consumer)} and

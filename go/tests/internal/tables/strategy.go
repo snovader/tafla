@@ -372,12 +372,13 @@ func drawNestedTable(t *rapid.T, parent tafla.OffsetType, depth int, small bool)
 // bytes
 func drawVector(t *rapid.T, depth int, small bool) Field {
 	count := rapid.IntRange(0, limitsOf(small).items).Draw(t, "items")
-	vector := make(Vector, count)
+	vector := make([]Nested, count)
 	for index := range vector {
 		vector[index] = drawNested(t, Layouts(), depth, small)
 	}
 
-	return vector
+	alignments := []tafla.Alignment{0, tafla.Align1, tafla.Align2, tafla.Align4, tafla.Align8}
+	return Vector{Items: vector, Alignment: rapid.SampledFrom(alignments).Draw(t, "alignment")}
 }
 
 func drawNested(t *rapid.T, layouts *rapid.Generator[Layout], depth int, small bool) Nested {
@@ -413,11 +414,12 @@ func WithAbsences(table Table, absences []bool) Table {
 		case TableField:
 			return TableField{Nested: nested(value.Nested), Alignment: value.Alignment}
 		case Vector:
-			items := make(Vector, len(value))
-			for index, item := range value {
+			items := make([]Nested, len(value.Items))
+			for index, item := range value.Items {
 				items[index] = nested(item)
 			}
-			return items
+			value.Items = items
+			return value
 		default:
 			return field
 		}
@@ -547,8 +549,8 @@ func longest(field Field, width uint64) uint64 {
 		return 7 + longestTable(value.Nested.Table)
 	case Vector:
 		length := width
-		for _, item := range value {
-			length += width + longestTable(item.Table)
+		for _, item := range value.Items {
+			length += width + uint64(value.ItemAlignment()-1) + longestTable(item.Table)
 		}
 		return length
 	default:

@@ -86,7 +86,7 @@ macro_rules! array_adders {
 impl TableSizer {
     /// Starts sizing a table of `fields` fields in `layout`, which its
     /// readers must use too, and whose version its writer writes in the
-    /// header when it has one. Nested tables use [`TableLayout::DEFAULT`].
+    /// header when it has one.
     ///
     /// # Errors
     ///
@@ -527,10 +527,28 @@ impl TableWriter {
     /// [`TableWriter::set_vector()`]
     #[inline]
     pub fn start_table(&mut self, fields: usize) -> WriterParent {
+        self.start_table_with_offsets(fields, self.offset_type)
+    }
+
+    /// Starts a nested table with its own offset type. Its size must have
+    /// been checked against that type before writing it. [`Self::end_table()`]
+    /// restores the parent's offset type before the next field or item end.
+    // Each field has a slot in a table of at most u32::MAX bytes. Keeping
+    // its count in a u32 leaves room for the offset type in two words on
+    // 64-bit hosts.
+    #[allow(clippy::cast_possible_truncation)]
+    #[inline]
+    pub fn start_table_with_offsets(
+        &mut self,
+        fields: usize,
+        offset_type: OffsetType,
+    ) -> WriterParent {
         let parent = WriterParent {
             table: self.table,
-            fields: self.fields,
+            fields: self.fields as u32,
+            offset_type: self.offset_type,
         };
+        self.offset_type = offset_type;
 
         let start = self.bytes.len();
         self.table = start;
@@ -556,7 +574,8 @@ impl TableWriter {
     #[inline]
     pub const fn end_table(&mut self, parent: WriterParent) {
         self.table = parent.table;
-        self.fields = parent.fields;
+        self.fields = parent.fields as usize;
+        self.offset_type = parent.offset_type;
         // Only the root starts at 0, and only its offsets follow a header
         self.slots = if parent.table == 0 {
             self.header_size
@@ -812,8 +831,47 @@ impl TableWriter {
         VectorPosition { position, count }
     }
 
+    /// Starts a vector whose items start at multiples of `alignment` from
+    /// the table's start. Pad before the count so that the first item still
+    /// immediately follows the ends. Size it with [`TableSizer::add_vector()`]
+    /// and [`TableSizer::add_table()`] before each item, including the first.
+    #[inline]
+    pub fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: Alignment,
+    ) -> VectorPosition {
+        if count != 0 && alignment != Alignment::One {
+            // Only the low bits affect padding. set_vector checks the size.
+            let slots = count.wrapping_add(1).wrapping_mul(self.offset_type.size());
+            let first = self
+                .bytes
+                .len()
+                .wrapping_sub(self.table)
+                .wrapping_add(slots);
+            self.push_zeros(alignment.padding(first));
+        }
+        self.set_vector(index, count)
+    }
+
+    /// Ends an item of a vector started with [`Self::set_vector_aligned()`].
+    /// The end includes any padding before the next item.
+    #[inline]
+    pub fn set_item_end_aligned(
+        &mut self,
+        vector: VectorPosition,
+        item: usize,
+        alignment: Alignment,
+    ) {
+        if alignment != Alignment::One && item < vector.count.saturating_sub(1) {
+            self.push_zeros(alignment.padding(self.bytes.len().wrapping_sub(self.table)));
+        }
+        self.set_item_end(vector, item);
+    }
+
     /// Writes field `index`, a vector of tables of `N` bytes each.
-    /// `to_bytes` returns one whole table using this writer's offset type.
+    /// `to_bytes` returns one whole table, including its own offsets.
     /// If the vector fits, it runs for each item in order, even if `N` is 0.
     ///
     /// For generated code, which has called [`TableSizer::add_vector()`]
@@ -894,7 +952,7 @@ impl TableWriter {
     /// It's for the tables that tafla-gen's code writes whole, those of
     /// fields whose sizes the schema fixes, as C++'s `copy_table()` writes
     /// them, and for those that `TableBuilder` can't write in place: tables
-    /// nested as bytes, and builders with a header or another offset type.
+    /// nested as bytes, and builders with a header.
     /// Like [`TableSizer::add_table_bytes()`], it's outside the compatibility
     /// promise of the rest of the API.
     #[inline]
@@ -1149,6 +1207,10 @@ impl TableWriter {
 
     /// Records that the fields differ from those sized, where the first that
     /// did was written
+    // A caller in another crate needs to see that this leaves the offset
+    // type alone. Without the body, LLVM emitted three copies of a fixed
+    // vector's item loop on arm64, one for each possible slot width.
+    #[inline]
     #[cold]
     fn fail(&mut self) {
         self.error.get_or_insert(BuildError::NotAsSized {
@@ -1164,7 +1226,8 @@ impl TableWriter {
 #[must_use = "end_table() takes it back"]
 pub struct WriterParent {
     table: usize,
-    fields: usize,
+    fields: u32,
+    offset_type: OffsetType,
 }
 
 /// The position of a vector that [`TableWriter::set_vector()`] wrote, and

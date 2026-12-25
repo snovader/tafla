@@ -45,8 +45,9 @@ class FixedFields:
       whose values follow in place of it.
 
     ``string`` adds the string that follows them. ``layout`` is a message's
-    layout, whose header its offsets follow. A nested table's fields omit it,
-    and are prepared for each offset type, since the root's sets theirs.
+    layout, whose header its offsets follow, or a nested table's headerless
+    layout when it has its own offset type. Without it, the table is prepared
+    for each offset type and uses its parent's.
 
     Like ``TableWriter``, it's the target of generated code, which describes
     a table's fields as the schema declares them, so it checks only that it
@@ -111,6 +112,14 @@ class FixedFields:
         # TableReader.read_fields() write and read its header in
         self._layout = layout
         self._header = None if layout is None else _header(layout)
+
+    def _item_size(self, parent: OffsetSize) -> OffsetSize:
+        """The offset size of a vector item. The count and ends use the parent's."""
+        if self._layout is None:
+            return parent
+        if self._layout.header_size():
+            raise TypeError("Fixed vector items must have a headerless layout")
+        return self._layout.offset_size()
 
     def __describe(
         self,

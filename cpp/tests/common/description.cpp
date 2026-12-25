@@ -31,7 +31,7 @@ bool same(const T& left, const T& right) {
     } else if constexpr (std::is_same_v<T, TableField>) {
         return left.nested == right.nested && left.alignment == right.alignment;
     } else if constexpr (std::is_same_v<T, VectorField>) {
-        return left.items == right.items;
+        return left.items == right.items && left.alignment == right.alignment;
     } else if constexpr (std::is_same_v<T, StringVectorField>) {
         return left.strings == right.strings;
     } else if constexpr (std::is_same_v<T, Absent>) {
@@ -172,6 +172,8 @@ Alignment Field::alignment() const {
             using T = std::decay_t<decltype(field)>;
             if constexpr (std::is_same_v<T, StructArray>) {
                 return struct_alignment(field.types);
+            } else if constexpr (std::is_same_v<T, VectorField>) {
+                return field.alignment;
             } else if constexpr (std::is_same_v<T, TableField>) {
                 if (field.alignment) {
                     return *field.alignment;
@@ -244,7 +246,7 @@ std::ostream& operator<<(std::ostream& stream, const Field& field) {
                        stream << ") " << value.nested.table;
                    },
                    [&stream](const VectorField& value) {
-                       stream << "vector[";
+                       stream << "vector(aligned " << alignment_bytes(value.alignment) << ")[";
                        for (const auto& item : value.items) {
                            stream << (item.from == Source::builder ? "builder " : "bytes ") << item.table << "; ";
                        }

@@ -96,7 +96,7 @@ export type FieldDescription =
     | { type: 'struct'; fields: StructScalar[] }
     | StructArrayField
     | TableField
-    | { type: 'vector'; items: NestedTable[] }
+    | { type: 'vector'; items: NestedTable[]; alignment?: Alignment }
     | AbsentField;
 
 /**
