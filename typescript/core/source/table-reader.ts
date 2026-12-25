@@ -117,16 +117,15 @@ export class TableReader {
     fieldOffset(tablePosition: number, index: number): number {
         // Reads the offset as #getSize() does, without a call of its own,
         // which leaves more of V8's inlining budget to the getters that call
-        // it. Keeping _view here and the end position in getVectorItemOffset()
-        // in local variables cost 4 kB per 100 nested items in a generated
-        // projection on Node 26.
+        // it: see getVectorItemOffset()
         const size = this._size;
+        const view = this._view;
         const position = tablePosition + index * size;
         try {
             return (
                 tablePosition +
                 (size === SIZEOF_32
-                    ? this._view.getUint32(position, true)
+                    ? view.getUint32(position, true)
                     : readNarrowSize(this._view, position, size))
             );
         } catch {
@@ -483,7 +482,7 @@ export class TableReader {
             count =
                 size === SIZEOF_32
                     ? view.getUint32(position, true)
-                    : readNarrowSize(view, position, size);
+                    : readNarrowSize(this._view, position, size);
         } catch {
             throw readError(position, size, this._bytes);
         }
@@ -537,7 +536,7 @@ export class TableReader {
         // view's get(i) and the getters of the item it returns share that
         // budget, so this body keeps every failure out of line: it reads the
         // item's ends in one try, and #itemError() finds which check failed.
-        // It takes 219 bytes and, in a process of uint32 offsets, inlines
+        // It takes 220 bytes and, in a process of uint32 offsets, inlines
         // nothing more, where reading the ends through #getSize() and
         // #itemOffset() took 189 and inlined 452. A loop that sums the items
         // of a vector through get(i) then inlines every read, and the
@@ -552,17 +551,18 @@ export class TableReader {
             const size = this._size;
             const view = this._view;
             const startPosition = position + index * size;
+            const endPosition = startPosition + size;
             try {
                 const start =
                     index === 0
                         ? (count + 1) * size
                         : size === SIZEOF_32
                           ? view.getUint32(startPosition, true)
-                          : readNarrowSize(view, startPosition, size);
+                          : readNarrowSize(this._view, startPosition, size);
                 const end =
                     size === SIZEOF_32
-                        ? view.getUint32(startPosition + size, true)
-                        : readNarrowSize(view, startPosition + size, size);
+                        ? view.getUint32(endPosition, true)
+                        : readNarrowSize(this._view, endPosition, size);
 
                 if (start <= end && position + end <= this._bytes.length) {
                     return position + start;
@@ -1088,7 +1088,7 @@ export class TableReader {
         try {
             return size === SIZEOF_32
                 ? view.getUint32(position, true)
-                : readNarrowSize(view, position, size);
+                : readNarrowSize(this._view, position, size);
         } catch {
             throw readError(position, size, this._bytes);
         }
@@ -1139,7 +1139,17 @@ function readerView(bytes: Uint8Array): DataView {
     }
 }
 
-/** Reads an offset of a layout whose offsets are narrower than uint32's */
+/**
+ * Reads an offset of a layout whose offsets are narrower than uint32's.
+ *
+ * Each caller loads `_view` again for this call, although it holds the view in
+ * a local, for Node 26. The call never runs in a process that reads only uint32
+ * offsets. V8 14.6 leaves a branch that never ran out of optimized code where
+ * it first loads a property, but keeps one that first calls a function, which
+ * V8 13.6 and 15.6, in Node 24 and 27, leave out too. The calls that it kept
+ * made reading a vector of 100 nested tables take 1.4–1.8 times as long, and
+ * a generated projection of it allocate a view per item, 4 kB more.
+ */
 function readNarrowSize(
     view: DataView,
     position: number,

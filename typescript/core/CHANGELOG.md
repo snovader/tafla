@@ -230,9 +230,9 @@ repository's first commits, for code built from its source before the release.
 - `TableReader` checks each read against its bytes' length at the time of the
   read, so bytes made over a resizable buffer without a length follow the buffer
   as it's resized. A read past them still throws a `DecodeError`.
-- Reading a vector of nested tables through `TableReader` takes less time on
-  Node 26. Projecting 100 items through a generated view also allocates about 4
-  kB less there.
+- Reading nested tables through `TableReader` takes less time on Node 26 in a
+  process that reads only uint32 offsets. Projecting 100 items of a vector
+  through a generated view also allocates about 4 kB less there.
 - `TableReader` reads offsets, field offsets and vector items in less bytecode,
   with their failures out of line, so that V8 inlines them into their callers: a
   loop that reads a vector's nested tables through a generated view's `get(i)`
