@@ -165,6 +165,13 @@ repository's first commits, for code built from its source before the release.
   presence read and rebuild their valid and invalid tables with one runner. An
   invalid case of presence checks its DecodeError's detail too, as the suite's
   do. The runtime and the checked-in files are unchanged.
+- `TableReader.getStrings()` and `StringVector.toArray()` stop as soon as the
+  last string is read, even when it ends a pair of ASCII strings. Within a run
+  read one string at a time, equal ends identify empty strings without another
+  range check.
+- `TableReader.getStrings()` and `StringVector.toArray()` read where the next
+  chunk of strings starts only when there is one, rather than after the last
+  chunk too.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.
@@ -208,6 +215,9 @@ repository's first commits, for code built from its source before the release.
   tables, strings and typed arrays, and writes of scalars, take 4 to 17% less
   time in Node 24, 26 and 27. The declarations still mark the fields private,
   but JavaScript can reach them: they aren't part of the API.
+- `TableReader` holds its layout, and asks it whether the table has a length and
+  a version, rather than keeping a field for each. A reader takes 160 bytes
+  rather than 168 in Node 24 and 26, and opening one takes 1 to 2% less time.
 - A layout holds its table's version, `TableLayout.create({ version: 1 })`,
   rather than only whether the header has a slot for one, and the option
   `versioned` is gone. `TableBuilder`, `TableSizer` and `TableWriter` take the
@@ -227,9 +237,14 @@ repository's first commits, for code built from its source before the release.
   now specifies, including an item whose offsets point past its end.
 - `TableReader.getVectorOffsets()` returns a `number[]` rather than a
   `Uint32Array`, so that positions past 4 GiB are exact.
+- `TableReader` reads the slice's length directly in its range check. This saves
+  22 bytes in the minified reader.
 - `TableReader` checks each read against its bytes' length at the time of the
   read, so bytes made over a resizable buffer without a length follow the buffer
   as it's resized. A read past them still throws a `DecodeError`.
+- Reading nested tables through `TableReader` takes less time on Node 26 in a
+  process that reads only uint32 offsets. Projecting 100 items of a vector
+  through a generated view also allocates about 4 kB less there.
 - `TableReader` reads offsets, field offsets and vector items in less bytecode,
   with their failures out of line, so that V8 inlines them into their callers: a
   loop that reads a vector's nested tables through a generated view's `get(i)`
@@ -254,6 +269,7 @@ repository's first commits, for code built from its source before the release.
   0.158 in Node 27, and the document of 100 rows in 0.222 µs rather than 0.261
   in Node 26. A string of 32 bytes that ends in a character outside ASCII takes
   about 37 ns longer, and one that starts with one 8 ns.
+- Empty strings take less time to read.
 - Short strings with characters outside ASCII, ASCII strings of up to 8 bytes,
   and long strings take less time to read, write and count, with the same
   strings, bytes and errors as before. `TableReader.getString()` reads up to 32
@@ -371,6 +387,8 @@ repository's first commits, for code built from its source before the release.
   the write functions take 3.7–4.3 times as long for the rest of the process, as
   V8 stopped inlining the `DataView` setter that they called; the stores call
   none.
+- `TableBuilder` reads the offset size and maximum table length from its layout.
+  This saves 32 bytes per builder in Node 26.
 - `TableBuilder` writes its scalars with less bytecode, so that V8 inlines the
   write of every type into its loop over the fields, rather than only some of
   the ten `TableWriter` setters that it called. One internal step of the
@@ -381,6 +399,8 @@ repository's first commits, for code built from its source before the release.
   one type took 0.80–0.96 times as long to build in Node 26 and 27, whether
   their integers were held as Smis or as doubles: 100 `setInt32()`s took 1.60 µs
   rather than 1.98 in Node 26, and 1.40 µs rather than 1.76 in Node 27.
+- `TableBuilder` shares an empty array among builders that have written their
+  bytes. This saves one allocation per written table.
 - `TableBuilder`'s scalar setters take 27 bytes of bytecode rather than 31,
   since the step that records a field takes its bytes with their padding rather
   than the two apart, and takes no alignment for a field that isn't padded.
@@ -422,6 +442,8 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StructWriter.bytes()` returns an independent copy when the writer uses a Node
+  `Buffer`. Reusing the writer used to change earlier results.
 - Constructing a `TableReader` with an already detached buffer throws a
   `DecodeError` of kind `'out-of-range'`, with the original `TypeError` as its
   `cause`.

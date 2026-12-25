@@ -50,8 +50,13 @@ export class TableReader {
     declare private readonly _bytes: Uint8Array;
     declare private readonly _view: DataView;
 
-    declare private readonly _sized: boolean;
-    declare private readonly _versioned: boolean;
+    declare private readonly _layout: TableLayout;
+
+    // The layout's values that rootOffset() reads for every field of the root.
+    // Reading the header size through the layout instead took a generated
+    // record's fields() past V8's inlining budget, and reading open records
+    // again took 3 to 6% longer in Node 24 and 27.
+
     /** The offset size, the width of offsets, lengths and header slots */
     declare private readonly _size: OffsetSize;
     /** The byte length of the header slots before the root's field offsets */
@@ -62,8 +67,7 @@ export class TableReader {
         this._bytes = bytes;
         this._view = readerView(bytes);
 
-        this._sized = layout.isSized();
-        this._versioned = layout.isVersioned();
+        this._layout = layout;
         this._size = layout.offsetSize();
         this._headerSize = layout.headerSize();
     }
@@ -85,7 +89,7 @@ export class TableReader {
      * short to hold the length.
      */
     size(): number {
-        return this._sized ? this.#getSize(0) : this._bytes.length;
+        return this._layout.isSized() ? this.#getSize(0) : this._bytes.length;
     }
 
     /**
@@ -95,11 +99,11 @@ export class TableReader {
      * @throws {TypeError} If the reader's layout isn't versioned.
      */
     version(): number {
-        if (!this._versioned) {
+        if (!this._layout.isVersioned()) {
             throw new TypeError('The table has no version');
         }
 
-        return this.#getSize(this._sized ? this._size : 0);
+        return this.#getSize(this._layout.isSized() ? this._size : 0);
     }
 
     /** Returns the position of field `index` of the root table */
@@ -126,7 +130,7 @@ export class TableReader {
                 tablePosition +
                 (size === SIZEOF_32
                     ? view.getUint32(position, true)
-                    : readNarrowSize(view, position, size))
+                    : readNarrowSize(this._view, position, size))
             );
         } catch {
             throw readError(position, size, this._bytes);
@@ -482,7 +486,7 @@ export class TableReader {
             count =
                 size === SIZEOF_32
                     ? view.getUint32(position, true)
-                    : readNarrowSize(view, position, size);
+                    : readNarrowSize(this._view, position, size);
         } catch {
             throw readError(position, size, this._bytes);
         }
@@ -536,7 +540,7 @@ export class TableReader {
         // view's get(i) and the getters of the item it returns share that
         // budget, so this body keeps every failure out of line: it reads the
         // item's ends in one try, and #itemError() finds which check failed.
-        // It takes 219 bytes and, in a process of uint32 offsets, inlines
+        // It takes 220 bytes and, in a process of uint32 offsets, inlines
         // nothing more, where reading the ends through #getSize() and
         // #itemOffset() took 189 and inlined 452. A loop that sums the items
         // of a vector through get(i) then inlines every read, and the
@@ -558,11 +562,11 @@ export class TableReader {
                         ? (count + 1) * size
                         : size === SIZEOF_32
                           ? view.getUint32(startPosition, true)
-                          : readNarrowSize(view, startPosition, size);
+                          : readNarrowSize(this._view, startPosition, size);
                 const end =
                     size === SIZEOF_32
                         ? view.getUint32(endPosition, true)
-                        : readNarrowSize(view, endPosition, size);
+                        : readNarrowSize(this._view, endPosition, size);
 
                 if (start <= end && position + end <= this._bytes.length) {
                     return position + start;
@@ -681,10 +685,8 @@ export class TableReader {
         const strings = new Array<string>(count);
 
         let index = 0;
-        let start = (count + 1) * this._size;
         while (index < count) {
-            index = this.#readChunk(position, count, index, start, strings);
-            start = this.#getSize(position + index * this._size);
+            index = this.#readChunk(position, count, index, strings);
         }
 
         return strings;
@@ -692,8 +694,8 @@ export class TableReader {
 
     /**
      * Reads a chunk of the vector of strings at `position`, from string
-     * `first`, which starts at `start`, into `strings`, and returns the index
-     * of the string after it.
+     * `first`, which is less than `count`, into `strings`, and returns the
+     * index of the string after it.
      *
      * Strings are read on their own until two in a row are ASCII. The
      * strings after those are decoded in runs of at most
@@ -708,7 +710,6 @@ export class TableReader {
         position: number,
         count: number,
         first: number,
-        start: number,
         strings: string[]
     ): number {
         const size = this._size;
@@ -719,13 +720,12 @@ export class TableReader {
         // ASCII in 0.94–1.00 times the time that reading each string took,
         // rather than 1.01–1.05, in Node 26.
         let index = first;
-        let end = start;
+        let end =
+            first === 0
+                ? (count + 1) * size
+                : this.#getSize(position + first * size);
         let ascii = 0;
         while (ascii < 2) {
-            if (index === count) {
-                return index;
-            }
-
             const next = this.#getSize(position + (index + 1) * size);
             const string = this.#itemString(
                 this.#itemOffset(position, end, next),
@@ -733,6 +733,9 @@ export class TableReader {
             );
             strings[index] = string;
             index++;
+            if (index === count) {
+                return count;
+            }
 
             // Fewer characters than bytes, when any character isn't ASCII
             ascii = string.length === next - end ? ascii + 1 : 0;
@@ -812,10 +815,15 @@ export class TableReader {
         let from = start;
         for (let i = first; i < last; i++) {
             const end = this.#getSize(position + (i + 1) * this._size);
-            strings[i] = this.#itemString(
-                this.#itemOffset(position, from, end),
-                end - from
-            );
+            // The previous end is already in bounds. An equal end
+            // gives an empty string without another range or UTF-8 check.
+            strings[i] =
+                end === from
+                    ? ''
+                    : this.#itemString(
+                          this.#itemOffset(position, from, end),
+                          end - from
+                      );
             from = end;
         }
 
@@ -1024,8 +1032,20 @@ export class TableReader {
         return itemRangeError(position, start, end, this._bytes.length);
     }
 
+    /**
+     * Checks the range against the slice's current length. A length-tracking
+     * Uint8Array follows the buffer as it resizes. The reader's DataView
+     * keeps the original length. On detachment or when the view falls out
+     * of bounds, the array reports 0 and the DataView's `byteLength` throws.
+     *
+     * Reading the length took 3–4 ns with the DataView and 1 ns with the
+     * Uint8Array. When vectors still used this check, the array's length cut
+     * the time to read 100 nested tables in the comparison suite from 1.64
+     * to 1.33 µs on Node 27 and from 1.63 to 1.32 µs on Node 26. In d8 15.7
+     * the DataView took 1.31–1.33 µs and the Uint8Array took 2–4% longer.
+     */
     #assertRange(position: number, byteLength: number): void {
-        const available = this.#byteLength();
+        const available = this._bytes.length;
         if (
             !Number.isSafeInteger(position) ||
             position < 0 ||
@@ -1035,23 +1055,6 @@ export class TableReader {
         ) {
             throw outOfRange(position, byteLength, available);
         }
-    }
-
-    /**
-     * The number of bytes that reads may use: the slice's length, which is
-     * 0 once its buffer is detached or has shrunk below it. A view that
-     * tracks a resizable buffer's length follows the buffer, where the
-     * DataView keeps the slice's length when the reader was made.
-     *
-     * The DataView's `byteLength` getter, which throws in those cases, took
-     * 3-4 ns a read against 1 ns for the Uint8Array's length. Reading the
-     * vector of 100 nested tables of the comparison suite took 1.33 µs
-     * rather than 1.64 µs in Node 27, and 1.32 µs rather than 1.63 µs in
-     * Node 26. d8 15.7 took 1.31-1.33 µs with the DataView's, and 2-4% longer
-     * with the Uint8Array's.
-     */
-    #byteLength(): number {
-        return this._bytes.length;
     }
 
     /**
@@ -1088,7 +1091,7 @@ export class TableReader {
         try {
             return size === SIZEOF_32
                 ? view.getUint32(position, true)
-                : readNarrowSize(view, position, size);
+                : readNarrowSize(this._view, position, size);
         } catch {
             throw readError(position, size, this._bytes);
         }
@@ -1139,7 +1142,17 @@ function readerView(bytes: Uint8Array): DataView {
     }
 }
 
-/** Reads an offset of a layout whose offsets are narrower than uint32's */
+/**
+ * Reads an offset of a layout whose offsets are narrower than uint32's.
+ *
+ * Each caller loads `_view` again for this call, although it holds the view in
+ * a local, for Node 26. The call never runs in a process that reads only uint32
+ * offsets. V8 14.6 leaves a branch that never ran out of optimized code where
+ * it first loads a property, but keeps one that first calls a function, which
+ * V8 13.6 and 15.6, in Node 24 and 27, leave out too. The calls that it kept
+ * made reading a vector of 100 nested tables take 1.4–1.8 times as long, and
+ * a generated projection of it allocate a view per item, 4 kB more.
+ */
 function readNarrowSize(
     view: DataView,
     position: number,

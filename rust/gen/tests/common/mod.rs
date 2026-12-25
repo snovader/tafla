@@ -196,8 +196,9 @@ pub struct BenchmarkSuite {
 /// `benchmarks/schemas/`, so that they run the same workloads, write and
 /// read the same table of strings and the same lists. Only TypeScript has
 /// the suite of optional fields and versions and the tests of strings that
-/// follow one another, whose schemas lie beside their code.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 5] = [
+/// follow one another and of names that hide built-ins, whose schemas lie
+/// beside their code.
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
     BenchmarkSchema {
         schema: "benchmarks/schemas/workloads.tafla",
         suites: &[
@@ -346,6 +347,24 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 5] = [
             directory: "typescript/core/test/string-runs/generated",
             package: None,
         }],
+    },
+    // The TypeScript runtime's tests type-check and run this code, whose
+    // schema's names would hide built-ins of JavaScript. The JavaScript is
+    // kept too, since only its JSDoc names some of them.
+    BenchmarkSchema {
+        schema: "typescript/core/test/built-ins/views.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/core/test/built-ins/generated/views/typescript",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "javascript",
+                directory: "typescript/core/test/built-ins/generated/views/javascript",
+                package: None,
+            },
+        ],
     },
 ];
 

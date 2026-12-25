@@ -270,6 +270,10 @@ export function decodeShortUtf8(
     start: number,
     length: number
 ): string | undefined {
+    if (!length) {
+        return '';
+    }
+
     if (length > SHORT_STRING) {
         return undefined;
     }

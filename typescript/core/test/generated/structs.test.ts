@@ -68,8 +68,8 @@ describe.each(TARGETS)('%s', target => {
             expect(() => Struct.read(bytes, offset)).toThrow(DecodeError);
         });
 
-        it.prop([fc.array(fields, { maxLength: 8 })])(
-            'should write an array of structs one after another',
+        it.prop([fc.array(fields, { maxLength: 32, size: 'max' })])(
+            'should write short and long arrays of structs one after another',
             items => {
                 const expected = new Uint8Array(items.flatMap(values => [...bytesOf(values)]));
 

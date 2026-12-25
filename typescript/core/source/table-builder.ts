@@ -38,7 +38,7 @@ import {
     UINT32,
     UINT64
 } from './table-writer.ts';
-import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
+import type { ElementSize, OffsetSize } from './types.ts';
 
 // The kinds of field, which finalize() switches on to write each value: the
 // writer's scalar types, INT8 to FLOAT64, which are 0 to 9, and then the
@@ -81,6 +81,11 @@ const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
 /** The longest that an array can be, 2^32 - 1 */
 const MAX_ARRAY_LENGTH = 0xffff_ffff;
 
+// What `_records` is in every builder that has written its table. No setter
+// stores into it: each of them rejects a written builder, and a `fill` can't
+// write the builder that it's recording in, as `#assertComplete()` checks.
+const NO_RECORDS: unknown[] = [];
+
 /**
  * The fields of a table that a {@link TableBuilder} records in place, which
  * its `setTableInPlace()` and `setVectorInPlace()` give to `fill`: the
@@ -121,10 +126,6 @@ export class TableBuilder {
     declare private _written: Uint8Array | TableReader | undefined;
 
     declare private readonly _layout: TableLayout;
-    /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
-    /** The longest table that the layout's offsets and lengths address */
-    declare private readonly _maxLength: number;
 
     // What the builder counts of the table whose fields it's recording: its
     // own, or, while a `fill` runs, those of the table that it records in
@@ -175,8 +176,6 @@ export class TableBuilder {
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
         this._layout = layout;
-        this._size = layout.offsetSize();
-        this._maxLength = layout.maxLength();
         this._fields = fields;
         this._offset = headerLength(fields, layout);
 
@@ -397,7 +396,7 @@ export class TableBuilder {
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
-        this.#addField(STRING, string, stringBytes(string, this._size));
+        this.#addField(STRING, string, stringBytes(string, this.#size()));
     }
 
     /**
@@ -416,7 +415,7 @@ export class TableBuilder {
         this.#addField(
             STRING_VECTOR,
             strings,
-            stringVectorBytes(strings, this._size)
+            stringVectorBytes(strings, this.#size())
         );
     }
 
@@ -461,7 +460,7 @@ export class TableBuilder {
         this.#addField(
             STRUCT_ARRAY,
             [bytes, size],
-            arrayBytes(this._offset, this._size, bytes.length, alignment),
+            arrayBytes(this._offset, this.#size(), bytes.length, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -519,7 +518,7 @@ export class TableBuilder {
      * @throws {BuildError} If a builder has fields left to set.
      */
     setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
-        let byteLength = vectorBytes(vector.length, this._size);
+        let byteLength = vectorBytes(vector.length, this.#size());
         for (let i = 0; i < vector.length; i++) {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
@@ -568,6 +567,11 @@ export class TableBuilder {
         this.#recordVector(count, fields, fill);
     }
 
+    /** The offset size, the width of offsets, lengths and header slots */
+    #size(): OffsetSize {
+        return this._layout.offsetSize();
+    }
+
     /** `setTableInPlace()` */
     #recordTable(fields: number, fill: (table: TableItem) => void): void {
         this.#assertRoom();
@@ -597,9 +601,9 @@ export class TableBuilder {
 
         // Padded from this table's length, as a nested builder is
         const total = offset + padding(offset, tableAlignment) + length;
-        if (!(total <= this._maxLength)) {
+        if (!(total <= this._layout.maxLength())) {
             this.#truncate(record, reserved);
-            throw tooLong(count, total, this._layout.offsetType());
+            throw tooLong(count, total, this._layout);
         }
 
         this._records[record + 1] = tableAlignment;
@@ -622,10 +626,10 @@ export class TableBuilder {
         const header = nestedHeaderLength(fields, this._layout);
         const index = this._count;
         const offset = this._offset;
-        const start = offset + vectorBytes(count, this._size);
+        const start = offset + vectorBytes(count, this.#size());
         const headers = start + count * header;
-        if (!(headers <= this._maxLength)) {
-            throw tooLong(index, headers, this._layout.offsetType());
+        if (!(headers <= this._layout.maxLength())) {
+            throw tooLong(index, headers, this._layout);
         }
 
         const parentFields = this._fields;
@@ -659,9 +663,9 @@ export class TableBuilder {
         }
 
         this.#restore(parentFields, index, offset, alignment);
-        if (!(length <= this._maxLength)) {
+        if (!(length <= this._layout.maxLength())) {
             this.#truncate(record, reserved);
-            throw tooLong(index, length, this._layout.offsetType());
+            throw tooLong(index, length, this._layout);
         }
 
         this._offset = length;
@@ -754,7 +758,7 @@ export class TableBuilder {
         this.#addField(
             kind,
             values,
-            arrayBytes(this._offset, this._size, byteLength, alignment),
+            arrayBytes(this._offset, this.#size(), byteLength, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -849,8 +853,9 @@ export class TableBuilder {
         }
 
         const length = this._offset + byteLength;
-        if (!(length <= this._maxLength)) {
-            throw tooLong(index, length, this._layout.offsetType());
+        const layout = this._layout;
+        if (!(length <= layout.maxLength())) {
+            throw tooLong(index, length, layout);
         }
 
         const records = this._records;
@@ -882,7 +887,7 @@ export class TableBuilder {
         const bytes = writer.bytes();
 
         // Release the values, which may be large arrays
-        this._records = [];
+        this._records = NO_RECORDS;
         this._written = bytes;
 
         return bytes;
@@ -1012,7 +1017,7 @@ export class TableBuilder {
             TableWriter.copyTable(writer, table);
         } else if (
             table._written === undefined &&
-            table._size === this._size &&
+            table.#size() === this.#size() &&
             table._layout.headerSize() === 0
         ) {
             const parent = writer.startTable(table._fields);
@@ -1130,9 +1135,14 @@ function tooManyFields(fields: number): BuildError {
 function tooLong(
     index: number,
     length: number,
-    offsetType: OffsetType
+    layout: TableLayout
 ): BuildError {
-    return new BuildError({ kind: 'too-long', index, length, offsetType });
+    return new BuildError({
+        kind: 'too-long',
+        index,
+        length,
+        offsetType: layout.offsetType()
+    });
 }
 
 function incomplete(set: number, fields: number): BuildError {
