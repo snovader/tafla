@@ -93,13 +93,13 @@ fn direct_message_reads_import_the_offset_reader() {
         (9, "int8", "", false),
         (9, "uint32", "", false),
         (9, "string", "", true),
-        (12, "string", "", true),
-        (12, "Level", "", true),
-        (12, "uint16", "", false),
-        (12, "bool", "", true),
-        (12, "string?", "", false),
-        (12, "uint8", " (sized)", false),
-        (13, "bool", "", false),
+        (16, "string", "", true),
+        (16, "Level", "", true),
+        (16, "uint16", "", false),
+        (16, "bool", "", true),
+        (16, "string?", "", false),
+        (16, "uint8", " (sized)", false),
+        (17, "bool", "", false),
     ] {
         let mut source =
             format!("enum Level: uint8 {{ low = 0; high = 1; }} message Row{layout} {{ ");

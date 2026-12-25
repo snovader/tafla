@@ -161,7 +161,7 @@ first commits, for code built from its source before the release.
 - Generated TypeScript and JavaScript messages with `fields()` also have
   `read(bytes)`. A small message of required scalars and strings in the
   default layout reads the stored offsets and values without making a
-  reader. This now includes messages of nine to twelve required fields when
+  reader. This now includes messages of nine to sixteen required fields when
   each is a `bool`, `uint8`, enum of `uint8` or `string`. Reading strings this
   way needs the runtime with `readString()`.
 - Generated TypeScript and JavaScript declare `fields()` on each message and

@@ -3707,13 +3707,13 @@ fn forward_string_length(
 }
 
 /// A few checked loads cost less than constructing a reader and its
-/// `DataView`. Up to twelve fields paid off for strings and single-byte
+/// `DataView`. Up to sixteen fields paid off for strings and single-byte
 /// unsigned loads. Wider loads took longer in `WebKit`, and signed loads
 /// could allocate more in V8.
 fn reads_from_bytes(definition: &Definition) -> bool {
     let count = definition.fields.len();
     matches!(definition.kind, Kind::Message(layout) if layout.is_default())
-        && (1..=12).contains(&count)
+        && (1..=16).contains(&count)
         && definition.fields.iter().all(|field| {
             !field.may_be_missing()
                 && match field.field_type {
