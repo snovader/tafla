@@ -50,8 +50,13 @@ export class TableReader {
     declare private readonly _bytes: Uint8Array;
     declare private readonly _view: DataView;
 
-    declare private readonly _sized: boolean;
-    declare private readonly _versioned: boolean;
+    declare private readonly _layout: TableLayout;
+
+    // The layout's values that rootOffset() reads for every field of the root.
+    // Reading the header size through the layout instead took a generated
+    // record's fields() past V8's inlining budget, and reading open records
+    // again took 3 to 6% longer in Node 24 and 27.
+
     /** The offset size, the width of offsets, lengths and header slots */
     declare private readonly _size: OffsetSize;
     /** The byte length of the header slots before the root's field offsets */
@@ -62,8 +67,7 @@ export class TableReader {
         this._bytes = bytes;
         this._view = readerView(bytes);
 
-        this._sized = layout.isSized();
-        this._versioned = layout.isVersioned();
+        this._layout = layout;
         this._size = layout.offsetSize();
         this._headerSize = layout.headerSize();
     }
@@ -85,7 +89,7 @@ export class TableReader {
      * short to hold the length.
      */
     size(): number {
-        return this._sized ? this.#getSize(0) : this._bytes.length;
+        return this._layout.isSized() ? this.#getSize(0) : this._bytes.length;
     }
 
     /**
@@ -95,11 +99,11 @@ export class TableReader {
      * @throws {TypeError} If the reader's layout isn't versioned.
      */
     version(): number {
-        if (!this._versioned) {
+        if (!this._layout.isVersioned()) {
             throw new TypeError('The table has no version');
         }
 
-        return this.#getSize(this._sized ? this._size : 0);
+        return this.#getSize(this._layout.isSized() ? this._size : 0);
     }
 
     /** Returns the position of field `index` of the root table */

@@ -215,6 +215,9 @@ repository's first commits, for code built from its source before the release.
   tables, strings and typed arrays, and writes of scalars, take 4 to 17% less
   time in Node 24, 26 and 27. The declarations still mark the fields private,
   but JavaScript can reach them: they aren't part of the API.
+- `TableReader` holds its layout, and asks it whether the table has a length and
+  a version, rather than keeping a field for each. A reader takes 160 bytes
+  rather than 168 in Node 24 and 26, and opening one takes 1 to 2% less time.
 - A layout holds its table's version, `TableLayout.create({ version: 1 })`,
   rather than only whether the header has a slot for one, and the option
   `versioned` is gone. `TableBuilder`, `TableSizer` and `TableWriter` take the
