@@ -681,10 +681,8 @@ export class TableReader {
         const strings = new Array<string>(count);
 
         let index = 0;
-        let start = (count + 1) * this._size;
         while (index < count) {
-            index = this.#readChunk(position, count, index, start, strings);
-            start = this.#getSize(position + index * this._size);
+            index = this.#readChunk(position, count, index, strings);
         }
 
         return strings;
@@ -692,8 +690,8 @@ export class TableReader {
 
     /**
      * Reads a chunk of the vector of strings at `position`, from string
-     * `first`, which starts at `start`, into `strings`, and returns the index
-     * of the string after it.
+     * `first`, which is less than `count`, into `strings`, and returns the
+     * index of the string after it.
      *
      * Strings are read on their own until two in a row are ASCII. The
      * strings after those are decoded in runs of at most
@@ -708,7 +706,6 @@ export class TableReader {
         position: number,
         count: number,
         first: number,
-        start: number,
         strings: string[]
     ): number {
         const size = this._size;
@@ -719,7 +716,10 @@ export class TableReader {
         // ASCII in 0.94–1.00 times the time that reading each string took,
         // rather than 1.01–1.05, in Node 26.
         let index = first;
-        let end = start;
+        let end =
+            first === 0
+                ? (count + 1) * size
+                : this.#getSize(position + first * size);
         let ascii = 0;
         while (ascii < 2) {
             const next = this.#getSize(position + (index + 1) * size);
