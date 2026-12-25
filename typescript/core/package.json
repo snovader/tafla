@@ -67,7 +67,7 @@
     "fast-check": "^5.0.1",
     "hypotes": "^0.4.0",
     "magic-string": "^1.5.2",
-    "oxc-parser": "^0.163.0",
+    "oxc-parser": "^0.164.0",
     "rolldown": "^1.5.1",
     "rolldown-plugin-inline-functions": "^0.2.0",
     "typescript": "^7.1.2"
