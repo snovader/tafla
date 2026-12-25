@@ -30,6 +30,35 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
 });
 
+it.each(['uint8', 'uint16', 'uint32'] as const)(
+    'should read a nested %s field offset relative to its table and report a truncated slot',
+    offsetType => {
+        const layout = TableLayout.create({ offsetType });
+        const builder = new TableBuilder(1, layout);
+        builder.setTableInPlace(2, table => {
+            table.setUint8(1);
+            table.setUint8(2);
+        });
+
+        const bytes = sliceOf(builder.bytes(), { byteOffset: 3, fill: 0 });
+        const reader = new TableReader(bytes, layout);
+        const table = reader.rootOffset(0);
+        const size = layout.offsetSize();
+        expect(reader.fieldOffset(table, 1)).toBe(table + 2 * size + 1);
+
+        const position = table + size;
+        const available = position + size - 1;
+        const short = new TableReader(bytes.subarray(0, available), layout);
+        const read = (): number => short.fieldOffset(table, 1);
+        expect(read).toThrow(DecodeError);
+        expect(read).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position, byteLength: size, available }
+            })
+        );
+    }
+);
+
 it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError', index => {
     const builder = new TableBuilder(1);
     builder.setVector([new Uint8Array([1]), new Uint8Array([2, 3])]);
@@ -110,12 +139,19 @@ describe('versioned tables', () => {
         }
     );
 
-    it('should reject reading the version of an unversioned table', () => {
-        const layout = TableLayout.create({ sized: true });
-        const reader = new TableReader(new TableBuilder(0, layout).bytes(), layout);
+    it.each(['uint8', 'uint16', 'uint32'] as const)(
+        'should distinguish a version of zero from a missing version with %s offsets',
+        offsetType => {
+            for (const sized of [false, true]) {
+                const layout = TableLayout.create({ sized, offsetType });
+                const plain = new TableBuilder(0, layout).finalize();
+                const versioned = new TableBuilder(0, layout.withVersion(0)).finalize();
 
-        expect(() => reader.version()).toThrow(new TypeError('The table has no version'));
-    });
+                expect(() => plain.version()).toThrow(new TypeError('The table has no version'));
+                expect(versioned.version()).toBe(0);
+            }
+        }
+    );
 
     it("should read a table's version whatever the version of the reader's layout", () => {
         const first = TableLayout.create({ sized: true, version: 1 });
@@ -196,6 +232,25 @@ describe('strings', () => {
         }
     );
 
+    it('should read strings of different lengths in turn, including after a truncated character', () => {
+        const long = encoder.encode(`é${'a'.repeat(30)}`);
+        const cut = Uint8Array.of(...long.subarray(0, 29), 0xf0, 0x9f, 0x98);
+        const sequences = [
+            long,
+            encoder.encode('🙂'),
+            encoder.encode('ø'),
+            cut,
+            encoder.encode('a界b'),
+            encoder.encode('\uFEFF'),
+            encoder.encode('🙂'.repeat(8)),
+            encoder.encode('aé\0')
+        ];
+
+        for (const bytes of sequences) {
+            expectDecoded(readString(bytes), bytes);
+        }
+    });
+
     it.prop([fc.oneof(ASCII, UTF8, BYTES, ASCII_AND_A_BYTE), SLICES])(
         'should read a uint32-prefixed string directly from a slice as a fatal UTF-8 decoder does',
         (bytes, slice) => {
@@ -210,9 +265,16 @@ describe('strings', () => {
         }
     );
 
+    it('should accept a one-byte string exactly when its byte is ASCII', () => {
+        for (let byte = 0; byte <= 0xff; byte++) {
+            const bytes = Uint8Array.of(byte);
+            expectDecoded(readString(bytes), bytes);
+        }
+    });
+
     // Either side of the longest strings read from the arguments of one call,
     // 8 bytes, and a byte at a time, 32 bytes
-    it.each([0, 1, 8, 9, 31, 32, 33, 64])(
+    it.each([0, 1, 2, 8, 9, 31, 32, 33, 64])(
         'should read %i bytes of ASCII, or with a character of 2 bytes first or last, as UTF-8',
         length => {
             const ascii = 'tafla-0123456789'.repeat(4).slice(0, length);
@@ -305,6 +367,21 @@ describe('strings', () => {
         ['code points of every length between ASCII', 'aéb€c😀d']
     ])('should read %s in a short string', (_, string) => {
         expect(readString(encoder.encode(string))()).toBe(string);
+    });
+
+    it('should report the full unsigned length of a string past the end of the bytes', () => {
+        const bytes = Uint8Array.of(0xff, 0x1f, 0, 0, 0xf0);
+
+        expect(() => readStringAt(bytes, 1)).toThrow(
+            expect.objectContaining({
+                detail: {
+                    kind: 'out-of-range',
+                    position: 5,
+                    byteLength: 0xf000_001f,
+                    available: bytes.length
+                }
+            })
+        );
     });
 
     it.each([
