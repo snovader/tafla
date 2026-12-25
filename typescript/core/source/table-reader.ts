@@ -1031,10 +1031,10 @@ export class TableReader {
      * of bounds, the array reports 0 and the DataView's `byteLength` throws.
      *
      * Reading the length took 3–4 ns with the DataView and 1 ns with the
-     * Uint8Array. Using the array's length cut the time to read 100 nested
-     * tables in the comparison suite from 1.64 to 1.33 µs on Node 27 and
-     * from 1.63 to 1.32 µs on Node 26. In d8 15.7 the DataView took
-     * 1.31–1.33 µs and the Uint8Array took 2–4% longer.
+     * Uint8Array. When vectors still used this check, the array's length cut
+     * the time to read 100 nested tables in the comparison suite from 1.64
+     * to 1.33 µs on Node 27 and from 1.63 to 1.32 µs on Node 26. In d8 15.7
+     * the DataView took 1.31–1.33 µs and the Uint8Array took 2–4% longer.
      */
     #assertRange(position: number, byteLength: number): void {
         const available = this._bytes.length;
