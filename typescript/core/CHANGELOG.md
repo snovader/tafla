@@ -182,10 +182,10 @@ repository's first commits, for code built from its source before the release.
   did. `TableLayout`'s `sized()` and `versioned()` are `isSized()` and
   `isVersioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
   layout.
-- `readInt8()` to `readFloat64()` each check their own range, through one helper
-  that the build inlines, as the write functions do, and the 64-bit reads check
-  all 8 bytes at once rather than each 32-bit word again. They return the same
-  values and throw the same `DecodeError`.
+- `readInt8()` to `readFloat64()` each check their own range. All but the 8-bit
+  reads do so through one helper that the build inlines, as the write functions
+  do, and the 64-bit reads check all 8 bytes at once rather than each 32-bit
+  word again. They return the same values and throw the same `DecodeError`.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   reads and writes share helpers within each group. The 64-bit stores also share
