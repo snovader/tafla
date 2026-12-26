@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace Tafla;
 
@@ -58,7 +60,9 @@ public readonly record struct TableLayout
         {
             if (!OffsetTypeExtensions.IsDefined(value))
             {
-                throw new ArgumentOutOfRangeException(nameof(value), value, "Not an offset type");
+                // The byte, since the exception's message would format the enum with Enum.ToString(),
+                // which the runtime avoids, as OffsetTypeExtensions explains
+                throw new ArgumentOutOfRangeException(nameof(value), (byte)value, "Not an offset type");
             }
 
             field = value;
@@ -79,6 +83,24 @@ public readonly record struct TableLayout
     /// bytes, or <see cref="Array.MaxLength"/> for <see cref="OffsetType.UInt32"/>.
     /// </summary>
     internal int MaxLength => (int)Math.Min(OffsetType.MaxValue, (uint)Array.MaxLength);
+
+    /// <summary>
+    /// Writes the public properties for <see cref="ToString"/> as the compiler's own method for a record
+    /// would, except that the offset type's name doesn't come from <see cref="Enum.ToString()"/>, for the
+    /// reason that <see cref="OffsetTypeExtensions"/> gives. A property added to the layout is added here
+    /// too.
+    /// </summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Sized = ").Append(Sized);
+        builder.Append(", Version = ").Append(Version?.ToString(CultureInfo.InvariantCulture));
+        builder.Append(", Versioned = ").Append(Versioned);
+        builder.Append(", OffsetType = ").Append(OffsetType.MemberName);
+        builder.Append(", OffsetSize = ").Append(OffsetSize);
+        builder.Append(", HeaderSize = ").Append(HeaderSize);
+
+        return true;
+    }
 
     /// <summary>
     /// Returns the length of the header and the offsets of a table of <paramref name="fields"/> fields

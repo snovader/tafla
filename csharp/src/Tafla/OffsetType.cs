@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace Tafla;
 
@@ -46,7 +47,23 @@ public static class OffsetTypeExtensions
                 OffsetType.UInt8 => "uint8",
                 OffsetType.UInt16 => "uint16",
                 OffsetType.UInt32 => "uint32",
-                _ => offsetType.ToString(),
+                // The number that Enum.ToString() returns, without calling it: the errors' messages use
+                // the name, so a call would link .NET's formatting of enums and the reflection behind
+                // it, about 70 KB, into every app that writes a table and is compiled ahead of time
+                _ => ((byte)offsetType).ToString(CultureInfo.InvariantCulture),
+            };
+
+        /// <summary>
+        /// The name of the enum's member, or another value's number, as <see cref="System.Enum.ToString()"/>
+        /// returns it, for a <see cref="TableLayout"/> to print without calling that
+        /// </summary>
+        internal string MemberName =>
+            offsetType switch
+            {
+                OffsetType.UInt8 => nameof(OffsetType.UInt8),
+                OffsetType.UInt16 => nameof(OffsetType.UInt16),
+                OffsetType.UInt32 => nameof(OffsetType.UInt32),
+                _ => offsetType.Name,
             };
     }
 
