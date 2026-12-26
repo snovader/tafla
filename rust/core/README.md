@@ -282,10 +282,12 @@ lto = true
 codegen-units = 1
 ```
 
-With Cargo's default release profile, the code that tafla-gen generates took
-88 ns to write the document of 100 rows rather than 42 ns. Either setting
-alone gained less: 77 ns with `lto = true`, 67 ns with `lto = "thin"`, and
-85 ns with `codegen-units = 1`.
+Cargo's default release profile is slower. In one comparison of the
+profiles, each built once, the code that tafla-gen generates took 88 ns to
+write the benchmarks' document of 100 rows with the default profile, and
+42 ns with this one. The two settings gain most together: `lto = true` alone
+took 77 ns and `lto = "thin"` 67 ns, and `codegen-units = 1` alone 85 ns,
+which is within what the placement of the code moves this row.
 
 ## Conversions
 
