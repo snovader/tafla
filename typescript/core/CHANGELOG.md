@@ -113,6 +113,9 @@ repository's first commits, for code built from its source before the release.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.setBoolArray()`, `TableSizer.addBoolArray()`,
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`.
+- `toFloat16Bits()` returns the bits of a number rounded to a float16, with
+  every NaN written as `0x7e00`, for generated code writing through a
+  `DataView`.
 - `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16()` and
   `setFloat16Array()`, `TableSizer.addFloat16()` and `addFloat16Array()`,
   `TableWriter.setFloat16()` and `setFloat16Array()`, `TableReader.getFloat16()`

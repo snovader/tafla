@@ -50,6 +50,7 @@ export {
     writeUint64,
     writeUtf8
 } from './utils.ts';
+export { toFloat16Bits } from './scalars.ts';
 export { utf8Length } from './encoding.ts';
 export { arrayRoom, stringVectorRoom } from './table-room.ts';
 export {

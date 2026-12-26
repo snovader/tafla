@@ -15,6 +15,7 @@ import {
     readUint32,
     readUint64,
     takeStringScratch,
+    toFloat16Bits,
     viewOf,
     writeFloat16,
     writeFloat32,
@@ -1107,7 +1108,7 @@ export class Float16 {
         offset: number,
         fields: Float16Fields
     ): void {
-        view.setFloat16(offset, fields.x, true);
+        view.setUint16(offset, toFloat16Bits(fields.x), true);
     }
 
     /**
