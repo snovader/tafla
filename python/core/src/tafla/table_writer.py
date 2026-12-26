@@ -81,8 +81,10 @@ class TableWriter:
     ``set_fields()`` writes a table's leading fields whose offsets depend on no
     value, which a ``FixedFields`` describes, in one call: scalars, structs,
     tables nested with only those, and a string after them. ``write_table()``
-    writes a nested table of only those fields whole. Both write the bytes
-    that the setters would, and raise what they would.
+    writes a nested table of only those fields whole, and
+    ``write_array_table()`` one of such fields, if any, and then only arrays
+    of numbers. They write the bytes that the setters would, and raise what
+    they would.
 
     It's the target of the code that tafla-gen generates, whose calls follow
     from the schema, so it doesn't check them again: every field is set, in
@@ -368,6 +370,52 @@ class TableWriter:
         data = self.__data
         data += packed
         data += encoded
+
+    def write_array_table(self, fields: FixedFields, values: tuple[Any, ...]) -> None:
+        """Writes a nested table of the fields that ``fields`` describes and the
+        arrays after them, which are all its fields, from the fixed fields'
+        values, as ``write_table()`` takes them, followed by each array, in
+        place of ``start_table()``, their setters and ``end_table()``, and
+        raises what they raise."""
+        size = self.__size
+        arrays = fields._arrays
+        index = len(values) - len(arrays)
+        data = self.__data
+        table = len(data)
+        try:
+            data += fields._packers[size](*values[:index])
+        except _FIELD_ERRORS:
+            parent = self.start_table(fields._fields)
+            self.__set_each(fields, iter(values[:index]), "")
+            self.end_table(parent)
+
+        # Each array as its setter writes it, in one loop
+        max_length = self.__max_length
+        pack, pack_into = self.__length.pack, self.__length.pack_into
+        slot = table + len(fields._formats) * size
+        for type_code, item_size in arrays:
+            array = values[index]
+            index += 1
+            if type_code == "e":
+                array = as_float16_elements(array)
+            source = little_endian_bytes(type_code, as_elements(type_code, array))
+            length = len(source)
+
+            offset = len(data) - table
+            padding = -(offset + size) % item_size
+            if padding:
+                data += _ZEROS[padding]
+                offset += padding
+            count = length // item_size
+            if offset > max_length:
+                raise self.__too_long(len(data))
+            if count > max_length:
+                raise self.__too_long(len(data) + size + length)
+
+            pack_into(data, slot, offset)
+            slot += size
+            data += pack(count)
+            data += source
 
     def __set_each(
         self, fields: FixedFields, values: Iterator[Any], string: str

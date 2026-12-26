@@ -1,5 +1,5 @@
-"""Properties of every message of the example schemas' generated code, which
-``messages.py`` lists: it writes the bytes that ``TableBuilder`` writes of
+"""Properties of every message of the example schemas' generated code, and of
+the tests' own schema, which ``messages.py`` lists: it writes the bytes that ``TableBuilder`` writes of
 the same fields, reads them back wherever they lie, through the views of its
 vectors in order and by index, reads corrupted and arbitrary bytes as values
 or ``DecodeError``, reads every field at once as its getters do, writes back
@@ -26,6 +26,7 @@ from hypothesis.strategies import (
 )
 
 from tafla import DecodeError, DecodeErrorKind
+from tests.array_tables import array_tables
 from tests.generated import SETTINGS
 from tests.generated.byte_strategies import (
     Overwrite,
@@ -105,7 +106,8 @@ class TestTheTables(unittest.TestCase):
         dataclass. Overflow, which is always too long, has a test of its
         own."""
         schemas = [
-            import_module(f"{_GENERATED}.{name}.{name}") for name in _schema_names()
+            array_tables,
+            *(import_module(f"{_GENERATED}.{name}.{name}") for name in _schema_names()),
         ]
         generated = [
             value

@@ -5,7 +5,8 @@
 //! strings through the runtime's `StringVector`, whose strings
 //! `field_values()` and `fields()` read into a list. A table's leading
 //! fields of fixed size, and a string after them, are written in one call,
-//! from the runtime's `FixedFields`, and read in one call by
+//! from the runtime's `FixedFields`, as is a nested table of such fields and
+//! then only arrays of numbers. The leading fields are read in one call by
 //! `field_values()`, which reads every field's value into a tuple, nested
 //! tables' included, and by `fields()`. A message of only such fields is
 //! written and read without a writer or a reader. Messages, tables and
@@ -214,7 +215,7 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     if versioned || has_struct {
         runtime_names.push("DecodeError");
     }
-    if (0..schema.definitions.len()).any(|index| fixed_fields(schema, index) > 0) {
+    if (0..schema.definitions.len()).any(|index| described_fields(schema, index) > 0) {
         runtime_names.push("FixedFields");
     }
     if has_string_vector {
@@ -689,9 +690,9 @@ fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, inde
     );
     writer.blank();
 
-    let fixed = fixed_fields(schema, index);
-    if fixed > 0 {
-        let description = fixed_description(schema, definition, fixed, None);
+    let described = described_fields(schema, index);
+    if described > 0 {
+        let description = fixed_description(schema, definition, described, None);
         writer.statement(&STYLE, "_FIXED_FIELDS: Final = ", &description, "");
         writer.blank();
     }
@@ -720,26 +721,31 @@ fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, inde
             "field or vector that holds it".to_owned(),
         ],
     );
-    // A table whose fields are all fixed is written whole, without the
-    // calls that start and end it
-    if fixed == definition.fields.len() {
-        set_fixed_fields(
-            writer,
-            schema,
-            definition,
-            fixed,
-            "writer.write_table",
-            name,
-        );
+    // A table whose fields its `FixedFields` describes whole is written
+    // whole, without the calls that start and end it
+    if described == definition.fields.len() {
+        let method = if is_array_table(schema, index) {
+            "writer.write_array_table"
+        } else {
+            "writer.write_table"
+        };
+        set_fixed_fields(writer, schema, definition, described, method, name);
     } else {
         writer.line(format!(
             "parent = writer.start_table({})",
             definition.fields.len()
         ));
-        if fixed > 0 {
-            set_fixed_fields(writer, schema, definition, fixed, "writer.set_fields", name);
+        if described > 0 {
+            set_fixed_fields(
+                writer,
+                schema,
+                definition,
+                described,
+                "writer.set_fields",
+                name,
+            );
         }
-        writes(writer, schema, definition, fixed);
+        writes(writer, schema, definition, described);
         writer.line("writer.end_table(parent)");
     }
     writer.dedent();
@@ -1649,15 +1655,7 @@ fn fixed_fields(schema: &Schema, index: usize) -> usize {
         return 0;
     }
 
-    let mut budget = MAX_FIXED_FIELDS;
-    let mut packed = 0;
-    for field in &definition.fields {
-        let Some(count) = fixed_count(schema, field, budget) else {
-            break;
-        };
-        budget -= count;
-        packed += 1;
-    }
+    let (mut packed, budget) = fixed_prefix(schema, definition);
     if let Some(field) = definition.fields.get(packed)
         && field.field_type == FieldType::String
         && !field.optional
@@ -1671,6 +1669,57 @@ fn fixed_fields(schema: &Schema, index: usize) -> usize {
         packed
     } else {
         0
+    }
+}
+
+/// The number of a definition's leading fields of fixed size, up to
+/// [`MAX_FIXED_FIELDS`] with those of nested tables included, and how many
+/// more fields one `FixedFields` could describe
+fn fixed_prefix(schema: &Schema, definition: &Definition) -> (usize, usize) {
+    let mut budget = MAX_FIXED_FIELDS;
+    let mut packed = 0;
+    for field in &definition.fields {
+        let Some(count) = fixed_count(schema, field, budget) else {
+            break;
+        };
+        budget -= count;
+        packed += 1;
+    }
+
+    (packed, budget)
+}
+
+/// Whether the definition at `index` is a nested table whose fields after
+/// those of fixed size, which may be none, are all required arrays of
+/// numbers, at least one, so that `TableWriter.write_array_table()` writes it
+/// in one call. The runtime pads each array as it writes it, so their
+/// elements may be of any sizes in any order, unlike those of
+/// [`ArrayTail`](super::fixed::ArrayTail). An array of bools, whose values
+/// its setter converts by their truth, isn't one of numbers.
+fn is_array_table(schema: &Schema, index: usize) -> bool {
+    let definition = schema.definition(index);
+    if definition.kind != Kind::Table {
+        return false;
+    }
+
+    let (fixed, _) = fixed_prefix(schema, definition);
+    let arrays = &definition.fields[fixed..];
+    !arrays.is_empty()
+        && arrays.iter().all(|field| {
+            matches!(field.field_type, FieldType::Array(scalar) if scalar != Scalar::Bool)
+                && !field.optional
+        })
+}
+
+/// How many of the fields of the message or table at `index` its
+/// `FixedFields` describes for its writer: every field of a table that ends
+/// in arrays of numbers, and otherwise the leading ones of [`fixed_fields`],
+/// which are those that readers read in one call either way
+fn described_fields(schema: &Schema, index: usize) -> usize {
+    if is_array_table(schema, index) {
+        schema.definition(index).fields.len()
+    } else {
+        fixed_fields(schema, index)
     }
 }
 
@@ -1706,7 +1755,7 @@ fn fixed_count(schema: &Schema, field: &Field, budget: usize) -> Option<usize> {
 
 /// The `FixedFields` of a table's first `count` fields, each a scalar's
 /// `struct` format code, a struct's size, or a nested table's own, and then
-/// the string, with a message's `layout`
+/// the string or the arrays' type codes, with a message's `layout`
 fn fixed_description(
     schema: &Schema,
     definition: &Definition,
@@ -1715,6 +1764,7 @@ fn fixed_description(
 ) -> Expr {
     let mut arguments = vec![text(definition.fields.len().to_string())];
     let mut string = false;
+    let mut arrays = String::new();
     for field in &definition.fields[..count] {
         arguments.push(match field.field_type {
             FieldType::Scalar(scalar) => text(format!("\"{}\"", struct_code(scalar))),
@@ -1730,17 +1780,21 @@ fn fixed_description(
                 string = true;
                 continue;
             }
-            FieldType::Array(_)
-            | FieldType::StringVector
-            | FieldType::StructArray(_)
-            | FieldType::Vector(_) => {
-                unreachable!("only fields of fixed size and a string are packed")
+            FieldType::Array(scalar) => {
+                arrays.push(struct_code(scalar));
+                continue;
+            }
+            FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
+                unreachable!("only fields of fixed size, a string and arrays are described")
             }
         });
     }
 
     if string {
         arguments.push(text("string=True"));
+    }
+    if !arrays.is_empty() {
+        arguments.push(text(format!("arrays=\"{arrays}\"")));
     }
     if let Some(layout) = layout {
         arguments.push(text(format!("layout={layout}")));
@@ -1750,7 +1804,7 @@ fn fixed_description(
 
 /// The call that writes a table's first `count` fields with its
 /// `FixedFields`: their values, each nested table's in place of it, and the
-/// string's
+/// string's or the arrays'
 fn set_fixed_fields(
     writer: &mut CodeWriter,
     schema: &Schema,
@@ -1765,8 +1819,8 @@ fn set_fixed_fields(
 
 /// The arguments of a call that writes a table's first `count` fields with
 /// its `FixedFields`, from its `TypedDict` of `fields`: the `FixedFields`,
-/// the tuple of their values, each nested table's in place of it, and the
-/// string's
+/// the tuple of their values, each nested table's in place of it and the
+/// arrays last, and the string's
 fn fixed_arguments(
     schema: &Schema,
     definition: &Definition,
@@ -1801,7 +1855,7 @@ fn push_fixed_values(
     for field in &definition.fields[..count] {
         let value = format!("{fields}[\"{}\"]", identifier(&field.name));
         match field.field_type {
-            FieldType::Scalar(_) => values.push(value),
+            FieldType::Scalar(_) | FieldType::Array(_) => values.push(value),
             FieldType::Struct(_) => values.push(format!("{value}.serialize()")),
             FieldType::Table(index) => {
                 let nested = schema.definition(index);
@@ -1809,11 +1863,8 @@ fn push_fixed_values(
             }
             // The string is an argument of its own
             FieldType::String => {}
-            FieldType::Array(_)
-            | FieldType::StringVector
-            | FieldType::StructArray(_)
-            | FieldType::Vector(_) => {
-                unreachable!("only fields of fixed size and a string are packed")
+            FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
+                unreachable!("only fields of fixed size, a string and arrays are described")
             }
         }
     }

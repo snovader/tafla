@@ -7,10 +7,13 @@ from typing import Any, cast
 
 from .errors import describe_int
 from .layout import TableLayout
-from .types import OffsetSize
+from .types import OffsetSize, TypeCode
 
 # The struct format code of each offset size
 _OFFSET_CODES: dict[OffsetSize, str] = {1: "B", 2: "H", 4: "I"}
+
+# The element size of each type code of an array of numbers
+_ARRAY_SIZES: dict[str, int] = {code: calcsize("<" + code) for code in "bBhHiIqQefd"}
 
 # A function that packs the values of a table's fixed fields
 type Packer = Callable[..., bytes]
@@ -44,9 +47,12 @@ class FixedFields:
     - the ``FixedFields`` of a nested table that ``formats`` describe whole,
       whose values follow in place of it.
 
-    ``string`` adds the string that follows them. ``layout`` is a message's
-    layout, whose header its offsets follow. A nested table's fields omit it,
-    and are prepared for each offset type, since the root's sets theirs.
+    ``string`` adds the string that follows them. ``arrays`` holds the
+    ``array`` type code of each array of numbers that follows them instead,
+    up to the table's last field, which ``TableWriter.write_array_table()``
+    writes with them. ``layout`` is a message's layout, whose header its
+    offsets follow. A nested table's fields omit it, and are prepared for each
+    offset type, since the root's sets theirs.
 
     Like ``TableWriter``, it's the target of generated code, which describes
     a table's fields as the schema declares them, so it checks only that it
@@ -56,6 +62,7 @@ class FixedFields:
     """
 
     __slots__ = (
+        "_arrays",
         "_fields",
         "_formats",
         "_header",
@@ -71,6 +78,7 @@ class FixedFields:
         *formats: str | FixedFields,
         string: bool = False,
         layout: TableLayout | None = None,
+        arrays: str = "",
     ) -> None:
         leading = len(formats) + (1 if string else 0)
         if fields < leading:
@@ -83,9 +91,23 @@ class FixedFields:
         if fields > sys.maxsize:
             raise StructError("total struct size too long")
 
+        if arrays and (string or fields != leading + len(arrays)):
+            raise ValueError(
+                f"A table of {describe_int(fields)} fields can't end with "
+                f"{len(arrays)} arrays after {leading} fields"
+            )
+
         self._fields = fields
         self._formats = formats
         self._string = string
+        try:
+            self._arrays = tuple(
+                (cast(TypeCode, code), _ARRAY_SIZES[code]) for code in arrays
+            )
+        except KeyError as error:
+            raise ValueError(
+                f"{error} isn't the type code of an array of numbers"
+            ) from error
 
         # A packer and a reader for each offset size, indexed by it: the
         # root's for its layout's, after its header, and a nested table's for

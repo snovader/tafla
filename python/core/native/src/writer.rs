@@ -113,6 +113,17 @@ impl Bytes {
         self.replace_from(self.len, bytes)
     }
 
+    /// Grows the capacity to hold `additional` bytes after the length, when
+    /// the bytes may grow. One that the allocator refuses is left to the
+    /// appends, which raise for it.
+    #[inline]
+    fn reserve(&mut self, additional: usize) {
+        let required = self.len.saturating_add(additional);
+        if required > self.capacity && self.exports == 0 {
+            let _ = self.grow(required);
+        }
+    }
+
     #[inline]
     fn extend_zeros(&mut self, count: usize) -> PyResult<()> {
         self.resize(self.len.checked_add(count).ok_or_else(memory_error)?)
@@ -238,8 +249,10 @@ fn frozen() -> PyErr {
 ///
 /// ``set_fields()`` writes a table's leading fields whose offsets depend on no
 /// value, which a ``FixedFields`` describes, in one call. ``write_table()``
-/// writes a nested table of only those fields whole. Both write the bytes
-/// that the setters would, and raise what they would.
+/// writes a nested table of only those fields whole, and
+/// ``write_array_table()`` one of such fields, if any, and then only arrays
+/// of numbers. They write the bytes that the setters would, and raise what
+/// they would.
 ///
 /// It's the target of the code that tafla-gen generates, whose calls follow
 /// from the schema, so it doesn't check them again: every field is set, in
@@ -788,6 +801,49 @@ impl TableWriter {
         Ok(())
     }
 
+    /// Writes a nested table of `fields`, from its fixed fields' values and
+    /// then its arrays, as `write_array_table()` does
+    fn write_arrays(&mut self, fields: &FixedFields, values: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let plan = fields.plan(self.size())?;
+        let description = fields.description();
+        let arrays = &description.arrays;
+        let fixed = plan.values.len();
+        if values.len() != fixed + arrays.len() {
+            return Err(PyValueError::new_err(format!(
+                "The table takes {} values, not {}",
+                fixed + arrays.len(),
+                values.len()
+            )));
+        }
+
+        // Room for the table at once, which each array would otherwise grow
+        // the bytes for
+        let mut length = plan.len;
+        for (index, &(_, item_size)) in arrays.iter().enumerate() {
+            let count = elements::count_hint(&tuple_item(values, fixed + index));
+            // The padding is less than an element
+            length = length
+                .saturating_add(self.size() + item_size)
+                .saturating_add(count.saturating_mul(item_size));
+        }
+        if length <= self.shape.max_length() {
+            self.data.reserve(length);
+        }
+
+        let parent = self.start(description.fields)?;
+        if !self.write_fixed(plan, self.slots, values, fixed, None)? {
+            self.set_each(description, &mut Values::first(values, fixed), None)?;
+        }
+        let first = description.formats.len();
+        for (index, &(code, item_size)) in arrays.iter().enumerate() {
+            let array = tuple_item(values, fixed + index);
+            self.set_array(first + index, code, item_size, &array)?;
+        }
+        self.end(parent);
+
+        Ok(())
+    }
+
     /// Writes an item of `set_vector_tables()`: its table's values, followed
     /// by its string when `has_string`. An exact tuple's values and string
     /// are written in place, borrowed from it, and any other sequence's are
@@ -1308,6 +1364,20 @@ impl TableWriter {
     ) -> PyResult<()> {
         let values = Self::fixed_values(values)?;
         self.write_item(fields.get(), &values, values.len(), string)
+    }
+
+    /// Writes a nested table of the fields that ``fields`` describes and the
+    /// arrays after them, which are all its fields, from the fixed fields'
+    /// values, as ``write_table()`` takes them, followed by each array, in
+    /// place of ``start_table()``, their setters and ``end_table()``, and
+    /// raises what they raise.
+    fn write_array_table(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let values = Self::fixed_values(values)?;
+        self.write_arrays(fields.get(), &values)
     }
 
     /// Writes an array of bools as a ``uint8`` array: 1 for each value
