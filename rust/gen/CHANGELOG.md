@@ -277,6 +277,9 @@ first commits, for code built from its source before the release.
   rather than with exit code 101. The code that the command generates is
   unchanged, and so are the WebAssembly module, which was already built for
   size, and a build with `cargo install`.
+- The `tafla-gen` command in Windows' wheel on PyPI links the C runtime
+  statically, as the one in `Tafla.Gen` on NuGet does, so it runs on a host
+  without Visual C++'s `vcruntime140.dll`.
 - Go writers reserve a nested table with one call when only required numeric
   arrays follow its fixed fields and the schema determines their padding, as
   C#'s do, rather than set each of its fields with the writer. The tables'
