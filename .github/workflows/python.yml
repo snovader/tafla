@@ -91,11 +91,12 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Rust builds the native classes, which uv installs with the workspace
+      # Rust builds the native classes, which uv installs with the workspace.
+      # The toolchain is the nightly that python/core/rust-toolchain.toml pins.
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: clippy, rustfmt
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 
@@ -206,6 +207,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 
@@ -254,6 +256,9 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
+      # The stable toolchain, which builds the wheel from the source distribution,
+      # as pip does. rustup installs the nightly that python/core pins when
+      # maturin packs the source distribution there.
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
@@ -294,6 +299,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 

@@ -124,6 +124,13 @@ repository's first commits, for code built from its source before the release.
   broken: such a panic prints its message as before, and then ends the
   process, rather than raise PyO3's `PanicException`. The errors that the
   classes raise are unchanged.
+- The wheels' native module is stripped of its symbols, and built with a
+  standard library without the code that prints backtraces, by a nightly
+  Rust that the repository pins. On macOS arm64 the abi3 wheel's module is
+  360 KB rather than 698 KB, and the wheel 205 KB rather than 346 KB. A
+  panic in the module prints its message without a backtrace, whatever
+  `RUST_BACKTRACE` is. A build from the source distribution is stripped too,
+  but still takes any Rust from 1.88 up, and its standard library.
 - The pure-Python `TableReader` uses the known offset size and header
   size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in

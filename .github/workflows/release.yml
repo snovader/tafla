@@ -170,7 +170,9 @@ jobs:
               packages+=("$package")
             fi
           done
-          if touches python/scripts/test-wheels.sh; then
+          # The native wheels' toolchain and standard library, which other
+          # workflows build only for Linux
+          if touches python/scripts/test-wheels.sh python/core/rust-toolchain.toml python/core/.cargo/config.toml; then
             packages+=(python)
           fi
           if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh; then
@@ -480,7 +482,9 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Rust builds the native classes
+      # Rust builds the native classes: the stable toolchain, since the wheel is
+      # built from the source distribution, which leaves python/core's pinned
+      # nightly out
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
@@ -607,16 +611,15 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
-      # Each build names the stable toolchain, so that maturin-action updates
-      # it: without a name, it'd update Linux's, in the container, and build
-      # macOS's and Windows's with the Rust of the runner's image, which can
-      # be a release behind. It looks for rust-toolchain.toml from python/core
-      # up, and so doesn't find the Rust workspace's.
+      # maturin-action installs the nightly that python/core/rust-toolchain.toml
+      # pins, but not the components that the file lists. The build needs the
+      # standard library's sources, which python/core/.cargo/config.toml builds
+      # with the module.
       - name: Build the abi3 wheel, for CPython 3.14 and later
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
-          rust-toolchain: stable
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -626,7 +629,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
-          rust-toolchain: stable
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -636,7 +639,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
-          rust-toolchain: stable
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -766,8 +769,10 @@ jobs:
         with:
           enable-cache: false
 
-      # With the latest stable toolchain, as the native module's wheels.
-      # Windows' command links the C runtime statically, as the one that
+      # With the latest stable toolchain, which maturin-action updates when a
+      # build names it: without a name, it'd build macOS's and Windows's
+      # commands with the Rust of the runner's image, which can be a release
+      # behind. Windows' command links the C runtime statically, as the one that
       # csharp/scripts/build-gen.sh builds for Tafla.Gen does: it'd otherwise
       # need Visual C++'s vcruntime140.dll, which Python has beside
       # python.exe rather than beside a wheel's scripts.
