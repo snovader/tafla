@@ -22,6 +22,17 @@ lto = true
 [profile.release.package.tafla-gen]
 opt-level = "z"
 
+# The generator's command in the wheels on PyPI, which python/gen's maturin
+# builds with this profile. It has tafla-gen's override above, and aborts on a
+# panic rather than unwinding: the command catches none, and prints a panic's
+# message either way. Without the code and tables that unwind, the stripped
+# command was 869 KB rather than 1,051 KB on macOS arm64. cargo sets how a
+# panic ends for a whole profile, and the benchmarks catch one, so it isn't
+# the release profile's.
+[profile.wheel]
+inherits = "release"
+panic = "abort"
+
 # The generator's WebAssembly module, which hosts download and load, so it's
 # built for size, and it aborts on a panic rather than unwinding. "z" made it
 # 262,640 bytes rather than "s"'s 313,683, and 86,639 rather than 99,969

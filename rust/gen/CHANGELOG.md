@@ -267,10 +267,14 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
-- The `tafla-gen` command in the wheels on PyPI is built for size, with
-  `opt-level = "z"` for the package in the workspace's release profile. On
-  macOS arm64 its code is 687 KB rather than 1,158 KB, and a run over the
-  example schemas takes about 6.3 ms rather than 5.4 ms. The code that it
+- The `tafla-gen` command in the wheels on PyPI is built for size, and to
+  abort on a panic rather than unwind: with `opt-level = "z"` for the package
+  in the workspace's release profile, and with the workspace's new `wheel`
+  profile, which the wheels and a build from the source distribution use. On
+  macOS arm64 the command is 869 KB rather than 1,543 KB, and its wheel
+  487 KB, and a run over the example schemas takes about 6.3 ms rather than
+  5.4 ms. A panic prints its message as before, and then ends the process
+  with an abort rather than with exit code 101. The code that the command
   generates is unchanged, and so are the WebAssembly module, which was
   already built for size, and a build with `cargo install`.
 - Go writers reserve a nested table with one call when only required numeric
