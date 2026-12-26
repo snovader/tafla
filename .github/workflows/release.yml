@@ -728,7 +728,7 @@ jobs:
           if-no-files-found: error
 
   # Builds the wheel that holds the command for a platform, with the Rust
-  # workspace's lock file, and tests it. One wheel serves every Python, since
+  # workspace's lock file and its wheel profile, and tests it. One wheel serves every Python, since
   # the command links none. maturin-action builds Linux's in a manylinux or
   # musllinux container, and the others on the runner. For glibc, it chooses
   # the manylinux, as auto asks.
@@ -765,7 +765,7 @@ jobs:
           working-directory: python/gen
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
-          args: --release --locked --out dist
+          args: --profile wheel --locked --out dist
 
       # musl's runs in Alpine
       - name: Test the wheel

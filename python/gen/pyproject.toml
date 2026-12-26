@@ -39,6 +39,11 @@ Changelog = "https://github.com/snovader/tafla/blob/main/rust/gen/CHANGELOG.md"
 bindings = "bin"
 manifest-path = "../../rust/gen/Cargo.toml"
 strip = true
+# The Rust workspace's profile for the wheels, which builds the command for
+# size, and to abort on a panic. It's what a build from the source
+# distribution uses. maturin's --release would choose the release profile
+# instead, so the release's wheels pass --profile.
+profile = "wheel"
 # The tests of the generator, and of the Rust runtime that they depend on,
 # which the source distribution's build doesn't run
 exclude = [
