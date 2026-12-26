@@ -103,14 +103,20 @@ fn as_slice_returns(go: &str, structure: &str) -> String {
 
 /// Whether the generated writer copies the memory of the array in the field
 /// `field` where the host is little-endian, rather than only writing each of
-/// its structs, which every writer can
+/// its structs, which every writer can: the copy is the condition of the
+/// loop that writes them, on the line before it
 fn copies(go: &str, field: &str) -> bool {
-    assert!(
-        go.contains(&format!("f.{field}[item].put(structs[item*")),
-        "{field} is written struct by struct on a big-endian host"
-    );
+    let write = go
+        .find(&format!("f.{field}[item].put(structs[item*"))
+        .unwrap_or_else(|| panic!("{field} is written struct by struct on a big-endian host"));
+    // From the line of the write, which ends at its indentation, upwards
+    let mut before = go[..write].lines().rev().skip(1).map(str::trim);
 
-    go.contains(&format!("if !tafla.CopyStructs(structs, f.{field}) {{\n"))
+    let each = format!("for item := range f.{field} {{");
+    assert_eq!(before.next(), Some(each.as_str()), "{field}");
+
+    let copy = format!("if !tafla.CopyStructs(structs, f.{field}) {{");
+    before.next() == Some(copy.as_str())
 }
 
 #[test]
