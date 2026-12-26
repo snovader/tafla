@@ -4,7 +4,7 @@
 //! of fixed size, and neither is a field that holds it. Generated code that
 //! lays them out itself, at positions that the generator works out, writes
 //! them without the runtime's sizer and writer, as Go's, Rust's, C++'s, C#'s,
-//! Swift's and TypeScript's do.
+//! Swift's and TypeScript's do, and Java's for the items of a vector.
 //!
 //! It also finds the nested tables that end in numeric arrays whose padding
 //! the schema fixes, [`ArrayTail`], which Go's and C#'s writers reserve whole.

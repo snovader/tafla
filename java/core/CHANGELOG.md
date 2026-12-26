@@ -109,6 +109,15 @@ repository's first commits, for code built from its source before the release.
   lone surrogates replaced by U+FFFD, and encode the strings of 64 `char`s
   or more once, as they do a string field. tafla-gen's `[string]` fields
   read and write them.
+- `TableWriter.setFixedVector()`, which writes a vector whose items all have
+  the same length with one call of a `VectorWrite`, which writes every item
+  and its end straight into the table's bytes, and
+  `TableSizer.addFixedVector()`, which counts such a vector from its count and
+  its items' size, and rejects items longer than a Java array can be before
+  it adds them. They're for the code that tafla-gen generates for a vector
+  of tables whose fields' sizes the schema fixes, which wrote the
+  benchmarks' 100 nested tables from their fields in 0.24 µs rather than
+  0.47 on JDK 25.
 
 ### Changed
 

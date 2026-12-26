@@ -2106,9 +2106,18 @@ impl<'a> Generator<'a> {
                     layout.size,
                     alignment_constant(layout.alignment)
                 ));
+                // Structs that lie in memory as their bytes do are copied at
+                // once, where the host is little-endian
+                let copied = lies_in_place(self.schema, struct_index);
+                if copied {
+                    writer.open(format!("if !tafla.CopyStructs(structs, {value}) {{"));
+                }
                 writer.open(format!("for item := range {value} {{"));
                 writer.line(format!("{value}[item].put(structs[item*{}:])", layout.size));
                 writer.close("}");
+                if copied {
+                    writer.close("}");
+                }
             }
             FieldType::Table(table_index) => {
                 let alignment = self.schema.table_alignment(table_index);
@@ -2428,7 +2437,8 @@ fn readable_whole(schema: &Schema) -> Vec<bool> {
 }
 
 /// Whether the Go struct of the struct `index` lies in memory as its bytes
-/// do, on every platform, so that an array of it can be read in place. Go
+/// do, on every platform, so that an array of it can be read in place, and
+/// written as a copy of its memory, which then holds no padding. Go
 /// lays out a struct's fields in order, each at the next multiple of its
 /// alignment, which is its size, but 4 for 64-bit scalars on 32-bit
 /// platforms, and a struct's alignment is its largest field's, which its

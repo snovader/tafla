@@ -107,7 +107,11 @@ final class Tables {
 
     /** {@return a sizer of the table's layout and version, with all its fields added} */
     static TableSizer size(TableDescription table) {
-        var fields = table.fields().size();
+        return size(table, table.fields().size());
+    }
+
+    /** {@return a sizer of {@code fields} fields, the table's added and those after them not yet} */
+    static TableSizer size(TableDescription table, int fields) {
         var sizer = new TableSizer(fields, table.writtenLayout());
         for (var field : table.fields()) {
             addField(sizer, field);

@@ -65,6 +65,9 @@ first commits, for code built from its source before the release.
   in place, where they're aligned to the struct in memory on a little-endian
   host, for the code that tafla-gen generates, which calls it only for
   structs that lie in memory as their bytes do.
+- `CopyStructs()` writes an array of such structs as one copy of their
+  memory on a little-endian host, at any alignment, for the code that
+  tafla-gen generates, which writes each struct itself on other hosts.
 - `PutElements()` writes the elements of a numeric array into bytes, at any
   alignment, for the code that tafla-gen generates, which reserves a nested
   table that ends in numeric arrays with one `TableWriter.ReserveTableBytes()`

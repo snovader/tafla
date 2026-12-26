@@ -440,26 +440,50 @@ fn declarations_cant_take_the_name_of_a_member_of_the_generated_csharp() {
         "SerializeTo",
         "SerializeCounted",
     ] {
-        let source = format!("struct {name} {{ x: uint8; }}");
-        let diagnostics = parse(&source).unwrap_err();
-        let messages: Vec<&str> = diagnostics
-            .iter()
-            .map(|diagnostic| diagnostic.message.as_str())
-            .collect();
-
-        assert_eq!(
-            messages,
-            [format!(
-                "`{name}` clashes with a name of the generated code"
-            )]
-        );
-        assert!(
-            diagnostics[0]
-                .render("names.tafla", &source)
-                .contains(&format!("the code generated for C# uses `{name}`")),
-            "{name}"
-        );
+        assert_reserved(name, "C#");
     }
+}
+
+/// A constant of a generated Java class hides a declaration of its name
+/// within the class, which calls the `write()` of the tables nested in it
+#[test]
+fn declarations_cant_take_the_name_of_a_constant_of_the_generated_java() {
+    for name in [
+        "ALIGNMENT",
+        "FLOAT32",
+        "FLOAT64",
+        "INT16",
+        "INT32",
+        "INT64",
+        "LAYOUT",
+        "SIZE",
+    ] {
+        assert_reserved(name, "Java");
+    }
+}
+
+/// Asserts that a declaration of `name` is an error, whose note names
+/// `target` as the target whose generated code uses it
+fn assert_reserved(name: &str, target: &str) {
+    let source = format!("struct {name} {{ x: uint8; }}");
+    let diagnostics = parse(&source).unwrap_err();
+    let messages: Vec<&str> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+
+    assert_eq!(
+        messages,
+        [format!(
+            "`{name}` clashes with a name of the generated code"
+        )]
+    );
+    assert!(
+        diagnostics[0]
+            .render("names.tafla", &source)
+            .contains(&format!("the code generated for {target} uses `{name}`")),
+        "{name}"
+    );
 }
 
 /// The names that a generated file imports which a declaration could take,

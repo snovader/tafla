@@ -89,11 +89,11 @@
 // which lays out the fields and vector items whose sizes the schema fixes,
 // and the numeric arrays after them, whose elements [PutElements] writes.
 // Its getters use [Uint32FieldOffset] when they know a field's slot, and
-// its arrays of structs use [StructsInPlace] when they know the structs'
-// layouts in memory. These functions and methods are exported because the
-// generated code lies in its user's package. They fall outside the rest of
-// the API's compatibility promise and may change with the generator in any
-// release.
+// its arrays of structs use [StructsInPlace] and [CopyStructs] when they know
+// the structs' layouts in memory. These functions and methods are exported
+// because the generated code lies in its user's package. They fall outside
+// the rest of the API's compatibility promise and may change with the
+// generator in any release.
 //
 // # Errors and panics
 //

@@ -25,6 +25,7 @@ import (
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
 	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/generated/layouts"
+	"github.com/snovader/tafla/go/tests/generated/presence"
 	"github.com/snovader/tafla/go/tests/generated/shapes"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"github.com/snovader/tafla/go/tests/stringfields"
@@ -643,6 +644,154 @@ func TestAnArrayOfStructsIsReadInPlaceWhereItsStructLiesAsItsBytesAndIsAligned(t
 			t.Errorf("at %d, read %+v", byteOffset, slice)
 		}
 	}
+}
+
+// structArray is an array of a struct in a message of the example schemas:
+// how to write the message after bytes, with values in the array, and to read
+// the array's bytes back
+type structArray struct {
+	name   string
+	values reflect.Type
+	write  func(bytes []byte, values any) ([]byte, error)
+	read   func(message []byte) ([]byte, error)
+}
+
+// structArrays are the example schemas' arrays of structs, which the
+// generated code copies where a struct lies in memory as its bytes do, such
+// as Point and Segment, and writes struct by struct where it doesn't, such as
+// Documented and Mark
+var structArrays = []structArray{
+	{
+		"Documented", reflect.TypeFor[[]alltypes.Documented](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Documented: values.([]alltypes.Documented)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 7, 1) },
+	},
+	{
+		"Segment", reflect.TypeFor[[]alltypes.Segment](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Segments: values.([]alltypes.Segment)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 16, 3) },
+	},
+	{
+		"Point", reflect.TypeFor[[]alltypes.Point](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Path: alltypes.PathFields{Points: values.([]alltypes.Point)}}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 8, 4, 1) },
+	},
+	{
+		"Mark", reflect.TypeFor[[]alltypes.Mark](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.EnumsFields{Marks: values.([]alltypes.Mark)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 24, 18) },
+	},
+}
+
+// readStructArray returns the bytes of the array of structs of size bytes in
+// the last field of path, which leads to it through nested tables
+func readStructArray(message []byte, size int, path ...int) ([]byte, error) {
+	reader := tafla.NewTableReader(message, tafla.TableLayout{})
+	position, err := reader.RootOffset(path[0])
+	for _, field := range path[1:] {
+		if err != nil {
+			return nil, err
+		}
+		position, err = reader.FieldOffset(position, field)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return reader.GetStructArray(position, size)
+}
+
+// marshalEach returns the bytes of each struct of a slice, one after another,
+// from its own MarshalBinary(), which writes its scalars one by one
+func marshalEach(values reflect.Value) []byte {
+	var all []byte
+	for index := range values.Len() {
+		structure := values.Index(index).Interface().(encoding.BinaryMarshaler)
+		all = append(all, must(structure.MarshalBinary())...)
+	}
+
+	return all
+}
+
+// An array of structs holds the bytes that each of its structs writes alone,
+// whether the generated code copies the array's memory or writes struct by
+// struct, wherever the table lies in memory, and over the bytes that it
+// reuses
+func TestAnArrayOfStructsIsWrittenAsTheBytesOfEachStruct(t *testing.T) {
+	for _, array := range structArrays {
+		t.Run(array.name, func(t *testing.T) {
+			rapid.Check(t, func(t *rapid.T) {
+				values := drawFields(t, array.values, 1)
+				prefix := rapid.IntRange(0, 8).Draw(t, "prefix")
+				reused := bytes.Repeat([]byte{0xa5}, 1024)[:prefix]
+
+				written, err := array.write(reused, values.Interface())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				expected := marshalEach(values)
+				if read := must(array.read(written[prefix:])); !bytes.Equal(read, expected) {
+					t.Fatalf("wrote % x rather than % x", read, expected)
+				}
+			})
+		})
+	}
+}
+
+// A nil slice and an empty one write the same array, of no structs
+func TestAnEmptyArrayOfStructsIsWrittenAsItsCountAlone(t *testing.T) {
+	for _, array := range structArrays {
+		none := must(array.write(nil, reflect.Zero(array.values).Interface()))
+		empty := must(array.write(nil, reflect.MakeSlice(array.values, 0, 0).Interface()))
+
+		if !bytes.Equal(none, empty) {
+			t.Errorf("%s: nil wrote % x and an empty slice % x", array.name, none, empty)
+		}
+		if read := must(array.read(none)); len(read) != 0 {
+			t.Errorf("%s: read % x", array.name, read)
+		}
+	}
+}
+
+// copiesAsMarshaled checks that CopyStructs() writes any values of a struct
+// that lies in memory as its bytes do as its MarshalBinary() writes each
+func copiesAsMarshaled[S encoding.BinaryMarshaler](t *testing.T) {
+	t.Run(reflect.TypeFor[S]().String(), func(t *testing.T) {
+		rapid.Check(t, func(t *rapid.T) {
+			values := drawFields(t, reflect.TypeFor[[]S](), 1)
+			expected := marshalEach(values)
+
+			copied := make([]byte, len(expected))
+			if !tafla.CopyStructs(copied, values.Interface().([]S)) || !bytes.Equal(copied, expected) {
+				t.Fatalf("copied % x rather than % x", copied, expected)
+			}
+		})
+	})
+}
+
+// The example schemas' other structs that lie in memory as their bytes do,
+// which no array holds, are copied as they're written too
+func TestCopyStructsWritesEveryStructThatLiesAsItsBytesAsItsMarshalBinary(t *testing.T) {
+	if !readsInPlace {
+		t.Skip("the host's structs aren't copied")
+	}
+
+	copiesAsMarshaled[alltypes.Point](t)
+	copiesAsMarshaled[alltypes.Segment](t)
+	copiesAsMarshaled[fixedfields.Vec2](t)
+	copiesAsMarshaled[fixedfields.Quad](t)
+	copiesAsMarshaled[fixedfields.Block](t)
+	copiesAsMarshaled[presence.Extent](t)
+	copiesAsMarshaled[shapes.Sample](t)
 }
 
 // within says whether the first of structs lies within bytes
