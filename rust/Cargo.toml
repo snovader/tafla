@@ -12,6 +12,34 @@ repository = "https://github.com/snovader/tafla"
 codegen-units = 1
 lto = true
 
+# The generator's command as it's distributed: in the wheels on PyPI, which
+# python/gen's maturin builds with this profile, and in Tafla.Gen on NuGet,
+# which csharp/scripts/build-gen.sh does.
+#
+# The generator runs once for a build, and nearly all of its code is the
+# targets' writers of text, so the command is built for size. On an Apple M2
+# Pro with Rust 1.101, "z" made its code 687 KB rather than 1,158 KB, and "s"
+# 918 KB; a run over the example schemas took about 6.3 ms rather than
+# 5.4 ms, most of it the process's start.
+#
+# It aborts on a panic rather than unwinding: the command catches none, and
+# prints a panic's message either way. Without the code and tables that
+# unwind, the stripped command was 869 KB rather than 1,051 KB on macOS
+# arm64. It's stripped of its symbols, a quarter of its size.
+#
+# These are the profile's own settings rather than an override for the
+# package in the release profile: cargo sets how a panic ends for a whole
+# profile, and the benchmarks catch one, and with an override for a package,
+# cargo 1.100 strips only its debug info, whatever the profile's `strip`.
+# The command depends on no other crate, so the profile builds nothing else.
+# A workspace's profiles aren't published with a crate, so
+# `cargo install tafla-gen` builds it with cargo's release profile.
+[profile.command]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+strip = true
+
 # The generator's WebAssembly module, which hosts download and load, so it's
 # built for size, and it aborts on a panic rather than unwinding. "z" made it
 # 262,640 bytes rather than "s"'s 313,683, and 86,639 rather than 99,969

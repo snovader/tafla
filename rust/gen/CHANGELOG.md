@@ -267,6 +267,19 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
+  is built for size, and to abort on a panic rather than unwind, with the
+  workspace's new `command` profile, which the wheels, a build from the
+  source distribution and `Tafla.Gen`'s commands use. On macOS arm64 the
+  command is 869 KB rather than 1,543 KB, and its wheel 487 KB, and a run
+  over the example schemas takes about 6.3 ms rather than 5.4 ms. A panic
+  prints its message as before, and then ends the process with an abort
+  rather than with exit code 101. The code that the command generates is
+  unchanged, and so are the WebAssembly module, which was already built for
+  size, and a build with `cargo install`.
+- The `tafla-gen` command in Windows' wheel on PyPI links the C runtime
+  statically, as the one in `Tafla.Gen` on NuGet does, so it runs on a host
+  without Visual C++'s `vcruntime140.dll`.
 - Go writers reserve a nested table with one call when only required numeric
   arrays follow its fixed fields and the schema determines their padding, as
   C#'s do, rather than set each of its fields with the writer. The tables'

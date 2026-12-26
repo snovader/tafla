@@ -129,6 +129,20 @@ repository's first commits, for code built from its source before the release.
   Python 3.14, though not in 3.15, looking a name up in the module each time,
   as `tafla.TableReader`, takes 15 ns rather than 5 ns. A name imported from
   it, as the generated code imports its names, takes no longer.
+- The native module aborts on a panic rather than unwinding, in the wheels
+  and in a build from the source distribution. On macOS arm64 the abi3
+  wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather
+  than 374 KB. The module panics only where an invariant of its own is
+  broken: such a panic prints its message as before, and then ends the
+  process, rather than raise PyO3's `PanicException`. The errors that the
+  classes raise are unchanged.
+- The wheels' native module is stripped of its symbols, and built with a
+  standard library without the code that prints backtraces, by a nightly
+  Rust that the repository pins. On macOS arm64 the abi3 wheel's module is
+  360 KB rather than 698 KB, and the wheel 205 KB rather than 346 KB. A
+  panic in the module prints its message without a backtrace, whatever
+  `RUST_BACKTRACE` is. A build from the source distribution is stripped too,
+  but still takes any Rust from 1.88 up, and its standard library.
 - The pure-Python `TableReader` uses the known offset size and header
   size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in
