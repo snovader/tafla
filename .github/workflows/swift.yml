@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Run formatting check
-        run: swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+        run: swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources
 
       # The manifest at the repository's root, which declares the library for
       # a package that depends on it, with this directory's configuration,
@@ -237,6 +237,14 @@ jobs:
         run: |
           swift build --scratch-path .build/watchos --target Tafla \
               --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
+
+      # Builds an app that only reads tables and fails if it holds
+      # TableBuilder's methods, which the manifests' -internalize-at-link lets
+      # the linker leave out. The manifests pass the flag only to the versions
+      # of Swift that they name, so this fails when the image's Xcode has a
+      # later one, until RELEASING.md's check raises their limit.
+      - name: Check that an app leaves out what it doesn't use
+        run: AppSize/check.sh
 
   # The comparison with other libraries, a package of its own, so that the
   # runtime's package depends on none of them. Shared runners are too noisy

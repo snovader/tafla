@@ -78,6 +78,12 @@ The first release.
   has the kind and numbers that the suite describes, and so do those of its
   reads at the limits of each getter's bytes. Its `BuildError` of each of the
   suite's rejections does too, and the largest table next to each builds.
+- A release build for Apple's platforms leaves out what an app doesn't use of
+  the runtime, such as `TableBuilder` where only tafla-gen's code writes
+  tables: the package's manifest passes Swift 6.2 to 6.4 the compiler's flag
+  `-internalize-at-link`. An app of the benchmarks' workloads grows by 87 KB on
+  macOS, rather than by 168 KB, with tafla-gen's code, and by 110 KB, rather
+  than by 146 KB, with `TableBuilder`.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.

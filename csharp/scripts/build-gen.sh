@@ -38,11 +38,12 @@ if [[ "$host" == win-* ]]; then
     export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
 fi
 
-# Without its symbols, which are most of the command's size
-(cd ../rust && CARGO_PROFILE_RELEASE_STRIP=symbols \
-    cargo build --release --locked --package tafla-gen --bin tafla-gen --target "$target" >&2)
+# With the Rust workspace's profile for the command as it's distributed: for
+# size, to abort on a panic, and without its symbols
+(cd ../rust && \
+    cargo build --profile command --locked --package tafla-gen --bin tafla-gen --target "$target" >&2)
 
 mkdir -p "artifacts/tafla-gen/$host"
-cp "../rust/target/$target/release/$command" "artifacts/tafla-gen/$host/$command"
+cp "../rust/target/$target/command/$command" "artifacts/tafla-gen/$host/$command"
 
 echo "$host"

@@ -58,7 +58,7 @@ public readonly record struct TableLayout
         {
             if (!OffsetTypeExtensions.IsDefined(value))
             {
-                throw new ArgumentOutOfRangeException(nameof(value), value, "Not an offset type");
+                OffsetTypeExtensions.ThrowNotDefined(value, nameof(value));
             }
 
             field = value;

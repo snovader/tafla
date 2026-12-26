@@ -20,9 +20,17 @@ It isn't published, and its libraries are its own dependencies, not
 
 This is a uv workspace. Run the commands below from this directory; `uv run`
 creates the environment from `uv.lock` first, which builds the native module
-with maturin, so it needs a Rust toolchain. uv rebuilds it when its sources
-or the Rust runtime's change, and puts it in `core/src/tafla`, which Git
-ignores.
+with maturin, so it needs [rustup](https://rustup.rs). uv rebuilds it when its
+sources or the Rust runtime's change, and puts it in `core/src/tafla`, which
+Git ignores.
+
+The module builds with a nightly Rust, which `core/rust-toolchain.toml` pins
+by its date and rustup installs, and with the standard library's sources,
+which `core/.cargo/config.toml` has Cargo build without the code that prints
+backtraces. rustup and Cargo find the two files from the directory that they
+run in, so run them from `core` or below, as the commands here and the
+release's do. To move the pin, change the date in `rust-toolchain.toml`: the
+pull request then builds and tests the wheels for every platform.
 
 ```sh
 uv run ruff format --check
@@ -66,8 +74,12 @@ it, so the tests that need a hook skip with a wheel. CI runs the crate's
 tests with its `rust-version`, 1.88, too.
 
 `uv build --package tafla` builds the runtime's source distribution, which
-holds the Rust sources, and a wheel with the native module for this platform,
-into `dist/`. Without `--package`, `uv build` fails, since the workspace's
+holds the Rust sources, and a wheel from it with the native module for this
+platform, into `dist/`. The source distribution leaves out the pinned nightly
+and Cargo's configuration, so that it builds with any Rust from the crate's
+`rust-version` up, and so that wheel has the prebuilt standard library. With
+`--wheel`, uv builds the wheel from this directory, with both, as the release
+does. Without `--package`, `uv build` fails, since the workspace's
 root isn't a package. The pure-Python wheel, `py3-none-any`, is built from
 the same sources by uv_build, which `[tool.uv.build-backend]` in
 `core/pyproject.toml` configures, from `core/`:
