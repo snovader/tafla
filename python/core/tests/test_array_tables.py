@@ -3,6 +3,7 @@ fixed fields and then arrays of numbers in one call, with the setters that it
 replaces, in the native and the pure-Python writer: the same bytes, or an
 exception of the same class, and a ``BuildError`` of the same numbers."""
 
+import tracemalloc
 import unittest
 from array import array
 from collections.abc import Callable
@@ -213,6 +214,37 @@ class ArrayTables(unittest.TestCase):
                 ]
                 self.assertIs(type(written[0]), bytes)
                 self.assertEqual(*written)
+
+    def test_makes_room_for_a_buffers_items_rather_than_its_len(self) -> None:
+        class Overstated:
+            """A buffer of one int64 whose ``len()`` is 400 million"""
+
+            def __buffer__(self, flags: int, /) -> memoryview:
+                return memoryview(array("q", [7]))
+
+            def __len__(self) -> int:
+                return 400_000_000
+
+        for module in IMPLEMENTATIONS:
+            fields = module.FixedFields(1, arrays="q")
+            with self.subTest(module=module.__name__):
+                tracemalloc.start()
+                try:
+                    written = outcome(
+                        lambda writer, fields=fields: writer.write_array_table(
+                            fields, (Overstated(),)
+                        ),
+                        module,
+                        False,
+                        offset_type="uint32",
+                        before=0,
+                    )
+                    _, peak = tracemalloc.get_traced_memory()
+                finally:
+                    tracemalloc.stop()
+
+                self.assertIs(type(written), bytes)
+                self.assertLess(peak, 1 << 20)
 
     def test_rejects_descriptions_that_it_cannot_write(self) -> None:
         for module in IMPLEMENTATIONS:

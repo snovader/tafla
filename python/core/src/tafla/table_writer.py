@@ -389,7 +389,10 @@ class TableWriter:
             self.__set_each(fields, iter(values[:index]), "")
             self.end_table(parent)
 
-        # Each array as its setter writes it, in one loop
+        # Each array as __set_array() writes it, with that method's steps
+        # repeated here: calling it for each array, in a table that this
+        # method would start and end for it, takes the time that one call for
+        # the table saves. test_array_tables.py compares the two.
         max_length = self.__max_length
         pack, pack_into = self.__length.pack, self.__length.pack_into
         slot = table + len(fields._formats) * size
