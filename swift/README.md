@@ -403,6 +403,24 @@ let flag = try record.flag  // true, the schema's default
 let hasFlag = try record.hasFlag  // false
 ```
 
+## App size
+
+A release build for Apple's platforms leaves out what an app doesn't use of
+the runtime, such as `TableBuilder` where only tafla-gen's code writes tables.
+Swift otherwise marks every public symbol of a package to be kept, so the
+package's manifest passes the compiler `-internalize-at-link`, which leaves
+the marks out and changes none of the runtime's instructions. An app that
+writes and reads the benchmarks' five workloads with tafla-gen's code grows by
+87 KB on macOS and 79 KB on iOS, rather than by 168 KB and 159 KB, and one that
+writes them with `TableBuilder` by 110 KB and 101 KB, rather than by 146 KB and
+137 KB, with Swift 6.4 on arm64.
+
+An app needs no setting for it. It's an unsafe flag to SwiftPM, which accepts
+one from a dependency of tools version 6.2 or later, and one of the compiler's
+frontend, which no version promises to keep, so the manifest passes it to
+Swift 6.2 to 6.4 only. With a later version, the package builds without it,
+until a release raises the limit.
+
 ## Conversions
 
 Each setter takes its field's own Swift type, such as `UInt8` for a `uint8`,

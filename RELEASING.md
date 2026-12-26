@@ -96,6 +96,12 @@ tested, declares the same library with its tests. The workflow checks that
 the two declare the same library, platforms and settings, and a pull request
 that changes either runs a dry run of the Swift package.
 
+Both manifests pass the compiler a flag that makes apps smaller, only to the
+versions of Swift that it was checked with, as `swift/README.md` describes
+under App size. When a new version of Swift is out, check that it still knows
+`-internalize-at-link` and still leaves `TableBuilder` out of an app that
+doesn't use it, and raise `#if compiler(<6.5)` in both.
+
 The tag publishes the package, as Go's does: SwiftPM records the commit of
 each version that it resolves, and fails if the version's tag names another
 commit later, so the workflow pushes the tag, once a package that depends on
