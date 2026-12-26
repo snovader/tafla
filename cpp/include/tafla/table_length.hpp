@@ -56,7 +56,7 @@ TAFLA_ALWAYS_INLINE constexpr std::uint64_t string_vector_bytes(const Strings& s
         // `saturating_sum()` as a branch, which may return, since a saturated
         // length stays so. Clang compiles that sum without a branch, so that
         // each length waits for the one before it, where a branch is
-        // predicted: sizing 100 strings took 36% less time with this one.
+        // predicted.
         if (string.size() > UINT64_MAX - length) [[unlikely]] {
             return UINT64_MAX;
         }
