@@ -338,18 +338,20 @@ func (s *TableSizer) AddFields(count, byteLength int) {
 	s.position = min(s.position+min(uint64(byteLength), past), past)
 }
 
-// AddTableBytes adds count nested tables of byteLength bytes each, whose
-// fields' sizes the schema fixes, as [TableSizer.AddFields] adds a table's
-// first fields: a field's table, after [TableSizer.AddTable], or a vector's
-// items of the same length, after [TableSizer.AddVector]. It takes the place
-// of each table's [TableSizer.StartTable], adders and [TableSizer.EndTable],
-// and [TableWriter.ReserveTableBytes] returns each one's bytes
-// or [TableWriter.ReserveFixedVector] all the items' bytes together.
+// AddTableBytes adds count blocks of byteLength bytes each, of nested tables
+// that the caller lays out itself, as [TableSizer.AddFields] adds a table's
+// first fields. A nested table whose fields' sizes the schema fixes is one
+// block: a field's table, after [TableSizer.AddTable], or each item of a
+// vector, all of the same length, after [TableSizer.AddVector]. A nested
+// table that ends in numeric arrays, after fields of fixed size, is one block
+// of its bytes without the arrays' elements, and then each array's elements,
+// as blocks of their size. The caller counts every offset, count and byte of
+// padding in them.
 //
-// A nested table that ends in numeric arrays, after fields of fixed size, is
-// added with one call for its bytes without the arrays' elements, and one for
-// each array, of its length and its elements' size. Its bytes are reserved in
-// one call too.
+// It takes the place of each table's [TableSizer.StartTable], adders and
+// [TableSizer.EndTable]. [TableWriter.ReserveTableBytes] returns each table's
+// bytes, with its arrays' elements, in one call, or
+// [TableWriter.ReserveFixedVector] all the items' bytes together.
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
