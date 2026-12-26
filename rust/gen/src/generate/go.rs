@@ -495,12 +495,17 @@ impl<'a> Generator<'a> {
                 continue;
             }
 
-            let (fields, width) = if self.fixed.table(index).is_some() {
-                (definition.fields.as_slice(), NESTED_OFFSET_SIZE)
+            // The fields that are laid out, and how many of their offsets
+            // `put_offsets()` writes, which it may assign as a literal
+            let (fields, width, offsets) = if self.fixed.table(index).is_some() {
+                let fields = definition.fields.as_slice();
+                (fields, NESTED_OFFSET_SIZE, fields.len())
             } else if let Some(tail) = self.array_tail(definition) {
-                // The arrays too, whose offsets and counts are written, and
-                // whose elements the runtime writes
-                (definition.fields.as_slice(), tail.prefix().width())
+                // The arrays too, whose offsets and counts are written one by
+                // one, after the prefix's, and whose elements the runtime
+                // writes
+                let prefix = tail.prefix().positions().len();
+                (definition.fields.as_slice(), NESTED_OFFSET_SIZE, prefix)
             } else {
                 let plan = self.plan(definition);
                 // The writer also puts each trailing string's offset and count
@@ -510,11 +515,11 @@ impl<'a> Generator<'a> {
                     plan.fixed()
                 };
                 let width = plan.prefix.as_ref().map_or(0, FixedPrefix::width);
-                (&definition.fields[..count], width)
+                (&definition.fields[..count], width, count)
             };
 
             wide_offsets |=
-                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, fields.len());
+                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, offsets);
             scalars.extend(fields.iter().filter_map(|field| match field.field_type {
                 FieldType::Scalar(scalar) => Some(scalar),
                 _ => None,
@@ -1867,7 +1872,10 @@ impl<'a> Generator<'a> {
         put_offsets(writer, "bytes", definition, prefix);
         self.put_values(writer, "bytes", definition, prefix);
 
-        let width = prefix.width();
+        // A nested table's offsets and counts are uint32s, which the lines
+        // of an array at a position known only as the table is written spell
+        // out, where `put_slot()` takes a constant
+        let width = NESTED_OFFSET_SIZE;
         let last = tail.arrays().len() - 1;
         for (index, array) in tail.arrays().iter().enumerate() {
             let member = array_member(definition, array);
