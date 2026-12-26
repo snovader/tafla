@@ -10,3 +10,17 @@ manifests:
   gomod: ["go.mod"]
   swift: ["Package.swift"]
   nuget: ["*.csproj", "*.sln", "*.slnx", "Directory.Packages.props"]
+
+# The lock files by which each ecosystem pins what Dependabot updates. Each
+# tracked one must lie in a directory that an update of its ecosystem names,
+# or, with within, beneath one: NuGet reads the projects of a solution's
+# tree, and Gradle the catalog in gradle/, while Cargo and the others read
+# only the directory's own workspace, so a nested one needs its own entry.
+locks:
+  cargo: {files: ["Cargo.lock"]}
+  uv: {files: ["uv.lock"]}
+  npm: {files: ["yarn.lock", "package-lock.json", "pnpm-lock.yaml"]}
+  gomod: {files: ["go.sum"]}
+  swift: {files: ["Package.resolved"]}
+  nuget: {files: ["packages.lock.json"], within: true}
+  gradle: {files: ["libs.versions.toml"], within: true}
