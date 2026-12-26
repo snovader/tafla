@@ -4,7 +4,7 @@
 manifests:
   github-actions: ["action.yml", "*.yml"]
   npm: ["package.json"]
-  uv: ["uv.lock"]
+  uv: ["uv.lock", "pyproject.toml"]
   gradle: ["settings.gradle.kts", "build.gradle.kts", "gradle/libs.versions.toml"]
   cargo: ["Cargo.toml"]
   gomod: ["go.mod"]

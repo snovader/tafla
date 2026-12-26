@@ -3,7 +3,7 @@
 # sources by uv_build, which [tool.uv.build-backend] configures; see
 # README.md.
 [build-system]
-# The release's maturin-action builds with the same version
+# The release's maturin-action reads its version here too
 requires = ["maturin==1.16.0"]
 build-backend = "maturin"
 
