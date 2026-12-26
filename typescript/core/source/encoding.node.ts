@@ -15,16 +15,19 @@ function getBufferByteLength(): typeof Buffer.byteLength {
     return (Buffer as { byteLength: typeof Buffer.byteLength }).byteLength;
 }
 
+/** The write(string, offset) overload, called on a plain Uint8Array. */
+type BufferWrite = (this: Uint8Array, string: string, offset: number) => number;
+
 // Before Node 24.13.1 and 25.5, write() calls a method on its receiver
 // that plain Uint8Arrays lack. Check once, on an ordinary Uint8Array.
 const bufferWrite = /* @__PURE__ */ findBufferWrite();
 
-function findBufferWrite(): Buffer['write'] | undefined {
-    const { write } = Buffer.prototype as { write: Buffer['write'] };
+function findBufferWrite(): BufferWrite | undefined {
+    const { write } = Buffer.prototype as { write: BufferWrite };
 
     try {
         const bytes = new Uint8Array(MAX_CHARACTER_BYTES);
-        const written = write.call(bytes, 'a\u00e9', 1, 3, 'utf8');
+        const written = write.call(bytes, 'a\u00e9', 1);
         const valid =
             written === 3 &&
             bytes[0] === 0 &&
@@ -119,13 +122,10 @@ export function writeBulkUtf8(
     ) {
         const room = bytes.length - position;
         if (room >= string.length) {
-            const written = bufferWrite.call(
-                bytes,
-                string,
-                position,
-                room,
-                'utf8'
-            );
+            // The defaults are UTF-8 and the remaining room. Passing the
+            // length makes Node validate it too, leaving V8 less room to
+            // inline the write when string tables warm up first.
+            const written = bufferWrite.call(bytes, string, position);
 
             // write() stops before a character that doesn't fit. Room for
             // any character proves the write was complete. Near the end,
