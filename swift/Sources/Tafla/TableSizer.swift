@@ -314,6 +314,12 @@ public struct TableSizer: Sendable {
     }
 
     /// Adds a struct field of `size` bytes, which mustn't be negative.
+    ///
+    /// Generated code also adds a nested table that
+    /// `TableWriter.writeArrayTable(fixed:arrays:)` reserves this way: its
+    /// bytes while its arrays are empty, padding included, and then each
+    /// array's elements, each length on its own, so that their sum can't
+    /// overflow.
     @inlinable
     @inline(__always)
     public mutating func addStruct(size: Int) {

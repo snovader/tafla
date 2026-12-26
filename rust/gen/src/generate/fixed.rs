@@ -7,7 +7,8 @@
 //! Swift's and TypeScript's do, and Java's for the items of a vector.
 //!
 //! It also finds the nested tables that end in numeric arrays whose padding
-//! the schema fixes, [`ArrayTail`], which Go's and C#'s writers reserve whole.
+//! the schema fixes, [`ArrayTail`], which Go's, C#'s and Swift's writers
+//! reserve whole.
 //!
 //! Every length and position is checked. One that a `usize` doesn't hold, as
 //! it may not on a 32-bit host such as WebAssembly, is too long for any

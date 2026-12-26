@@ -12,7 +12,8 @@
 /// ``startTable(fields:)`` and ``endTable(_:)``; the items of a vector follow
 /// its ``setVector(_:count:)`` the same way, each followed by
 /// ``setItemEnd(_:item:)``, which writes where it ends. An item of fixed
-/// size can also be written whole with ``writeStruct(size:)``. Arrays and nested
+/// size can also be written whole with ``writeStruct(size:)``, and a table that
+/// ends in arrays with ``writeArrayTable(fixed:arrays:)``. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
 /// start, as the sizer counts them. A struct follows its ``setStruct(_:)``,
 /// and an array's structs its ``setStructArray(_:count:alignment:)``, each
@@ -368,6 +369,39 @@ public struct TableWriter: ~Copyable {
         StructWriter(reserving: size, in: &output)
     }
 
+    /// Reserves a whole nested table where the writer is, after its parent's
+    /// ``setTable(_:alignment:)`` or the items of its vector before it, and
+    /// returns it, for the caller to store its fields into. Its fields are any
+    /// number of scalars, structs and tables of fixed size, and then arrays
+    /// of numbers.
+    ///
+    /// `fixed` is the byte length of the table's offsets and the fields before
+    /// the arrays, and `arrays` that of the arrays: the padding, the 4 bytes
+    /// of the count and the elements of each. Neither may be negative. The
+    /// table's length is checked once, rather than for each field, and the
+    /// caller stores every array with
+    /// ``ArrayTableWriter/storeArray(_:padding:offsetAt:)``, in order.
+    ///
+    /// It's for generated code, which knows the padding from the schema: an
+    /// array's elements end at a multiple of their size from the table's
+    /// start, so that the padding of the next array is constant where its
+    /// elements are no larger. `TableSizer.addStruct(size:)` adds the table's
+    /// bytes to its parent's.
+    ///
+    /// ```swift
+    /// writer.setTable(0, alignment: .four)
+    /// var table = writer.writeArrayTable(fixed: 12, arrays: 4 + 4 * keys.count)
+    /// table.fixed.store(UInt32(8), at: 0)
+    /// table.fixed.store(base, at: 8)
+    /// table.storeArray(keys, offsetAt: 4)
+    /// ```
+    @inlinable
+    @inline(__always)
+    @_lifetime(&self)
+    public mutating func writeArrayTable(fixed: Int, arrays: Int) -> ArrayTableWriter {
+        ArrayTableWriter(fixed: fixed, arrays: arrays, in: &output)
+    }
+
     /// Writes the offset of nested table field `index`, padded to start at a
     /// multiple of `alignment`, whose fields then follow between
     /// ``startTable(fields:)`` and ``endTable(_:)``.
@@ -508,6 +542,20 @@ public struct StructWriter: ~Escapable {
         output.writeZeros(size)
     }
 
+    /// The first `size` bytes, zeroed, of those that `output` reserved at
+    /// `start`
+    @inlinable
+    @inline(__always)
+    @_lifetime(&output)
+    init(at start: Int, size: Int, in output: inout ByteWriter) {
+        self.base = output.base
+        self.start = start
+        self.size = size
+        if size > 0 {
+            output.address(start).initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        }
+    }
+
     /// Stores `value` little-endian at `offset` from the struct's start,
     /// within its ``size`` bytes. A `bool` is stored as the `uint8` 1 or 0.
     @inlinable
@@ -521,6 +569,93 @@ public struct StructWriter: ~Escapable {
         // The scalar lies within the struct's bytes, which the writer
         // reserved, so the memory has a base
         value.store(to: base.unsafelyUnwrapped + (start &+ offset))
+    }
+}
+
+/// The bytes reserved for one nested table whose last fields are arrays of
+/// numbers, as `TableWriter.writeArrayTable(fixed:arrays:)` returns them for
+/// the code that tafla-gen generates.
+///
+/// Store the offsets and the fields before the arrays into ``fixed``, and then
+/// each array, in order. Each store checks that it stays within the table's
+/// bytes. One outside them stops the program, and so do arrays that don't
+/// fill the table once the last is stored: their bytes aren't zeroed first, so
+/// those of an array left out would hold whatever the memory held.
+public struct ArrayTableWriter: ~Copyable, ~Escapable {
+    /// The table's offsets, and the fields before its arrays. They're zeroed,
+    /// and offsets count from their start, which is the table's.
+    public let fixed: StructWriter
+    /// The table's byte length
+    @usableFromInline
+    let length: Int
+    /// Where the next array goes, from the table's start, which never passes
+    /// the length
+    @usableFromInline
+    var position: Int
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(&output)
+    init(fixed: Int, arrays: Int, in output: inout ByteWriter) {
+        // A sum past `Int.max` wraps to a negative one, which isn't reserved
+        precondition(fixed >= 0 && arrays >= 0, "A negative length")
+        length = fixed &+ arrays
+        position = fixed
+        self.fixed = StructWriter(at: output.reserve(length), size: fixed, in: &output)
+    }
+
+    @inlinable
+    deinit {
+        precondition(position == length, "Arrays that don't fill their table")
+    }
+
+    /// Stores the next array after `padding` bytes of 0, fewer than 8, and its
+    /// offset at `slot` in ``fixed``.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func storeArray<T: ArrayElement>(_ values: [T], padding: Int = 0, offsetAt slot: Int) {
+        let elements = startArray(
+            count: values.count, size: MemoryLayout<T>.size, padding: padding, offsetAt: slot)
+        storeElements(of: values, into: elements)
+    }
+
+    /// Stores the next array as ``storeArray(_:padding:offsetAt:)`` does,
+    /// each float rounded to a float16.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func storeFloat16Array(_ values: [Float], padding: Int = 0, offsetAt slot: Int) {
+        let elements = startArray(count: values.count, size: 2, padding: padding, offsetAt: slot)
+        storeFloat16s(of: values, into: elements)
+    }
+
+    /// Stores the offset, the padding and the count of the next array, whose
+    /// elements of `size` bytes the caller stores into the bytes that it
+    /// returns, all of them
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func startArray(
+        count: Int, size: Int, padding: Int, offsetAt slot: Int
+    ) -> UnsafeMutableRawBufferPointer {
+        precondition(padding >= 0 && padding < 8, "A padding that no element needs")
+        // The count is a uint32, as every offset and count of a nested table
+        // is. An array's byte length fits in an Int, and a sum past `Int.max`
+        // wraps to a negative one, which is past any length once unsigned.
+        let header = padding &+ MemoryLayout<UInt32>.size
+        let end = header &+ count &* size
+        precondition(UInt(bitPattern: end) <= UInt(bitPattern: length &- position), "An array past its table")
+
+        // The array lies within the bytes that the writer reserved, so the
+        // memory has a base
+        let start = fixed.base.unsafelyUnwrapped + (fixed.start &+ position)
+        start.initializeMemory(as: UInt8.self, repeating: 0, count: padding)
+        fixed.store(UInt32(truncatingIfNeeded: position &+ padding), at: slot)
+        UInt32(truncatingIfNeeded: count).store(to: start + padding)
+        position &+= end
+
+        return UnsafeMutableRawBufferPointer(start: start + header, count: end &- header)
     }
 }
 

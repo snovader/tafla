@@ -329,6 +329,17 @@ the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
 
+`writeArrayTable(fixed:arrays:)` reserves a whole nested table that ends in
+arrays of numbers, after one check of the message's length. The generated
+code uses it where the schema fixes the padding before each array: where no
+array has larger elements than the one before it, and only scalars, structs
+and tables of fixed size precede them. The `ArrayTableWriter` that it returns
+holds the bytes before the arrays as a `StructWriter`, `fixed`, for the
+table's offsets and those fields. `storeArray(_:padding:offsetAt:)` then
+stores each array where the one before it ends, with its padding, count and
+offset. The sizer adds such a table with `addStruct(size:)`: its length while
+its arrays are empty, and then the elements of each array.
+
 Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
 collection of structs in one array. Counting the items can take a separate
 pass for collections without random access. The closure takes each item
@@ -529,7 +540,10 @@ The tests are:
   values or decode errors, through its getters and views.
   `InliningTests.swift` also compiles and runs the code of
   `Tests/inlining.tafla`, where an inlined table writes a vector of
-  fixed-size tables.
+  fixed-size tables. `ArrayTailsTests.swift` runs that of
+  `Tests/array_tails.tafla`, whose nested tables end in arrays: with every
+  combination of empty and short arrays, and at the length that the offset
+  type's limit rejects.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of
