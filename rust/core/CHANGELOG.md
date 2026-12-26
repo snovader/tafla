@@ -82,6 +82,10 @@ first commits, for code built from its source before the release.
   message of such fields is written at constant positions. They're outside
   the compatibility promise of the rest of the API, as Go's
   `AddTableBytes()` and `AppendTable()` are.
+- `TableWriter::copy_elements()` writes the elements of a numeric array,
+  little-endian, for the code that tafla-gen generates, which lays out a
+  nested table that ends in numeric arrays itself. It's outside the
+  compatibility promise too, as Go's `PutElements()` is.
 - Arrays of bools, stored as `u8` arrays of 1 and 0:
   `TableBuilder::set_bool_array()`, `TableSizer::add_bool_array()`,
   `TableWriter::set_bool_array()` and `TableReader::get_bool_array()`, which

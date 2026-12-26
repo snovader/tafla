@@ -90,7 +90,11 @@ the sizer's `add_table_bytes()` adds and the writer's `copy_table()` copies,
 and a message of such fields, and a string after them, into the bytes that
 `TableWriter::table_bytes()` returns with its header, without a sizer and a
 writer. For a vector of small fixed-size tables, `set_fixed_vector()`
-writes all the ends and tables into the space the sizer counted.
+writes all the ends and tables into the space the sizer counted. A nested
+table that ends in numeric arrays whose padding the schema fixes is laid out
+by the generated code too: `copy_table()` copies its bytes before the first
+array's elements, and `copy_elements()` writes each array's elements and the
+count of the next, little-endian on any host.
 Like Go's `AppendTable()`, these are for the generated code, outside
 the compatibility promise of the rest of the API, and may change with the
 generator.

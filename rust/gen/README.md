@@ -420,10 +420,10 @@ followed only by required numeric arrays of non-increasing element size has
 constant padding, so its writer reserves it once too, for a length that it
 adds up from the arrays', and writes each array's elements with the runtime's
 `PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
-those are, and their padding, for Go and C#. In the default layout, 2 to 32
-required strings can follow zero or more fixed fields. The writer counts their
-bytes together and writes their offsets, counts and bytes in a loop. The limit
-bounds the string headers on the stack to 512 bytes on 64-bit hosts.
+those are, and their padding, for Go, C# and Rust. In the default layout, 2 to
+32 required strings can follow zero or more fixed fields. The writer counts
+their bytes together and writes their offsets, counts and bytes in a loop. The
+limit bounds the string headers on the stack to 512 bytes on 64-bit hosts.
 
 C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
@@ -441,7 +441,13 @@ of only those fields have a `SIZE` and a `to_bytes()` too. The sizer counts
 all items of a vector of them at once. For items of up to 128 bytes,
 `TableWriter::set_fixed_vector()` reserves the ends and the tables together
 and writes each `to_bytes()` result into its slot. For larger items the
-writer copies each table and records its end separately.
+writer copies each table and records its end separately. A nested table that
+ends in numeric arrays of constant padding, one of those that Go reserves
+once, adds its length to the sizer as a constant and each array's elements.
+Its `write()` lays out the bytes before the first array's elements, every
+offset among them, in an array of constant length that the writer copies at
+once, and then writes each array's elements, and the padding and count of the
+next, with the runtime's `TableWriter::copy_elements()`.
 TypeScript and JavaScript write such a message
 whole too, into the bytes that the runtime's `TableWriter.tableBytes()`
 returns with its header, with the runtime's write functions. A nested table
@@ -1674,9 +1680,12 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/go_strings.rs` checks the Go writers on either side of the
   trailing string limit and the code generated from `go/tests/string_fields.tafla`
   in `go/tests/stringfields`. The Go suite runs the message properties on it.
-- `tests/go_arrays.rs` checks which nested tables the Go writers reserve with
-  their arrays, and the code generated from `go/tests/array_tails.tafla` in
-  `go/tests/arraytails`, whose tests write it.
+- `tests/array_tails.rs` checks the code generated from
+  `go/tests/array_tails.tafla`, whose nested tables end in numeric arrays: the
+  Go in `go/tests/arraytails`, whose tests write it, and the Rust beside it,
+  which it runs. The Rust writes what `TableBuilder` writes and reads it back,
+  whichever arrays are empty, and fails for a table a byte longer than its
+  offset type addresses.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in

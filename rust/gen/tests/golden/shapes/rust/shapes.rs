@@ -316,22 +316,31 @@ impl ColumnsFields<'_> {
 
     /// Adds a [`Columns`] to its parent's sizer, after the field or vector that holds it
     pub fn size(&self, sizer: &mut TableSizer) {
-        let parent = sizer.start_table(4);
-        sizer.add_i64();
-        sizer.add_u32_array(self.keys.len());
-        sizer.add_f32_array(self.a.len());
-        sizer.add_f32_array(self.b.len());
-        sizer.end_table(parent);
+        sizer.add_table_bytes(1, 36);
+        sizer.add_table_bytes(self.keys.len(), 4);
+        sizer.add_table_bytes(self.a.len(), 4);
+        sizer.add_table_bytes(self.b.len(), 4);
     }
 
     /// Writes a [`Columns`] where its parent's writer is, after the field or vector that holds it
+    #[allow(clippy::cast_possible_truncation)]
     pub fn write(&self, writer: &mut TableWriter) {
-        let parent = writer.start_table(4);
-        writer.set_i64(0, self.base);
-        writer.set_u32_array(1, self.keys);
-        writer.set_f32_array(2, self.a);
-        writer.set_f32_array(3, self.b);
-        writer.end_table(parent);
+        let mut head = [0; 28];
+        head[0..4].copy_from_slice(&16_u32.to_le_bytes());
+        head[4..8].copy_from_slice(&24_u32.to_le_bytes());
+        let mut position = 28 + 4 * self.keys.len() as u64;
+        head[8..12].copy_from_slice(&(position as u32).to_le_bytes());
+        position += 4 + 4 * self.a.len() as u64;
+        head[12..16].copy_from_slice(&(position as u32).to_le_bytes());
+        head[16..24].copy_from_slice(&self.base.to_le_bytes());
+        head[24..28].copy_from_slice(&(self.keys.len() as u32).to_le_bytes());
+
+        writer.copy_table(&head);
+        writer.copy_elements(self.keys);
+        writer.copy_elements(&[self.a.len() as u32]);
+        writer.copy_elements(self.a);
+        writer.copy_elements(&[self.b.len() as u32]);
+        writer.copy_elements(self.b);
     }
 }
 

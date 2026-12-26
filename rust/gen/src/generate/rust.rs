@@ -13,9 +13,7 @@
 use std::collections::HashSet;
 use std::fmt::Display;
 
-use std::ops::Range;
-
-use super::fixed::{FixedPrefix, FixedSizes};
+use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Expr, Style, call, closure, text};
 use super::{GeneratedFile, Options};
@@ -275,15 +273,18 @@ impl Generator<'_> {
     }
 
     /// Whether the code names the runtime's `F16`: the element of arrays of
-    /// float16s, which also converts the float16s that structs, whole tables
-    /// and whole messages read and write at fixed offsets
+    /// float16s, which also converts the float16s that structs, whole tables,
+    /// whole messages and tables that end in arrays read and write at fixed
+    /// offsets
     fn uses_f16(&self) -> bool {
         let mut definitions = self.schema.definitions.iter().enumerate();
 
         definitions.any(|(index, definition)| {
             let inline = match definition.kind {
                 Kind::Message(_) => self.wholes[index].is_some(),
-                Kind::Table => self.fixed.table(index).is_some(),
+                Kind::Table => {
+                    self.fixed.table(index).is_some() || self.array_tail(definition).is_some()
+                }
                 Kind::Struct(_) => true,
             };
             let mut types = definition.fields.iter().map(|field| field.field_type);
@@ -845,6 +846,12 @@ impl Generator<'_> {
         ));
     }
 
+    /// The fields of a nested table that `write()` lays out itself, when they
+    /// end in arrays of numbers whose padding the schema fixes
+    fn array_tail(&self, definition: &Definition) -> Option<ArrayTail> {
+        self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT)
+    }
+
     /// The methods with which a nested table's parent sizes and writes it
     fn size_and_write(
         &self,
@@ -858,6 +865,7 @@ impl Generator<'_> {
             return;
         }
 
+        let tail = self.array_tail(definition);
         let name = &definition.name;
         let fields = integer(&definition.fields.len());
         // The length of a table of scalars and structs doesn't depend on
@@ -881,9 +889,13 @@ impl Generator<'_> {
             writer.line("#[allow(clippy::unused_self)]");
         }
         writer.open("pub fn size(&self, sizer: &mut TableSizer) {");
-        writer.line(format!("let parent = sizer.start_table({fields});"));
-        self.sizes(writer, definition, generic, "sizer");
-        writer.line("sizer.end_table(parent);");
+        if let Some(tail) = &tail {
+            size_arrays(writer, definition, tail);
+        } else {
+            writer.line(format!("let parent = sizer.start_table({fields});"));
+            self.sizes(writer, definition, generic, "sizer");
+            writer.line("sizer.end_table(parent);");
+        }
         writer.close("}");
         writer.blank();
 
@@ -894,10 +906,18 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        if tail.is_some() {
+            // The sizer checked that the arrays' positions and counts fit
+            writer.line("#[allow(clippy::cast_possible_truncation)]");
+        }
         writer.open("pub fn write(&self, writer: &mut TableWriter) {");
-        writer.line(format!("let parent = writer.start_table({fields});"));
-        self.writes(writer, definition, generic, "writer");
-        writer.line("writer.end_table(parent);");
+        if let Some(tail) = &tail {
+            write_arrays(writer, definition, tail);
+        } else {
+            writer.line(format!("let parent = writer.start_table({fields});"));
+            self.writes(writer, definition, generic, "writer");
+            writer.line("writer.end_table(parent);");
+        }
         writer.close("}");
     }
 
@@ -974,33 +994,18 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
-        for (index, &position) in prefix.positions().iter().enumerate() {
-            let slot = prefix.slot(index);
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{}_u32.to_le_bytes());",
-                integer(&slot),
-                integer(&(slot + prefix.width())),
-                integer(&position)
-            ));
+        for (index, position) in prefix.positions().iter().enumerate() {
+            let value = format!("{}_u32", integer(position));
+            slot(
+                writer,
+                "bytes",
+                prefix.slot(index),
+                prefix.width(),
+                &value,
+                false,
+            );
         }
-
-        for (field, Range { start, end }) in definition.fields.iter().zip(prefix.ranges()) {
-            let value = format!("self.{}", identifier(&field.name));
-            let bytes = match field.field_type {
-                FieldType::Scalar(Scalar::Bool) => {
-                    writer.line(format!("bytes[{}] = u8::from({value});", integer(&start)));
-                    continue;
-                }
-                FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-                FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-                _ => unreachable!("whole tables hold scalars, structs and whole tables only"),
-            };
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{bytes});",
-                integer(&start),
-                integer(&end)
-            ));
-        }
+        fixed_fields(writer, "bytes", definition, &prefix);
         writer.blank();
         writer.line("bytes");
         writer.close("}");
@@ -1788,30 +1793,20 @@ fn serialize_whole(
     ));
     for (index, position) in prefix.whole_positions().enumerate() {
         let value = format!("{}_{width_type}", integer(&position));
-        slot(writer, prefix.slot(index) - header, width, &value, false);
+        slot(
+            writer,
+            "fixed",
+            prefix.slot(index) - header,
+            width,
+            &value,
+            false,
+        );
     }
-    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
-        let value = format!("self.{}", identifier(&field.name));
-        let (start, end) = (range.start - header, range.end - header);
-        let bytes = match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                writer.line(format!("fixed[{}] = u8::from({value});", integer(&start)));
-                continue;
-            }
-            FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-            FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-            _ => unreachable!("a whole message's fields before its string have fixed sizes"),
-        };
-        writer.line(format!(
-            "fixed[{}..{}].copy_from_slice(&{bytes});",
-            integer(&start),
-            integer(&end)
-        ));
-    }
+    fixed_fields(writer, "fixed", definition, prefix);
     // The string's length is the last offset's field
     if let (Some(string), Some(count)) = (&string, prefix.string()) {
         let value = format!("self.{string}.len() as {width_type}");
-        slot(writer, count - header, width, &value, true);
+        slot(writer, "fixed", count - header, width, &value, true);
     }
     writer.line("bytes.extend_from_slice(&fixed);");
     if let Some(string) = &string {
@@ -1845,12 +1840,136 @@ fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessag
     })
 }
 
+/// Writes the fields of `prefix`, the first of `definition`, into `array`, a
+/// local that holds the table's bytes after its header, at the positions that
+/// the schema fixes
+fn fixed_fields(
+    writer: &mut CodeWriter,
+    array: &str,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+) {
+    let header = prefix.header();
+    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
+        let value = format!("self.{}", identifier(&field.name));
+        let (start, end) = (range.start - header, range.end - header);
+        let bytes = match field.field_type {
+            FieldType::Scalar(Scalar::Bool) => {
+                writer.line(format!("{array}[{}] = u8::from({value});", integer(&start)));
+                continue;
+            }
+            FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
+            FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
+            _ => unreachable!("fields of fixed size are scalars, structs and whole tables"),
+        };
+        writer.line(format!(
+            "{array}[{}..{}].copy_from_slice(&{bytes});",
+            integer(&start),
+            integer(&end)
+        ));
+    }
+}
+
+/// The number of an array's elements, in the fields struct of `definition`
+fn array_length(definition: &Definition, array: &TailArray) -> String {
+    let field = &definition.fields[array.field()];
+    format!("self.{}.len()", identifier(&field.name))
+}
+
+/// The body of the `size()` of a table that ends in arrays whose padding the
+/// schema fixes: the table's length while they're empty, and their elements
+fn size_arrays(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    let mut add = |count: String, size: usize| {
+        let arguments = vec![text(count), text(integer(&size))];
+        writer.statement(&STYLE, "", &call("sizer.add_table_bytes", arguments), ";");
+    };
+
+    add("1".to_owned(), tail.length());
+    for array in tail.arrays() {
+        add(array_length(definition, array), array.size());
+    }
+}
+
+/// The body of the `write()` of a table that ends in arrays whose padding the
+/// schema fixes: everything before the first array's elements at once, from
+/// an array of constant length, and then the elements of each array, with the
+/// padding and the count of the next between them.
+///
+/// The positions are summed in `u64`, which slices in memory can't overflow,
+/// so that a writer given other fields than those sized fails rather than
+/// panics on a 32-bit host.
+fn write_arrays(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    let prefix = tail.prefix();
+    let width = prefix.width();
+    let arrays = tail.arrays();
+    // Its offset is that of its count
+    let count = prefix.end() + arrays[0].padding();
+    let elements = count + width;
+
+    writer.line(format!("let mut head = [0; {}];", integer(&elements)));
+    let positions = prefix.positions().iter().chain([&count]);
+    for (index, position) in positions.enumerate() {
+        let value = format!("{}_u32", integer(position));
+        slot(writer, "head", prefix.slot(index), width, &value, false);
+    }
+
+    // Each array after the first starts after the elements of the one before
+    for (index, (before, array)) in arrays.iter().zip(&arrays[1..]).enumerate() {
+        let (assign, constant) = match index {
+            0 if arrays.len() == 2 => ("let position =", elements),
+            0 => ("let mut position =", elements),
+            _ => ("position +=", width),
+        };
+        let constant = integer(&(constant + array.padding()));
+        let length = array_length(definition, before);
+        let factor = match before.size() {
+            1 => String::new(),
+            size => format!("{size} * "),
+        };
+        writer.line(format!("{assign} {constant} + {factor}{length} as u64;"));
+        let position = prefix.slot(array.field());
+        slot(writer, "head", position, width, "position as u32", true);
+    }
+
+    fixed_fields(writer, "head", definition, prefix);
+    let first = format!("{} as u32", array_length(definition, &arrays[0]));
+    slot(writer, "head", count, width, &first, true);
+    writer.blank();
+
+    writer.line("writer.copy_table(&head);");
+    for (index, array) in arrays.iter().enumerate() {
+        if index != 0 {
+            // The elements before end at a multiple of this array's element
+            // size, so that its padding, before a count of 4 bytes, is 4
+            // bytes for elements of 8 and none for any other
+            debug_assert!(array.padding().is_multiple_of(width));
+            let zeros = "0, ".repeat(array.padding() / width);
+            let count = format!("&[{zeros}{} as u32]", array_length(definition, array));
+            let count = call("writer.copy_elements", vec![text(count)]);
+            writer.statement(&STYLE, "", &count, ";");
+        }
+        let value = format!(
+            "self.{}",
+            identifier(&definition.fields[array.field()].name)
+        );
+        let elements = call("writer.copy_elements", vec![text(value)]);
+        writer.statement(&STYLE, "", &elements, ";");
+    }
+}
+
 /// Writes `value`, an expression of an offset type of `width` bytes, into
-/// the slot at `position` of a whole message's fixed bytes. A `cast` is
+/// the slot at `position` of `array`, a local of a table's bytes. A `cast` is
 /// parenthesized where it's a method's receiver.
-fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cast: bool) {
+fn slot(
+    writer: &mut CodeWriter,
+    array: &str,
+    position: usize,
+    width: usize,
+    value: &str,
+    cast: bool,
+) {
     if width == 1 {
-        writer.line(format!("fixed[{}] = {value};", integer(&position)));
+        writer.line(format!("{array}[{}] = {value};", integer(&position)));
         return;
     }
 
@@ -1860,7 +1979,7 @@ fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cas
         value.to_owned()
     };
     writer.line(format!(
-        "fixed[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
+        "{array}[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
         integer(&position),
         integer(&(position + width))
     ));

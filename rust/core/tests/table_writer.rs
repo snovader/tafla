@@ -117,6 +117,45 @@ proptest! {
         prop_assert_eq!(write_whole(&table), built);
     }
 
+    /// The arrays of a nested table that its caller lays out, from its
+    /// offsets, its counts and its padding, are those that the builder writes
+    #[test]
+    fn test_copies_the_elements_of_arrays_as_the_builder_writes_them(
+        floats in vec(any::<f64>(), 0..=8),
+        integers in vec(any::<i64>(), 0..=8),
+        shorts in vec(any::<u16>(), 0..=8),
+    ) {
+        let counts = [floats.len(), integers.len(), shorts.len()]
+            .map(|count| u32::try_from(count).expect("a short array"));
+        // Three offsets and a count end at 16, where the float64s start. The
+        // int64s' count follows 4 bytes of padding, and the uint16s' none.
+        let second = 16 + 8 * counts[0] + 4;
+        let third = second + 4 + 8 * counts[1];
+
+        let mut sizer = TableSizer::new(1, TableLayout::DEFAULT)?;
+        sizer.add_table(Alignment::Eight);
+        sizer.add_table_bytes(1, 28);
+        sizer.add_table_bytes(floats.len() + integers.len(), 8);
+        sizer.add_table_bytes(shorts.len(), 2);
+
+        let mut writer = sizer.writer()?;
+        writer.set_table(0, Alignment::Eight);
+        writer.copy_elements(&[12, second, third, counts[0]]);
+        writer.copy_elements(&floats);
+        writer.copy_elements(&[0, counts[1]]);
+        writer.copy_elements(&integers);
+        writer.copy_elements(&[counts[2]]);
+        writer.copy_elements(&shorts);
+
+        let mut nested = TableBuilder::new(3, TableLayout::DEFAULT)?;
+        nested.set_f64_array(&floats)?;
+        nested.set_i64_array(&integers)?;
+        nested.set_u16_array(&shorts)?;
+        let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+        builder.set_table(nested)?;
+        prop_assert_eq!(writer.into_bytes()?, builder.to_bytes()?);
+    }
+
     /// The inner vector starts unaligned. The fields after it check
     /// where the writer resumes in the nested table and in its parent.
     #[test]
@@ -446,6 +485,9 @@ enum Call {
     CopyTable {
         length: usize,
     },
+    CopyElements {
+        count: usize,
+    },
     StrVector {
         index: usize,
         count: usize,
@@ -483,6 +525,7 @@ fn call() -> impl Strategy<Value = Call> {
         (small(), 0..8_usize).prop_map(|(index, count)| Call::FixedVector { index, count }),
         small().prop_map(|item| Call::ItemEnd { item }),
         (0..40_usize).prop_map(|length| Call::CopyTable { length }),
+        (0..8_usize).prop_map(|count| Call::CopyElements { count }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::StrVector { index, count }),
         small().prop_map(|index| Call::Absent { index }),
     ]
@@ -526,6 +569,7 @@ impl Call {
                 }
             }
             Self::CopyTable { length } => writer.copy_table(&vec![0xa5; length]),
+            Self::CopyElements { count } => writer.copy_elements(&vec![-1_i16; count]),
             Self::StrVector { index, count } => {
                 let strings: Vec<String> = (0..count).map(|length| "é".repeat(length)).collect();
                 writer.set_str_vector(index, &strings);
