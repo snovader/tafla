@@ -1,5 +1,6 @@
-//! Go reads an array of structs in place only where its Go struct lies in
-//! memory as its bytes do on every platform: each scalar at a multiple of its
+//! Go reads an array of structs in place, and writes it as a copy of its
+//! memory, only where its Go struct lies in memory as its bytes do on every
+//! platform, so that it has no padding: each scalar at a multiple of its
 //! size, which is its alignment but for 64-bit scalars on 32-bit platforms,
 //! each struct within it lying so too, at a multiple of its alignment, and
 //! its size a multiple of its alignment, with no bool, nor a float16, which
@@ -100,8 +101,26 @@ fn as_slice_returns(go: &str, structure: &str) -> String {
     go[start..end].trim().to_owned()
 }
 
+/// Whether the generated writer copies the memory of the array in the field
+/// `field` where the host is little-endian, rather than only writing each of
+/// its structs, which every writer can: the copy is the condition of the
+/// loop that writes them, on the line before it
+fn copies(go: &str, field: &str) -> bool {
+    let write = go
+        .find(&format!("f.{field}[item].put(structs[item*"))
+        .unwrap_or_else(|| panic!("{field} is written struct by struct on a big-endian host"));
+    // From the line of the write, which ends at its indentation, upwards
+    let mut before = go[..write].lines().rev().skip(1).map(str::trim);
+
+    let each = format!("for item := range f.{field} {{");
+    assert_eq!(before.next(), Some(each.as_str()), "{field}");
+
+    let copy = format!("if !tafla.CopyStructs(structs, f.{field}) {{");
+    before.next() == Some(copy.as_str())
+}
+
 #[test]
-fn go_reads_an_array_in_place_only_where_its_struct_lies_as_its_bytes() {
+fn go_reads_in_place_and_copies_an_array_only_where_its_struct_lies_as_its_bytes() {
     let files = compile("in_place.tafla", SCHEMA, Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
 
@@ -111,6 +130,8 @@ fn go_reads_an_array_in_place_only_where_its_struct_lies_as_its_bytes() {
             format!("return tafla.StructsInPlace[{structure}](v.bytes)"),
             "{structure}"
         );
+        // Each array's field is named after its struct
+        assert!(copies(&go, structure), "{structure}");
     }
     for structure in [
         "WideAfterNarrow",
@@ -125,12 +146,13 @@ fn go_reads_an_array_in_place_only_where_its_struct_lies_as_its_bytes() {
             "return nil, false",
             "{structure}"
         );
+        assert!(!copies(&go, structure), "{structure}");
     }
 }
 
 /// An enum is a Go type of its integer type, which lies in memory as the
-/// integer does, so an array of a struct of enums is read in place where
-/// one of their integer types would be
+/// integer does, so an array of a struct of enums is read in place and
+/// copied where one of their integer types would be
 const ENUMS: &str = "\
 message Arrays {
     aligned: [Aligned];
@@ -169,7 +191,7 @@ enum Single: uint8 {
 ";
 
 #[test]
-fn go_reads_an_array_of_a_struct_of_enums_in_place_as_one_of_their_integer_types() {
+fn go_reads_and_copies_an_array_of_a_struct_of_enums_as_one_of_their_integer_types() {
     let files = compile("in_place.tafla", ENUMS, Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
 
@@ -177,5 +199,7 @@ fn go_reads_an_array_of_a_struct_of_enums_in_place_as_one_of_their_integer_types
         as_slice_returns(&go, "Aligned"),
         "return tafla.StructsInPlace[Aligned](v.bytes)"
     );
+    assert!(copies(&go, "Aligned"));
     assert_eq!(as_slice_returns(&go, "Odd"), "return nil, false");
+    assert!(!copies(&go, "Odd"));
 }

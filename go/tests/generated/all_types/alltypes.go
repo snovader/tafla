@@ -2516,8 +2516,10 @@ func (f StructsFields) AppendBinary(bytes []byte) ([]byte, error) {
 	}
 	f.Segment.put(writer.ReserveStruct(2, 16))
 	structs = writer.ReserveStructArray(3, len(f.Segments), 16, tafla.Align4)
-	for item := range f.Segments {
-		f.Segments[item].put(structs[item*16:])
+	if !tafla.CopyStructs(structs, f.Segments) {
+		for item := range f.Segments {
+			f.Segments[item].put(structs[item*16:])
+		}
 	}
 	writer.SetTable(4, tafla.Align4)
 	f.Path.write(&writer)
@@ -2640,8 +2642,10 @@ func (f *PathFields) write(writer *tafla.TableWriter) {
 	parent := writer.StartTable(2)
 	f.Start.put(writer.ReserveStruct(0, 8))
 	structs := writer.ReserveStructArray(1, len(f.Points), 8, tafla.Align4)
-	for item := range f.Points {
-		f.Points[item].put(structs[item*8:])
+	if !tafla.CopyStructs(structs, f.Points) {
+		for item := range f.Points {
+			f.Points[item].put(structs[item*8:])
+		}
 	}
 	writer.EndTable(parent)
 }

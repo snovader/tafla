@@ -1120,8 +1120,10 @@ func (f TriplesFields) AppendBinary(bytes []byte) ([]byte, error) {
 		return nil, err
 	}
 	structs := writer.ReserveStructArray(0, len(f.Items), 12, tafla.Align4)
-	for item := range f.Items {
-		f.Items[item].put(structs[item*12:])
+	if !tafla.CopyStructs(structs, f.Items) {
+		for item := range f.Items {
+			f.Items[item].put(structs[item*12:])
+		}
 	}
 
 	return writer.Bytes()
