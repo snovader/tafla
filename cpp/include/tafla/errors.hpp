@@ -15,8 +15,8 @@
 namespace tafla {
 namespace detail {
 
-/// An error's message: `pattern`, with each `#` replaced by the next of the
-/// numbers, in decimal, and each `@` by `name`. A pattern holds at most three
+/// An error's message: `pattern`, with each `@` replaced by `name`, and each
+/// `#` by the next of the numbers, in decimal. A pattern holds at most three
 /// `#`s.
 ///
 /// Every error builds its message here, out of line, since compilers inline
@@ -24,8 +24,8 @@ namespace detail {
 /// -O2, it was half of the code that tafla-gen's writers and readers of the
 /// benchmarks' workloads took. The digits are written here too, since
 /// `std::to_string()` and the string that it returns take more code.
-TAFLA_COLD inline std::string error_message(const char* pattern, std::uint64_t first = 0, std::uint64_t second = 0,
-                                            std::uint64_t third = 0, std::string_view name = {}) {
+TAFLA_COLD inline std::string error_message(const char* pattern, std::string_view name, std::uint64_t first = 0,
+                                            std::uint64_t second = 0, std::uint64_t third = 0) {
     const std::uint64_t numbers[] = {first, second, third};
     std::size_t next = 0;
     std::string message;
@@ -49,6 +49,12 @@ TAFLA_COLD inline std::string error_message(const char* pattern, std::uint64_t f
     }
 
     return message;
+}
+
+/// The message of a `pattern` without a name
+inline std::string error_message(const char* pattern, std::uint64_t first = 0, std::uint64_t second = 0,
+                                 std::uint64_t third = 0) {
+    return error_message(pattern, std::string_view(), first, second, third);
 }
 
 }  // namespace detail
@@ -313,14 +319,14 @@ private:
 
         switch (details.kind) {
             case Kind::version_too_large:
-                return detail::error_message("Version # doesn't fit in a @ slot", first, 0, 0, offsets);
+                return detail::error_message("Version # doesn't fit in a @ slot", offsets, first);
             case Kind::header_too_long:
-                return detail::error_message("A header of # fields doesn't fit in @ offsets", first, 0, 0, offsets);
+                return detail::error_message("A header of # fields doesn't fit in @ offsets", offsets, first);
             case Kind::too_many_fields:
                 return detail::error_message("Can't add field # to a table of #", first + 1, first);
             case Kind::too_long:
-                return detail::error_message("Field # makes the table # bytes, too long for @ offsets", first + 1,
-                                             second, 0, offsets);
+                return detail::error_message("Field # makes the table # bytes, too long for @ offsets", offsets,
+                                             first + 1, second);
             case Kind::incomplete:
                 return detail::error_message("Only # of the table's # fields were set", first, second);
             case Kind::not_whole_structs:
