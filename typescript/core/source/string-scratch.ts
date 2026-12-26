@@ -176,10 +176,10 @@ export function copyScratchStrings(
     target: Uint8Array,
     position: number
 ): void {
-    if (
-        end - start > LOOP_BYTES &&
-        (MIN_COPY_TARGET_BYTES === 0 || target.length >= MIN_COPY_TARGET_BYTES)
-    ) {
+    // A minimum of 0 already admits every target. Testing 0 separately
+    // added 9 bytes of bytecode in Node 24, enough to keep V8 from inlining
+    // storeInt64() in Record.serialize(), which then took 5% longer.
+    if (end - start > LOOP_BYTES && target.length >= MIN_COPY_TARGET_BYTES) {
         copyRange(scratch, start, end, target, position);
         return;
     }
