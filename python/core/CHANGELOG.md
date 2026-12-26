@@ -117,6 +117,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The native module aborts on a panic rather than unwinding, in the wheels
+  and in a build from the source distribution. On macOS arm64 the abi3
+  wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather
+  than 374 KB. The module panics only where an invariant of its own is
+  broken: such a panic prints its message as before, and then ends the
+  process, rather than raise PyO3's `PanicException`. The errors that the
+  classes raise are unchanged.
 - The pure-Python `TableReader` uses the known offset size and header
   size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in
