@@ -1503,12 +1503,17 @@ jobs:
       # that they have, and build without a cache, in a minute. Use the action
       # again once it has actions-rust-lang/setup-rust-toolchain#110, which
       # runs on macOS's own bash.
+      # rustup updates the stable toolchain first, as the action does: without
+      # a name, `rustup toolchain install` keeps the stable of the runner's
+      # image, which can be a release behind. The image's rustup doesn't
+      # update itself.
       - name: Setup Rust toolchain on macOS
         if: runner.os == 'macOS'
         working-directory: rust
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          rustup update --no-self-update stable
           rustup toolchain install
           rustup target add "$TARGET"
 
