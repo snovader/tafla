@@ -243,7 +243,8 @@ or read its tables, or a target couldn't generate its code:
   `Nullable` in Java, `Option` in Rust and `Int`, `RawSpan`, `Hashable` and
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
   fields, and its constants, such as `SIZE` and `INT32`, the types of a
-  float16's bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
+  float16's bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such
+  as `None` in Python and `Self` in Rust and Swift,
   and the members that C#'s generated types declare, which a type of the
   same name can't, such as a struct's `Size` and `Write()`, a record's
   `ToString()` and the `ToArray()` of the view of an array of `To`s,
