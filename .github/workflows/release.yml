@@ -766,9 +766,15 @@ jobs:
         with:
           enable-cache: false
 
-      # With the latest stable toolchain, as the native module's wheels
+      # With the latest stable toolchain, as the native module's wheels.
+      # Windows' command links the C runtime statically, as the one that
+      # csharp/scripts/build-gen.sh builds for Tafla.Gen does: it'd otherwise
+      # need Visual C++'s vcruntime140.dll, which Python has beside
+      # python.exe rather than beside a wheel's scripts.
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         with:
           maturin-version: v1.16.0
           rust-toolchain: stable
@@ -776,6 +782,15 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
           args: --profile command --locked --out dist
+
+      # The import that a command linked with the C runtime's DLLs has
+      - name: Check that Windows' command links the C runtime statically
+        if: runner.os == 'Windows'
+        run: |
+          if unzip -p gen/dist/*.whl '*/scripts/tafla-gen.exe' | grep -a -q -i 'vcruntime140'; then
+            echo "::error::tafla-gen.exe imports vcruntime140.dll"
+            exit 1
+          fi
 
       # musl's runs in Alpine
       - name: Test the wheel
