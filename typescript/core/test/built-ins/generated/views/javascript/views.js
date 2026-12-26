@@ -15,6 +15,7 @@ import {
     readUint32,
     readUint64,
     takeStringScratch,
+    toFloat16Bits,
     viewOf,
     writeFloat16,
     writeFloat32,
@@ -1290,7 +1291,7 @@ export class Float16 {
      * @throws {RangeError} If `view` ends before the `Float16` does.
      */
     static writeView(view, offset, fields) {
-        view.setFloat16(offset, fields.x, true);
+        view.setUint16(offset, toFloat16Bits(fields.x), true);
     }
 
     /**

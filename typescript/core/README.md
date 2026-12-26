@@ -182,7 +182,9 @@ then the fields in the order they were set:
   array-like, and `getFloat16()` and `getFloat16Array()` read a number and a
   `Float16Array`, aligned to 2 like any typed array of 2-byte elements.
   `readFloat16()` and `writeFloat16()` read and write one at an offset, as
-  `StructWriter.setFloat16()` writes one in a struct.
+  `StructWriter.setFloat16()` writes one in a struct. `toFloat16Bits()` returns
+  the bits of the same conversion as a number, including `0x7e00` for every NaN,
+  for generated code writing through a `DataView`.
 - An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()` writes
   from bools and `getBoolArray()` reads into bools, true where a byte isn't 0.
   `getUint8Array()` reads its bytes in place.
