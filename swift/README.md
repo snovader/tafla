@@ -409,17 +409,18 @@ A release build for Apple's platforms leaves out what an app doesn't use of
 the runtime, such as `TableBuilder` where only tafla-gen's code writes tables.
 Swift otherwise marks every public symbol of a package to be kept, so the
 package's manifest passes the compiler `-internalize-at-link`, which leaves
-the marks out and changes none of the runtime's instructions. An app that
-writes and reads the benchmarks' five workloads with tafla-gen's code grows by
-87 KB on macOS and 79 KB on iOS, rather than by 168 KB and 159 KB, and one that
-writes them with `TableBuilder` by 110 KB and 101 KB, rather than by 146 KB and
-137 KB, with Swift 6.4 on arm64.
+the marks out and changes none of the runtime's instructions. With Swift 6.4,
+that about halved what the runtime adds to an app that only uses tafla-gen's
+code, and took a quarter off what it adds to one that uses `TableBuilder`;
+`CHANGELOG.md` has the figures.
 
 An app needs no setting for it. It's an unsafe flag to SwiftPM, which accepts
 one from a dependency of tools version 6.2 or later, and one of the compiler's
 frontend, which no version promises to keep, so the manifest passes it to
 Swift 6.2 to 6.4 only. With a later version, the package builds without it,
-until a release raises the limit.
+until a release raises the limit. `AppSize/check.sh` builds an app that only
+reads tables, in a package of its own, and fails if it holds `TableBuilder`'s
+methods, which the tests' workflow runs on macOS.
 
 ## Conversions
 
@@ -464,11 +465,12 @@ swift test -c release -Xswiftc -enable-testing
 swift test --scratch-path .build/portable -Xswiftc -DTAFLA_PORTABLE
 ASAN_OPTIONS=detect_leaks=0 swift test --scratch-path .build/asan --sanitize=address
 swift build --scratch-path .build/watchos --target Tafla --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
-swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources
 swift format lint --strict --configuration .swift-format ../Package.swift
+AppSize/check.sh
 ```
 
-`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources`
+`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources`
 formats the code as `.swift-format` configures it. LeakSanitizer, which
 AddressSanitizer runs on Linux, reports the conformance suite that the tests
 keep in a static, whose arrays Swift refers to from enum payloads, so
