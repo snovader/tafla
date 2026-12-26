@@ -1,4 +1,6 @@
-import { encodeInto, findBufferCopy, MAX_CHARACTER_BYTES } from './encoding.ts';
+import { copyRange, MIN_COPY_TARGET_BYTES } from '#platform/string-scratch';
+import { MAX_CHARACTER_BYTES } from './constants.ts';
+import { encodeInto } from './encoding.ts';
 import { getSlot, setSlot } from './scalars.ts';
 import type { OffsetSize } from './types.ts';
 
@@ -52,22 +54,6 @@ const TAKE_MASK = 0x3fff_ffff;
  * `subarray()` in 33-36 ns.
  */
 const LOOP_BYTES = 32;
-
-/**
- * The longest `Uint8Array` that V8 keeps in its own heap, without a
- * backing store, until native code asks for its bytes. The loop avoids
- * the backing store that Node's `Buffer.copy()` then allocates for a
- * fresh one: in Node 27, 1,000 new arrays of 64 bytes held no bytes of
- * `ArrayBuffer` storage, and of 65 bytes 65 each. Keep `set()` where
- * there's no such `Buffer`: it beat the loop on these runs in Firefox.
- */
-const SMALL_TARGET_BYTES = 64;
-
-/**
- * Node's `Buffer.prototype.copy()`, which copies a range of a `Uint8Array`
- * without a view of it, and `undefined` elsewhere, such as in a browser
- */
-const bufferCopy = /* @__PURE__ */ findBufferCopy();
 
 /** The scratch, which isn't zero, and is replaced by a longer one */
 let scratch = /* @__PURE__ */ new Uint8Array(INITIAL_BYTES);
@@ -182,8 +168,7 @@ export function holdsScratchStrings(take: number): boolean {
  * or a string's UTF-8, to `position` in `target`, which must have room for
  * them, such as the bytes that `TableSizer.addStringRun()` added, at the
  * position that it returned. A short run is copied a byte at a time.
- * Longer runs use `set()` of a `subarray()`, or in Node, the same loop for
- * small destinations and `Buffer.prototype.copy()` for larger ones.
+ * Longer runs use a bulk copy when the destination is large enough.
  */
 export function copyScratchStrings(
     start: number,
@@ -193,29 +178,15 @@ export function copyScratchStrings(
 ): void {
     if (
         end - start > LOOP_BYTES &&
-        (bufferCopy === undefined || target.length > SMALL_TARGET_BYTES)
+        (MIN_COPY_TARGET_BYTES === 0 || target.length >= MIN_COPY_TARGET_BYTES)
     ) {
-        copyLongRun(start, end, target, position);
+        copyRange(scratch, start, end, target, position);
         return;
     }
 
     const shift = position - start;
     for (let i = start; i < end; i++) {
         target[i + shift] = scratch[i];
-    }
-}
-
-/** `copyScratchStrings()` of more than {@link LOOP_BYTES} bytes */
-function copyLongRun(
-    start: number,
-    end: number,
-    target: Uint8Array,
-    position: number
-): void {
-    if (bufferCopy === undefined) {
-        target.set(scratch.subarray(start, end), position);
-    } else {
-        bufferCopy.call(scratch, target, position, start, end);
     }
 }
 

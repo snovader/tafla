@@ -3,8 +3,8 @@ import { defineConfig, type BuildOptions } from 'rolldown';
 import { inlineFunctions } from 'rolldown-plugin-inline-functions';
 
 /**
- * Bundles the package's modules into one module at `file`, as it's published
- * and as its tests and benchmarks import it.
+ * Bundles the package into one module per platform. The platform selects
+ * the companions of the shared modules through the `#platform/` imports.
  *
  * V8 loads an imported binding from its module at every use, and checks that
  * it's initialized: 5 bytes of bytecode where a literal or a local function
@@ -23,10 +23,13 @@ import { inlineFunctions } from 'rolldown-plugin-inline-functions';
  * The package's `sideEffects: false` can't drop them: it applies to a
  * module that nothing is imported from, and the bundle is a single module.
  */
-export function bundleOptions(file: string): BuildOptions {
+export function bundleOptions(
+    file: string,
+    platform: 'neutral' | 'node'
+): BuildOptions {
     return {
         input: join(import.meta.dirname, 'source/index.ts'),
-        platform: 'neutral',
+        platform,
         // Without either check, a copy is the code that would be written by
         // hand in its caller: it reads an imported constant where it's used,
         // which `inlineConst` replaces with its value, and reads no private
@@ -46,6 +49,7 @@ export function bundleOptions(file: string): BuildOptions {
     };
 }
 
-export default defineConfig(
-    bundleOptions(join(import.meta.dirname, 'dist/index.js'))
-);
+export default defineConfig([
+    bundleOptions(join(import.meta.dirname, 'dist/index.js'), 'neutral'),
+    bundleOptions(join(import.meta.dirname, 'dist/index.node.js'), 'node')
+]);

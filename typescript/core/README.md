@@ -47,6 +47,11 @@ fields, in the same order, into bytes of that length. `TableBuilder` records its
 fields and counts their length as they're set, and then writes them through a
 `TableWriter` too, so the two write the same bytes.
 
+The same import works in Node and in a browser. Node can use `Buffer` methods to
+count, write and copy UTF-8 directly in a `Uint8Array`. In both builds the
+generated `serialize()` returns a fresh, plain `Uint8Array` whose backing buffer
+holds exactly the serialized bytes.
+
 The sizer's `writer()` writes into new bytes, and `writer(bytes)` into the start
 of `bytes`, such as bytes that a program reuses for each table it sends, and its
 writer's `bytes()` is then the view of them that holds the table. The bytes stay

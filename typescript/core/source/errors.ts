@@ -204,3 +204,10 @@ export function writeOutOfRange(
         `Write exceeds the supplied buffer: ${byteLength} bytes at ${position} of ${available}`
     );
 }
+
+/** Builds the error for a string that exceeds its destination */
+export function stringDoesNotFit(units: number, available: number): RangeError {
+    return new RangeError(
+        `A string of ${units} UTF-16 code units doesn't fit in ${available} bytes`
+    );
+}
