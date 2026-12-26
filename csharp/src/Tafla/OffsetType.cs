@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
@@ -54,7 +55,7 @@ public static class OffsetTypeExtensions
             };
 
         /// <summary>
-        /// The name of the enum's member, or another value's number, as <see cref="System.Enum.ToString()"/>
+        /// The name of the enum's member, or another value's number, as <see cref="Enum.ToString()"/>
         /// returns it, for a <see cref="TableLayout"/> to print without calling that
         /// </summary>
         internal string MemberName =>
@@ -69,4 +70,12 @@ public static class OffsetTypeExtensions
 
     /// <summary>Whether the value is one of the offset types, rather than another byte.</summary>
     internal static bool IsDefined(OffsetType offsetType) => offsetType <= OffsetType.UInt8;
+
+    /// <summary>
+    /// Throws the error of an argument that isn't one of the offset types. It holds the byte, since its
+    /// message would format the enum with <see cref="Enum.ToString()"/>, which <c>Name</c> avoids.
+    /// </summary>
+    [DoesNotReturn]
+    internal static void ThrowNotDefined(OffsetType offsetType, string parameter) =>
+        throw new ArgumentOutOfRangeException(parameter, (byte)offsetType, "Not an offset type");
 }

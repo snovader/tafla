@@ -60,9 +60,7 @@ public readonly record struct TableLayout
         {
             if (!OffsetTypeExtensions.IsDefined(value))
             {
-                // The byte, since the exception's message would format the enum with Enum.ToString(),
-                // which the runtime avoids, as OffsetTypeExtensions explains
-                throw new ArgumentOutOfRangeException(nameof(value), (byte)value, "Not an offset type");
+                OffsetTypeExtensions.ThrowNotDefined(value, nameof(value));
             }
 
             field = value;
