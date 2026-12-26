@@ -783,11 +783,14 @@ jobs:
           manylinux: ${{ env.MANYLINUX }}
           args: --profile command --locked --out dist
 
-      # The import that a command linked with the C runtime's DLLs has
+      # The import that a command linked with the C runtime's DLLs has. grep
+      # counts, and so reads the whole command, rather than end the pipe at
+      # the first match, which pipefail would take for a failure.
       - name: Check that Windows' command links the C runtime statically
         if: runner.os == 'Windows'
         run: |
-          if unzip -p gen/dist/*.whl '*/scripts/tafla-gen.exe' | grep -a -q -i 'vcruntime140'; then
+          imports=$(unzip -p gen/dist/*.whl '*/scripts/tafla-gen.exe' | grep -a -c -i 'vcruntime140' || true)
+          if [[ "$imports" != 0 ]]; then
             echo "::error::tafla-gen.exe imports vcruntime140.dll"
             exit 1
           fi
