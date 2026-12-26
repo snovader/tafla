@@ -29,8 +29,10 @@ by its date and rustup installs, and with the standard library's sources,
 which `core/.cargo/config.toml` has Cargo build without the code that prints
 backtraces. rustup and Cargo find the two files from the directory that they
 run in, so run them from `core` or below, as the commands here and the
-release's do. To move the pin, change the date in `rust-toolchain.toml`: the
-pull request then builds and tests the wheels for every platform.
+release's do. Dependabot moves the pin to the newest nightly once a month. To
+move it sooner, change the date in `rust-toolchain.toml`. Either pull request
+builds and tests the wheels for every platform. Merge it once they've passed:
+`main` doesn't require them, so Dependabot's isn't auto-merged.
 
 ```sh
 uv run ruff format --check

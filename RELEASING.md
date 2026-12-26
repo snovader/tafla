@@ -123,8 +123,10 @@ one. The release publishes:
   free-threaded CPython 3.14, and an `abi3t` wheel for CPython 3.15 and
   later, which loads with the GIL too, and which pip prefers there to the
   `abi3` one. They're built with the nightly Rust that
-  `python/core/rust-toolchain.toml` pins, and a pull request that changes the
-  pin builds and tests them all.
+  `python/core/rust-toolchain.toml` pins, and that Dependabot moves once a
+  month. A pull request that changes the pin builds and tests them all. Merge
+  it once they've passed: `main` doesn't require them, so Dependabot's isn't
+  auto-merged.
 - A pure-Python `py3-none-any` wheel, which pip installs on any other platform
   or Python.
 - The source distribution, which builds the native module with Rust. pip

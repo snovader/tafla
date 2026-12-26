@@ -151,6 +151,12 @@
   with: ''
   check: dependabot-merge
 
+- name: auto-merge of the nightly Rust, under the name that dependabot.yml gives it
+  file: .github/workflows/dependabot.yml
+  replace: "package-ecosystem != 'rust_toolchain'"
+  with: "package-ecosystem != 'rust-toolchain'"
+  check: dependabot-merge
+
 - name: Dependabot updating a directory that doesn't exist
   file: .github/dependabot.yml
   replace: '    directory: "/csharp"'
