@@ -267,6 +267,12 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The `tafla-gen` command in the wheels on PyPI is built for size, with
+  `opt-level = "z"` for the package in the workspace's release profile. On
+  macOS arm64 its code is 687 KB rather than 1,158 KB, and a run over the
+  example schemas takes about 6.3 ms rather than 5.4 ms. The code that it
+  generates is unchanged, and so are the WebAssembly module, which was
+  already built for size, and a build with `cargo install`.
 - Go writers reserve a nested table with one call when only required numeric
   arrays follow its fixed fields and the schema determines their padding, as
   C#'s do, rather than set each of its fields with the writer. The tables'
