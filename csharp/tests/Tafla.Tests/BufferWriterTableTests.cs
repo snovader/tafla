@@ -170,6 +170,8 @@ public class BufferWriterTableTests
         var error = Assert.Throws<ArgumentOutOfRangeException>(() => table.Encode(0, "x", (OffsetType)offsetType));
 
         Assert.Equal("offsetType", error.ParamName);
+        Assert.Equal(offsetType, error.ActualValue);
+        Assert.EndsWith($"Actual value was {offsetType}.", error.Message, StringComparison.Ordinal);
         Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
         Assert.Equal(0, bufferWriter.Advances);
     }

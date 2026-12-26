@@ -760,6 +760,8 @@ The tests in `tests/Tafla.Tests` are:
   header or string past its room, as too long for its offset type, or for a
   buffer writer that gives too little, leaving the buffer writer as it was
   and giving the pool's bytes back.
+- `TableLayoutTests`: the text of a layout and the names of offset types,
+  which the runtime writes without .NET's formatting of enums.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what

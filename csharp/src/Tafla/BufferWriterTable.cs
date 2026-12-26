@@ -231,7 +231,7 @@ public readonly struct BufferWriterTable
         // a slot of 4 bytes, which would lie past the room
         if (!OffsetTypeExtensions.IsDefined(offsetType))
         {
-            ThrowNotAnOffsetType(offsetType);
+            OffsetTypeExtensions.ThrowNotDefined(offsetType, nameof(offsetType));
         }
 
         var width = offsetType.Size;
@@ -400,11 +400,6 @@ public readonly struct BufferWriterTable
     [DoesNotReturn]
     private static void ThrowOutsideRoom(int position, string parameter) =>
         throw new ArgumentOutOfRangeException(parameter, position, "The string's count lies outside the table's room");
-
-    /// <summary>Throws the error of a value that isn't one of the offset types</summary>
-    [DoesNotReturn]
-    private static void ThrowNotAnOffsetType(OffsetType offsetType) =>
-        throw new ArgumentOutOfRangeException(nameof(offsetType), offsetType, "Not an offset type");
 
     /// <summary>Throws the error of a table's <paramref name="length"/> that's shorter than its header and offsets</summary>
     [DoesNotReturn]
