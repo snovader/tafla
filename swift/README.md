@@ -418,9 +418,11 @@ An app needs no setting for it. It's an unsafe flag to SwiftPM, which accepts
 one from a dependency of tools version 6.2 or later, and one of the compiler's
 frontend, which no version promises to keep, so the manifest passes it to
 Swift 6.2 to 6.4 only. With a later version, the package builds without it,
-until a release raises the limit. `AppSize/check.sh` builds an app that only
-reads tables, in a package of its own, and fails if it holds `TableBuilder`'s
-methods, which the tests' workflow runs on macOS.
+until a release raises the limit. Projects of Xcode 26.0.1 to 26.6 and 27.3
+that depend on the package by version were checked to build with it.
+`AppSize/check.sh` builds an app that only reads tables, in a package of its
+own, and fails if it holds `TableBuilder`'s methods, which the tests' workflow
+runs on macOS.
 
 ## Conversions
 

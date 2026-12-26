@@ -102,7 +102,9 @@ under App size. `swift/AppSize/check.sh`, which Swift's workflow runs on
 macOS, fails once the runner's Xcode has a version that they don't name. Then
 raise `#if compiler(<6.5)` in both and run the check with that version: it
 passes if the compiler still knows `-internalize-at-link` and still leaves
-`TableBuilder` out of an app that doesn't use it.
+`TableBuilder` out of an app that doesn't use it. It depends on the package by
+path, for which SwiftPM accepts unsafe flags from any package. The dry run
+builds the package by version, and fails if SwiftPM no longer accepts them.
 
 The tag publishes the package, as Go's does: SwiftPM records the commit of
 each version that it resolves, and fails if the version's tag names another
