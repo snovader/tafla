@@ -21,6 +21,7 @@ import (
 	"unsafe"
 
 	tafla "github.com/snovader/tafla/go"
+	"github.com/snovader/tafla/go/tests/arraytails"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
 	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/generated/layouts"
@@ -98,7 +99,7 @@ func versioned[R any, F writer](
 	}
 }
 
-// messages are the messages of the example schemas and the Go writer fixture
+// messages are the messages of the example schemas and of the Go tests' own
 var messages = []message{
 	unversioned[shapes.Point, shapes.PointFields]("shapes.Point", tafla.Uint32, false, shapes.NewPoint),
 	versioned[shapes.Document, shapes.DocumentFields](
@@ -145,6 +146,9 @@ var messages = []message{
 
 	// Two required strings after a fixed prefix, from tests/string_fields.tafla
 	unversioned[stringfields.Label, stringfields.LabelFields]("string_fields.Label", tafla.Uint32, false, stringfields.NewLabel),
+
+	// Nested tables that end in arrays of numbers, from tests/array_tails.tafla
+	unversioned[arraytails.Trace, arraytails.TraceFields]("array_tails.Trace", tafla.Uint32, false, arraytails.NewTrace),
 }
 
 // structs are every struct of the example schemas, with their sizes and

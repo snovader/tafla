@@ -16,7 +16,7 @@ package generated_test
 //   - sameValues compares structs of fields, with floats by their bits.
 //
 // A float16 is a float32 in Go, as a float32 is, so float16Members lists the
-// float16 scalars of the example schemas, which the tests describe and draw
+// float16 scalars of the tested schemas, which the tests describe and draw
 // as float16s.
 
 import (
@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	tafla "github.com/snovader/tafla/go"
+	"github.com/snovader/tafla/go/tests/arraytails"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"pgregory.net/rapid"
@@ -38,11 +39,13 @@ type member struct {
 	name string
 }
 
-// float16Members are the members of the example schemas' structs and
+// float16Members are the members of the tested schemas' structs and
 // structs of fields that are float16s
 var float16Members = map[member]bool{
 	{reflect.TypeFor[alltypes.ScalarsFields](), "Float16"}: true,
 	{reflect.TypeFor[alltypes.Packed](), "Float16"}:        true,
+	{reflect.TypeFor[arraytails.RangeFields](), "Low"}:     true,
+	{reflect.TypeFor[arraytails.RangeFields](), "High"}:    true,
 }
 
 // isFloat16 reports whether member index of a struct type is a float16

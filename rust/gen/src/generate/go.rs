@@ -31,6 +31,9 @@
 //! bytes that `tafla.AppendTable()` returns, without a sizer and a writer.
 //! In the default layout, several required strings can follow the fixed
 //! fields. The writer counts their bytes together and writes them in a loop.
+//! A nested table of only such fields and then arrays of numbers, whose
+//! padding the schema fixes, is reserved whole too, and each array written
+//! where the one before it ends.
 //!
 //! A field that may be missing from a table, optional or added `since` a
 //! version, is read after checks that find it there. A scalar's getter
@@ -49,7 +52,7 @@
 //! package. The generated code's own helpers are unexported methods, and
 //! each struct's `read<Struct>()`, which can't clash with them.
 
-use super::fixed::{FixedPrefix, FixedSizes};
+use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::prose::indefinite_article;
 use super::writer::CodeWriter;
 use super::{GeneratedFile, Options};
@@ -398,6 +401,12 @@ impl<'a> Generator<'a> {
         }
     }
 
+    /// The fields of a nested table that its `write()` reserves whole: any
+    /// fields of fixed size, and then only arrays of numbers
+    fn array_tail(&self, definition: &Definition) -> Option<ArrayTail> {
+        self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT)
+    }
+
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
         let definitions = &self.schema.definitions;
         // A schema without definitions imports nothing
@@ -486,8 +495,17 @@ impl<'a> Generator<'a> {
                 continue;
             }
 
-            let (fields, width) = if self.fixed.table(index).is_some() {
-                (definition.fields.as_slice(), NESTED_OFFSET_SIZE)
+            // The fields that are laid out, and how many of their offsets
+            // `put_offsets()` writes, which it may assign as a literal
+            let (fields, width, offsets) = if self.fixed.table(index).is_some() {
+                let fields = definition.fields.as_slice();
+                (fields, NESTED_OFFSET_SIZE, fields.len())
+            } else if let Some(tail) = self.array_tail(definition) {
+                // The arrays too, whose offsets and counts are written one by
+                // one, after the prefix's, and whose elements the runtime
+                // writes
+                let prefix = tail.prefix().positions().len();
+                (definition.fields.as_slice(), NESTED_OFFSET_SIZE, prefix)
             } else {
                 let plan = self.plan(definition);
                 // The writer also puts each trailing string's offset and count
@@ -497,11 +515,11 @@ impl<'a> Generator<'a> {
                     plan.fixed()
                 };
                 let width = plan.prefix.as_ref().map_or(0, FixedPrefix::width);
-                (&definition.fields[..count], width)
+                (&definition.fields[..count], width, count)
             };
 
             wide_offsets |=
-                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, fields.len());
+                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, offsets);
             scalars.extend(fields.iter().filter_map(|field| match field.field_type {
                 FieldType::Scalar(scalar) => Some(scalar),
                 _ => None,
@@ -1727,8 +1745,6 @@ impl<'a> Generator<'a> {
         prefix: &FixedPrefix,
         string: Option<&Field>,
     ) {
-        let positions = prefix.positions();
-        let fields = &definition.fields[..positions.len()];
         let end = prefix.end();
         let width = prefix.width();
 
@@ -1737,36 +1753,36 @@ impl<'a> Generator<'a> {
         let last = if string.is_some() { end + width } else { end };
         writer.line(format!("_ = {bytes}[{}]", last - 1));
 
-        if uses_offset_literal(definition, positions.len()) {
-            // Assign the whole array. Go 1.23 on arm64 calls memmove for
-            // copy from a string even with a known length above 8 bytes.
-            let length = positions.len() * width;
-            writer.line(format!(
-                "*(*[{length}]byte)({bytes}) = [{length}]byte{{{}}}",
-                offset_literal(positions)
-            ));
-        } else {
-            for (index, &position) in positions.iter().enumerate() {
-                put_slot(
-                    writer,
-                    bytes,
-                    width,
-                    prefix.slot(index),
-                    &position.to_string(),
-                );
-            }
-        }
+        put_offsets(writer, bytes, definition, prefix);
         if string.is_some() {
             put_slot(
                 writer,
                 bytes,
                 width,
-                prefix.slot(fields.len()),
+                prefix.slot(prefix.positions().len()),
                 &end.to_string(),
             );
         }
 
-        for (field, &position) in fields.iter().zip(positions) {
+        self.put_values(writer, bytes, definition, prefix);
+        if let Some(field) = string {
+            let member = format!("{FIELDS}.{}", exported(&field.name));
+            let count = format!("uint{}(len({member}))", 8 * width);
+            put_slot(writer, bytes, width, end, &count);
+            writer.line(format!("copy({bytes}[{}:], {member})", end + width));
+        }
+    }
+
+    /// The lines that write the values of the fields of `prefix` into `bytes`,
+    /// which hold the table from its start
+    fn put_values(
+        &self,
+        writer: &mut CodeWriter,
+        bytes: &str,
+        definition: &Definition,
+        prefix: &FixedPrefix,
+    ) {
+        for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
             let member = format!("{FIELDS}.{}", exported(&field.name));
             match field.field_type {
                 FieldType::Scalar(scalar) => {
@@ -1778,13 +1794,6 @@ impl<'a> Generator<'a> {
                 }
                 _ => unreachable!("only fields of fixed size are laid out"),
             }
-        }
-
-        if let Some(field) = string {
-            let member = format!("{FIELDS}.{}", exported(&field.name));
-            let count = format!("uint{}(len({member}))", 8 * width);
-            put_slot(writer, bytes, width, end, &count);
-            writer.line(format!("copy({bytes}[{}:], {member})", end + width));
         }
     }
 
@@ -1804,9 +1813,14 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({FIELDS} *{name}Fields) size(sizer *tafla.TableSizer) {{"
         ));
-        writer.line(format!("parent := sizer.StartTable({fields})"));
-        self.sizes(writer, definition, "sizer");
-        writer.line("sizer.EndTable(parent)");
+        let tail = self.array_tail(definition);
+        if let Some(tail) = &tail {
+            size_arrays(writer, definition, tail);
+        } else {
+            writer.line(format!("parent := sizer.StartTable({fields})"));
+            self.sizes(writer, definition, "sizer");
+            writer.line("sizer.EndTable(parent)");
+        }
         writer.close("}");
 
         writer.blank();
@@ -1820,10 +1834,87 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({FIELDS} *{name}Fields) write(writer *tafla.TableWriter) {{"
         ));
-        writer.line(format!("parent := writer.StartTable({fields})"));
-        self.writes(writer, definition, "writer");
-        writer.line("writer.EndTable(parent)");
+        if let Some(tail) = &tail {
+            self.write_arrays(writer, definition, tail);
+        } else {
+            writer.line(format!("parent := writer.StartTable({fields})"));
+            self.writes(writer, definition, "writer");
+            writer.line("writer.EndTable(parent)");
+        }
         writer.close("}");
+    }
+
+    /// The lines that write a nested table of fixed fields and then arrays
+    /// into bytes that its parent's writer reserves in one call, of the length
+    /// that `size_arrays()` added. The first array lies at a position that the
+    /// schema fixes, and each other where the one before it ends.
+    fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+        let prefix = tail.prefix();
+        let elements = |array: &TailArray| {
+            let count = format!("len({})", array_member(definition, array));
+            match array.size() {
+                1 => count,
+                size => format!("{size}*{count}"),
+            }
+        };
+
+        // The sizer checked the sum of the same terms, so it fits in an int
+        let length = tail
+            .arrays()
+            .iter()
+            .fold(tail.length().to_string(), |length, array| {
+                format!("{length} + {}", elements(array))
+            });
+        writer.line(format!("bytes := writer.ReserveTableBytes({length})"));
+        // The bytes hold at least the table of empty arrays, so that the
+        // compiler checks every constant position at once
+        writer.line(format!("_ = bytes[{}]", tail.length() - 1));
+        put_offsets(writer, "bytes", definition, prefix);
+        self.put_values(writer, "bytes", definition, prefix);
+
+        // A nested table's offsets and counts are uint32s, which the lines
+        // of an array at a position known only as the table is written spell
+        // out, where `put_slot()` takes a constant
+        let width = NESTED_OFFSET_SIZE;
+        let last = tail.arrays().len() - 1;
+        for (index, array) in tail.arrays().iter().enumerate() {
+            let member = array_member(definition, array);
+            let count = format!("uint32(len({member}))");
+            let slot = prefix.slot(array.field());
+            writer.blank();
+
+            if index == 0 {
+                let position = prefix.end() + array.padding();
+                if array.padding() > 0 {
+                    writer.line(format!("clear(bytes[{}:{position}])", prefix.end()));
+                }
+                put_slot(writer, "bytes", width, slot, &position.to_string());
+                put_slot(writer, "bytes", width, position, &count);
+
+                let start = position + width;
+                writer.line(format!("tafla.PutElements(bytes[{start}:], {member})"));
+                if index < last {
+                    writer.line(format!("position := {start} + {}", elements(array)));
+                }
+                continue;
+            }
+
+            if array.padding() > 0 {
+                let padding = array.padding();
+                writer.line(format!("clear(bytes[position : position+{padding}])"));
+                writer.line(format!("position += {padding}"));
+            }
+            put_slot(writer, "bytes", width, slot, "uint32(position)");
+            writer.line(format!(
+                "binary.LittleEndian.PutUint32(bytes[position:], {count})"
+            ));
+            writer.line(format!(
+                "tafla.PutElements(bytes[position+{width}:], {member})"
+            ));
+            if index < last {
+                writer.line(format!("position += {width} + {}", elements(array)));
+            }
+        }
     }
 
     /// The calls that add a table's fields to its sizer, in order, with
@@ -3219,6 +3310,60 @@ fn offset_literal(positions: &[usize]) -> String {
         }
     }
     offsets
+}
+
+/// The lines that write the offsets of the fields of `prefix`, a table's first
+/// fields, into the slice `bytes`, which holds the table from its start
+fn put_offsets(
+    writer: &mut CodeWriter,
+    bytes: &str,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+) {
+    let positions = prefix.positions();
+    let width = prefix.width();
+    if uses_offset_literal(definition, positions.len()) {
+        // Assign the whole array. Go 1.23 on arm64 calls memmove for
+        // copy from a string even with a known length above 8 bytes.
+        let length = positions.len() * width;
+        writer.line(format!(
+            "*(*[{length}]byte)({bytes}) = [{length}]byte{{{}}}",
+            offset_literal(positions)
+        ));
+        return;
+    }
+
+    for (index, position) in positions.iter().enumerate() {
+        put_slot(
+            writer,
+            bytes,
+            width,
+            prefix.slot(index),
+            &position.to_string(),
+        );
+    }
+}
+
+/// The calls that add a nested table of fixed fields and then arrays to its
+/// parent's sizer: its length while its arrays are empty, and then each
+/// array's elements. The sizer adds them up without overflowing, and fails
+/// for a table too long for its offsets as for any other field.
+fn size_arrays(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    writer.line(format!("sizer.AddTableBytes(1, {})", tail.length()));
+    for array in tail.arrays() {
+        writer.line(format!(
+            "sizer.AddTableBytes(len({}), {})",
+            array_member(definition, array),
+            array.size()
+        ));
+    }
+}
+
+/// The slice of an array of an [`ArrayTail`], in the struct of the fields of
+/// its table, `definition`
+fn array_member(definition: &Definition, array: &TailArray) -> String {
+    let field = &definition.fields[array.field()];
+    format!("{FIELDS}.{}", exported(&field.name))
 }
 
 /// The lines that write an offset, a count or a length, `value`, in `width`

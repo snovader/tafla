@@ -590,23 +590,33 @@ type ColumnsFields struct {
 // size adds a [Columns] to its parent's sizer, after the field or vector that
 // holds it
 func (f *ColumnsFields) size(sizer *tafla.TableSizer) {
-	parent := sizer.StartTable(4)
-	sizer.AddInt64()
-	sizer.AddUint32Array(len(f.Keys))
-	sizer.AddFloat32Array(len(f.A))
-	sizer.AddFloat32Array(len(f.B))
-	sizer.EndTable(parent)
+	sizer.AddTableBytes(1, 36)
+	sizer.AddTableBytes(len(f.Keys), 4)
+	sizer.AddTableBytes(len(f.A), 4)
+	sizer.AddTableBytes(len(f.B), 4)
 }
 
 // write writes a [Columns] where its parent's writer is, after the field or
 // vector that holds it
 func (f *ColumnsFields) write(writer *tafla.TableWriter) {
-	parent := writer.StartTable(4)
-	writer.SetInt64(0, f.Base)
-	writer.SetUint32Array(1, f.Keys)
-	writer.SetFloat32Array(2, f.A)
-	writer.SetFloat32Array(3, f.B)
-	writer.EndTable(parent)
+	bytes := writer.ReserveTableBytes(36 + 4*len(f.Keys) + 4*len(f.A) + 4*len(f.B))
+	_ = bytes[35]
+	binary.LittleEndian.PutUint32(bytes, 16)
+	binary.LittleEndian.PutUint64(bytes[16:], uint64(f.Base))
+
+	binary.LittleEndian.PutUint32(bytes[4:], 24)
+	binary.LittleEndian.PutUint32(bytes[24:], uint32(len(f.Keys)))
+	tafla.PutElements(bytes[28:], f.Keys)
+	position := 28 + 4*len(f.Keys)
+
+	binary.LittleEndian.PutUint32(bytes[8:], uint32(position))
+	binary.LittleEndian.PutUint32(bytes[position:], uint32(len(f.A)))
+	tafla.PutElements(bytes[position+4:], f.A)
+	position += 4 + 4*len(f.A)
+
+	binary.LittleEndian.PutUint32(bytes[12:], uint32(position))
+	binary.LittleEndian.PutUint32(bytes[position:], uint32(len(f.B)))
+	tafla.PutElements(bytes[position+4:], f.B)
 }
 
 // A table holding a vector of item tables
