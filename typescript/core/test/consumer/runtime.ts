@@ -83,38 +83,52 @@ const STRING = 'tafla';
 const STRINGS = ['a', 'b€', '😀'];
 const NESTED_NUMBER = 7;
 
-const bundles = new Map<string, ConsumerBundle>();
-const consumer = Consumer.create();
+await checkBuild('browser');
+await checkBuild('node');
 
-try {
-    for (const [name, { exports, check, minify }] of Object.entries(ENTRIES)) {
-        consumer.write('entry.js', `export ${exports} from 'tafla';\n`);
-        const bundle = await consumer.bundle('entry.js', minify);
+async function checkBuild(platform: 'browser' | 'node'): Promise<void> {
+    const bundles = new Map<string, ConsumerBundle>();
+    const consumer = Consumer.create();
 
-        checkBundle(name, await consumer.run(bundle), check);
-        bundles.set(name, bundle);
+    try {
+        for (const [name, { exports, check, minify }] of Object.entries(
+            ENTRIES
+        )) {
+            consumer.write('entry.js', `export ${exports} from 'tafla';\n`);
+            const bundle = await consumer.bundle('entry.js', {
+                platform,
+                minify
+            });
+
+            checkBundle(name, await consumer.run(bundle), check);
+            bundles.set(name, bundle);
+        }
+    } finally {
+        consumer.remove();
     }
-} finally {
-    consumer.remove();
-}
 
-const every = bundles.get(EVERY_EXPORT)!.bytes;
-console.table(
-    [...bundles].map(([entry, { bytes, gzipBytes }]) => ({
-        entry,
-        bytes,
-        gzipBytes,
-        share: (bytes / every).toFixed(2)
-    }))
-);
-
-for (const [name, maxShare] of MAX_SHARES) {
-    const { bytes } = bundles.get(name)!;
-
-    assert.ok(
-        bytes <= maxShare * every,
-        `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+    const every = bundles.get(EVERY_EXPORT)!.bytes;
+    console.table(
+        [...bundles].map(([entry, { bytes, gzipBytes }]) => ({
+            platform,
+            entry,
+            bytes,
+            gzipBytes,
+            share: (bytes / every).toFixed(2)
+        }))
     );
+
+    for (const [name, maxShare] of MAX_SHARES) {
+        const { bytes, code } = bundles.get(name)!;
+
+        // Reading a scalar or table needs none of the string writers.
+        assert.doesNotMatch(code, /node:buffer/);
+
+        assert.ok(
+            bytes <= maxShare * every,
+            `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+        );
+    }
 }
 
 /**

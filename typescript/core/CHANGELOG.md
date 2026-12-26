@@ -150,6 +150,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- Node loads `dist/index.node.js`, which caches `Buffer.byteLength`,
+  `Buffer.prototype.write` and `Buffer.prototype.copy` from `node:buffer` for
+  UTF-8 counts, writes and copies where supported. Other runtimes load
+  `dist/index.js`, which has no dependency on `Buffer`. Both builds share the
+  counter for long strings, which uses `TextEncoder.encodeInto()` when
+  `Buffer.byteLength()` doesn't apply. They use the same generated code and
+  return a plain `Uint8Array` from `serialize()`.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.
@@ -323,12 +330,11 @@ repository's first commits, for code built from its source before the release.
   record 0.96–0.98. A string of more than 32 bytes is still read by the decoder:
   reading ASCII of up to 40 or 48 bytes a byte at a time made strings of 33
   bytes that end in a character of 2 bytes take 1.14–1.20 times as long.
-- The package is one module, `dist/index.js`, which rolldown bundles, with the
-  value of each constant, such as `SIZEOF_64`, written where it's used. V8 loads
-  an imported binding from its module at every use, even in optimized code.
-  `StructWriter`'s setters write 100 scalars in 0.45–0.55× the time, and
-  `TableBuilder` writes the comparison suite's vector of 100 nested tables in
-  0.91–0.93×.
+- Each build is one module, which rolldown bundles with the value of each
+  constant, such as `SIZEOF_64`, written where it's used. V8 loads an imported
+  binding from its module at every use, even in optimized code. `StructWriter`'s
+  setters write 100 scalars in 0.45–0.55× the time, and `TableBuilder` writes
+  the comparison suite's vector of 100 nested tables in 0.91–0.93×.
 - Bundlers can drop unused layout, string and numeric setup from
   `dist/index.js`. With Rolldown, importing only `readUint32` takes 1,043
   minified bytes, down from 4,300. The full module grows by 436 bytes to keep

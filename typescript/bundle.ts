@@ -1,6 +1,7 @@
 // Bundles the package as it's published, for tests and benchmarks to import
 // with the `tafla-bundle` condition: it bundles the package, runs the command
-// in its arguments, and removes the bundle. Both processes strip types with
+// in its arguments, and removes the bundle. Pass --portable before the
+// command to build the default export instead of Node's. Both strip types with
 // `@snovader/node-hooks`, as the README describes:
 //
 //     node --no-strip-types --import @snovader/node-hooks/register bundle.ts \
@@ -15,24 +16,21 @@ import { bundleOptions } from './core/rolldown.config.ts';
 /** The directory of the bundle that the `tafla-bundle` condition resolves */
 const BUNDLE_DIRECTORY = join(import.meta.dirname, 'core/.bundle');
 
-/** Writes the bundle, over the one that's there */
-async function bundle(): Promise<void> {
-    await build(bundleOptions(join(BUNDLE_DIRECTORY, 'index.js')));
-}
-
 async function removeBundle(): Promise<void> {
     await rm(BUNDLE_DIRECTORY, { recursive: true, force: true });
 }
 
 /** Runs the command with the bundle, and returns its exit code */
 async function runWithBundle(command: string[]): Promise<number> {
-    const [file, ...args] = command;
+    const portable = command[0] === '--portable';
+    const [file, ...args] = portable ? command.slice(1) : command;
 
     if (file == null) {
         throw new Error('Expected a command to run with the bundle');
     }
 
-    await bundle();
+    const path = join(BUNDLE_DIRECTORY, 'index.js');
+    await build(bundleOptions(path, portable ? 'neutral' : 'node'));
 
     try {
         return await run(file, args);

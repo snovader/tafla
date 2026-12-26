@@ -8,5 +8,6 @@
         "stripInternal": true,
         "target": "ES2022"
     },
-    "include": ["./source/**/*"]
+    "include": ["./source/**/*"],
+    "exclude": ["./source/*.node.ts"]
 }

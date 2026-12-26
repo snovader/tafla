@@ -1,9 +1,15 @@
 // Imports the build as a dependent package would, without the source
 // condition, reads back a table it wrote, and checks what V8 makes of the
-// bundle. `yarn package:check` runs it.
+// bundles. `yarn package:check` runs it.
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { TableBuilder, TableReader } from 'tafla';
+
+const node = new URL('../dist/index.node.js', import.meta.url);
+const portable = new URL('../dist/index.js', import.meta.url);
+
+assert.equal(import.meta.resolve('tafla'), node.href);
 
 const builder = new TableBuilder(1);
 builder.setString('tafla');
@@ -13,59 +19,72 @@ if (reader.getString(reader.rootOffset(0)) !== 'tafla') {
     throw new Error('The build read back another string');
 }
 
-// V8 keeps a module's source on its heap, at two bytes per character rather
-// than one if a single character is outside Latin-1.
-const bundle = readFileSync(new URL(import.meta.resolve('tafla')), 'utf8');
-const wide = /[Ā-\u{10ffff}]/u.exec(bundle);
-
-if (wide != null) {
-    const codePoint = wide[0].codePointAt(0)!.toString(16).toUpperCase();
-    throw new Error(
-        `The bundle has U+${codePoint.padStart(4, '0')}, outside Latin-1, at ${wide.index}`
-    );
-}
-
-// Missing the transform still reads and writes the right values, but
-// makes different types share a length load, constructor or method call.
-for (const name of [
-    '#readScalar',
-    '#readArray',
-    'setElements',
-    '#setScalar',
-    '#setArray',
-    'writeScalar',
-    'readScalar',
-    'store64'
-]) {
-    if (bundle.includes(`${name}(`)) {
-        throw new Error(`The bundle still contains ${name}()`);
-    }
-}
-
 // TurboFan never inlines a function of more bytecode than V8's
-// --max-inlined-bytecode-size, 460 bytes. TableBuilder keeps these functions
-// over it, as table-builder.ts describes, so that V8 compiles each on its own
-// with what it calls, rather than inlining it into its caller.
-const OUT_OF_LINE = ['writeField', '#writeFields'];
+// --max-inlined-bytecode-size, 460 bytes. Keep these functions over it
+// so that V8 compiles each on its own with what it calls, as
+// table-builder.ts and encoding.ts describe.
+const OUT_OF_LINE = ['writeField', '#writeFields', 'encodeIntoOutOfLine'];
 
-// Compiles both, in a process that V8 prints the bytecode of
+// Compiles them, in a process that V8 prints the bytecode of
 const BUILD_TABLE = `
 const { TableBuilder } = await import(process.argv[1]);
 const builder = new TableBuilder(2);
 builder.setInt32(1);
-builder.setString('tafla');
+builder.setString('taflá');
 builder.bytes();
 `;
 
 const limit = inliningLimit();
 
-for (const name of OUT_OF_LINE) {
-    const length = bytecodeLength(name);
+for (const file of [node, portable]) {
+    checkBundle(file);
 
-    if (!(length > limit)) {
+    for (const name of OUT_OF_LINE) {
+        const length = bytecodeLength(file, name);
+
+        if (!(length > limit)) {
+            throw new Error(
+                `${file.pathname}'s ${name}() is ${length} bytes of bytecode, which V8 inlines, rather than more than ${limit}`
+            );
+        }
+    }
+}
+
+function checkBundle(file: URL): void {
+    const bundle = readFileSync(file, 'utf8');
+
+    if (file === portable) {
+        assert.doesNotMatch(bundle, /\bBuffer\b|node:/);
+    } else {
+        assert.match(bundle, /node:buffer/);
+    }
+
+    // V8 keeps a module's source on its heap, at two bytes per character rather
+    // than one if a single character is outside Latin-1.
+    const wide = /[Ā-\u{10ffff}]/u.exec(bundle);
+
+    if (wide != null) {
+        const codePoint = wide[0].codePointAt(0)!.toString(16).toUpperCase();
         throw new Error(
-            `The bundle's ${name}() is ${length} bytes of bytecode, which V8 inlines, rather than more than ${limit}`
+            `${file.pathname} has U+${codePoint.padStart(4, '0')}, outside Latin-1, at ${wide.index}`
         );
+    }
+
+    // Missing the transform still reads and writes the right values, but
+    // makes different types share a length load, constructor or method call.
+    for (const name of [
+        '#readScalar',
+        '#readArray',
+        'setElements',
+        '#setScalar',
+        '#setArray',
+        'writeScalar',
+        'readScalar',
+        'store64'
+    ]) {
+        if (bundle.includes(`${name}(`)) {
+            throw new Error(`${file.pathname} still contains ${name}()`);
+        }
     }
 }
 
@@ -84,7 +103,7 @@ function inliningLimit(): number {
 }
 
 /** The length of the bytecode that V8 compiles for the bundle's `name` */
-function bytecodeLength(name: string): number {
+function bytecodeLength(file: URL, name: string): number {
     const output = execFileSync(
         process.execPath,
         [
@@ -93,7 +112,7 @@ function bytecodeLength(name: string): number {
             '--input-type=module',
             '--eval',
             BUILD_TABLE,
-            import.meta.resolve('tafla')
+            file.href
         ],
         { encoding: 'utf8' }
     );

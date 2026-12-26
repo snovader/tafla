@@ -510,23 +510,20 @@ It takes the comparison's options.
 
 ### Without `Buffer`
 
-In Node, tafla counts and writes longer strings with `Buffer`'s methods, which a
-browser doesn't have. `yarn bench:strings:no-buffer` runs the same suite with
-`core/test/no-buffer.ts` preloaded, which removes `Buffer` before any package
-loads, so that tafla takes the paths that it takes in a browser: its own loops,
-and `TextEncoder` for longer strings. The run's first line names the preload.
+In Node, tafla uses `Buffer` methods for strings where supported.
+`yarn bench:strings:no-buffer` selects the portable build with
+`bundle.ts --portable`, so tafla writes strings with its own loops and
+`TextEncoder`. It also preloads `core/test/no-buffer.ts` to remove the global
+`Buffer` for the other libraries. The run's first line names the preload.
 
 ```sh
 uptime
 yarn bench:strings:no-buffer --rounds 41
 ```
 
-The other libraries run without `Buffer` too, so each takes whatever path it has
-for a host without it, and its rows aren't those of the run with `Buffer`
-either. A process has `Buffer` or doesn't, since tafla looks for it once, when
-the package loads, so the two runs are processes of their own and their rows
-compare as two builds' do, below. This is V8 without `Buffer`, rather than a
-browser: another engine's `TextEncoder` and typed arrays have their own costs.
+The two runs use separate processes. Compare their rows as for two builds,
+below. Both runs use V8. Another engine's `TextEncoder` and typed arrays have
+their own costs.
 
 ### Comparing two builds
 

@@ -95,42 +95,48 @@ imports to its TypeScript source: the TypeScript configs set it in
 `customConditions`, and the generators of the conformance suite pass it to Node.
 Without it, as for the package's users, they resolve to the build in `dist`.
 
+The private imports `#platform/encoding` and `#platform/string-scratch` select
+the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
+The Node companions can call the isomorphic ones for operations a particular
+Node version lacks. TypeScript resolves the isomorphic signatures through the
+`types` condition. The root Node project checks the Node companions, so the
+runtime's declarations need no Node types.
+
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
-runs a command, and removes the bundle. `yarn test` runs the tests through it,
-all in one process, and `yarn bench`, `yarn bench:compare` and
-`yarn bench:strings` run the benchmarks through it. `yarn test` then runs the
-tests a second time with `core/test/no-buffer.ts` preloaded, which removes
-Node's `Buffer`, so that the strings that tafla writes and counts with it in
-Node are also written and counted as in a browser.
-`yarn bench:strings:no-buffer` preloads it for the strings suite. The big-endian
-tests run after the others, in a process of their own, of the source, since they
-emulate a big-endian host by mocking `source/constants.ts`, which the bundle has
-no module of. `vi.mock()` needs the preload `hypotes/register`, which that
-process and `yarn test:watch` import after `@snovader/node-hooks`. Node runs the
-hook registered last first, and the TypeScript hook ends the chain, so hypotes'
-hook hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs
-every test of the source, each file in a process of its own, as nothing bundles
-the package again when it changes.
+runs a command, and removes the bundle. It builds for Node by default.
+`yarn test` runs the tests once with that build and again with
+`bundle.ts --portable`. The second run and `yarn bench:strings:no-buffer` also
+preload `core/test/no-buffer.ts` to remove Node's global `Buffer`.
 
-`yarn workspace tafla build` bundles the package into `dist/index.js` with
-rolldown, and compiles its declarations to `dist` with tsc. In one module, the
+The big-endian tests run separately on the source. They mock
+`source/constants.ts`, which is part of the bundle once built. `vi.mock()` needs
+the preload `hypotes/register`, which that process and `yarn test:watch` import
+after `@snovader/node-hooks`. Node runs the hook registered last first, and the
+TypeScript hook ends the chain, so hypotes' hook hoists the mocks in the
+JavaScript that oxc writes. `yarn test:watch` runs every test of the source,
+each file in a process of its own, as nothing bundles the package again when it
+changes.
+
+`yarn workspace tafla build` runs rolldown twice on `source/index.ts`. Node
+loads `dist/index.node.js` and the default export condition selects the portable
+`dist/index.js`. Both use one set of declarations from tsc. In one module, the
 package's functions and classes are local, and rolldown writes the value of each
 constant, such as `SIZEOF_64`, where it's used: V8 loads an imported binding
 from its module at every use, even in optimized code. The bundle keeps the
 `@__PURE__` annotations so a consumer's bundler can drop unused initializers.
 The declarations keep the JSDoc. `stripInternal` in `core/tsconfig.dist.json`
 leaves out members marked `@internal`, which only the package's modules call.
-`yarn package:check` checks that the bundle has no character outside Latin-1. V8
+`yarn package:check` checks both bundles for characters outside Latin-1. V8
 keeps a module's source on its heap, at two bytes per character if one is
 outside Latin-1. `core/rolldown.config.ts` configures the bundle. Packing the
 package builds it first. The package holds only `dist`, so its `publishConfig`
-replaces `exports` and `imports` with copies without the condition, which Yarn
-writes into the packed manifest. Pack and publish it with Yarn, since npm
-doesn't apply them. `yarn package:check` builds it and imports the build to read
-back a table. It also checks that `TableBuilder`'s `writeField()` and
-`#writeFields()` take more bytecode than V8's limit for inlining, 460 bytes, so
-that V8 compiles each on its own, as `core/source/table-builder.ts` describes.
+replaces `exports` and `imports` with copies that omit the workspace conditions
+and source paths. Pack and publish it with Yarn, since npm doesn't apply them.
+`yarn package:check` builds it and imports the build to read back a table. It
+checks that the portable build has no Node dependencies and that `writeField()`,
+`#writeFields()` and `encodeIntoOutOfLine()` in both builds take more bytecode
+than V8's limit for inlining, 460 bytes, so that V8 compiles each on its own.
 
 `yarn package:check` then bundles the TypeScript and JavaScript that tafla-gen
 generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
@@ -147,8 +153,8 @@ code compiled without comments too, and so without the code's `@__PURE__`
 annotations, which keeps every class, and runs each bundle. It prints the
 bundles' sizes, minified and compressed with gzip.
 
-Last, `core/test/consumer/runtime.ts` bundles the build's own exports the same
-way: `SIZEOF_8`, `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and
+Last, `core/test/consumer/runtime.ts` bundles each build for its platform. It
+takes `SIZEOF_8`, `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and
 every export, each from an entry that only exports it, so that each bundle's
 size is tafla's code alone. The script then calls each bundle's exports, and
 checks the values they read, the bytes they write, against the build's, and the

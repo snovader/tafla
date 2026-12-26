@@ -6,6 +6,7 @@
     "include": [
         "*.ts",
         "core/rolldown.config.ts",
+        "core/source/*.node.ts",
         "gen/build-wasm.ts"
     ],
     "references": [

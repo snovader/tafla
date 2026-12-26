@@ -15,8 +15,16 @@ import { rolldown, type OutputOptions } from 'rolldown';
 /** The directory of tafla's package */
 const PACKAGE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 
-/** The build of the package, as it's published, which a consumer bundles */
-const DIST = join(PACKAGE, 'dist', 'index.js');
+/** The build that each consumer should get from the package exports */
+const DIST = {
+    browser: join(PACKAGE, 'dist', 'index.js'),
+    node: join(PACKAGE, 'dist', 'index.node.js')
+};
+
+interface BundleOptions {
+    platform?: keyof typeof DIST;
+    minify?: OutputOptions['minify'];
+}
 
 /** A consumer's bundle of an entry module, minified as a site ships it */
 export interface ConsumerBundle {
@@ -72,10 +80,12 @@ export class Consumer {
      */
     async bundle(
         input: string,
-        minify: OutputOptions['minify'] = true
+        { platform = 'browser', minify = true }: BundleOptions = {}
     ): Promise<ConsumerBundle> {
+        const dist = DIST[platform];
         const build = await rolldown({
             input: join(this.#directory, input),
+            platform,
             logLevel: 'warn'
         });
 
@@ -83,15 +93,13 @@ export class Consumer {
             const { output } = await build.generate({ format: 'esm', minify });
             const [chunk] = output;
             const other = chunk.moduleIds.find(
-                id => id.startsWith(PACKAGE) && id !== DIST
+                id => id.startsWith(PACKAGE) && id !== dist
             );
 
             // Without the build, a bundle that leaves tafla to be imported
             // as it runs would measure the consumer's code alone
-            if (!chunk.moduleIds.includes(DIST)) {
-                throw new Error(
-                    `The bundle of ${input} doesn't hold tafla's build`
-                );
+            if (!chunk.moduleIds.includes(dist)) {
+                throw new Error(`The bundle of ${input} doesn't hold ${dist}`);
             }
             if (other != null) {
                 throw new Error(
