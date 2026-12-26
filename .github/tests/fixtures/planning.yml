@@ -79,7 +79,7 @@ paths:
   typescript/yarn.lock:
     Go: [reporter]
     TypeScript: [generator, typescript]
-  typescript/.yarn/releases/yarn-4.18.1.cjs:
+  typescript/.yarn/releases/yarn-4.19.0.cjs:
     Go: [reporter]
     TypeScript: [generator, typescript]
   typescript/core/package.json:
