@@ -356,6 +356,22 @@ public final class TableSizer {
     }
 
     /**
+     * Adds a vector of {@code count} tables of {@code itemSize} bytes each, with its count and ends,
+     * whose fields aren't added one by one, for {@link TableWriter#setFixedVector}. It's for the
+     * code that tafla-gen generates, and may change with it.
+     *
+     * @throws IllegalArgumentException if {@code count} or {@code itemSize} is negative
+     */
+    public void addFixedVector(int count, int itemSize) {
+        if (itemSize < 0) {
+            throw new IllegalArgumentException(String.format("An item's size can't be negative: %d", itemSize));
+        }
+
+        addVector(count);
+        position += (long) count * itemSize;
+    }
+
+    /**
      * Adds a count and then {@code count} elements of {@code elementSize} bytes, padded so that the
      * elements start at a multiple of {@code alignment} from the start of the table
      */

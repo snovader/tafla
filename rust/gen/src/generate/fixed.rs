@@ -4,7 +4,7 @@
 //! of fixed size, and neither is a field that holds it. Generated code that
 //! lays them out itself, at positions that the generator works out, writes
 //! them without the runtime's sizer and writer, as Go's, Rust's, C++'s, C#'s,
-//! Swift's and TypeScript's do.
+//! Swift's and TypeScript's do, and Java's for the items of a vector.
 //!
 //! Every length and position is checked. One that a `usize` doesn't hold, as
 //! it may not on a 32-bit host such as WebAssembly, is too long for any

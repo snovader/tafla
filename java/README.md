@@ -41,4 +41,7 @@ schemas in `schemas/`, among them `presence.tafla`, of optional fields and
 versions, in a package of each schema,
 `io.github.snovader.tafla.test.generated.<schema>`, which its tests run.
 They're the generator's golden files, which `rust/gen/README.md` describes:
-rewrite them with the generator rather than by hand.
+rewrite them with the generator rather than by hand. So is the package
+`io.github.snovader.tafla.test.fixed_vectors`, from
+`rust/gen/tests/fixed_vectors.tafla`, whose vectors of tables of fixed size
+`FixedVectorsTest` writes.

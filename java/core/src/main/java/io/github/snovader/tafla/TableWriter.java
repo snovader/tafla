@@ -12,7 +12,8 @@ import java.util.*;
  * <p>Each field's offset is written as the writer reaches the field. A nested table follows its
  * parent's {@link #setTable}, between {@link #startTable} and {@link #endTable}; the items of a
  * vector follow its {@link #setVector} the same way, each followed by {@link #setItemEnd}, which
- * writes where it ends. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
+ * writes where it ends, or are written together, by {@link #setFixedVector}, where they all have
+ * the same length. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
  * count their padding, so that each field lands where they counted it. The writer writes every
  * byte of the table, its padding's zeros too, so the bytes it's given needn't be zero.</p>
  *
@@ -565,6 +566,43 @@ public final class TableWriter {
         skip((count + 1L) * offsetSize);
 
         return vector;
+    }
+
+    /**
+     * Writes a vector of tables that all have the same length, which {@code write} writes together:
+     * its offset and count, and then, with {@code write}, the end of each item and the items, one
+     * after another. It writes the bytes that {@link #setVector} and its items' fields write, where
+     * a format fixes the size of every field of the items, so that each lies at a known position
+     * from the vector's. The generated code passes the item type's {@code writeItems}:
+     *
+     * {@snippet :
+     * writer.setFixedVector(0, fields.items(), Item::writeItems);
+     * }
+     *
+     * <p>{@code write} is called once, rather than for each item, so that the loop over the items is
+     * compiled for their type alone, and not shared by every vector that a program writes.</p>
+     *
+     * <p>It's for the code that tafla-gen generates, and may change with it.</p>
+     *
+     * @throws IndexOutOfBoundsException if the vector's count and ends end past the bytes, or from
+     *     {@code write}, if an item does
+     */
+    public <T> void setFixedVector(int index, List<T> items, VectorWrite<T> write) {
+        var vector = setVector(index, items.size());
+        position = write.write(items, bytes, vector);
+    }
+
+    /** Writes the items of {@link #setFixedVector} and their ends */
+    @FunctionalInterface
+    public interface VectorWrite<T> {
+        /**
+         * Writes the end of each of {@code items}, counted from {@code vector}, in the layout's
+         * offset type, after the vector's count at {@code vector} in {@code bytes}, and then the
+         * items, one after another
+         *
+         * @return where the last item ends in {@code bytes}, or where the ends do without items
+         */
+        int write(List<T> items, byte[] bytes, int vector);
     }
 
     /** Writes the end of item {@code item} of the vector, which was just written */
