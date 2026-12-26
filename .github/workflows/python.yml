@@ -277,7 +277,7 @@ jobs:
 
       - name: Build the pure-Python wheel
         working-directory: python/core
-        run: uv run --isolated --no-project --with 'uv-build==0.13.7' python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
+        run: uv run --isolated --locked --only-group pure-wheel python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
 
       # The wheel that the source distribution built, and the pure-Python one
       - name: Test each wheel on its own

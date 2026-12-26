@@ -270,6 +270,14 @@ first commits, for code built from its source before the release.
 - The Rust target writes the fields of fixed size of a whole table and of a
   whole message with one function, rather than with a loop in each. The
   generated code is unchanged.
+- Python writers write a nested table in one call when only required numeric
+  arrays follow its fixed fields, of any element sizes, rather than set each
+  of its fields with the writer. The tables' bytes and the exceptions are
+  unchanged. In CPython 3.14 on an Apple M2 Pro, the benchmarks' document of
+  100 rows takes about 875 ns to write rather than 1,088 with the native
+  classes, and 3,395 rather than 3,659 with the pure-Python ones. Regenerated
+  code needs the release of the Python runtime with
+  `TableWriter.write_array_table()`.
 - The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
   is built for size, and to abort on a panic rather than unwind, with the
   workspace's new `command` profile, which the wheels, a build from the

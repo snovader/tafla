@@ -26,8 +26,13 @@ updates:
         patterns:
           - "@snovader/*"
 
+  # The workspace, which uv.lock locks, and tafla-gen's distribution, which
+  # isn't a member of it. Both build with maturin, whose version each one's
+  # pyproject.toml pins for the release too.
   - package-ecosystem: "uv"
-    directory: "/python"
+    directories:
+      - "/python"
+      - "/python/gen"
     schedule:
       interval: "daily"
 

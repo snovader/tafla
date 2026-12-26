@@ -88,7 +88,7 @@ the same sources by uv_build, which `[tool.uv.build-backend]` in
 
 ```sh
 mkdir -p ../dist
-uv run --isolated --no-project --with 'uv-build==0.13.7' python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
+uv run --isolated --locked --only-group pure-wheel python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
 ```
 
 `scripts/test-wheels.sh` tests each wheel in a directory on its own. It
@@ -110,4 +110,6 @@ GIL.
 `core/tests/generated` holds the Python that tafla-gen generates from the
 example schemas in `schemas/`, in a directory of each schema, and the tests
 that run it. They're the generator's golden files, which `rust/gen/README.md`
-describes: rewrite them with the generator rather than by hand.
+describes: rewrite them with the generator rather than by hand. The same
+tests run the code in `core/tests/array_tables`, which it generates from
+`core/tests/array_tables.tafla`, whose nested tables end in arrays of numbers.
