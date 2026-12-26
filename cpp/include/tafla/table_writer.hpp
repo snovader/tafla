@@ -13,7 +13,6 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <string_view>
 #include <utility>
 
@@ -101,8 +100,7 @@ TAFLA_ALWAYS_INLINE std::uint32_t checked_header(std::size_t fields, TableLayout
 /// Throws the error of bytes given to a writer that are shorter than its
 /// table
 [[noreturn]] TAFLA_COLD inline void throw_too_short(std::size_t length, std::size_t given) {
-    throw std::invalid_argument("The table is " + std::to_string(length) + " bytes, longer than the " +
-                                std::to_string(given) + " bytes given");
+    throw std::invalid_argument(error_message("The table is # bytes, longer than the # bytes given", length, given));
 }
 
 // GCC follows a caller's constant lengths and buffers into the paths of
