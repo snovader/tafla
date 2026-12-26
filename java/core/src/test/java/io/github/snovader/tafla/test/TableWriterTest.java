@@ -326,9 +326,17 @@ public class TableWriterTest {
         }
         assertThrows(IllegalArgumentException.class, past4GiB::writer);
 
-        var items = new TableSizer(1);
-        items.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE);
+        var items = new TableSizer(2);
+        items.addFixedVector(1, 1 << 30);
+        items.addFixedVector(1, 1 << 30);
         assertThrows(BuildException.class, items::writer);
+
+        // Two of these would wrap the sizer's length to one that fits, so neither is added
+        var wrapping = new TableSizer(2);
+        var empty = wrapping.byteLength();
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertEquals(empty, wrapping.byteLength());
     }
 
     // The header

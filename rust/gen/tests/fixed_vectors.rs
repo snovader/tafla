@@ -2,8 +2,8 @@
 //! target whose writer reserves a vector of fixed-size tables in one call,
 //! and the Rust of it run with conversions from the same caller-owned rows:
 //! vectors of 32-, 33-, 128- and 129-byte items, on either side of Go's limit
-//! and of Rust's and C#'s. Java's limit, far past them, has a test of its
-//! own.
+//! and of Rust's and C#'s. Java's limit, far past them, has a schema and a
+//! test of its own.
 
 mod common;
 
@@ -12,7 +12,6 @@ mod common;
 #[path = "fixed_vectors/fixed_vectors.rs"]
 mod generated;
 
-use std::fmt::Write;
 use std::path::Path;
 
 use common::{Golden, REPOSITORY, assert_no_differences, compare_tree};
@@ -72,46 +71,45 @@ fn the_vector_writers_of_each_target_match_the_generated_code() {
 
 /// Java's limit keeps the bytecode of an item's `write()` within what
 /// `HotSpot` compiles, and is too far past the other targets' for the schema
-/// that they share to hold a table at it
+/// that they share to hold a table at it, so a schema of its own has a table
+/// of 1,024 bytes and one of 1,025, whose code Java's tests run
 #[test]
 fn java_writes_a_vector_at_once_for_items_of_up_to_1024_bytes_and_longer_ones_by_field() {
-    let mut numbers = String::new();
-    for i in 0..63 {
-        write!(numbers, "x{i}: float64; ").unwrap();
-    }
-    let schema = |last: &str| {
-        format!(
-            "message Row {{ items: [Item]; }}
-             table Item {{ first: Half; second: Rest; }}
-             struct Half {{ {numbers} last: uint32; }}
-             struct Rest {{ {numbers} {last} }}"
-        )
+    let path = "rust/gen/tests/java_item_limit.tafla";
+    let source = include_str!("java_item_limit.tafla");
+    let package = "io.github.snovader.tafla.test.item_limit";
+    let directory = package.replace('.', "/");
+    let golden = Golden {
+        directory: Path::new(REPOSITORY)
+            .join("java/core/src/test/java")
+            .join(&directory),
+        options: Options {
+            runtime: None,
+            package: Some(package.parse().unwrap()),
+        },
+        prefix: format!("{directory}/"),
     };
 
-    // Two offsets and two structs of 508 bytes, and then a byte more
-    for (last, at_once) in [
-        ("last: uint32;", true),
-        ("last: uint32; more: uint8;", false),
-    ] {
-        let files = compile(
-            "row.tafla",
-            &schema(last),
-            Target::Java,
-            &Options::default(),
-        )
-        .unwrap();
-        let of = |path: &str| {
-            let file = files.iter().find(|file| file.path == path).unwrap();
-            file.contents.as_str()
-        };
+    let files = compile(path, source, Target::Java, &golden.options).unwrap();
+    let files = golden.relative(files);
+    assert_no_differences(&compare_tree(&golden.directory, &files));
 
-        let message = of("generated/Row.java");
-        assert_eq!(message.contains(".setFixedVector("), at_once, "{last}");
-        assert_eq!(message.contains(".addFixedVector("), at_once, "{last}");
-        assert_eq!(message.contains(".setItemEnd("), !at_once, "{last}");
-        let item = of("generated/Item.java");
-        assert_eq!(item.contains("static final int SIZE = 1024;"), at_once);
-        assert_eq!(item.contains(" writeItems("), at_once, "{last}");
+    let of = |name: &str| {
+        let file = files.iter().find(|file| file.path == name).unwrap();
+        file.contents.as_str()
+    };
+    let message = of("Rows.java");
+    for (item, size) in [("At1024", Some(1024)), ("Past1024", None)] {
+        let at_once = size.is_some();
+        let fixed = format!(", {item}::writeItems);");
+        let by_field = format!("{item}.write(writer, item);");
+        assert_eq!(message.contains(&fixed), at_once, "{item}");
+        assert_eq!(message.contains(&by_field), !at_once, "{item}");
+
+        let table = of(&format!("{item}.java"));
+        let constant = size.map(|size| format!("static final int SIZE = {size};"));
+        assert_eq!(constant.is_some_and(|c| table.contains(&c)), at_once);
+        assert_eq!(table.contains(" writeItems("), at_once, "{item}");
     }
 }
 

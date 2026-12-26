@@ -1677,7 +1677,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   limit and of C#'s and Rust's, and its `Pair` of two vectors of
   128-byte items, 264 bytes, lies just past the 256 from which C#'s
   serializers share one loop per item type. It runs the Rust, whose
-  conversions from borrowed rows write every vector of `Batch`.
+  conversions from borrowed rows write every vector of `Batch`. It also
+  checks the Java of `tests/java_item_limit.tafla`, in the package
+  `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
+  lie on either side of Java's limit, far past the others'.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

@@ -361,14 +361,24 @@ public final class TableSizer {
      * code that tafla-gen generates, and may change with it.
      *
      * @throws IllegalArgumentException if {@code count} or {@code itemSize} is negative
+     * @throws BuildException if the items alone are longer than a Java array can be, which no table
+     *     holds, before the vector is added. Shorter items that make the table too long throw from
+     *     {@link #writer()}, as other fields do.
      */
     public void addFixedVector(int count, int itemSize) {
         if (itemSize < 0) {
             throw new IllegalArgumentException(String.format("An item's size can't be negative: %d", itemSize));
         }
 
+        // Up to 2^62 bytes, of which a few vectors would wrap the position to a length that fits
+        var items = (long) checkCount(count) * itemSize;
+        if (items > TableLayout.MAX_ARRAY_LENGTH) {
+            var length = position + (count + 1L) * offsetSize + items;
+            throw BuildException.tableTooLong(fields, length, layout.offsetType(), layout.maxLength());
+        }
+
         addVector(count);
-        position += (long) count * itemSize;
+        position += items;
     }
 
     /**

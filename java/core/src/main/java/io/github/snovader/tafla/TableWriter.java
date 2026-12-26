@@ -598,7 +598,11 @@ public final class TableWriter {
         /**
          * Writes the end of each of {@code items}, counted from {@code vector}, in the layout's
          * offset type, after the vector's count at {@code vector} in {@code bytes}, and then the
-         * items, one after another
+         * items, one after another.
+         *
+         * <p>{@code bytes} are the writer's own, which hold the table as far as it's written, so a
+         * write has what {@link TableWriter#bytes()} returns before the table is whole. It writes
+         * only the vector's ends and items, and keeps the bytes no longer than the call.</p>
          *
          * @return where the last item ends in {@code bytes}, or where the ends do without items
          */
