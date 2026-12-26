@@ -13,6 +13,28 @@ import PackageDescription
 // too.
 let lifetimes: SwiftSetting = .enableExperimentalFeature("Lifetimes")
 
+// Lets the linker leave out of an app what it doesn't use of the runtime, such
+// as `TableBuilder` where only tafla-gen's code writes tables. Swift otherwise
+// marks every public symbol to be kept. The flag only leaves the marks out: the
+// runtime's instructions are the same, and a dynamic library still exports its
+// symbols. SwiftPM accepts unsafe flags from a dependency whose tools version
+// is 6.2 or later, as this package's is.
+//
+// It's a flag of the compiler's frontend, which a later version may drop, and a
+// compiler that doesn't know it fails the build of every app that depends on
+// the package. So only the versions that it was checked with get it: with
+// others, an app is larger. On Linux it made programs no smaller.
+#if compiler(<6.5)
+    let deadStripping: [SwiftSetting] = [
+        .unsafeFlags(
+            ["-Xfrontend", "-internalize-at-link"],
+            .when(platforms: [.macOS, .macCatalyst, .iOS, .tvOS, .watchOS, .visionOS], configuration: .release)
+        )
+    ]
+#else
+    let deadStripping: [SwiftSetting] = []
+#endif
+
 /// The code that tafla-gen generates from each example schema in `schemas/`
 /// at the root of the repository, among them the schema of optional fields
 /// and versions, `presence.tafla`, a module of each, which
@@ -37,7 +59,7 @@ let package = Package(
         .package(url: "https://github.com/x-sheep/swift-property-based.git", from: "2.0.1")
     ],
     targets: [
-        .target(name: "Tafla", swiftSettings: [lifetimes]),
+        .target(name: "Tafla", swiftSettings: [lifetimes] + deadStripping),
         .target(
             name: "GeneratedInlining",
             dependencies: ["Tafla"],
