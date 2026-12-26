@@ -607,10 +607,16 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
+      # Each build names the stable toolchain, so that maturin-action updates
+      # it: without a name, it'd update Linux's, in the container, and build
+      # macOS's and Windows's with the Rust of the runner's image, which can
+      # be a release behind. It looks for rust-toolchain.toml from python/core
+      # up, and so doesn't find the Rust workspace's.
       - name: Build the abi3 wheel, for CPython 3.14 and later
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
+          rust-toolchain: stable
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -620,6 +626,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
+          rust-toolchain: stable
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -629,6 +636,7 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
+          rust-toolchain: stable
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -758,10 +766,12 @@ jobs:
         with:
           enable-cache: false
 
+      # With the latest stable toolchain, as the native module's wheels
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
         with:
           maturin-version: v1.16.0
+          rust-toolchain: stable
           working-directory: python/gen
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
