@@ -3746,15 +3746,41 @@ fn forward_string_length(
     local
 }
 
-/// The range checks and byte loads of a few fields cost less than a reader
-/// and a `DataView`. In wider messages they cost more, especially for int64s.
+/// The most fields of a message that `read()` reads straight from the bytes.
+/// The range checks and loads of a few fields cost less than a reader and its
+/// `DataView`, and those of a wider message cost more.
+const DIRECT_FIELDS: usize = 8;
+
+/// The same limit where every field is a string or stored as a uint8, whose
+/// loads are the cheapest. Wider loads took longer in `WebKit`, and signed
+/// ones could allocate more in V8.
+const DIRECT_BYTE_FIELDS: usize = 16;
+
+/// Whether a message's `read()` reads its fields straight from the bytes,
+/// rather than through a reader
 fn reads_from_bytes(definition: &Definition) -> bool {
+    let fields = &definition.fields;
+    let limit = if fields.iter().all(is_string_or_byte) {
+        DIRECT_BYTE_FIELDS
+    } else {
+        DIRECT_FIELDS
+    };
+
     matches!(definition.kind, Kind::Message(layout) if layout.is_default())
-        && (1..=8).contains(&definition.fields.len())
-        && definition.fields.iter().all(|field| {
+        && (1..=limit).contains(&fields.len())
+        && fields.iter().all(|field| {
             !field.may_be_missing()
                 && matches!(field.field_type, FieldType::Scalar(_) | FieldType::String)
         })
+}
+
+/// Whether a field is a string, or a scalar stored as a uint8, such as a bool
+fn is_string_or_byte(field: &Field) -> bool {
+    match field.field_type {
+        FieldType::String => true,
+        FieldType::Scalar(scalar) => scalar.stored() == Scalar::Uint8,
+        _ => false,
+    }
 }
 
 /// Read the offset in the message even for a field the writer lays out at

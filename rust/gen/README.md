@@ -548,8 +548,9 @@ once. Keep a reader for repeated access or to read only some fields. Each
 static `read` returns the fields of its type from the given starting point.
 
 - `Message.read(bytes)` reads the root of a message that has `fields()`.
-  For one to eight required scalars and strings in the default layout it
-  reads the offsets and values directly. Other messages with `fields()`
+  In the default layout it reads offsets and values directly for one to
+  eight required scalars and strings, or up to sixteen if each is a required
+  `bool`, `uint8`, enum of `uint8` or `string`. Other messages with `fields()`
   delegate to `new Message(bytes).fields()`.
 - `Table.read(reader, position)` reads a nested table at its position in
   a reader, without constructing a reader for the table.
@@ -1637,7 +1638,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   run it, matches the files in the suite. So do the code generated from the
   TypeScript suite of optional fields' schema, from the TypeScript tests'
   schema of runs of strings,
-  `typescript/core/test/string-runs/string-runs.tafla`, and from their
+  `typescript/core/test/string-runs/string-runs.tafla`, from their schema
+  of messages read straight from their bytes,
+  `typescript/core/test/direct-reads/direct-reads.tafla`, and from their
   schema of names that hide built-ins,
   `typescript/core/test/built-ins/views.tafla`, whose generated code lies
   beside them and is run by the tests there.
