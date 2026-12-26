@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/at_byte_offset.hpp"
@@ -314,6 +315,27 @@ TEST(DecodeError, DescribesAVersionOutsideTheVersionsThatAReaderReads) {
     EXPECT_EQ(error.first_supported(), 2U);
     EXPECT_EQ(error.supported(), 3U);
     EXPECT_STREQ(error.what(), "Unsupported format version 4; the reader reads versions 2 to 3");
+}
+
+TEST(DecodeError, DescribesTheSmallestAndLargestNumbers) {
+    using tafla::DecodeError;
+    const auto largest = std::to_string(SIZE_MAX);
+    const std::vector<std::pair<DecodeError, std::string>> cases{
+        {DecodeError::out_of_range(0, 0, 0), "Read exceeds the supplied buffer: 0 bytes at 0 of 0"},
+        {DecodeError::out_of_range(SIZE_MAX, UINT64_MAX, 10),
+         "Read exceeds the supplied buffer: 18446744073709551615 bytes at " + largest + " of 10"},
+        {DecodeError::invalid_utf8(SIZE_MAX), "The string at " + largest + " isn't valid UTF-8"},
+        {DecodeError::item_ends_before_start(SIZE_MAX, 0),
+         "The vector item at " + largest + " ends before it starts, at 0"},
+        {DecodeError::unsupported_version(0, UINT32_MAX),
+         "Unsupported format version 0; the reader reads version 4294967295"},
+        {DecodeError::unsupported_version(UINT32_MAX, 0, 10),
+         "Unsupported format version 4294967295; the reader reads versions 0 to 10"},
+    };
+
+    for (const auto& [error, message] : cases) {
+        EXPECT_EQ(error.what(), message);
+    }
 }
 
 TEST(DecodeError, IsAnErrorOfTafla) {
