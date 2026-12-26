@@ -7,11 +7,51 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "element.hpp"
 #include "layout.hpp"
 
 namespace tafla {
+namespace detail {
+
+/// An error's message: `pattern`, with each `#` replaced by the next of the
+/// numbers, in decimal, and each `@` by `name`. A pattern holds at most three
+/// `#`s.
+///
+/// Every error builds its message here, out of line, since compilers inline
+/// the concatenation of strings wherever it's written: with Apple Clang at
+/// -O2, it was half of the code that tafla-gen's writers and readers of the
+/// benchmarks' workloads took. The digits are written here too, since
+/// `std::to_string()` and the string that it returns take more code.
+TAFLA_COLD inline std::string error_message(const char* pattern, std::uint64_t first = 0, std::uint64_t second = 0,
+                                            std::uint64_t third = 0, std::string_view name = {}) {
+    const std::uint64_t numbers[] = {first, second, third};
+    std::size_t next = 0;
+    std::string message;
+
+    for (; *pattern != '\0'; ++pattern) {
+        if (*pattern == '#') {
+            // The largest number has 20 digits, written from the last
+            char digits[20];
+            auto start = sizeof(digits);
+            auto number = numbers[next++];
+            do {
+                digits[--start] = static_cast<char>('0' + number % 10);
+                number /= 10;
+            } while (number != 0);
+            message.append(digits + start, sizeof(digits) - start);
+        } else if (*pattern == '@') {
+            message.append(name);
+        } else {
+            message.push_back(*pattern);
+        }
+    }
+
+    return message;
+}
+
+}  // namespace detail
 
 /// The base of tafla's exceptions, `DecodeError` and `BuildError`
 class Error : public std::runtime_error {
@@ -52,33 +92,32 @@ public:
     };
 
     static DecodeError out_of_range(std::size_t position, std::uint64_t byte_length, std::size_t available) {
-        auto message = "Read exceeds the supplied buffer: " + std::to_string(byte_length) + " bytes at " +
-                       std::to_string(position) + " of " + std::to_string(available);
+        auto message = detail::error_message("Read exceeds the supplied buffer: # bytes at # of #", byte_length,
+                                             position, available);
         return {Kind::out_of_range, message, position, byte_length, available, 0, 0};
     }
 
     static DecodeError invalid_utf8(std::size_t position) {
-        auto message = "The string at " + std::to_string(position) + " isn't valid UTF-8";
+        auto message = detail::error_message("The string at # isn't valid UTF-8", position);
         return {Kind::invalid_utf8, message, position, 0, 0, 0, 0};
     }
 
     static DecodeError item_ends_before_start(std::size_t start, std::size_t end) {
-        auto message =
-            "The vector item at " + std::to_string(start) + " ends before it starts, at " + std::to_string(end);
+        auto message = detail::error_message("The vector item at # ends before it starts, at #", start, end);
         return {Kind::item_ends_before_start, message, start, 0, 0, end, 0};
     }
 
     static DecodeError unsupported_version(std::uint32_t version, std::uint32_t supported) {
-        auto message = "Unsupported format version " + std::to_string(version) + "; the reader reads version " +
-                       std::to_string(supported);
+        auto message =
+            detail::error_message("Unsupported format version #; the reader reads version #", version, supported);
         return {Kind::unsupported_version, message, 0, 0, 0, version, supported, supported};
     }
 
     /// The error of a reader of the versions from `first` to `supported`, its
     /// own, such as tafla-gen's of a message with a `since` attribute
     static DecodeError unsupported_version(std::uint32_t version, std::uint32_t first, std::uint32_t supported) {
-        auto message = "Unsupported format version " + std::to_string(version) + "; the reader reads versions " +
-                       std::to_string(first) + " to " + std::to_string(supported);
+        auto message = detail::error_message("Unsupported format version #; the reader reads versions # to #", version,
+                                             first, supported);
         return {Kind::unsupported_version, message, 0, 0, 0, version, supported, first};
     }
 
@@ -268,31 +307,31 @@ public:
 
 private:
     static std::string message_of(const Details& details) {
-        const auto first = std::to_string(details.first);
-        const auto second = std::to_string(details.second);
-        const auto offsets = std::string(name(details.offset_type));
+        const auto first = details.first;
+        const auto second = details.second;
+        const auto offsets = name(details.offset_type);
 
         switch (details.kind) {
             case Kind::version_too_large:
-                return "Version " + first + " doesn't fit in a " + offsets + " slot";
+                return detail::error_message("Version # doesn't fit in a @ slot", first, 0, 0, offsets);
             case Kind::header_too_long:
-                return "A header of " + first + " fields doesn't fit in " + offsets + " offsets";
+                return detail::error_message("A header of # fields doesn't fit in @ offsets", first, 0, 0, offsets);
             case Kind::too_many_fields:
-                return "Can't add field " + std::to_string(details.first + 1) + " to a table of " + first;
+                return detail::error_message("Can't add field # to a table of #", first + 1, first);
             case Kind::too_long:
-                return "Field " + std::to_string(details.first + 1) + " makes the table " + second +
-                       " bytes, too long for " + offsets + " offsets";
+                return detail::error_message("Field # makes the table # bytes, too long for @ offsets", first + 1,
+                                             second, 0, offsets);
             case Kind::incomplete:
-                return "Only " + first + " of the table's " + second + " fields were set";
+                return detail::error_message("Only # of the table's # fields were set", first, second);
             case Kind::not_whole_structs:
-                if (details.second == 0) {
-                    return "A struct can't be 0 bytes";
+                if (second == 0) {
+                    return detail::error_message("A struct can't be 0 bytes");
                 }
-                return first + " bytes aren't a whole number of " + second + "-byte structs";
+                return detail::error_message("# bytes aren't a whole number of #-byte structs", first, second);
             case Kind::not_as_sized:
                 break;
         }
-        return "The fields wrote " + first + " of the table's " + second + " bytes";
+        return detail::error_message("The fields wrote # of the table's # bytes", first, second);
     }
 
     Details details_;

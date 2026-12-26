@@ -627,6 +627,21 @@ TEST(TableBuilder, DescribesBuildErrors) {
         {BuildError::incomplete(2, 3), "Only 2 of the table's 3 fields were set"},
         {BuildError::not_whole_structs(5, 2), "5 bytes aren't a whole number of 2-byte structs"},
         {BuildError::not_whole_structs(4, 0), "A struct can't be 0 bytes"},
+        {BuildError::not_as_sized(9, 10), "The fields wrote 9 of the table's 10 bytes"},
+        // Every offset type's name
+        {BuildError::version_too_large(70'000, OffsetType::uint16), "Version 70000 doesn't fit in a uint16 slot"},
+        {BuildError::header_too_long(70'000, OffsetType::uint16),
+         "A header of 70000 fields doesn't fit in uint16 offsets"},
+        {BuildError::too_long(0, 1ULL << 32, OffsetType::uint32),
+         "Field 1 makes the table 4294967296 bytes, too long for uint32 offsets"},
+        // The smallest number, and the largest, which a size_t of 32 bits
+        // can't hold
+        {BuildError({BuildError::Kind::incomplete, OffsetType::uint32, 0, UINT64_MAX}),
+         "Only 0 of the table's 18446744073709551615 fields were set"},
+        {BuildError({BuildError::Kind::not_whole_structs, OffsetType::uint32, UINT64_MAX, 10}),
+         "18446744073709551615 bytes aren't a whole number of 10-byte structs"},
+        {BuildError({BuildError::Kind::not_whole_structs, OffsetType::uint32, UINT64_MAX, 0}),
+         "A struct can't be 0 bytes"},
     };
 
     for (const auto& [error, message] : cases) {
