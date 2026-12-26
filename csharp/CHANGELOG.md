@@ -173,7 +173,8 @@ commits, for code built from its source before the release.
   tafla-gen's code takes 770,578 bytes rather than 839,003, on arm64 macOS
   with .NET 10. An app that opens a file, awaits in its `Main`, or uses
   sockets, JSON or `HttpClient` saves next to nothing, since .NET's own
-  library links that code for it. `TableLayout.ToString()`,
+  library links that code for it. Nor does an app that prints or compares
+  a `TableLayout`, whose record members still format the enum.
   `OffsetType.Name` and the errors' messages are unchanged. The
   `ActualValue` of the `ArgumentOutOfRangeException` for a value that isn't
   an offset type is now its `byte`, rather than the enum.

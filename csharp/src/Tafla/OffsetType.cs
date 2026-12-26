@@ -53,19 +53,6 @@ public static class OffsetTypeExtensions
                 // it, about 70 KB, into an app compiled ahead of time that doesn't otherwise use them
                 _ => ((byte)offsetType).ToString(CultureInfo.InvariantCulture),
             };
-
-        /// <summary>
-        /// The name of the enum's member, or another value's number, as <see cref="Enum.ToString()"/>
-        /// returns it, for a <see cref="TableLayout"/> to print without calling that
-        /// </summary>
-        internal string MemberName =>
-            offsetType switch
-            {
-                OffsetType.UInt8 => nameof(OffsetType.UInt8),
-                OffsetType.UInt16 => nameof(OffsetType.UInt16),
-                OffsetType.UInt32 => nameof(OffsetType.UInt32),
-                _ => offsetType.Name,
-            };
     }
 
     /// <summary>Whether the value is one of the offset types, rather than another byte.</summary>
