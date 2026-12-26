@@ -1,0 +1,62 @@
+# The ccache action, for a build named `build` at commit `sha`. A restore,
+# which is to ask for the build's key under the commit, and else for its
+# newest by the prefix `ccache-<build>-`, finds the cache that a run of
+# `restored` saved, the key that matched, or none, and `keeps` it or
+# discards it, and `warns` that it did. A save after
+# the build reads `ccache --print-stats`, its output and exit code, and
+# `saves` the cache under the commit, having evicted what the build didn't
+# use, only on main unless every compile hit; a run of a pull request
+# (`ref`) never saves.
+build: fuzz
+sha: 0123456789abcdef0123456789abcdef01234567
+
+restore:
+  - name: main's newest cache of this build
+    build: fuzz
+    restored: ccache-fuzz-89abcdef0123456789abcdef0123456789abcdef
+    keeps: true
+    warns: false
+
+  - name: another build's, whose name starts with this one's and a hyphen
+    build: fuzz
+    restored: ccache-fuzz-ssse3-89abcdef0123456789abcdef0123456789abcdef
+    keeps: false
+    warns: true
+
+  - name: a key under no commit
+    build: fuzz
+    restored: ccache-fuzz-latest
+    keeps: false
+    warns: true
+
+  - name: no cache to restore
+    build: fuzz
+    restored: ""
+    keeps: false
+    warns: false
+
+save:
+  - name: every compile hit
+    print_stats: {stdout: "cache_miss\t0\ndirect_cache_hit\t40\npreprocessed_cache_hit\t5\n"}
+    saves: false
+
+  - name: some compiles missed
+    print_stats: {stdout: "cache_miss\t3\ndirect_cache_hit\t42\n"}
+    saves: true
+
+  - name: every compile missed
+    print_stats: {stdout: "cache_miss\t45\ndirect_cache_hit\t0\n"}
+    saves: true
+
+  - name: statistics without the miss counter
+    print_stats: {stdout: "direct_cache_hit\t45\n"}
+    saves: true
+
+  - name: ccache fails to print its statistics
+    print_stats: {stdout: "", exit: 1}
+    saves: true
+
+  - name: a pull request's build that missed
+    ref: refs/pull/1/merge
+    print_stats: {stdout: "cache_miss\t3\n"}
+    saves: false
