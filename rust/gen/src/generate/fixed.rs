@@ -7,7 +7,8 @@
 //! Swift's and TypeScript's do, and Java's for the items of a vector.
 //!
 //! It also finds the nested tables that end in numeric arrays whose padding
-//! the schema fixes, [`ArrayTail`], which Go's and C#'s writers reserve whole.
+//! the schema fixes, [`ArrayTail`], which Go's, C#'s and Rust's writers lay
+//! out themselves too.
 //!
 //! Every length and position is checked. One that a `usize` doesn't hold, as
 //! it may not on a 32-bit host such as WebAssembly, is too long for any
@@ -67,9 +68,9 @@ impl FixedSizes {
         Some(prefix)
     }
 
-    /// The fixed fields and arrays of a nested table that a writer can
-    /// reserve in one call, as [`ArrayTail`] describes them, when the table
-    /// is within `max` bytes while the arrays are empty, or `None` for every
+    /// The fixed fields and arrays of a nested table that generated code can
+    /// lay out itself, as [`ArrayTail`] describes them, when the table is
+    /// within `max` bytes while the arrays are empty, or `None` for every
     /// other definition
     pub fn array_tail(
         &self,
@@ -267,9 +268,10 @@ impl FixedPrefix {
 
 /// The fields of a nested table that are a prefix of fixed size, which may be
 /// empty, and then only required arrays of numbers, at least one, whose
-/// padding the schema fixes. Generated code reserves such a table in one
-/// call: its length is the arrays' elements after a constant, and each array
-/// starts a constant after the end of the one before.
+/// padding the schema fixes. Generated code lays out such a table itself: its
+/// length is the arrays' elements after a constant, and each array starts a
+/// constant after the end of the one before. Go's and C#'s reserves it in one
+/// call, and Rust's appends its parts, whose room the runtime checks for each.
 ///
 /// Writers pad each array so that its elements, after its count, start at a
 /// multiple of their size from the table's start. An array's elements then

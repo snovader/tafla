@@ -267,6 +267,18 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Rust writers lay out a nested table themselves when only required numeric
+  arrays follow its fixed fields and the schema determines their padding, as
+  Go's and C#'s do, rather than set each of its fields with the writer: they
+  copy its bytes before the first array's elements at once, and then write
+  each array's elements. The tables' bytes and the errors are unchanged. In
+  Rust 1.100 on an Apple M2 Pro, a vector of 100 such tables of 4 rows takes
+  1.14 µs to write rather than 1.60. A document of 100 rows takes 64 ns from
+  its fields rather than 79 with Cargo's default release profile, which has
+  no link-time optimization. With it, the benchmarks' document of 100 rows
+  takes about 42 ns rather than 45, a smaller change than code placement
+  makes to it, and one of 100,000 as long as before. Regenerated code needs
+  the release of the `tafla` crate with `TableWriter::copy_elements()`.
 - Go writers reserve a nested table with one call when only required numeric
   arrays follow its fixed fields and the schema determines their padding, as
   C#'s do, rather than set each of its fields with the writer. The tables'

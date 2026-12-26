@@ -287,13 +287,20 @@ impl TableSizer {
         self.add(str_vector_bytes(strings, self.width()));
     }
 
-    /// Adds `count` nested tables of exactly `byte_length` bytes each.
-    /// Call this after [`TableSizer::add_table()`] for a single table or
-    /// after [`TableSizer::add_vector()`] for fixed-size items. It replaces
-    /// [`TableSizer::start_table()`], the field adders and
-    /// [`TableSizer::end_table()`] for each table. [`TableWriter::copy_table()`]
-    /// writes one table and [`TableWriter::set_fixed_vector()`] writes the
-    /// whole vector.
+    /// Adds `count` blocks of exactly `byte_length` bytes each, of nested
+    /// tables that the caller lays out itself. A table whose fields' sizes
+    /// the schema fixes is one block: a field's table, after
+    /// [`TableSizer::add_table()`], or each item of a vector, after
+    /// [`TableSizer::add_vector()`]. A table that ends in arrays of numbers,
+    /// after fields of fixed size, is one block of its bytes without the
+    /// arrays' elements, and then each array's elements, as blocks of their
+    /// size. The caller counts every offset, count and byte of padding.
+    ///
+    /// It replaces [`TableSizer::start_table()`], the field adders and
+    /// [`TableSizer::end_table()`] for each table.
+    /// [`TableWriter::copy_table()`] writes one table, or the start of one
+    /// whose arrays [`TableWriter::copy_elements()`] writes, and
+    /// [`TableWriter::set_fixed_vector()`] writes a whole vector.
     ///
     /// It's for the code that tafla-gen generates, as Go's `AddTableBytes()`
     /// is, outside the compatibility promise of the rest of the API: it may
@@ -889,7 +896,8 @@ impl TableWriter {
     /// and [`TableWriter::end_table()`] would enclose: after its parent's
     /// [`TableWriter::set_table()`], or as a vector item before its
     /// [`TableWriter::set_item_end()`]. The sizer adds it with
-    /// [`TableSizer::add_table_bytes()`].
+    /// [`TableSizer::add_table_bytes()`]. [`TableWriter::copy_elements()`]
+    /// writes the rest of a table of which these bytes are only the start.
     ///
     /// It's for the tables that tafla-gen's code writes whole, those of
     /// fields whose sizes the schema fixes, as C++'s `copy_table()` writes
@@ -902,17 +910,33 @@ impl TableWriter {
         self.push(table);
     }
 
+    /// Writes `values`, little-endian, one after another and nothing else, in
+    /// a nested table that ends in arrays and that its caller lays out itself:
+    /// the elements of an array, or the count of the next one, after a 0 for
+    /// each 4 bytes of its padding. [`TableWriter::copy_table()`] writes the
+    /// table's bytes before the first array's elements, and the sizer adds
+    /// them all with [`TableSizer::add_table_bytes()`].
+    ///
+    /// It's for the code that tafla-gen generates, as Go's `PutElements()`
+    /// is. Like [`TableSizer::add_table_bytes()`], it's outside the
+    /// compatibility promise of the rest of the API.
     // Inlined, as `start_array()` is
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    pub(crate) fn set_elements<T: Element>(&mut self, index: usize, values: &[T]) {
-        self.start_array(index, values.len(), T::ALIGNMENT);
-
+    pub fn copy_elements<T: Element>(&mut self, values: &[T]) {
         if size_of_val(values) <= self.room() {
             extend_elements(values, &mut self.bytes);
         } else {
             self.fail();
         }
+    }
+
+    // Inlined, as `start_array()` is
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    pub(crate) fn set_elements<T: Element>(&mut self, index: usize, values: &[T]) {
+        self.start_array(index, values.len(), T::ALIGNMENT);
+        self.copy_elements(values);
     }
 
     /// Pads an array so that its elements, after its count, are aligned, and
