@@ -86,7 +86,8 @@
 // [AppendTable], [TableSizer.AddFields], [TableSizer.AddTableBytes],
 // [TableWriter.ReserveFields], [TableWriter.ReserveTableBytes] and
 // [TableWriter.ReserveFixedVector] are for the code that tafla-gen generates,
-// which lays out the fields and vector items whose sizes the schema fixes.
+// which lays out the fields and vector items whose sizes the schema fixes,
+// and the numeric arrays after them, whose elements [PutElements] writes.
 // Its getters use [Uint32FieldOffset] when they know a field's slot, and
 // its arrays of structs use [StructsInPlace] when they know the structs'
 // layouts in memory. These functions and methods are exported because the

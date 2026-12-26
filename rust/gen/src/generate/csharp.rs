@@ -39,7 +39,7 @@
 
 use std::collections::BTreeMap;
 
-use super::fixed::{FixedPrefix, FixedSizes};
+use super::fixed::{ArrayTail, FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
 use super::room::{
     FieldRoom, VaryingRoom, has_varying_items, offsets_room, room_bytes, varying_items,
@@ -1705,45 +1705,6 @@ impl Generator<'_> {
         );
     }
 
-    /// The prefix and arrays of a nested table that the writer can reserve
-    /// whole. Each array's length may differ. Once the elements start aligned,
-    /// their end is aligned for the next array too if it needs no greater
-    /// alignment. Otherwise even the padding depends on the lengths.
-    fn array_tail(&self, definition: &Definition) -> Option<ArrayTail> {
-        let prefix = self.fixed.prefix(self.schema, definition)?;
-        // TableWriter.WriteArray writes a four-byte offset and count.
-        if prefix.width() != OffsetType::Uint32.size() {
-            return None;
-        }
-        let mut length = prefix.end();
-        let mut arrays = Vec::new();
-        let mut alignment = usize::MAX;
-        for field in &definition.fields[prefix.positions().len()..] {
-            let FieldType::Array(scalar) = field.field_type else {
-                return None;
-            };
-            let size = usize::from(scalar.size());
-            if field.optional || scalar == Scalar::Bool || size > alignment {
-                return None;
-            }
-            alignment = size;
-            length = length.checked_add(prefix.width())?;
-            let end = length.checked_next_multiple_of(size)?;
-            arrays.push(NumericArray {
-                property: member(&field.name, &definition.name),
-                size,
-                padding: end - length,
-            });
-            length = end;
-        }
-
-        (!arrays.is_empty() && length <= MAX_LAID_OUT).then_some(ArrayTail {
-            prefix,
-            arrays,
-            length,
-        })
-    }
-
     /// Writes a nested table's prefix at fixed positions, then advances by
     /// the actual length of each array. The padding is counted from the
     /// table's own start, as the runtime's writer counts it, so it's the same
@@ -1751,12 +1712,14 @@ impl Generator<'_> {
     /// nothing pads.
     fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
         writer.line("var bytes = writer.ReserveTableBytes((int)MaxByteLength());");
-        Self::write_prefix(writer, definition, &tail.prefix);
+        let prefix = tail.prefix();
+        Self::write_prefix(writer, definition, prefix);
         let runtime = self.runtime_type("TableWriter");
-        let first = tail.prefix.end().to_string();
-        for (i, array) in tail.arrays.iter().enumerate() {
-            let slot = tail.prefix.slot(tail.prefix.positions().len() + i);
-            let assign = if i + 1 == tail.arrays.len() {
+        let first = prefix.end().to_string();
+        for (i, array) in tail.arrays().iter().enumerate() {
+            let property = member(&definition.fields[array.field()].name, &definition.name);
+            let slot = prefix.slot(array.field());
+            let assign = if i + 1 == tail.arrays().len() {
                 ""
             } else if i == 0 {
                 "var position = "
@@ -1767,10 +1730,10 @@ impl Generator<'_> {
                 text("bytes"),
                 text(slot.to_string()),
                 text(if i == 0 { first.as_str() } else { "position" }),
-                text(format!("{}.Span", array.property)),
+                text(format!("{property}.Span")),
             ];
-            if array.padding != 0 {
-                args.push(text(format!("padding: {}", array.padding)));
+            if array.padding() != 0 {
+                args.push(text(format!("padding: {}", array.padding())));
             }
             writer.statement(
                 &STYLE,
@@ -1813,13 +1776,14 @@ impl Generator<'_> {
         ));
         writer.line("{");
         writer.indent();
-        let tail = self.array_tail(definition);
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
         if let Some(tail) = &tail {
-            writer.line(format!("sizer.AddTableBytes(1, {});", tail.length));
-            for array in &tail.arrays {
+            writer.line(format!("sizer.AddTableBytes(1, {});", tail.length()));
+            for array in tail.arrays() {
+                let property = member(&definition.fields[array.field()].name, name);
                 writer.line(format!(
-                    "sizer.AddTableBytes({}.Length, {});",
-                    array.property, array.size
+                    "sizer.AddTableBytes({property}.Length, {});",
+                    array.size()
                 ));
             }
         } else {
@@ -1887,7 +1851,7 @@ impl Generator<'_> {
         let (fixed, mut terms) = self.rooms(definition, 0, OffsetType::Uint32);
         // The schema fixes the padding of a table that ends in these arrays,
         // so its length is exact, as WriteTo() needs it to reserve the table
-        let fixed = tail.map_or(fixed, |tail| room_bytes(tail.length));
+        let fixed = tail.map_or(fixed, |tail| room_bytes(tail.length()));
         // Any room past an array's makes its message's room so, so the
         // constant stays within a `long`
         terms.insert(0, format!("{}L", fixed.min(BUFFER_WRITER_MAX_ROOM + 1)));
@@ -2689,23 +2653,6 @@ struct WholeMessage {
     prefix: FixedPrefix,
     length: usize,
     string: Option<String>,
-}
-
-/// A nested table whose size is `length` plus its arrays' payloads
-struct ArrayTail {
-    prefix: FixedPrefix,
-    arrays: Vec<NumericArray>,
-    length: usize,
-}
-
-/// An array of an [`ArrayTail`], whose count follows a constant padding
-struct NumericArray {
-    /// The property of the fields that holds the elements
-    property: String,
-    /// The byte length of an element, which is its alignment too
-    size: usize,
-    /// Zero bytes before the count
-    padding: usize,
 }
 
 /// The bytes that a message's method writes it whole into

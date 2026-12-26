@@ -267,6 +267,14 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Go writers reserve a nested table with one call when only required numeric
+  arrays follow its fixed fields and the schema determines their padding, as
+  C#'s do, rather than set each of its fields with the writer. The tables'
+  bytes and the errors are unchanged. In Go 1.27 on an Apple M2 Pro, the
+  benchmarks' document of 100 rows takes about 143 ns to write rather than
+  167, and one of 100,000 as long as before. Regenerated code needs the
+  release of the Go runtime with `PutElements()`. The generator plans such
+  tables once for both languages, and the C# that it generates is unchanged.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays

@@ -260,15 +260,19 @@ generator works out, since Go's compiler keeps the sizer's and the writer's
 fields in memory at every call. `TableSizer.AddFields()` adds a table's
 first such fields together, and `TableWriter.ReserveFields()` returns their
 bytes; `AddTableBytes()` and `ReserveTableBytes()` take a nested table of
-only such fields whole. For a vector of fixed-size tables,
-`ReserveFixedVector()` returns the bytes of all the ends and all the tables,
-so the generated code can write them without updating the writer for each
-item. `AppendTable()` appends the bytes of a table that its caller lays out
-entirely, such as a message of fixed-size fields and a string after them,
-and writes its header, without a sizer and a writer. These functions are
-exported for generated code, which lies in its user's package. They're
-outside the compatibility promise of the rest of the API and may change
-in any release, with the generator.
+only such fields whole. They also take one that ends in numeric arrays, whose
+padding the schema fixes when no array has larger elements than the one before
+it: the generated code adds the length of each array to the table's, reserves
+the table once, and writes each array's elements with `PutElements()`, which
+copies them in bulk on a little-endian host, at any alignment. For a vector
+of fixed-size tables, `ReserveFixedVector()` returns the bytes of all the
+ends and all the tables, so the generated code can write them without
+updating the writer for each item. `AppendTable()` appends the bytes of a
+table that its caller lays out entirely, such as a message of fixed-size
+fields and a string after them, and writes its header, without a sizer and a
+writer. These functions are exported for generated code, which lies in its
+user's package. They're outside the compatibility promise of the rest of the
+API and may change in any release, with the generator.
 
 A schema's optional field, which a table may leave out, is a
 `tafla.Optional` in the struct of fields that the generated code writes a
@@ -382,6 +386,12 @@ The tests in `tests/` are:
   Rust. It checks items of 32 and 33 bytes, on either side of
   `TableWriter.ReserveFixedVector()`'s limit, and of 128 and 129, and the
   difference between an absent vector and an empty one.
+  `array_tails_test.go` runs the package in `tests/arraytails`, from
+  `tests/array_tails.tafla`, whose nested tables end in numeric arrays: with
+  every combination of empty and short arrays, and at the length that the
+  offset type's limit rejects.
+- `put_elements_test.go`: `PutElements()` writes the elements of every type
+  at any alignment, and nothing after them.
 
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the

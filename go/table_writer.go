@@ -24,8 +24,8 @@ import (
 //
 // Fields whose sizes the schema fixes, which code generated from it can lay
 // out itself, are added together: a table's first such fields with
-// [TableSizer.AddFields], and nested tables of only such fields with
-// [TableSizer.AddTableBytes].
+// [TableSizer.AddFields], and nested tables of only such fields, or that end
+// in numeric arrays after them, with [TableSizer.AddTableBytes].
 //
 // Adding a field doesn't fail: [TableSizer.Writer] returns the error of a
 // table too long for its layout's offset type, or of an array of 0-byte
@@ -345,6 +345,11 @@ func (s *TableSizer) AddFields(count, byteLength int) {
 // of each table's [TableSizer.StartTable], adders and [TableSizer.EndTable],
 // and [TableWriter.ReserveTableBytes] returns each one's bytes
 // or [TableWriter.ReserveFixedVector] all the items' bytes together.
+//
+// A nested table that ends in numeric arrays, after fields of fixed size, is
+// added with one call for its bytes without the arrays' elements, and one for
+// each array, of its length and its elements' size. Its bytes are reserved in
+// one call too.
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
@@ -792,7 +797,8 @@ func (w *TableWriter) ReserveFields(byteLength int) []byte {
 // setters and [TableWriter.EndTable]: after its parent's
 // [TableWriter.SetTable], or as a vector item before its
 // [TableWriter.SetItemEnd]. They aren't zeroed in bytes that
-// [TableSizer.AppendWriter] reuses.
+// [TableSizer.AppendWriter] reuses, so the caller zeroes the padding before
+// an array too, and writes the array's elements with [PutElements].
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the

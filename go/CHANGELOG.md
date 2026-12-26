@@ -65,6 +65,12 @@ first commits, for code built from its source before the release.
   in place, where they're aligned to the struct in memory on a little-endian
   host, for the code that tafla-gen generates, which calls it only for
   structs that lie in memory as their bytes do.
+- `PutElements()` writes the elements of a numeric array into bytes, at any
+  alignment, for the code that tafla-gen generates, which reserves a nested
+  table that ends in numeric arrays with one `TableWriter.ReserveTableBytes()`
+  and lays out the arrays in it itself. It copies them in bulk on a
+  little-endian host, and stores them one by one on a big-endian one and with
+  the build tag `tafla_portable`.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.SetBoolArray()`, `Item.SetBoolArray()`,
   `TableSizer.AddBoolArray()`, `TableWriter.SetBoolArray()` and

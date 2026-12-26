@@ -134,3 +134,16 @@ func appendElements[T Element](values []T, bytes []byte) []T {
 
 	return values
 }
+
+// PutElements writes the elements of an array, values, into the start of
+// bytes, little-endian, at any alignment in memory. It writes nothing else of
+// the array, whose count, offset and padding the caller writes, and panics if
+// bytes are shorter than the elements.
+//
+// It's for the code that tafla-gen generates, which lays out a nested table
+// that ends in arrays in the bytes that [TableWriter.ReserveTableBytes]
+// returns. It lies outside the compatibility promise of the rest of the API:
+// it may change in any release, with the generator.
+func PutElements[T Element](bytes []byte, values []T) {
+	putElements(bytes[:len(values)*sizeOf[T]()], values)
+}
