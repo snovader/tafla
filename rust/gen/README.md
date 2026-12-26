@@ -372,7 +372,11 @@ it writes a table's leading fields of fixed size, whose offsets depend on no
 value, and a string after them, in one call that packs them with a `struct`,
 from a `FixedFields` that describes them: a nested table of only those fields
 is written whole, in its parent's call or in one of its own, and a vector of
-such tables in one call. Every table has `field_values()`, which reads its
+such tables in one call. A nested table whose fields of fixed size, if any,
+are followed only by required numeric arrays is written in one call too,
+`TableWriter.write_array_table()`, from a `FixedFields` that also names the
+type of each array's elements. The runtime pads the arrays as it writes them,
+so their elements can be of any sizes in any order. Every table has `field_values()`, which reads its
 fields' values into a tuple, `<Name>FieldValues`, each as its getter returns
 it, but a nested table's: its values, in place of it when they're all of
 fixed size, and in a tuple of their own otherwise. It reads the leading fields of fixed size in
@@ -1677,6 +1681,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/go_arrays.rs` checks which nested tables the Go writers reserve with
   their arrays, and the code generated from `go/tests/array_tails.tafla` in
   `go/tests/arraytails`, whose tests write it.
+- `tests/python_arrays.rs` checks the code generated from
+  `python/core/tests/array_tables.tafla` in `python/core/tests/array_tables`,
+  whose nested tables end in numeric arrays. The Python tests run the message
+  properties on it.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in

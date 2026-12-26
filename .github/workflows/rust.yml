@@ -87,6 +87,8 @@ jobs:
               - "go/tests/string_fields.tafla"
               - "go/tests/stringfields/**"
               - "java/core/src/test/java/io/github/snovader/tafla/test/generated/*/**"
+              - "python/core/tests/array_tables.tafla"
+              - "python/core/tests/array_tables/**"
               - "python/core/tests/generated/*/**"
               - "swift/Tests/Generated/*/**"
               - "swift/Tests/inlining.tafla"

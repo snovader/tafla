@@ -1,5 +1,6 @@
 """The messages and structs of the code that tafla-gen generates from the
-example schemas, which the tests write and read the same way: each message's
+example schemas, and from ``tests/array_tables.tafla``, whose nested tables
+end in arrays, which the tests write and read the same way: each message's
 layout, as its attributes set it, and the scalar types of each schema's
 fields, which Python's annotations don't name. ``reflection.py`` finds the
 rest from the generated types.
@@ -14,6 +15,7 @@ from typing import Any, override
 from hypothesis.strategies import SearchStrategy
 
 from tafla import OffsetType
+from tests.array_tables import array_tables
 from tests.generated.all_types import all_types
 from tests.generated.descriptions import layout, message
 from tests.generated.fixed_fields import fixed_fields
@@ -115,6 +117,30 @@ _FIXED_FIELDS: Kinds = {
     fixed_fields.OverflowFields: {"id": "uint8"},
 }
 
+_ARRAY_TABLES: Kinds = {
+    array_tables.SummaryFields: {
+        "totals": "int64",
+        "counts": "uint32",
+        "ratios": "float16",
+        "levels": "int8",
+    },
+    array_tables.SeriesFields: {
+        "channel": "uint8",
+        "samples": "float64",
+        "class_": "int16",
+    },
+    array_tables.MarksFields: {"kind": "uint16", "kinds": "uint16", "bytes": "uint8"},
+    array_tables.RisingFields: {
+        "base": "uint32",
+        "small": "uint16",
+        "medium": "float32",
+        "large": "uint64",
+    },
+    array_tables.FlaggedFields: {"base": "uint32", "values": "float32"},
+    array_tables.Position: {"x": "float32", "y": "float32", "z": "uint8"},
+    array_tables.RangeFields: {"low": "float16", "high": "float16"},
+}
+
 # The Fields of each message of layouts.tafla, which are all of the same types
 _LAYOUTS_FIELDS: list[type] = [
     getattr(layouts, f"{reader.__name__}Fields") for reader, _, _ in _LAYOUTS
@@ -123,7 +149,15 @@ _LAYOUTS_KINDS: Kinds = {
     fields_type: {"id": "uint32", "values": "uint16"} for fields_type in _LAYOUTS_FIELDS
 }
 
-REFLECTION = Reflection({**_SHAPES, **_LAYOUTS_KINDS, **_ALL_TYPES, **_FIXED_FIELDS})
+REFLECTION = Reflection(
+    {
+        **_SHAPES,
+        **_LAYOUTS_KINDS,
+        **_ALL_TYPES,
+        **_FIXED_FIELDS,
+        **_ARRAY_TABLES,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -209,8 +243,10 @@ MESSAGES: list[Message] = [
     Message(fixed_fields.Track),
     Message(fixed_fields.Label),
     Message(fixed_fields.Span),
+    # Nested tables that end in arrays, from tests/array_tables.tafla
+    Message(array_tables.Trace),
 ]
-"""Every message of the example schemas but presence's"""
+"""Every message of the example schemas but presence's, and the tests' own"""
 
 STRUCTS: list[Any] = [
     shapes.Sample,
@@ -224,5 +260,6 @@ STRUCTS: list[Any] = [
     fixed_fields.Vec2,
     fixed_fields.Quad,
     fixed_fields.Block,
+    array_tables.Position,
 ]
-"""Every struct of the example schemas but presence's"""
+"""Every struct of the example schemas but presence's, and the tests' own"""
