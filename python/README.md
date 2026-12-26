@@ -96,4 +96,6 @@ GIL.
 `core/tests/generated` holds the Python that tafla-gen generates from the
 example schemas in `schemas/`, in a directory of each schema, and the tests
 that run it. They're the generator's golden files, which `rust/gen/README.md`
-describes: rewrite them with the generator rather than by hand.
+describes: rewrite them with the generator rather than by hand. The same
+tests run the code in `core/tests/array_tables`, which it generates from
+`core/tests/array_tables.tafla`, whose nested tables end in arrays of numbers.

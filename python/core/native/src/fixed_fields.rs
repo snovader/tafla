@@ -16,6 +16,9 @@ pub struct Description {
     pub formats: Vec<Format>,
     /// Whether a string follows the formats
     pub string: bool,
+    /// The numeric arrays that follow the formats, up to the table's last
+    /// field: each one's `array` type code and element size
+    pub arrays: Vec<(char, usize)>,
 }
 
 #[derive(Debug)]
@@ -124,9 +127,12 @@ impl Plan {
 /// - the ``FixedFields`` of a nested table that ``formats`` describe whole,
 ///   whose values follow in place of it.
 ///
-/// ``string`` adds the string that follows them. ``layout`` is a message's
-/// layout, whose header its offsets follow. A nested table's fields omit it,
-/// and are prepared for each offset type, since the root's sets theirs.
+/// ``string`` adds the string that follows them. ``arrays`` holds the
+/// ``array`` type code of each array of numbers that follows them instead, up
+/// to the table's last field, which ``TableWriter.write_array_table()``
+/// writes with them. ``layout`` is a message's layout, whose header its
+/// offsets follow. A nested table's fields omit it, and are prepared for each
+/// offset type, since the root's sets theirs.
 ///
 /// Like ``TableWriter``, it's the target of generated code, which describes
 /// a table's fields as the schema declares them, so it checks only that it
@@ -172,12 +178,13 @@ impl FixedFields {
 #[pymethods]
 impl FixedFields {
     #[new]
-    #[pyo3(signature = (fields, *formats, string = None, layout = None))]
+    #[pyo3(signature = (fields, *formats, string = None, layout = None, arrays = ""))]
     fn new(
         fields: usize,
         formats: &Bound<'_, PyTuple>,
         string: Option<&Bound<'_, PyAny>>,
         layout: Option<Layout>,
+        arrays: &str,
     ) -> PyResult<Self> {
         let py = formats.py();
         let string = string.map_or(Ok(false), PyAnyMethods::is_truthy)?;
@@ -185,6 +192,14 @@ impl FixedFields {
         if fields < leading {
             return Err(PyValueError::new_err(format!(
                 "A table of {fields} fields can't start with {leading} of them"
+            )));
+        }
+
+        let arrays = parse_arrays(arrays)?;
+        if !arrays.is_empty() && (string || fields != leading + arrays.len()) {
+            return Err(PyValueError::new_err(format!(
+                "A table of {fields} fields can't end with {} arrays after {leading} fields",
+                arrays.len()
             )));
         }
 
@@ -196,6 +211,7 @@ impl FixedFields {
             fields,
             formats: parsed,
             string,
+            arrays,
         });
 
         let mut plans = [None, None, None];
@@ -235,15 +251,31 @@ fn too_long(py: Python<'_>) -> PyErr {
     }
 }
 
+/// The type code and element size of each array that `codes` describes
+fn parse_arrays(codes: &str) -> PyResult<Vec<(char, usize)>> {
+    codes
+        .chars()
+        .map(|code| match code {
+            'b' | 'B' => Ok((code, 1)),
+            'h' | 'H' | 'e' => Ok((code, 2)),
+            'i' | 'I' | 'f' => Ok((code, 4)),
+            'q' | 'Q' | 'd' => Ok((code, 8)),
+            _ => Err(PyValueError::new_err(format!(
+                "{code:?} isn't the type code of an array of numbers"
+            ))),
+        })
+        .collect()
+}
+
 /// A format of `FixedFields()`: a scalar's or struct's `struct` format code,
 /// or a nested table's `FixedFields`, whose fields are fixed, without a
 /// string
 fn parse(format: &Bound<'_, PyAny>) -> PyResult<Format> {
     if let Ok(nested) = format.cast::<FixedFields>() {
         let nested = &nested.get().description;
-        if nested.string {
+        if nested.string || !nested.arrays.is_empty() {
             return Err(PyValueError::new_err(
-                "A nested table's fields can't end with a string, whose length isn't fixed",
+                "A nested table's fields can't end with a string or arrays, whose length isn't fixed",
             ));
         }
         return Ok(Format::Table(Arc::clone(nested)));
@@ -277,11 +309,13 @@ mod tests {
             fields: 2,
             formats: vec![Format::Value(Kind::F32), Format::Value(Kind::F32)],
             string: false,
+            arrays: Vec::new(),
         });
         let root = Description {
             fields: 3,
             formats: vec![Format::Value(Kind::F64), Format::Table(pair)],
             string: true,
+            arrays: Vec::new(),
         };
 
         let plan = Plan::new(&root, 4, 8).expect("the fields fit");
@@ -311,6 +345,7 @@ mod tests {
                 .map(|&size| Format::Value(Kind::Struct(size)))
                 .collect(),
             string: false,
+            arrays: Vec::new(),
         };
 
         // Lengths that wrap a usize, and that pass an isize without wrapping
@@ -326,6 +361,7 @@ mod tests {
             fields: usize::MAX / 4,
             formats: vec![Format::Value(Kind::I32)],
             string: false,
+            arrays: Vec::new(),
         };
         assert!(Plan::new(&many, 1, 0).is_some());
         assert!(Plan::new(&many, 2, 0).is_none());

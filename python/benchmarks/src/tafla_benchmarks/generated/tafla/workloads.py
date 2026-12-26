@@ -271,6 +271,8 @@ class Columns:
     alignment of its arrays and nested tables, or 1
     """
 
+    _FIXED_FIELDS: Final = FixedFields(4, "q", arrays="Iff")
+
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
         self._reader = reader
@@ -281,12 +283,10 @@ class Columns:
         """Writes a ``Columns`` where its parent's writer is, after the
         field or vector that holds it
         """
-        parent = writer.start_table(4)
-        writer.set_int64(0, fields["base"])
-        writer.set_uint32_array(1, fields["keys"])
-        writer.set_float32_array(2, fields["a"])
-        writer.set_float32_array(3, fields["b"])
-        writer.end_table(parent)
+        writer.write_array_table(
+            Columns._FIXED_FIELDS,
+            (fields["base"], fields["keys"], fields["a"], fields["b"]),
+        )
 
     def base(self) -> int:
         return self._reader.get_int64(self._reader.field_offset(self._position, 0))

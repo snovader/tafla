@@ -366,7 +366,9 @@ the schema, so it doesn't check them again. Its contract:
   ``set_item_end()``.
 - ``set_fields()`` and ``write_table()`` take the ``FixedFields`` of the
   table's leading fields, and those fields' values in order, with a nested
-  table's in place of it.
+  table's in place of it. ``write_array_table()`` takes the ``FixedFields``
+  of a whole nested table that ends in arrays of numbers, and each array's
+  values after those.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the writer's bytes: one whose slot

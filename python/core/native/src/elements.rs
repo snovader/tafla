@@ -65,6 +65,17 @@ pub fn with_elements<R>(
     with_bytes(&elements, f)
 }
 
+/// The number of elements that an array of `values` probably has, for a
+/// writer to make room for it: the `len()` of an exact list or tuple, or of a
+/// buffer, and 0 for anything else, or if that fails
+#[inline]
+pub fn count_hint(values: &Bound<'_, PyAny>) -> usize {
+    let sized = values.is_exact_instance_of::<PyList>()
+        || values.is_exact_instance_of::<PyTuple>()
+        || unsafe { ffi::PyObject_CheckBuffer(values.as_ptr()) } != 0;
+    if sized { values.len().unwrap_or(0) } else { 0 }
+}
+
 /// Converts the elements of an exact `list` or `tuple` as `array(code,
 /// values)` converts them, into the bytes that `destination` returns for their
 /// byte length, in the host's byte order, and returns that length. This is

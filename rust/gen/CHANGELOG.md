@@ -267,6 +267,14 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Python writers write a nested table in one call when only required numeric
+  arrays follow its fixed fields, of any element sizes, rather than set each
+  of its fields with the writer. The tables' bytes and the exceptions are
+  unchanged. In CPython 3.14 on an Apple M2 Pro, the benchmarks' document of
+  100 rows takes about 875 ns to write rather than 1,088 with the native
+  classes, and 3,395 rather than 3,659 with the pure-Python ones. Regenerated
+  code needs the release of the Python runtime with
+  `TableWriter.write_array_table()`.
 - Go writers reserve a nested table with one call when only required numeric
   arrays follow its fixed fields and the schema determines their padding, as
   C#'s do, rather than set each of its fields with the writer. The tables'
