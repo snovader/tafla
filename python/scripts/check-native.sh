@@ -17,10 +17,12 @@ if [[ $# == 0 ]]; then
     exit 2
 fi
 
-# The module's bytes, for a wheel without the stub beside it, _native.pyi
+# The module's bytes, for a wheel without the stub beside it, _native.pyi.
+# A wheel without a module, such as the pure-Python one, has none: unzip
+# fails, and the file is then reported as not the native module's.
 module() {
     case "$1" in
-        *.whl) unzip -p "$1" 'tafla/_native*[!i]' ;;
+        *.whl) unzip -p "$1" 'tafla/_native*[!i]' 2> /dev/null || true ;;
         *) cat "$1" ;;
     esac
 }
@@ -56,8 +58,9 @@ Build from core or below, with the nightly that core/rust-toolchain.toml pins: a
         fail "$name unwinds on a panic: [profile.release] in core/native/Cargo.toml must set panic = \"abort\"."
     fi
 
-    # Rust's mangled names. Windows' are in a file of their own.
-    if holds "$file" '_RNv|_ZN'; then
+    # Rust's mangled names, with the length of a path's first name, so that
+    # no three bytes of code match. Windows' are in a file of their own.
+    if holds "$file" '_RNv|_ZN[0-9]+[A-Za-z_]'; then
         fail "$name holds its symbols: [profile.release] in core/native/Cargo.toml must set strip = true."
     fi
 done

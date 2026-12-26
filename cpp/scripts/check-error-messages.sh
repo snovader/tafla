@@ -24,9 +24,11 @@ if [[ "$("$compiler" --version)" == *clang* ]]; then
 fi
 
 # Prints "cold" or "hot" and the name of error_message(), and "builds" and the
-# name of each other function of the namespace tafla that calls one that
-# builds text: a member of std::string, but for those that destroy it,
-# std::string's operator+, std::to_string(), std::to_chars() or std::format().
+# name of each other function of the namespace tafla, or lambda in one, _ZZN,
+# that calls one that builds text: a member of std::string, but for those that
+# destroy it, std::string's operator+, std::to_string(), std::to_chars() or
+# std::format(). It doesn't see a string that's built without them, as from
+# the characters that snprintf() wrote.
 # GCC inlines few calls at -O1, which would hide them, and puts cold functions
 # in a section of their own with -freorder-functions, as it does at -O2. The
 # names are mangled, and macOS's start with another underscore.
@@ -41,7 +43,7 @@ functions=$(
                 messages = name ~ /^_?_ZN5tafla6detail13error_message/
                 if (messages && name ~ /basic_string_view/) print heat, name
             }
-            $1 ~ /^(call|jmp|bl|b)$/ && name ~ /^_?_ZNK?5tafla/ && !messages {
+            $1 ~ /^(call|jmp|bl|b)$/ && name ~ /^_?_Z+NK?5tafla/ && !messages {
                 member = $2 ~ /^_?_ZNK?St7__cxx1112basic_string/ && $2 !~ /_M_dispose|D[012]Ev/
                 if (member || $2 ~ /^_?_ZN?St(pl|.*(to_string|to_chars|format))/) print "builds", name
             }
