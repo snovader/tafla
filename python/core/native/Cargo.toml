@@ -51,7 +51,11 @@ used_underscore_items = { level = "allow", priority = 1 }
 # process, rather than raise PyO3's PanicException. The development
 # environment and the benchmarks build with this profile too, so they run the
 # module that the wheels hold.
+#
+# It's stripped of its symbols, a fifth of its size. ../.cargo/config.toml
+# builds the standard library with it.
 [profile.release]
 codegen-units = 1
 lto = true
 panic = "abort"
+strip = true

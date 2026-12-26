@@ -1,0 +1,12 @@
+# The native module builds with a nightly Rust, pinned by its date, since its
+# build of the standard library, which .cargo/config.toml describes, is an
+# unstable feature of Cargo. rustup installs it for a build from this
+# directory or below: the development environment's, the wheels' and the
+# crate's checks.
+#
+# The source distribution leaves this file out, so pip builds the module from
+# it with the Rust that's installed, from the crate's rust-version up.
+[toolchain]
+channel = "nightly-2026-12-26"
+components = ["clippy", "rust-src", "rustfmt"]
+profile = "minimal"
