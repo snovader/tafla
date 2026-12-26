@@ -49,7 +49,7 @@ public static class OffsetTypeExtensions
                 OffsetType.UInt32 => "uint32",
                 // The number that Enum.ToString() returns, without calling it: the errors' messages use
                 // the name, so a call would link .NET's formatting of enums and the reflection behind
-                // it, about 70 KB, into every app that writes a table and is compiled ahead of time
+                // it, about 70 KB, into an app compiled ahead of time that doesn't otherwise use them
                 _ => ((byte)offsetType).ToString(CultureInfo.InvariantCulture),
             };
 

@@ -167,12 +167,13 @@ commits, for code built from its source before the release.
 ### Changed
 
 - The runtime no longer formats `OffsetType` with `Enum.ToString()`, which
-  linked .NET's formatting of enums, and the reflection behind it, into apps
-  compiled with Native AOT. An app that writes and reads the benchmarks'
-  workloads with tafla-gen's code takes 1,039,994 bytes rather than
-  1,111,538, on arm64 macOS with .NET 10, of which 997,446 are the app
-  without a serializer. An app that formats or compares enums of its own, or
-  compares layouts, links that code anyway. `TableLayout.ToString()`,
+  links .NET's formatting of enums, and the reflection behind it, into an app
+  compiled with Native AOT. That saves about 70 KB where nothing else links
+  that code, as in a small native library: one that writes a message with
+  tafla-gen's code takes 770,578 bytes rather than 839,003, on arm64 macOS
+  with .NET 10. An app that opens a file, awaits in its `Main`, or uses
+  sockets, JSON or `HttpClient` saves next to nothing, since .NET's own
+  library links that code for it. `TableLayout.ToString()`,
   `OffsetType.Name` and the errors' messages are unchanged. The
   `ActualValue` of the `ArgumentOutOfRangeException` for a value that isn't
   an offset type is now its `byte`, rather than the enum.
