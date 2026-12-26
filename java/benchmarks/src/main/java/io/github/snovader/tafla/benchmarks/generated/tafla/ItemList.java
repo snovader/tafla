@@ -21,18 +21,10 @@ public final class ItemList {
     /** Writes an {@code ItemList} with every field */
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.items().size());
-        for (var item : fields.items()) {
-            Item.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.items().size(), Item.SIZE);
 
         var writer = sizer.writer();
-        var vector0 = writer.setVector(0, fields.items().size());
-        var written0 = 0;
-        for (var item : fields.items()) {
-            Item.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.items(), Item::writeItems);
 
         return writer.bytes();
     }
@@ -50,18 +42,10 @@ public final class ItemList {
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.items().size());
-        for (var item : fields.items()) {
-            Item.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.items().size(), Item.SIZE);
 
         var writer = sizer.writer(bytes);
-        var vector0 = writer.setVector(0, fields.items().size());
-        var written0 = 0;
-        for (var item : fields.items()) {
-            Item.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.items(), Item::writeItems);
 
         return writer.byteLength();
     }

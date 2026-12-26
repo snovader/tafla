@@ -100,10 +100,13 @@ jobs:
               - "csharp/tests/struct_arrays/**"
               - "csharp/tests/array_positions.tafla"
               - "csharp/tests/array_positions/**"
-              # The code of tests/fixed_vectors.tafla that the Go and C# tests
-              # run, which tests/fixed_vectors.rs checks
+              # The code of tests/fixed_vectors.tafla that the Go, C# and Java
+              # tests run, which tests/fixed_vectors.rs checks
               - "go/tests/fixedvectors/**"
               - "csharp/tests/fixed_vectors/**"
+              - "java/core/src/test/java/io/github/snovader/tafla/test/fixed_vectors/**"
+              # The Java of tests/java_item_limit.tafla, which that test checks too
+              - "java/core/src/test/java/io/github/snovader/tafla/test/item_limit/**"
               # The C++ tests' own schemas and their generated code, which
               # tests/cpp_schemas.rs checks
               - "cpp/tests/macros.tafla"

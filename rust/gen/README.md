@@ -242,8 +242,9 @@ or read its tables, or a target couldn't generate its code:
   the boxes `Boolean`, `Long`, `Float` and `Double`, and `JSpecify`'s
   `Nullable` in Java, `Option` in Rust and `Int`, `RawSpan`, `Hashable` and
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
-  fields, the types of a float16's bits, `F16` in Rust and `Float16Bits` in
-  Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
+  fields, and its constants, such as `SIZE` and `INT32`, the types of a
+  float16's bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such
+  as `None` in Python and `Self` in Rust and Swift,
   and the members that C#'s generated types declare, which a type of the
   same name can't, such as a struct's `Size` and `Write()`, a record's
   `ToString()` and the `ToArray()` of the view of an array of `To`s,
@@ -507,6 +508,17 @@ has constant padding, so its `WriteTo()` reserves it whole and calls
 `TableWriter.WriteArray()` for each array, at the position that the one
 before returned. A table with an optional field, an array of bools or an
 array of larger elements after smaller ones keeps the field-by-field writer.
+Java writes a vector of tables of only fixed fields in one call, the
+runtime's `TableWriter.setFixedVector()`, to which it passes the table's
+`writeItems()`. That loops over the items once, and writes each at the
+positions that the schema fixes in the writer's bytes, with `VarHandle`s, as
+a struct writes itself, and then its end. The sizer adds the table's `SIZE`
+for every item at once, with `addFixedVector()`. The loop is in the generated
+code, rather than in the runtime with a call for each item, so that the JIT
+compiles it for one type of item: a shared loop was slower than writing the
+items field by field once a program wrote vectors of several types.
+Items longer than 1,024 bytes are written field by field, since `HotSpot`
+never compiles a method as long as the `write()` of the widest tables.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -1660,12 +1672,16 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in
-  `go/tests/fixedvectors` and the C# in `csharp/tests/fixed_vectors`, whose
-  tests run it. Its items of 32, 33, 128 and 129 bytes lie on either side
-  of Go's limit and of C#'s and Rust's, and its `Pair` of two vectors of
+  `go/tests/fixedvectors`, the C# in `csharp/tests/fixed_vectors` and the
+  Java in the package `fixed_vectors` of Java's test module, whose tests run
+  it. Its items of 32, 33, 128 and 129 bytes lie on either side of Go's
+  limit and of C#'s and Rust's, and its `Pair` of two vectors of
   128-byte items, 264 bytes, lies just past the 256 from which C#'s
   serializers share one loop per item type. It runs the Rust, whose
-  conversions from borrowed rows write every vector of `Batch`.
+  conversions from borrowed rows write every vector of `Batch`. It also
+  checks the Java of `tests/java_item_limit.tafla`, in the package
+  `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
+  lie on either side of Java's limit, far past the others'.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

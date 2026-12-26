@@ -293,6 +293,16 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- Generated Java writes a vector of tables of up to 1,024 bytes whose fields'
+  sizes the schema fixes in one call, with the runtime's
+  `TableWriter.setFixedVector()`, rather than field by field: the table's
+  `writeItems()` writes each item at the positions that the schema fixes, and
+  then its end. The sizer adds all the items at once, with
+  `TableSizer.addFixedVector()`, without reading them. The bytes are the
+  same. On JDK 25, the benchmarks' 100 nested tables took 0.24 µs to write
+  from their fields rather than 0.47, 8 of them 26 ns rather than 42, and
+  one 10 ns rather than 13. The code needs the Java runtime with these
+  methods.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
   of up to 128 bytes so it can see which stores fit the span. For wide
   tables the serializers share one loop per item type to limit code size.
@@ -924,6 +934,10 @@ first commits, for code built from its source before the release.
   that doesn't fit on a line of its own takes a block too. The vectors of
   `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
   `required_items`, check it.
+- tafla-gen keeps declarations from taking the names of the constants of the
+  generated Java classes, `ALIGNMENT`, `LAYOUT`, `SIZE` and those of the
+  `VarHandle`s, such as `INT32`. A constant hid a table or struct of its name
+  within the class, so that the code of a table that nested it didn't compile.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.

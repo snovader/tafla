@@ -5,6 +5,11 @@ import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 import io.github.snovader.tafla.TableWriter;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+import java.util.List;
+
 /** A table of only scalars, which nests whole */
 public final class Range {
     /**
@@ -12,6 +17,13 @@ public final class Range {
      * alignment of its arrays and nested tables, or 1
      */
     public static final int ALIGNMENT = 1;
+
+    /** The byte length of every {@code Range}, whose fields' sizes the schema fixes */
+    static final int SIZE = 16;
+
+    // In a vector's items, fields lie at fixed offsets, so they're written in place, little-endian
+    private static final VarHandle INT32 =
+        MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final TableReader reader;
     private final int position;
@@ -41,6 +53,36 @@ public final class Range {
         writer.setUint32(0, fields.start());
         writer.setUint32(1, fields.end());
         writer.endTable(parent);
+    }
+
+    /**
+     * Writes a {@code Range} at {@code offset} in {@code bytes}, which must hold it: its
+     * offsets and its fields, at the positions that the schema fixes
+     */
+    static void write(Fields fields, byte[] bytes, int offset) {
+        INT32.set(bytes, offset, 8);
+        INT32.set(bytes, offset + 4, 12);
+        INT32.set(bytes, offset + 8, (int) fields.start());
+        INT32.set(bytes, offset + 12, (int) fields.end());
+    }
+
+    /**
+     * Writes the items of a vector of {@code Range}s and their ends into {@code bytes}, where its
+     * parent's writer reserved them after the vector's count at {@code vector}
+     *
+     * @return where the last item ends in {@code bytes}
+     */
+    static int writeItems(List<Fields> items, byte[] bytes, int vector) {
+        var slot = vector;
+        var end = (items.size() + 1) * 4;
+        for (var item : items) {
+            write(item, bytes, vector + end);
+            end += SIZE;
+            slot += 4;
+            INT32.set(bytes, slot, end);
+        }
+
+        return vector + end;
     }
 
     public long start() {

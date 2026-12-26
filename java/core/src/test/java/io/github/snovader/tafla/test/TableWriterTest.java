@@ -125,6 +125,25 @@ public class TableWriterTest {
     }
 
     @Property
+    void a_vector_of_items_of_one_length_written_together_holds_the_bytes_that_TableBuilder_writes(
+        @ForAll("inPlaceTables") TableDescription table,
+        @ForAll("itemsOfOneLength") ItemsOfOneLength items
+    ) {
+        // The field after the vector goes where the last item ends
+        var fields = table.fields().size() + 2;
+        Supplier<byte[]> build = () -> {
+            var builder = Tables.createBuilder(table, fields);
+            table.fields().forEach(field -> Tables.setField(builder, field));
+            builder.setVector(items.items().toArray(byte[][]::new));
+            builder.setInt32(0x12345678);
+
+            return builder.bytes();
+        };
+
+        assertEquals(outcomeOf(build), outcomeOf(() -> writeTogether(table, items)));
+    }
+
+    @Property
     void any_string_is_written_as_the_JDKs_encoder_encodes_it_with_each_lone_surrogate_as_U_FFFD(
         @ForAll("utf16Strings") String string
     ) throws CharacterCodingException {
@@ -306,6 +325,18 @@ public class TableWriterTest {
             past4GiB.addFloat64Array(Integer.MAX_VALUE);
         }
         assertThrows(IllegalArgumentException.class, past4GiB::writer);
+
+        var items = new TableSizer(2);
+        items.addFixedVector(1, 1 << 30);
+        items.addFixedVector(1, 1 << 30);
+        assertThrows(BuildException.class, items::writer);
+
+        // Two of these would wrap the sizer's length to one that fits, so neither is added
+        var wrapping = new TableSizer(2);
+        var empty = wrapping.byteLength();
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertEquals(empty, wrapping.byteLength());
     }
 
     // The header
@@ -381,6 +412,28 @@ public class TableWriterTest {
     }
 
     @Example
+    void a_vector_of_more_or_fewer_items_than_those_sized_throws() {
+        Supplier<TableWriter> writerOfTwo = () -> {
+            var sizer = new TableSizer(1);
+            sizer.addFixedVector(2, 3);
+            return sizer.writer();
+        };
+        var item = new byte[] {1, 2, 3};
+
+        var longer = writerOfTwo.get();
+        assertThrows(
+            IndexOutOfBoundsException.class,
+            () -> longer.setFixedVector(0, List.of(item, item, item), itemsWrite(OffsetType.UINT32))
+        );
+
+        // The offset, the count, an end and an item, of the offset, the count, two ends and two items
+        var shorter = writerOfTwo.get();
+        shorter.setFixedVector(0, List.of(item), itemsWrite(OffsetType.UINT32));
+        var exception = assertThrows(IllegalStateException.class, shorter::bytes);
+        assertEquals("The fields wrote 15 of the table's 22 bytes", exception.getMessage());
+    }
+
+    @Example
     void fields_shorter_than_those_sized_throw_IllegalStateException_from_bytes() {
         var sizer = new TableSizer(1);
         sizer.addString("ab");
@@ -402,6 +455,8 @@ public class TableWriterTest {
         assertThrows(IllegalArgumentException.class, () -> sizer.addStructArray(1, 4, 16));
         assertThrows(IllegalArgumentException.class, () -> sizer.addTable(3));
         assertThrows(IllegalArgumentException.class, () -> sizer.addVector(-1));
+        assertThrows(IllegalArgumentException.class, () -> sizer.addFixedVector(-1, 4));
+        assertThrows(IllegalArgumentException.class, () -> sizer.addFixedVector(1, -1));
         sizer.addVector(0);
 
         var writer = sizer.writer();
@@ -720,6 +775,62 @@ public class TableWriterTest {
         );
 
         return writer.bytes();
+    }
+
+    /** Vector items of {@code length} bytes each, whatever tables they hold */
+    private record ItemsOfOneLength(int length, List<byte[]> items) {
+        @Override
+        public String toString() {
+            return items.stream().map(HexFormat.of()::formatHex).toList() + " of " + length + " bytes";
+        }
+    }
+
+    @Provide
+    Arbitrary<ItemsOfOneLength> itemsOfOneLength() {
+        return Arbitraries.integers().between(0, 40).flatMap(length ->
+            Arbitraries.bytes().array(byte[].class).ofSize(length).list().ofMaxSize(4)
+                .map(items -> new ItemsOfOneLength(length, items))
+        );
+    }
+
+    /**
+     * {@return the bytes of the table's fields, a vector of the items and an {@code int32}}, whose
+     * items {@link TableWriter#setFixedVector} writes together, as the generated code writes those
+     * of a type whose length the schema fixes
+     */
+    private static byte[] writeTogether(TableDescription table, ItemsOfOneLength items) {
+        var index = table.fields().size();
+        var sizer = Tables.size(table, index + 2);
+        sizer.addFixedVector(items.items().size(), items.length());
+        sizer.addInt32();
+
+        var writer = sizer.writer();
+        Tables.writeFields(writer, table);
+        writer.setFixedVector(index, items.items(), itemsWrite(table.layout().offsetType()));
+        writer.setInt32(index + 1, 0x12345678);
+
+        return writer.bytes();
+    }
+
+    /** {@return a write of a vector's items and their ends in {@code offsetType}} */
+    private static TableWriter.VectorWrite<byte[]> itemsWrite(OffsetType offsetType) {
+        return (items, bytes, vector) -> {
+            var ends = java.nio.ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            ends.position(vector + offsetType.size());
+
+            var end = (items.size() + 1) * offsetType.size();
+            for (var item : items) {
+                System.arraycopy(item, 0, bytes, vector + end, item.length);
+                end += item.length;
+                switch (offsetType) {
+                    case UINT8 -> ends.put((byte) end);
+                    case UINT16 -> ends.putShort((short) end);
+                    case UINT32 -> ends.putInt(end);
+                }
+            }
+
+            return vector + end;
+        };
     }
 
     /** {@return a {@code uint8[]} of {@code length} zeros} */
