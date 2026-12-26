@@ -696,6 +696,13 @@ first commits, for code built from its source before the release.
   after zero or more fixed fields in the default layout with `AppendTable()`.
   One loop counts the strings' bytes and another writes them into new or
   reused storage.
+- Generated Go writes an array of structs that lie in memory as their bytes
+  do on every platform, those that `AsSlice()` can return in place, as one
+  copy on a little-endian host, through the Go runtime's `CopyStructs()`,
+  which regenerated code needs, rather than each struct's scalars in turn.
+  The bytes are the same. Structs with a bool or a float16, or whose scalars
+  Go would pad, are still written one by one, as every struct is on a
+  big-endian host.
 - Generated Go readers share one return through `checkedFields()` in each
   `Fields()` method. This shrinks the compiled code for the bounds and read
   checks while preserving the error of the first invalid field.

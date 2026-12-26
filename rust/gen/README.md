@@ -668,7 +668,8 @@ integer. A Go `<Struct>Array` also returns all of its structs at once, as the
 runtime's `ArrayView` returns arrays: `AsSlice()` in place, where the struct
 lies in memory as its bytes do, without a bool or a float16, and the bytes are aligned to
 it on a little-endian host, and `Slice()` in place where it can, and
-otherwise a copy.
+otherwise a copy. The writer copies an array of such structs at once on a
+little-endian host, whatever the bytes' alignment.
 
 Since a view reads an item without the items before it, it reads an item
 that corrupted ends start at the vector's count, where reading every item in
