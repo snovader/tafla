@@ -110,6 +110,22 @@ class TestImport(unittest.TestCase):
         imports the module that the native writer converts a range with"""
         self.assertEqual(run(USE_WHILE_IMPORTING), ["written"])
 
+    def test_raises_the_same_for_an_unknown_attribute_before_table_builder_is_loaded(
+        self,
+    ) -> None:
+        """This interpreter has loaded it, and the test below runs in it"""
+        printed = run(
+            "import sys, tafla\n"
+            "try:\n"
+            "    tafla.unknown\n"
+            "except AttributeError as error:\n"
+            "    print(error, error.name, error.obj is tafla, sep='|')\n"
+            f"{PRINT_WHETHER_LOADED}"
+        )
+        self.assertEqual(
+            printed, ["module 'tafla' has no attribute 'unknown'|unknown|True", "False"]
+        )
+
     def test_raises_for_an_unknown_attribute_as_any_module_does(self) -> None:
         name = "unknown"
         with self.assertRaises(AttributeError) as caught:

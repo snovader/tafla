@@ -127,8 +127,9 @@ repository's first commits, for code built from its source before the release.
   2.4 ms, and 4.5 ms rather than 9.1 ms without cached bytecode. A program
   that uses `TableBuilder` loads what it did, and imports it as before. In
   Python 3.14, though not in 3.15, looking a name up in the module each time,
-  as `tafla.TableReader`, takes 15 ns rather than 5 ns. A name imported from
-  it, as the generated code imports its names, takes no longer.
+  as `tafla.TableReader`, takes 15 ns rather than 5 ns until the program
+  first uses `TableBuilder`, and 5 ns from then on. A name imported from it,
+  as the generated code imports its names, takes no longer.
 - The native module aborts on a panic rather than unwinding, in the wheels
   and in a build from the source distribution. On macOS arm64 the abi3
   wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather

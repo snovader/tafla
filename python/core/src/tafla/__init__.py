@@ -409,10 +409,12 @@ from .types import OffsetSize, OffsetType
 # attribute of tafla.
 #
 # In Python 3.14, a module with a __getattr__() has no specialized lookups, so
-# each tafla.TableReader takes 15 ns rather than 5. A name imported from tafla,
-# as the generated code imports its names, takes no longer, and neither does
-# any lookup in 3.15, whose lazy imports can replace this once 3.14 isn't
-# supported.
+# each tafla.TableReader takes 15 ns rather than 5. __getattr__() therefore
+# removes itself once it has imported TableBuilder, which is all that it's
+# for, so only a program that never uses TableBuilder keeps the slower
+# lookups. A name imported from tafla, as the generated code imports its
+# names, takes no longer, and neither does any lookup in 3.15, whose lazy
+# imports can replace this once 3.14 isn't supported.
 if TYPE_CHECKING:
     from .table_builder import TableBuilder
 else:
@@ -425,6 +427,10 @@ else:
 
         if name == "TableBuilder":
             from .table_builder import TableBuilder
+
+            # Python's own error for an unknown name is the one below.
+            # Another thread may have removed it already.
+            globals().pop("__getattr__", None)
 
             return TableBuilder
 
