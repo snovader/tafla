@@ -117,6 +117,19 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `tafla` imports `TableBuilder` when it's first used, rather than when
+  `tafla` is imported, so a program that only uses generated code loads less.
+  In CPython 3.14 with the native classes, that's 34 KB of bytecode without
+  docstrings rather than 91 KB, or 43 KB once it reads a vector of tables,
+  converts an array that isn't a list, a tuple or a buffer of its type, or
+  raises a decode error, and with the pure-Python ones 153 KB rather than
+  192 KB. With the native classes, `import tafla` took 1.9 ms rather than
+  2.4 ms, and 4.5 ms rather than 9.1 ms without cached bytecode. A program
+  that uses `TableBuilder` loads what it did, and imports it as before. In
+  Python 3.14, though not in 3.15, looking a name up in the module each time,
+  as `tafla.TableReader`, takes 15 ns rather than 5 ns until the program
+  first uses `TableBuilder`, and 5 ns from then on. A name imported from it,
+  as the generated code imports its names, takes no longer.
 - The native module aborts on a panic rather than unwinding, in the wheels
   and in a build from the source distribution. On macOS arm64 the abi3
   wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather
