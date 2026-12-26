@@ -20,6 +20,9 @@ config-settings-package = { tafla = { build-args = "--features test-hooks" } }
 [dependency-groups]
 dev = ["hypothesis>=6.177.1", "ruff>=0.17.8", "ty>=1.5.0"]
 
+# uv_build, which builds the pure-Python wheel; see README.md
+pure-wheel = ["uv-build>=0.14.0,<0.15"]
+
 [tool.ty.src]
 include = ["core/src", "core/tests", "benchmarks/src", "benchmarks/tests"]
 # protoc's stubs, its verbatim output, leave Mapping's type arguments out

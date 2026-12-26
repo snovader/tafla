@@ -508,7 +508,7 @@ jobs:
       # without the native module
       - name: Build the pure-Python wheel
         working-directory: python/core
-        run: uv run --isolated --no-project --with 'uv-build==0.13.7' python -c "import sys, uv_build; print(uv_build.build_wheel(sys.argv[1]))" "$RUNNER_TEMP/build"
+        run: uv run --isolated --locked --only-group pure-wheel python -c "import sys, uv_build; print(uv_build.build_wheel(sys.argv[1]))" "$RUNNER_TEMP/build"
 
       - name: Test the wheels
         run: scripts/test-wheels.sh "$RUNNER_TEMP/build"
@@ -646,13 +646,14 @@ jobs:
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3t }} --features pyo3/abi3t-py315
 
       # musl's run in Alpine, with uv's musl builds of CPython
+      # and the latest uv, as setup-uv installs on the runner
       - name: Test the wheels
         env:
           MUSL: ${{ endsWith(matrix.target, '-musl') }}
         run: |
           if [[ "$MUSL" == true ]]; then
             docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-              ghcr.io/astral-sh/uv:0.13.7-alpine scripts/test-wheels.sh dist
+              ghcr.io/astral-sh/uv:alpine scripts/test-wheels.sh dist
           else
             scripts/test-wheels.sh dist
           fi
@@ -807,7 +808,7 @@ jobs:
         run: |
           if [[ "$MUSL" == true ]]; then
             docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-              ghcr.io/astral-sh/uv:0.13.7-alpine scripts/test-gen-wheels.sh gen/dist
+              ghcr.io/astral-sh/uv:alpine scripts/test-gen-wheels.sh gen/dist
           else
             scripts/test-gen-wheels.sh gen/dist
           fi
