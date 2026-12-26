@@ -75,7 +75,7 @@ export function storeInt64(
  * bits of a payload, and JavaScriptCore stores a sign bit in one tier and not
  * in another, so every NaN's bits are replaced here.
  */
-export function toFloat16Bits(value: number): number {
+export function float16Bits(value: number): number {
     scratch.setFloat16(0, value, true);
     const bits = scratch.getUint16(0, true);
 
@@ -83,13 +83,13 @@ export function toFloat16Bits(value: number): number {
     return (bits & 0x7fff) > 0x7c00 ? 0x7e00 : bits;
 }
 
-/** Stores {@link toFloat16Bits} of `value` at `offset`, little-endian */
+/** Stores {@link float16Bits} of `value` at `offset`, little-endian */
 export function storeFloat16(
     bytes: Uint8Array,
     offset: number,
     value: number
 ): void {
-    storeInt16(bytes, offset, toFloat16Bits(value));
+    storeInt16(bytes, offset, float16Bits(value));
 }
 
 /** Stores a float32 at `offset`, little-endian */

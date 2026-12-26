@@ -387,7 +387,7 @@ struct Runs {
     items: Vec<bool>,
     /// Items and what they hold, which get `writeView()`
     viewed: Vec<bool>,
-    /// Whether a `writeView()` writes a float16, which needs `toFloat16Bits()`
+    /// Whether a `writeView()` writes a float16, which needs `float16Bits()`
     float16: bool,
 }
 
@@ -573,15 +573,18 @@ impl Generator<'_> {
         let scratch = self.scratch_functions(wholes);
         let has_scratch = !scratch.is_empty() || self.has_scratch_vectors();
         values.extend(scratch);
+        if self.runs.float16 {
+            // Before holdsScratchStrings() and after the other scratch
+            // functions, which the natural order puts it between
+            let position = values.partition_point(|name| name.as_str() < "float16Bits");
+            values.insert(position, "float16Bits".to_owned());
+        }
         values.extend(self.read_functions());
         if self.has_string_vectors() {
             values.push("stringVectorRoom".to_owned());
         }
         if has_scratch {
             values.push("takeStringScratch".to_owned());
-        }
-        if self.runs.float16 {
-            values.push("toFloat16Bits".to_owned());
         }
         if has_whole_string {
             values.push("utf8Length".to_owned());
@@ -1705,7 +1708,7 @@ impl Generator<'_> {
                 "view.setUint16",
                 vec![
                     position,
-                    call("toFloat16Bits", vec![text(value)]),
+                    call("float16Bits", vec![text(value)]),
                     text("true"),
                 ],
             ),

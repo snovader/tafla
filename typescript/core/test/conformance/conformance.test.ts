@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'hypotes';
 import {
-    toFloat16Bits,
+    float16Bits,
     writeFloat16,
     BuildError,
     DecodeError,
@@ -92,7 +92,7 @@ describe('conversions to float16', () => {
         writeFloat16(written, 0, number);
         expect(written).toStrictEqual(new Uint8Array(bytes));
 
-        expect(toFloat16Bits(number)).toBe(bytes[0] | (bytes[1] << 8));
+        expect(float16Bits(number)).toBe(bytes[0] | (bytes[1] << 8));
     });
 
     it.each(suite.conversions)(
