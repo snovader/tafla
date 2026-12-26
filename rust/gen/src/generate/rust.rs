@@ -13,8 +13,6 @@
 use std::collections::HashSet;
 use std::fmt::Display;
 
-use std::ops::Range;
-
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Expr, Style, call, closure, text};
@@ -974,33 +972,18 @@ impl Generator<'_> {
         ));
         writer.line("let mut bytes = [0; Self::SIZE];");
 
-        for (index, &position) in prefix.positions().iter().enumerate() {
-            let slot = prefix.slot(index);
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{}_u32.to_le_bytes());",
-                integer(&slot),
-                integer(&(slot + prefix.width())),
-                integer(&position)
-            ));
+        for (index, position) in prefix.positions().iter().enumerate() {
+            let value = format!("{}_u32", integer(position));
+            slot(
+                writer,
+                "bytes",
+                prefix.slot(index),
+                prefix.width(),
+                &value,
+                false,
+            );
         }
-
-        for (field, Range { start, end }) in definition.fields.iter().zip(prefix.ranges()) {
-            let value = format!("self.{}", identifier(&field.name));
-            let bytes = match field.field_type {
-                FieldType::Scalar(Scalar::Bool) => {
-                    writer.line(format!("bytes[{}] = u8::from({value});", integer(&start)));
-                    continue;
-                }
-                FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-                FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-                _ => unreachable!("whole tables hold scalars, structs and whole tables only"),
-            };
-            writer.line(format!(
-                "bytes[{}..{}].copy_from_slice(&{bytes});",
-                integer(&start),
-                integer(&end)
-            ));
-        }
+        fixed_fields(writer, "bytes", definition, &prefix);
         writer.blank();
         writer.line("bytes");
         writer.close("}");
@@ -1788,30 +1771,20 @@ fn serialize_whole(
     ));
     for (index, position) in prefix.whole_positions().enumerate() {
         let value = format!("{}_{width_type}", integer(&position));
-        slot(writer, prefix.slot(index) - header, width, &value, false);
+        slot(
+            writer,
+            "fixed",
+            prefix.slot(index) - header,
+            width,
+            &value,
+            false,
+        );
     }
-    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
-        let value = format!("self.{}", identifier(&field.name));
-        let (start, end) = (range.start - header, range.end - header);
-        let bytes = match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                writer.line(format!("fixed[{}] = u8::from({value});", integer(&start)));
-                continue;
-            }
-            FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-            FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-            _ => unreachable!("a whole message's fields before its string have fixed sizes"),
-        };
-        writer.line(format!(
-            "fixed[{}..{}].copy_from_slice(&{bytes});",
-            integer(&start),
-            integer(&end)
-        ));
-    }
+    fixed_fields(writer, "fixed", definition, prefix);
     // The string's length is the last offset's field
     if let (Some(string), Some(count)) = (&string, prefix.string()) {
         let value = format!("self.{string}.len() as {width_type}");
-        slot(writer, count - header, width, &value, true);
+        slot(writer, "fixed", count - header, width, &value, true);
     }
     writer.line("bytes.extend_from_slice(&fixed);");
     if let Some(string) = &string {
@@ -1845,12 +1818,50 @@ fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessag
     })
 }
 
+/// Writes the fields of `prefix`, the first of `definition`, into `array`, a
+/// local that holds the table's bytes after its header, at the positions that
+/// the schema fixes
+fn fixed_fields(
+    writer: &mut CodeWriter,
+    array: &str,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+) {
+    let header = prefix.header();
+
+    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
+        let value = format!("self.{}", identifier(&field.name));
+        let (start, end) = (range.start - header, range.end - header);
+        let bytes = match field.field_type {
+            FieldType::Scalar(Scalar::Bool) => {
+                writer.line(format!("{array}[{}] = u8::from({value});", integer(&start)));
+                continue;
+            }
+            FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
+            FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
+            _ => unreachable!("fields of fixed size are scalars, structs and whole tables"),
+        };
+        writer.line(format!(
+            "{array}[{}..{}].copy_from_slice(&{bytes});",
+            integer(&start),
+            integer(&end)
+        ));
+    }
+}
+
 /// Writes `value`, an expression of an offset type of `width` bytes, into
-/// the slot at `position` of a whole message's fixed bytes. A `cast` is
+/// the slot at `position` of `array`, a local of a table's bytes. A `cast` is
 /// parenthesized where it's a method's receiver.
-fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cast: bool) {
+fn slot(
+    writer: &mut CodeWriter,
+    array: &str,
+    position: usize,
+    width: usize,
+    value: &str,
+    cast: bool,
+) {
     if width == 1 {
-        writer.line(format!("fixed[{}] = {value};", integer(&position)));
+        writer.line(format!("{array}[{}] = {value};", integer(&position)));
         return;
     }
 
@@ -1860,7 +1871,7 @@ fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cas
         value.to_owned()
     };
     writer.line(format!(
-        "fixed[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
+        "{array}[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
         integer(&position),
         integer(&(position + width))
     ));

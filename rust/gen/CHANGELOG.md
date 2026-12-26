@@ -267,6 +267,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The Rust target writes the fields of fixed size of a whole table and of a
+  whole message with one function, rather than with a loop in each. The
+  generated code is unchanged.
 - The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
   is built for size, and to abort on a panic rather than unwind, with the
   workspace's new `command` profile, which the wheels, a build from the

@@ -273,6 +273,20 @@ its README describes. Its fastest samples, on an Apple M2 Pro:
   allocations, on 2026-11-13, since each allocated its record of fields. It
   took 0.23 µs to read.
 
+These figures are of a release profile with link-time optimization across
+crates and one codegen unit, which an application sets in its `Cargo.toml`:
+
+```toml
+[profile.release]
+lto = true
+codegen-units = 1
+```
+
+With Cargo's default release profile, the code that tafla-gen generates took
+88 ns to write the document of 100 rows rather than 42 ns. Either setting
+alone gained less: 77 ns with `lto = true`, 67 ns with `lto = "thin"`, and
+85 ns with `codegen-units = 1`.
+
 ## Conversions
 
 Each setter takes its field's own Rust type, such as `u8` for a `uint8` and
