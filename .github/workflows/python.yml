@@ -221,6 +221,11 @@ jobs:
       - name: Check that tafla uses the native classes
         run: uv run --locked python -c "import tafla; assert tafla.IMPLEMENTATION == 'native', tafla.IMPLEMENTATION"
 
+      # uv builds the module as the release builds its wheels', with the
+      # pinned nightly and its standard library, but for the tests' hooks
+      - name: Check that the native module is built for size
+        run: scripts/check-native.sh core/src/tafla/_native*.so
+
       - name: Run tests
         run: uv run --locked python -m unittest discover -s core/tests -t core
 

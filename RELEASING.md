@@ -138,6 +138,9 @@ one. The release publishes:
 
 `python/scripts/test-wheels.sh` tests each wheel on its own, in each Python
 that it's for, and the job that publishes them runs once every one has passed.
+Before it, `python/scripts/check-native.sh` fails if a native wheel's module
+was built without the settings that keep it small, and names the one that's
+missing.
 
 ## tafla-gen's Python distributions
 
@@ -169,7 +172,8 @@ release's commit on GitHub. The release builds them with
 `ContinuousIntegrationBuild`, which maps the paths that they record, so that
 the commit builds the same assembly wherever the same SDK builds it.
 `csharp/scripts/test-package.sh` tests the package as a project that uses it
-would, compiled just in time and with Native AOT.
+would, compiled just in time and with Native AOT, which must link none of
+.NET's formatting of enums, as `csharp/README.md` describes.
 
 NuGet's `Tafla.Gen` is tafla-gen for .NET projects, which a release of
 tafla-gen publishes at tafla-gen's version, beside the crate:
