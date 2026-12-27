@@ -77,6 +77,33 @@ func TestConformanceRebuildsEveryValidTableByteForByte(t *testing.T) {
 	})
 }
 
+// A TableSizer and a TableWriter, which write each nested table in place, in
+// its own offset type, write every valid table whose nested tables have no
+// header, which they can't write, byte for byte: with a call for each field,
+// and with the fields of fixed size laid out, as generated code writes them
+func TestConformanceWritesEveryValidTableWithoutNestedHeadersByteForByte(t *testing.T) {
+	eachSuite(t, func(t *testing.T, suite *tables.Suite) {
+		written := 0
+		for _, valid := range suite.Valid {
+			if valid.Table.HasNestedHeaders() {
+				continue
+			}
+			written++
+
+			if wrote, err := valid.Table.Write(); err != nil || !bytes.Equal(wrote, valid.Bytes) {
+				t.Errorf("%s: wrote % x, %v\nrather than % x", valid.Name, wrote, err, valid.Bytes)
+			}
+			if laidOut, err := valid.Table.WriteLaidOut(nil); err != nil || !bytes.Equal(laidOut, valid.Bytes) {
+				t.Errorf("%s: laid out % x, %v\nrather than % x", valid.Name, laidOut, err, valid.Bytes)
+			}
+		}
+
+		if written == 0 {
+			t.Error("no table was written")
+		}
+	})
+}
+
 // Reads every equivalent table, whose bytes differ from its valid case's, as
 // the valid case's description, header included
 func TestConformanceReadsEquivalentTablesAsTheirValidCase(t *testing.T) {

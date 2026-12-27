@@ -51,8 +51,8 @@ public class ConformanceTests
     public void RebuildsEveryValidTableRecordedInPlaceByteForByte(string name) => RebuildsValidTableInPlace(Suite, name);
 
     /// <summary>
-    /// Writes every valid table whose nested tables a writer writes in place, without a header and
-    /// with their parent's offset type, with a sizer and a writer, byte for byte
+    /// Writes every valid table whose nested tables a writer writes in place, without a header, with
+    /// a sizer and a writer, byte for byte, each nested table with its own offset type
     /// </summary>
     [Theory]
     [MemberData(nameof(ValidCases))]
@@ -273,7 +273,7 @@ public class ConformanceTests
     private static void RewritesValidTable(Suite suite, string name)
     {
         var valid = suite.Valid.Single(valid => valid.Name == name);
-        if (valid.Table.NestedInPlace() != valid.Table)
+        if (valid.Table.NestedHeaderless() != valid.Table)
         {
             return;
         }

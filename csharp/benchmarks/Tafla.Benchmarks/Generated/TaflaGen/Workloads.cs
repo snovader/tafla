@@ -668,6 +668,258 @@ public readonly record struct PairFields
     }
 }
 
+/// <summary>
+/// The items of <c>ItemList</c> in tables of uint8 offsets, in a table of uint16
+/// offsets
+/// </summary>
+public readonly ref struct NarrowItemList
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt16 };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="NarrowItemList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public NarrowItemList(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+    }
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public NarrowItemVector Items => new(_reader.GetVector(_reader.RootOffset(0)));
+}
+
+/// <summary>The fields of a <see cref="NarrowItemList"/>, to write.</summary>
+public readonly record struct NarrowItemListFields
+{
+    public required global::System.ReadOnlyMemory<NarrowItemFields> Items { get; init; }
+
+    /// <summary>Writes a <see cref="NarrowItemList"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(1, NarrowItemList.TableLayout);
+        sizer.AddVector(Items.Length);
+        sizer.AddTableBytes(Items.Length, size: 16);
+
+        var writer = sizer.CreateWriter();
+        var items0 = Items.Span;
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 16, out var ends0);
+        var end0 = (uint)(ends0.Length + 2);
+        for (var item = 0; item < items0.Length; item++)
+        {
+            items0[item].PutTo(tables0[..16]);
+            end0 += 16;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(ends0, (ushort)end0);
+            ends0 = ends0[2..];
+            tables0 = tables0[16..];
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="NarrowItemList"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(1, NarrowItemList.TableLayout);
+        sizer.AddVector(Items.Length);
+        sizer.AddTableBytes(Items.Length, size: 16);
+
+        var writer = sizer.CreateWriter(bytes);
+        var items0 = Items.Span;
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 16, out var ends0);
+        var end0 = (uint)(ends0.Length + 2);
+        for (var item = 0; item < items0.Length; item++)
+        {
+            items0[item].PutTo(tables0[..16]);
+            end0 += 16;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(ends0, (ushort)end0);
+            ends0 = ends0[2..];
+            tables0 = tables0[16..];
+        }
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="NarrowItemList"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 4L + 18L * Items.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(1, NarrowItemList.TableLayout);
+        var items0 = Items.Span;
+        var tables0 = writer.ReserveFixedVector(0, items0.Length, 16, out var ends0);
+        var end0 = (uint)(ends0.Length + 2);
+        for (var item = 0; item < items0.Length; item++)
+        {
+            items0[item].PutTo(tables0[..16]);
+            end0 += 16;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(ends0, (ushort)end0);
+            ends0 = ends0[2..];
+            tables0 = tables0[16..];
+        }
+
+        return table.Finish(in writer, 1, NarrowItemList.TableLayout);
+    }
+}
+
+/// <summary>A float32 and a nested table of two float32s, with uint8 offsets</summary>
+public readonly ref struct NarrowItem
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt8 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal NarrowItem(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public float Value => _reader.GetFloat32(_reader.FieldOffset(_position, 0));
+
+    public NarrowPair Pair => new(_reader, _reader.FieldOffset(_position, 1));
+}
+
+/// <summary>The fields of a <see cref="NarrowItem"/>, to write.</summary>
+public readonly record struct NarrowItemFields
+{
+    public required float Value { get; init; }
+
+    public required NarrowPairFields Pair { get; init; }
+
+    /// <summary>Writes a <see cref="NarrowItem"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 16 bytes, where its parent's writer reserved them.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void PutTo(global::System.Span<byte> bytes)
+    {
+        bytes[0] = 2;
+        bytes[1] = 6;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[2..], Value);
+        Pair.PutTo(bytes[6..]);
+    }
+}
+
+/// <summary>A vector of <see cref="NarrowItem"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct NarrowItemVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal NarrowItemVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public NarrowItem this[int index] => new(new global::Tafla.TableReader(_vector.Get(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.Items().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="NarrowItemVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public NarrowItem Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new NarrowItem(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}
+
+public readonly ref struct NarrowPair
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt8 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal NarrowPair(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public float First => _reader.GetFloat32(_reader.FieldOffset(_position, 0));
+
+    public float Second => _reader.GetFloat32(_reader.FieldOffset(_position, 1));
+}
+
+/// <summary>The fields of a <see cref="NarrowPair"/>, to write.</summary>
+public readonly record struct NarrowPairFields
+{
+    public required float First { get; init; }
+
+    public required float Second { get; init; }
+
+    /// <summary>Writes a <see cref="NarrowPair"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 10 bytes, where its parent's writer reserved them.</summary>
+    internal void PutTo(global::System.Span<byte> bytes)
+    {
+        bytes[0] = 2;
+        bytes[1] = 6;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[2..], First);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[6..], Second);
+    }
+}
+
 /// <summary>A table holding the items as an array of structs</summary>
 public readonly ref struct Triples
 {

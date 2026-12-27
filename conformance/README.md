@@ -394,6 +394,9 @@ in its own tests.
 | Struct fields, unpadded, of every scalar type              | `structs` and the offset type cases                                                                 |
 | Arrays of structs of each alignment, empty too             | `struct-arrays` and the offset type cases                                                           |
 | Vectors of tables, empty, and of other layouts             | `vectors`, `vector-item-layouts` and the offset type cases                                          |
+| Three offset widths and the bounds of a nested field       | `mixed-width-readings`, `nested-range-cut-short`                                                       |
+| Items wider than their table, and their bounds            | `wide-items-in-narrow-table`, `wide-item-cut-short`                                                 |
+| Table fields of other offset types, two deep, and their bounds | `nested-table-widths`, `nested-table-offset-past-end`                                           |
 | Empty, multi-byte UTF-8 and leading U+FEFF strings         | `strings`                                                                                           |
 | Vectors of strings, empty, of empty strings, of one to four bytes a character, in nested tables and vector items, unpadded | `string-vectors` |
 | Vectors of strings with ends of 128 and more in `uint8` offsets, and `uint16` ends after both header slots | `string-vector-offset-type-uint8-full`, `string-vector-offset-type-uint16` |
@@ -433,6 +436,14 @@ It doesn't cover:
 
 The tests follow each implementation's API where it differs:
 
+- The Java test reads a vector item of another offset type with the reader
+  from `forVectorItem()`, bounded by the item's end, and a table field of
+  another offset type with the reader from `withOffsetType()`. Their errors
+  count positions from the root's start, so the test subtracts the nested
+  table's start before comparing them with a case's error.
+- Besides `TableBuilder`, each test writes the valid cases that nest only
+  tables without a header with its runtime's sizer and writer, or Python's
+  writer, each nested table in its own offset type.
 - Java's `TableBuilder.setVector()` takes builders or bytes, but not both, so
   the Java test sets a vector that mixes them from every item's bytes. A
   builder writes the same bytes into a vector as on its own.

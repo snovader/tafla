@@ -78,3 +78,27 @@ enum Kind: uint16 {
     none = 0;
     peak = 1;
 }
+
+// Tables that end in arrays as `Summary` and `Series` do, which the generated
+// code doesn't reserve whole: a table reserved whole stores `uint32` offsets
+// and counts, so one with another offset type, or whose offset type differs
+// from that of a table that holds it, is written field by field.
+message Narrow (offset_type: uint16) {
+    levels: Levels;
+    items: [Levels];
+    wide: Wide;
+}
+
+// `uint8` offsets and counts, in a table of `uint16` offsets
+table Levels (offset_type: uint8) {
+    base: uint32;
+    counts: [uint32];
+    levels: [int8];
+}
+
+// `uint32` offsets, the default, in a table of `uint16` offsets
+table Wide {
+    base: uint32;
+    keys: [uint32];
+    bytes: [uint8];
+}

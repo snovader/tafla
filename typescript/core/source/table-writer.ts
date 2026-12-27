@@ -18,6 +18,9 @@ import {
     assertAlignment,
     assertCount,
     headerLength,
+    maxLength,
+    offsetSizeOf,
+    offsetTypeOf,
     padding,
     TableLayout
 } from './layout.ts';
@@ -44,7 +47,48 @@ import {
     vectorBytes
 } from './table-length.ts';
 import { assertStructSize } from './table-reader.ts';
-import type { ElementSize, OffsetSize } from './types.ts';
+import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
+
+/**
+ * The parent that `startTable()` returns for a table of its own offset type
+ * is its parent's start times this, plus the parent's offset size, which is
+ * 1, 2 or 4: the two in one number, so that the caller holds one value for
+ * `endTableWithOffsetType()`, as it holds the start for `endTable()`. A start
+ * is under 2^32, so the number is exact. Returning the two in an object made
+ * some vectors of tables over 20% slower to write in Node.
+ */
+const PARENT_SIZES = 8;
+
+/**
+ * Ends the fields of a nested table that `startTable(fields, offsetType)`
+ * started with its own offset type, on a `TableSizer` or a `TableWriter`,
+ * and gives the parent its offset type back. Call it where `endTable()`
+ * would end the table: after its last field, and before a vector's
+ * `setItemEnd()`.
+ *
+ * It's a function rather than an argument of `endTable()`, where even an
+ * optional one made V8 inline fewer setters into the writes of vectors whose
+ * items have their parent's offset type.
+ *
+ * @param parent - What that `startTable()` returned.
+ * @throws {BuildError} Of kind `'too-long'` if the table is longer than its
+ * offset type addresses: past 255 bytes, 64 KiB or 4 GiB.
+ */
+export function endTableWithOffsetType(
+    writer: TableSizer | TableWriter,
+    parent: number
+): void {
+    const size = writer.offsetSize();
+    const length = writer.tableLength();
+    if (!(length <= maxLength(size))) {
+        throw tooLongError(length, offsetTypeOf(size));
+    }
+
+    // The low three bits, of a token that may be past 2^32
+    const parentSize = (parent & (PARENT_SIZES - 1)) as OffsetSize;
+    writer.endTable((parent - parentSize) / PARENT_SIZES);
+    writer.restoreOffsetSize(parentSize);
+}
 
 /**
  * Counts the bytes of a table, so that a {@link TableWriter} can write it
@@ -64,7 +108,7 @@ export class TableSizer {
     declare private readonly _layout: TableLayout;
     declare private readonly _fields: number;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     /** The table's length so far, which is where the next field goes */
     declare private _position: number;
     /** The start of the table being sized, which arrays are aligned from */
@@ -226,22 +270,65 @@ export class TableSizer {
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `addTable()` or `addVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
-     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * A headerless table whose offset type differs from its parent's takes
+     * its own `offsetType`, which its counts, lengths and offsets then have
+     * until `endTableWithOffsetType()` ends it, as
+     * `TableWriter.startTable()` describes.
+     *
+     * @returns The parent's start, which `endTable()` takes back. With an
+     * `offsetType`, the parent's start and offset size, which only
+     * `endTableWithOffsetType()` takes back.
+     * @throws {RangeError} If `fields` isn't a non-negative integer, or
+     * `offsetType` isn't `'uint8'`, `'uint16'` or `'uint32'`.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, offsetType?: OffsetType): number {
         assertCount(fields);
 
-        const parent = this._table;
+        // A table of its parent's offset type, which is nearly every table,
+        // pays one comparison for it
+        let parent = this._table;
+        if (offsetType !== undefined) {
+            parent = parent * PARENT_SIZES + this._size;
+            this._size = offsetSizeOf(offsetType);
+        }
         this._table = this._position;
         this._position += fields * this._size;
 
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** Ends the fields of the table that `startTable(fields)` started */
     endTable(parent: number): void {
         this._table = parent;
+    }
+
+    /**
+     * The offset size of the table being sized, which is the size of the
+     * offset type that the last `startTable()` gave it
+     *
+     * @internal
+     */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
+    /**
+     * The length so far of the table being sized, from its start
+     *
+     * @internal
+     */
+    tableLength(): number {
+        return this._position - this._table;
+    }
+
+    /**
+     * Gives the parent its offset size back, once
+     * `endTableWithOffsetType()` has checked the table's length
+     *
+     * @internal
+     */
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
     }
 
     addInt8(): void {
@@ -635,7 +722,7 @@ export class TableWriter {
     // scalars took 5-15% longer, which arrays of structs write faster anyway.
     declare private readonly _bytes: Uint8Array;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     declare private readonly _headerSize: number;
     /** Where the next field goes */
     declare private _position: number;
@@ -794,13 +881,31 @@ export class TableWriter {
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `setTable()` or `setVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
-     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * A headerless table whose offset type differs from its parent's takes
+     * its own `offsetType`: its offsets, counts, lengths and item ends, and
+     * those of the tables that start within it without an offset type of
+     * their own, are then of that type. End it with
+     * `endTableWithOffsetType(writer, parent)`, of `tafla/generated`, rather
+     * than `endTable()`, which checks its length against its offset type and
+     * gives the parent its own back. A `TableSizer` counts it between the
+     * same two calls.
+     *
+     * @returns The parent's start, which `endTable()` takes back. With an
+     * `offsetType`, the parent's start and offset size, which only
+     * `endTableWithOffsetType()` takes back.
+     * @throws {RangeError} If `fields` isn't a non-negative integer, or
+     * `offsetType` isn't `'uint8'`, `'uint16'` or `'uint32'`.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, offsetType?: OffsetType): number {
         assertCount(fields);
 
-        const parent = this._table;
+        // A table of its parent's offset type, which is nearly every table,
+        // pays one comparison for it
+        let parent = this._table;
+        if (offsetType !== undefined) {
+            parent = parent * PARENT_SIZES + this._size;
+            this._size = offsetSizeOf(offsetType);
+        }
         this._table = this._position;
         this._slots = this._position;
         this._position += fields * this._size;
@@ -808,11 +913,40 @@ export class TableWriter {
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** Ends the fields of the table that `startTable(fields)` started */
     endTable(parent: number): void {
         this._table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         this._slots = parent === 0 ? this._headerSize : parent;
+    }
+
+    /**
+     * The offset size of the table being written, which is the size of the
+     * offset type that the last `startTable()` gave it
+     *
+     * @internal
+     */
+    offsetSize(): OffsetSize {
+        return this._size;
+    }
+
+    /**
+     * The length so far of the table being written, from its start
+     *
+     * @internal
+     */
+    tableLength(): number {
+        return this._position - this._table;
+    }
+
+    /**
+     * Gives the parent its offset size back, once
+     * `endTableWithOffsetType()` has checked the table's length
+     *
+     * @internal
+     */
+    restoreOffsetSize(parentSize: OffsetSize): void {
+        this._size = parentSize;
     }
 
     setInt8(index: number, value: number): void {
@@ -1499,11 +1633,12 @@ function assertAddressable(length: number, layout: TableLayout): void {
  * every field is counted, so that it names no field
  */
 function tableLengthError(length: number, layout: TableLayout): BuildError {
-    return new BuildError({
-        kind: 'too-long',
-        length,
-        offsetType: layout.offsetType()
-    });
+    return tooLongError(length, layout.offsetType());
+}
+
+/** The error of a table of `length` bytes, too long for its offset type */
+function tooLongError(length: number, offsetType: OffsetType): BuildError {
+    return new BuildError({ kind: 'too-long', length, offsetType });
 }
 
 /**

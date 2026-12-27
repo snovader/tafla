@@ -11,25 +11,31 @@ import {
     type BuildErrorDetail,
     type DecodeErrorDetail
 } from 'tafla';
+import type * as Generated from 'tafla/generated';
 import { Consumer, type ConsumerBundle } from './consumer.ts';
 
-/** The package's exports, as a bundle of some of them exports them */
-type Exports = Partial<typeof Tafla>;
+/** The exports of the package's entries, as a bundle of some of them exports them */
+type Exports = Partial<typeof Tafla & typeof Generated>;
 
 /**
- * An entry module, which only exports what it names from tafla, so that its
- * bundle's size is tafla's code alone, the check of the values that its
- * bundle writes and reads, which runs in this process, and how the bundle is
- * minified, if not with rolldown's defaults
+ * An entry module, which only exports what it names from tafla, and from
+ * `tafla/generated` if it names any of that entry's, so that its bundle's
+ * size is tafla's code alone, the check of the values that its bundle writes
+ * and reads, which runs in this process, and how the bundle is minified, if
+ * not with rolldown's defaults
  */
 interface Entry {
     exports: string;
+    generated?: string;
     check: (bundle: Exports) => void;
     minify?: OutputOptions['minify'];
 }
 
 /** The entry that exports every export of the package */
 const EVERY_EXPORT = 'every export';
+const DEFAULT_TABLES = 'reader, sizer and writer';
+const NESTED_OFFSET_TYPES = 'with nested offset types';
+const CLASSES = 'TableLayout, TableReader, TableSizer, TableWriter';
 
 const ENTRIES: Record<string, Entry> = {
     SIZEOF_8: { exports: '{ SIZEOF_8 }', check: checkConstant },
@@ -37,7 +43,21 @@ const ENTRIES: Record<string, Entry> = {
     TableReader: { exports: '{ TableReader }', check: checkReader },
     TableWriter: { exports: '{ TableWriter }', check: checkWriter },
     TableBuilder: { exports: '{ TableBuilder }', check: checkBuilder },
+    [DEFAULT_TABLES]: {
+        exports: `{ ${CLASSES} }`,
+        check: checkReader
+    },
+    [NESTED_OFFSET_TYPES]: {
+        exports: `{ ${CLASSES} }`,
+        generated: '*',
+        check: checkNestedOffsetTypes
+    },
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
+    'every export of both entries': {
+        exports: '*',
+        generated: '*',
+        check: checkBothEntries
+    },
     // A minifier that renames properties renames the fields that the
     // package's classes keep private to TypeScript, as `_bytes`, wherever
     // they're read and written by name. Every access to them, such as
@@ -87,8 +107,12 @@ const bundles = new Map<string, ConsumerBundle>();
 const consumer = Consumer.create();
 
 try {
-    for (const [name, { exports, check, minify }] of Object.entries(ENTRIES)) {
-        consumer.write('entry.js', `export ${exports} from 'tafla';\n`);
+    for (const [name, entry] of Object.entries(ENTRIES)) {
+        const { exports, generated, check, minify } = entry;
+        consumer.write(
+            'entry.js',
+            `export ${exports} from 'tafla';\n${generated == null ? '' : `export ${generated} from 'tafla/generated';\n`}`
+        );
         const bundle = await consumer.bundle('entry.js', minify);
 
         checkBundle(name, await consumer.run(bundle), check);
@@ -116,6 +140,16 @@ for (const [name, maxShare] of MAX_SHARES) {
         `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
     );
 }
+
+// A bundle of the classes alone leaves out the functions of
+// `tafla/generated`, for nested tables of another offset type. Exporting
+// their names alone accounts for less than 1% of the larger bundle.
+const defaults = bundles.get(DEFAULT_TABLES)!.bytes;
+const nested = bundles.get(NESTED_OFFSET_TYPES)!.bytes;
+assert.ok(
+    defaults <= 0.97 * nested,
+    `Default tables take ${defaults} of ${nested} bytes with nested offset types`
+);
 
 /**
  * Runs the check of the bundle of entry `name`
@@ -202,6 +236,63 @@ function checkWriter({ TableWriter }: Exports): void {
     // A string longer than the bytes throws before it's written
     const short = new TableWriter!(new Uint8Array(8), 1);
     assertThrows(() => short.setString(0, STRING), 'RangeError');
+}
+
+/**
+ * Sizes, writes and reads a vector of two tables of uint8 offsets in a table
+ * of uint32 offsets, each within its own end
+ */
+function checkNestedOffsetTypes(bundle: Exports): void {
+    const sizer = new bundle.TableSizer!(1);
+    sizer.addVector(2);
+    for (let i = 0; i < 2; i++) {
+        const parent = sizer.startTable(1, 'uint8');
+        sizer.addUint32();
+        bundle.endTableWithOffsetType!(sizer, parent);
+    }
+
+    const writer = sizer.writer();
+    const vector = writer.setVector(0, 2);
+    for (let i = 0; i < 2; i++) {
+        const parent = writer.startTable(1, 'uint8');
+        writer.setUint32(0, i + 1);
+        bundle.endTableWithOffsetType!(writer, parent);
+        writer.setItemEnd(vector, i);
+    }
+
+    const reader = new bundle.TableReader!(writer.bytes());
+    const position = reader.rootOffset(0);
+    const count = reader.getVectorLength(position);
+    const values = [];
+    let start = position + (count + 1) * reader.offsetSize();
+    for (let i = 0; i < count; i++) {
+        const end = bundle.getVectorItemEnd!(reader, position, i, start);
+        assert.deepEqual(
+            bundle.getVectorItemBounds32!(reader, position, count, i),
+            { start, end }
+        );
+        const field = bundle.fieldOffset8!(reader, start, 0, end, 4);
+        values.push(reader.getUint32(field));
+        start = end;
+    }
+    assert.deepEqual(values, [1, 2]);
+
+    // A table of 256 bytes is one too long for uint8 offsets
+    const long = new bundle.TableSizer!(1);
+    long.addTable(1);
+    const parent = long.startTable(1, 'uint8');
+    long.addUint8Array(254);
+    assertThrows(
+        () => bundle.endTableWithOffsetType!(long, parent),
+        'BuildError',
+        'too-long'
+    );
+}
+
+/** Checks every export of `tafla` and of `tafla/generated` */
+function checkBothEntries(bundle: Exports): void {
+    checkEveryExport(bundle);
+    checkNestedOffsetTypes(bundle);
 }
 
 /**

@@ -17,10 +17,11 @@ import (
 // what decides its length: nothing for a scalar, the count of an array, the
 // string itself. A nested table is added with [TableSizer.AddTable], and a
 // vector with [TableSizer.AddVector], and the fields of each such table then
-// follow between [TableSizer.StartTable] and [TableSizer.EndTable]. The
-// sizer pads arrays and nested tables as TableBuilder does, so a writer that
-// takes the same fields in the same order writes each where the sizer
-// counted it.
+// follow between [TableSizer.StartTable] and [TableSizer.EndTable], or after
+// [TableSizer.StartTableWithOffsetType] for a table whose offset type isn't
+// its parent's. The sizer pads arrays and nested tables as TableBuilder does,
+// so a writer that takes the same fields in the same order writes each where
+// the sizer counted it.
 //
 // Fields whose sizes the schema fixes, which code generated from it can lay
 // out itself, are added together: a table's first such fields with
@@ -28,8 +29,9 @@ import (
 // in numeric arrays after them, with [TableSizer.AddTableBytes].
 //
 // Adding a field doesn't fail: [TableSizer.Writer] returns the error of a
-// table too long for its layout's offset type, or of an array of 0-byte
-// structs, as TableBuilder's setter of the field would have.
+// table too long for its layout's offset type, of a nested table too long
+// for an offset type of its own, or of an array of 0-byte structs, as
+// TableBuilder's setter of the field would have.
 //
 // A sizer is one that [NewTableSizer] returned without an error. The zero
 // TableSizer, which it returns with an error, isn't a sizer: what it counts
@@ -46,12 +48,21 @@ type TableSizer struct {
 	fields int
 	// The longest table that the offset type addresses, and an int holds
 	maxLength uint64
-	// The layout's offset size, which width returns. It fits in the padding
-	// before failure, so the sizer is no larger for it.
+	// The offset size of the table being sized, which width returns: the
+	// layout's, or that of a nested table started with an offset type of its
+	// own. It fits in the padding before failure, so the sizer is no larger
+	// for it.
 	offsetSize uint8
-	// NotWholeStructs, after an array of 0-byte structs, which ByteLength
+	// NotWholeStructs, after an array of 0-byte structs, or TooLong, after a
+	// nested table too long for an offset type of its own, which ByteLength
 	// reports. It's kept as a value, so that AddStructArray, which can fail,
 	// is cheap enough to inline.
+	//
+	// A sizer that failed with TooLong counts no table that it can write, so
+	// it keeps that table's error in the fields that it counted the root
+	// with, rather than in fields of its own, which every sizer would hold:
+	// the table's number of fields in fields, its length in maxLength and its
+	// offset type in layout.
 	failure BuildErrorKind
 	layout  TableLayout
 }
@@ -60,11 +71,21 @@ type TableSizer struct {
 // in, which [TableSizer.EndTable] takes back.
 type SizerParent struct {
 	table uint64
+	// The number of fields of a table started with an offset type of its
+	// own, whose last one its error names, and 0 for one started with its
+	// parent's
+	fields int
+	// The parent's offset size, for a table started with an offset type of
+	// its own, and 0 for one started with its parent's, which EndTable has
+	// nothing to check or restore for. Where both calls are inlined, the
+	// compiler sees the 0 and drops the comparison, as it does for
+	// [WriterParent].
+	offsetSize uint8
 }
 
 // NewTableSizer starts sizing a table of fields fields in layout, which its
 // readers must use too, and whose version its writer writes in the header
-// when it has one. Nested tables use the default layout. It fails with
+// when it has one. It fails with
 // VersionTooLarge or HeaderTooLong, as [NewTableBuilder] does, and panics,
 // as it does, if fields is negative.
 func NewTableSizer(fields int, layout TableLayout) (TableSizer, error) {
@@ -102,9 +123,13 @@ func (l TableLayout) sizerFailure(fields int) error {
 // host. Since the sizer checks the length once, with every field added, the
 // error names the root's last field and the length that all the fields make
 // the table, rather than the field that made it too long, which
-// TableBuilder's setters name, as Java's and C#'s sizers do. It fails with
-// NotWholeStructs if an array of 0-byte structs was added, whether or not
-// the table is too long.
+// TableBuilder's setters name, as Java's and C#'s sizers do. A nested table
+// too long for an offset type of its own, which
+// [TableSizer.StartTableWithOffsetType] started, fails with TooLong the same
+// way, whether or not the root is too long: with that table's last field,
+// the length of all its fields, and its offset type, and the first such
+// table's when there are several. It fails with NotWholeStructs if an array
+// of 0-byte structs was added, whether or not a table is too long.
 func (s *TableSizer) ByteLength() (int, error) {
 	if s.failure == 0 && s.position <= s.maxLength {
 		return int(s.position), nil
@@ -119,7 +144,14 @@ func (s *TableSizer) failed() error {
 		return &BuildError{Kind: NotWholeStructs}
 	}
 
-	return &BuildError{Kind: TooLong, Index: max(s.fields-1, 0), Length: s.position, OffsetType: s.layout.offsetType}
+	// The root's length so far, or that of the nested table that
+	// endOffsetType kept
+	length := s.position
+	if s.failure == TooLong {
+		length = s.maxLength
+	}
+
+	return &BuildError{Kind: TooLong, Index: max(s.fields-1, 0), Length: length, OffsetType: s.layout.offsetType}
 }
 
 // Writer returns a writer of the table into new bytes of its length, which
@@ -182,7 +214,7 @@ func AppendTable(dst []byte, fields int, layout TableLayout, length uint64) (who
 
 // StartTable starts the fields of a nested table or vector item of fields
 // fields, after its parent's [TableSizer.AddTable] or
-// [TableSizer.AddVector].
+// [TableSizer.AddVector]. The table has its parent's offset type.
 func (s *TableSizer) StartTable(fields int) SizerParent {
 	parent := SizerParent{table: s.table}
 	s.table = s.position
@@ -191,10 +223,57 @@ func (s *TableSizer) StartTable(fields int) SizerParent {
 	return parent
 }
 
-// EndTable ends the fields of the table that [TableSizer.StartTable]
-// started.
+// StartTableWithOffsetType starts the fields of a nested table or vector
+// item as [TableSizer.StartTable] does, for a table whose offsets, counts
+// and item ends are of offsetType, which may differ from its parent's, as
+// [TableWriter.StartTableWithOffsetType] then writes it.
+//
+// The table's length is limited by its own offset type, which
+// [TableSizer.EndTable] checks: [TableSizer.ByteLength] fails with TooLong
+// for a table longer than offsetType addresses, though its parent has room
+// for it.
+func (s *TableSizer) StartTableWithOffsetType(fields int, offsetType OffsetType) SizerParent {
+	parent := SizerParent{table: s.table, fields: fields, offsetSize: s.offsetSize}
+
+	s.offsetSize = uint8(offsetType.Size())
+	s.table = s.position
+	s.position = min(s.position+elements(fields)*s.width(), past)
+
+	return parent
+}
+
+// EndTable ends the fields of the table that [TableSizer.StartTable] or
+// [TableSizer.StartTableWithOffsetType] started. After the latter, it checks
+// the table's length against its own offset type, and returns to its
+// parent's.
 func (s *TableSizer) EndTable(parent SizerParent) {
+	if parent.offsetSize != 0 {
+		s.endOffsetType(parent)
+	}
+
 	s.table = parent.table
+}
+
+// endOffsetType ends a table started with an offset type of its own: it
+// keeps the error of the first one that's too long for it, for ByteLength,
+// and restores the parent's offset size. It's a call, rather than a part of
+// EndTable, so that EndTable stays cheap to inline for the tables that have
+// their parent's offset type, which never reach it.
+//
+//go:noinline
+func (s *TableSizer) endOffsetType(parent SizerParent) {
+	// 4, 2 and 1 bytes are Uint32, Uint16 and Uint8
+	offsetType := OffsetType(3 - bits.Len8(s.offsetSize))
+	length := s.position - s.table
+
+	if s.failure == 0 && length > (TableLayout{offsetType: offsetType}).maxLength() {
+		s.failure = TooLong
+		s.fields = parent.fields
+		s.maxLength = length
+		s.layout.offsetType = offsetType
+	}
+
+	s.offsetSize = parent.offsetSize
 }
 
 // AddInt8 adds an int8 field.
@@ -453,6 +532,13 @@ type TableWriter struct {
 // in, which [TableWriter.EndTable] takes back.
 type WriterParent struct {
 	table int
+	// The parent's offset size, for a table started with an offset type of
+	// its own, and 0 for one started with its parent's, whose EndTable has
+	// none to restore. Where both calls are inlined, the compiler sees the 0
+	// and drops the comparison, so that a table of its parent's offset type
+	// is started and ended in the instructions that it took before nested
+	// tables had offset types.
+	width int
 }
 
 // VectorPosition is the position of a vector that [TableWriter.SetVector]
@@ -533,7 +619,7 @@ func (w *TableWriter) Bytes() ([]byte, error) {
 
 // StartTable starts the fields of a nested table or vector item of fields
 // fields, after its parent's [TableWriter.SetTable] or
-// [TableWriter.SetVector].
+// [TableWriter.SetVector]. The table has its parent's offset type.
 func (w *TableWriter) StartTable(fields int) WriterParent {
 	parent := WriterParent{table: w.table}
 
@@ -544,9 +630,34 @@ func (w *TableWriter) StartTable(fields int) WriterParent {
 	return parent
 }
 
-// EndTable ends the fields of the table that [TableWriter.StartTable]
-// started.
+// StartTableWithOffsetType starts the fields of a nested table or vector
+// item as [TableWriter.StartTable] does, for a table whose offsets, counts
+// and item ends are of offsetType, which may differ from its parent's. The
+// parent's own slots, the field's offset or the vector's count and ends,
+// keep the parent's offset type, which [TableWriter.EndTable] restores.
+//
+// The table's length is limited by its own offset type, which the writer
+// doesn't check. Its sizer does, for a table that it started with
+// [TableSizer.StartTableWithOffsetType], which mirrors this call.
+func (w *TableWriter) StartTableWithOffsetType(fields int, offsetType OffsetType) WriterParent {
+	parent := WriterParent{table: w.table, width: w.width}
+
+	w.width = offsetType.Size()
+	w.table = w.position
+	w.slots = w.position
+	w.position += fields * w.width
+
+	return parent
+}
+
+// EndTable ends the fields of the table that [TableWriter.StartTable] or
+// [TableWriter.StartTableWithOffsetType] started, and returns to its
+// parent's offset type.
 func (w *TableWriter) EndTable(parent WriterParent) {
+	if parent.width != 0 {
+		w.width = parent.width
+	}
+
 	w.table = parent.table
 	// Only the root starts at 0, and only its offsets follow a header
 	if parent.table == 0 {
@@ -971,9 +1082,8 @@ func (w *TableWriter) putSlot(position int, value uint32) {
 }
 
 // putSlot writes value at position in bytes, in width bytes. It tests for
-// uint32 offsets first, the default layout's, which every nested table
-// recorded in place and most generated tables have, so that they take one
-// comparison rather than two.
+// uint32 offsets first, the default layout's, so the common case takes
+// one comparison.
 func putSlot(bytes []byte, position, width int, value uint32) {
 	if width == 4 {
 		binary.LittleEndian.PutUint32(bytes[position:], value)

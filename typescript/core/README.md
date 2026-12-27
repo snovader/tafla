@@ -100,6 +100,26 @@ with it:
   ends or an array's count and padding, and return the position in `target()`,
   the writer's bytes, where the caller writes the nested table, the vector's
   items or the structs.
+- A nested table whose offset type differs from its parent's starts with
+  `startTable(fields, offsetType)`, on the sizer and on the writer, with
+  `'uint8'`, `'uint16'` or `'uint32'`, and ends with
+  `endTableWithOffsetType(sizer, parent)` or
+  `endTableWithOffsetType(writer, parent)` rather than `endTable(parent)`. The
+  end throws a `BuildError` of kind `'too-long'` if the table is longer than its
+  offset type addresses, and gives the parent its offset type back. `parent` is
+  what that `startTable()` returned, which only this end takes. The tables that
+  start within it without an offset type have its offset type.
+- The entry `tafla/generated` exports that end, and the reads of such tables
+  through their parent's reader: `fieldOffset8()`, `fieldOffset16()` and
+  `fieldOffset32()` find a field of a table of that offset type and check it
+  against the end of the bytes that the table may read, `getTableReader()` and
+  `getVectorItemReader()` make a `TableReader` of a nested table's or an item's
+  own layout, and `getVectorItemBounds()` and its variants and
+  `getVectorItemEnd()` find an item's start and end. They're apart from
+  `tafla`'s exports so that only code generated from a schema that declares such
+  tables names them. Both entries re-export the package's one module,
+  `dist/runtime.js`, so they share its classes, and a copy of that module is
+  what `tafla-gen --runtime` takes as a vendored runtime.
 - `TableWriter.tableBytes()` returns the bytes of a message written whole,
   without a sizer and a writer, with its header written, and checks its header
   and length as the sizer and its `writer()` check them. `utf8Length()` and
@@ -163,8 +183,9 @@ then the fields in the order they were set:
 - Header slots, offsets, counts, lengths and item ends are all of the layout's
   offset type, `offsetType`: `'uint8'`, `'uint16'` or `'uint32'`, whose offset
   size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
-- Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can use a
+  different offset type. Its parent writes the field offset or the vector's
+  count and ends in the parent's offset type.
 - A struct is its scalars one after another, without padding, and `setStruct()`
   writes its bytes in place, like a scalar.
 - Arrays and strings start with their element count. Typed arrays are padded so
@@ -177,6 +198,15 @@ then the fields in the order they were set:
   reading the items before it. `getVectorItemOffset()` finds it from the count
   that `getVectorLength()` returned, so that reading many items reads and checks
   the count once, as the generated views do.
+- An item whose offset type differs from its vector's table is read within its
+  own end, as `SPEC.md` describes under "Reading nested tables".
+  `getVectorItemBounds(reader, position, count, index)`, of `tafla/generated`,
+  returns the start and exclusive end of the item, both relative to the reader's
+  bytes. Use the parent reader and the count it checked. When the vector's
+  offset type is known, `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` take the same four arguments. The suffix names the
+  width of the **parent's** offsets in bits. The fields inside an item can use a
+  different width.
 - A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to it,
   `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any other
   array-like, and `getFloat16()` and `getFloat16Array()` read a number and a
@@ -228,10 +258,11 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
   `TableBuilder` straight into its parent when the parent is finalized, so the
   outermost table allocates and writes all the bytes once. A table nested as
   bytes was built into a buffer of its own and is copied, as is a builder that
-  was finalized already or whose layout has a header or another offset type. In
-  Node 26 and 27, a vector of 100 tables that each nest another took 10–11 µs to
-  build from builders and 20 µs from bytes, and a table nesting 100,000 rows of
-  three columns took 31–40 µs and 80–101 µs.
+  was finalized already or whose layout has a header. A headerless builder of
+  another offset type than its parent's is written in place too, with its own
+  offsets. In Node 26 and 27, a vector of 100 tables that each nest another took
+  10–11 µs to build from builders and 20 µs from bytes, and a table nesting
+  100,000 rows of three columns took 31–40 µs and 80–101 µs.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
   `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
   a vector, among the builder's own fields, rather than from a builder of its

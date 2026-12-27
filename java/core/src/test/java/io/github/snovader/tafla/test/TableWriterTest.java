@@ -18,9 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link TableSizer} counts each table as {@link TableBuilder} counts it, padding included, and
  * {@link TableWriter} writes the same bytes from the test's calls as from the builder's, which
  * writes its tables with a {@code TableWriter} too. They fail where the builder fails. They write
- * nested tables in place, so the descriptions that they write have every nested table and vector
- * item from its builder, without a header, and with the root's offset type, as
- * {@link Tables#nestedInPlace} makes them.
+ * nested tables straight into their parent, so the descriptions that they write have every nested
+ * table and vector item from its builder and without a header, as {@link Tables#nestedHeaderless}
+ * makes them. Each keeps its own offset type, which {@link Tables} starts and ends it with when it
+ * isn't its parent's.
  */
 public class TableWriterTest {
     @Property
@@ -448,6 +449,7 @@ public class TableWriterTest {
     void negative_counts_struct_sizes_below_1_and_alignments_other_than_1_2_4_or_8_are_rejected_and_change_nothing() {
         var sizer = new TableSizer(1);
         assertThrows(IllegalArgumentException.class, () -> sizer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> sizer.startTable(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> sizer.addFloat32Array(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStruct(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStructArray(-1, 4, 4));
@@ -461,6 +463,7 @@ public class TableWriterTest {
 
         var writer = sizer.writer();
         assertThrows(IllegalArgumentException.class, () -> writer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> writer.startTable(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[5], 2, 1));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[4], 0, 1));
         assertThrows(
@@ -675,13 +678,13 @@ public class TableWriterTest {
     @Provide
     Arbitrary<TableDescription> inPlaceTables() {
         return Arbitraries.oneOf(Descriptions.tables(), Descriptions.nestingTables())
-            .map(Tables::nestedInPlace)
+            .map(Tables::nestedHeaderless)
             .filter(Descriptions::fitsItsLayout);
     }
 
     @Provide
     Arbitrary<TableDescription> narrowInPlaceTables() {
-        return Descriptions.narrowTables().map(Tables::nestedInPlace).filter(Descriptions::fitsItsLayout);
+        return Descriptions.narrowTables().map(Tables::nestedHeaderless).filter(Descriptions::fitsItsLayout);
     }
 
     @Provide

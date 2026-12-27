@@ -20,7 +20,7 @@ struct NameListFields;
 struct NameFields;
 
 /** A vector of `Name`s, which reads each item when it's asked for */
-using NameVector = ::tafla::TableVector<Name>;
+using NameVector = ::tafla::TableVector<Name, ::tafla::kItemsInPlace>;
 
 /** A list of strings, as a vector of strings */
 class StringList {

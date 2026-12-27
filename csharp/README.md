@@ -73,8 +73,9 @@ and then the fields in the order they were set:
   `UInt32`, to as long as a .NET array can be, `Array.MaxLength` bytes, about
   2 GiB rather than the offsets' 4 GiB. The default `TableLayout` has no
   header and `UInt32` offsets, and `OffsetType.UInt32` is 0 so that it does.
-- Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can
+  use a different offset type. Its parent writes the field offset or the
+  vector's count and ends in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -88,6 +89,8 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  `Vector.GetTable(i, offsetType)` chooses between these bytes and
+  `Get(i)`'s for a headerless item with another offset type.
 - A vector of strings is a vector whose items are strings' UTF-8, without a
   count of their own, one after another without padding, so a
   `StringVector`'s indexer finds any string from two ends too. It takes each
@@ -276,7 +279,33 @@ the writer takes the same fields in the same order, each with its index in
 its table. A nested table's fields follow its parent's `AddTable()` and
 `SetTable()`, between `StartTable()` and `EndTable()`, and a vector's items
 follow its `AddVector()` and `SetVector()` the same way, each followed by the
-writer's `SetItemEnd()`. `ReserveStruct()` and `ReserveStructArray()` return
+writer's `SetItemEnd()`. Such a table has its parent's offset type. The
+writer's `StartTable(fields, offsetType)` starts one with an offset type of
+its own, in which it writes the table's offsets, counts and item ends until
+`EndTable()`, which returns to the parent's. The table is limited by its own
+offset type, which a sizer of its own checks, in a headerless layout of that
+offset type: the parent's sizer adds its `GetByteLength()` with
+`AddTableBytes()`, in place of `StartTable()` and `EndTable()`:
+
+```csharp
+var city = new TableSizer(1, new TableLayout { OffsetType = OffsetType.UInt8 });
+city.AddString("Stockholm");
+
+var sizer = new TableSizer(2, Layout);
+sizer.AddFloat64();
+sizer.AddTable(1);
+sizer.AddTableBytes(1, city.GetByteLength()); // throws past 255 bytes
+
+var writer = sizer.CreateWriter();
+writer.SetFloat64(0, 59.3293);
+writer.SetTable(1, 1);
+var parent = writer.StartTable(1, OffsetType.UInt8);
+writer.SetString(0, "Stockholm");
+writer.EndTable(parent);
+byte[] written = writer.Bytes;
+```
+
+`ReserveStruct()` and `ReserveStructArray()` return
 the bytes of structs for the caller to write in place. An absent field isn't
 added to the sizer at all, and the writer's `SetAbsent()` writes its offset,
 0, even into reused bytes that aren't zero.
@@ -296,15 +325,17 @@ Generated code lays out two more shapes itself. A message's first fixed
 fields, when there are two or more, are added together with
 `AddTableBytes()`, and `ReservePrefix()` returns the table's
 bytes through the last of them, for the caller to write their offsets and
-values and leave the header and the other offsets alone. A nested table
-whose fixed fields are followed only by required arrays of numbers, each of
-elements no larger than those of the array before it, has padding that its
-schema fixes, so its fixed bytes and each array's elements are added with
-`AddTableBytes()`, `ReserveTableBytes()` returns the whole table, and the
-static `WriteArray()` writes each array's padding, offset, count and
-elements at a position in it and returns the position after them. It throws
-an `ArgumentOutOfRangeException` for an array that the table's bytes don't
-hold. Such a table has 32-bit offsets, as every nested table has.
+values and leave the header and the other offsets alone.
+
+A nested table whose fixed fields are followed only by required numeric
+arrays of non-increasing element size has padding that its schema fixes.
+When the table and all its parents use 32-bit offsets, generated code adds
+its fixed bytes and each array's elements with `AddTableBytes()`, then
+reserves the whole table with `ReserveTableBytes()`. The static
+`WriteArray()` writes each array's padding, four-byte offset and count,
+and elements. It returns the position after the elements and throws an
+`ArgumentOutOfRangeException` for an array that the table's bytes don't
+hold. Other offset types keep the field-by-field array writes.
 
 A message of fixed-size fields followed by a string is written whole,
 without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted
@@ -449,6 +480,18 @@ its offset type, as a sizer does. A field that throws, or a table that's too
 long, leaves the buffer writer as it was, but for its memory past what it
 holds, and nothing else may write into the buffer writer while the table is
 written.
+
+The room of a nested table with `uint8` or `uint16` offsets of its own can
+pass what they address, 255 or 65,535 bytes, though the table fits: 3 bytes
+for each UTF-16 code unit make that of a table of `uint8` offsets with 80
+ASCII characters 256 bytes or more. A `BufferWriterTable` has no sizer to
+count such a table, so the generated `SerializeTo()` of a message that
+holds one writes the message with `Serialize()`, which counts every string,
+and copies it with `BufferWriterTable.Write()`, which asks the buffer writer
+for the message's length alone. A message whose nested tables' rooms are
+within their offset types is written straight into the buffer writer's
+memory, as any other, and a table that's too long for its offset type
+throws the `BuildException` that `Serialize()` throws for it.
 
 Memory that isn't an array's, such as native memory, is written into an
 array of `ArrayPool<byte>.Shared`, and `Finish()` asks the buffer writer for
@@ -753,6 +796,13 @@ The tests in `tests/Tafla.Tests` are:
   and of every boundary: signed zero, NaN, integer limits, empty arrays, the
   limits of each offset type, strings outside the Basic Multilingual Plane
   and unaligned bytes.
+- `NestedOffsetTypeTests`: nested tables and vector items of another offset
+  type than their parent's: each is limited by its own, at 255 and 65,535
+  bytes and a byte past them, in a parent that holds it and in one that
+  doesn't; the writer returns to each parent's offset type; and
+  `Vector.GetTable()` and `Tables()` read an item in place or within its
+  end, so that an item of another offset type, with any of its bytes
+  overwritten, reads the same whatever follows it.
 - `StringScratchTests`: a table whose own strings are encoded once, into a
   `StringScratch`, holds the bytes that the builder writes, for the
   descriptions' tables with strings of any UTF-16 code units and absent

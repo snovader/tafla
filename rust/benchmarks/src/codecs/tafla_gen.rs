@@ -17,16 +17,17 @@ use std::borrow::Cow;
 use tafla::DecodeError;
 
 use self::generated::{
-    ColumnsFields, DocumentFields, ItemFields, ItemList, ItemListFields, PairFields, RecordFields,
-    Triple, Triples, TriplesFields,
+    ColumnsFields, DocumentFields, ItemFields, ItemList, ItemListFields, NarrowItemFields,
+    NarrowItemList, NarrowItemListFields, NarrowPairFields, PairFields, RecordFields, Triple,
+    Triples, TriplesFields,
 };
 use self::strings::StringsFields;
 use crate::codec::{Codec, DocumentWorkload, Error, Workload};
 use crate::item_access::{ItemAccess, no_items, sum_item};
 use crate::string_workloads::{COUNT, Strings, StringsShape};
 use crate::workloads::{
-    Document, DocumentShape, Item, List, ListShape, Record, RecordShape, Sample, SampleShape,
-    StructsShape, sum_column,
+    Document, DocumentShape, Item, List, ListShape, NarrowListShape, Record, RecordShape, Sample,
+    SampleShape, StructsShape, sum_column,
 };
 
 /// The code that tafla-gen generates from `workloads.tafla`.
@@ -131,6 +132,37 @@ impl Workload<ListShape> for TaflaGen {
 
     fn deserialize(self, bytes: &[u8]) -> Result<List, Error> {
         let tables = ItemList::new(bytes).items()?;
+
+        let mut items = Vec::with_capacity(tables.len());
+        for item in tables.iter() {
+            let item = item?;
+            let pair = item.pair()?;
+            items.push(Item {
+                value: item.value()?,
+                first: pair.first()?,
+                second: pair.second()?,
+            });
+        }
+
+        Ok(List { items })
+    }
+}
+
+/// The vector's items in tables of `uint8` offsets, in a table of `uint16`
+/// offsets, which only the generated code writes. Its views read each item
+/// within the item's end, since its offset type isn't the vector's table's.
+impl Workload<NarrowListShape> for TaflaGen {
+    type Bytes = Vec<u8>;
+
+    fn serialize(self, input: &List) -> Result<Vec<u8>, Error> {
+        Ok(NarrowItemListFields {
+            items: &input.items,
+        }
+        .serialize()?)
+    }
+
+    fn deserialize(self, bytes: &[u8]) -> Result<List, Error> {
+        let tables = NarrowItemList::new(bytes).items()?;
 
         let mut items = Vec::with_capacity(tables.len());
         for item in tables.iter() {
@@ -307,9 +339,47 @@ impl ItemAccess for TaflaGen {
     }
 }
 
+/// The views of the vector of narrow offsets, which `narrow_items` times
+impl TaflaGen {
+    /// Sums the last item of the vector of nested tables of narrow offsets
+    ///
+    /// # Errors
+    ///
+    /// A decode error, or an error if the vector is empty.
+    pub fn last_narrow_table(self, bytes: &[u8]) -> Result<f64, Error> {
+        let items = NarrowItemList::new(bytes).items()?;
+        let last = items.len().checked_sub(1).ok_or_else(no_items)?;
+
+        Ok(sum_narrow_table(&items.get(last).ok_or_else(no_items)??)?)
+    }
+
+    /// Sums every item of the vector of nested tables of narrow offsets, in
+    /// order
+    ///
+    /// # Errors
+    ///
+    /// A decode error.
+    pub fn every_narrow_table(self, bytes: &[u8]) -> Result<f64, Error> {
+        let items = NarrowItemList::new(bytes).items()?;
+
+        let mut sum = 0.0;
+        for item in items.iter() {
+            sum += sum_narrow_table(&item?)?;
+        }
+
+        Ok(sum)
+    }
+}
+
 /// Sums an item of the vector, with the decode error that the hand-written
 /// `Tafla` returns from its own
 fn sum_table(item: &generated::Item<'_>) -> Result<f64, DecodeError> {
+    let pair = item.pair()?;
+
+    Ok(sum_item(item.value()?, pair.first()?, pair.second()?))
+}
+
+fn sum_narrow_table(item: &generated::NarrowItem<'_>) -> Result<f64, DecodeError> {
     let pair = item.pair()?;
 
     Ok(sum_item(item.value()?, pair.first()?, pair.second()?))
@@ -325,6 +395,20 @@ impl From<&Item> for ItemFields {
         Self {
             value: item.value,
             pair: PairFields {
+                first: item.first,
+                second: item.second,
+            },
+        }
+    }
+}
+
+/// A workload's item, as the generated fields of the vector of narrow
+/// offsets hold it
+impl From<&Item> for NarrowItemFields {
+    fn from(item: &Item) -> Self {
+        Self {
+            value: item.value,
+            pair: NarrowPairFields {
                 first: item.first,
                 second: item.second,
             },

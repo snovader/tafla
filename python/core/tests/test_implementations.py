@@ -19,13 +19,18 @@ document, which holds every call that generated code makes:
   for an integer field, a float or int for a float field, a str for a
   string, bytes for a struct, and a buffer or an iterable of such values for
   an array.
-- ``end_table()`` takes what ``start_table()`` returned, ``set_item_end()``
-  what ``set_vector()`` returned, and ``get_vector_item_offset()`` and
-  ``get_string_vector_item()`` the count that ``get_vector_length()``
-  returned. ``set_fields()`` is a table's first call, after the constructor
-  or ``start_table()``, as its docstring says, and it and ``write_table()``
-  take the ``FixedFields`` of the table that they write, of its number of
-  fields.
+- ``end_table()`` takes what ``start_table()`` returned,
+  ``end_table_with_offset_type()`` what ``start_table_with_offset_type()``
+  returned, each for the table that was started last, ``set_item_end()``
+  what ``set_vector()`` returned, and ``get_vector_item_offset()``,
+  ``get_vector_item()`` and ``get_string_vector_item()`` the count that
+  ``get_vector_length()`` returned. ``set_fields()`` is a table's first
+  call, after the constructor, ``start_table()`` or
+  ``start_table_with_offset_type()``, as its docstring says, and it and
+  ``write_table()`` take the ``FixedFields`` of the table that they write,
+  of its number of fields. ``bytes()`` and ``memoryview()`` follow the end
+  of every table that ``start_table_with_offset_type()`` started, whose
+  offset type the writer has until then.
 
 Within it, both write the same bytes and return the same values, and for a
 documented failure, such as a value outside its field's range, a table too
@@ -385,6 +390,20 @@ def fixed_fields_of(
     )
 
 
+def item_fields_of(
+    implementation: Implementation,
+    description: Description,
+    offset_type: OffsetType | None,
+) -> Any:
+    """The fields of a vector's items: of the vector's table's offset type,
+    or of ``offset_type``, in a layout without a header"""
+    if offset_type is None:
+        return fixed_fields_of(implementation, description)
+
+    item_layout = implementation.TableLayout(offset_type=offset_type)
+    return fixed_fields_of(implementation, description, item_layout)
+
+
 def layout_from(
     implementation: Any, arguments: dict[str, Any], version: int | None = None
 ) -> Any:
@@ -489,6 +508,9 @@ class TestImplementations(unittest.TestCase):
         arguments = draw.draw(layout_arguments())
         content = draw.draw(binary(max_size=48))
         description = draw.draw(descriptions())
+        # The offset type of the items of a vector of fixed fields, when
+        # they have one of their own
+        items = draw.draw(sampled_from([None, *TABLE_OFFSET_TYPES]))
         readers = [
             (
                 implementation,
@@ -504,7 +526,9 @@ class TestImplementations(unittest.TestCase):
             args = draw.draw(READ_ARGUMENTS[method])
             outcomes = [
                 outcome(
-                    partial(read, reader, implementation, method, args, description)
+                    partial(
+                        read, reader, implementation, method, args, description, items
+                    )
                 )
                 for implementation, reader in readers
             ]
@@ -542,9 +566,11 @@ class TestImplementations(unittest.TestCase):
         self, draw: DataObject
     ) -> None:
         arguments = draw.draw(layout_arguments())
-        fields = draw.draw(one_of(integers(0, 6), COUNTS))
-        version = draw.draw(one_of(none(), integers(-1, 300), POSITIONS))
         description = draw.draw(descriptions())
+        # Often the number of fields that the description's fixed fields are
+        # of, which set_fields() needs
+        fields = draw.draw(one_of(just(description[0]), integers(0, 6), COUNTS))
+        version = draw.draw(one_of(none(), integers(-1, 300), POSITIONS))
         calls = draw.draw(lists(writes(description), max_size=10))
 
         self.assert_same_writes(arguments, fields, version, description, calls)
@@ -667,11 +693,15 @@ class TestImplementations(unittest.TestCase):
             ((2, ["b", "B"], False), [view, ("set_fields", ((1000, 1), ""))]),
             ((2, ["b", "B"], False), [view, ("set_fields", ((1, 1000), ""))]),
             ((2, ["b"], True), [view, ("set_fields", ((1,), "\ud800"))]),
-            ((1, ["b"], False), [view, ("set_vector_tables", (0, [((1000,), "")], 0))]),
+            (
+                (1, ["b"], False),
+                [view, ("set_vector_tables", (0, [((1000,), "")], 0, None))],
+            ),
         ]
         for description, calls in cases:
             with self.subTest(description=description, calls=calls):
-                self.assert_same_writes(arguments, 2, None, description, calls)
+                fields = description[0]
+                self.assert_same_writes(arguments, fields, None, description, calls)
 
     def test_raise_the_same_error_for_a_nested_table_too_long_for_its_slots(
         self,
@@ -722,6 +752,25 @@ class TestImplementations(unittest.TestCase):
         with self.assertRaises(ValueError):
             writer.set_item_end(2**40, 0)
 
+        # Regression: the bytes of a table whose header is shorter than a
+        # slot of a nested table that hasn't ended, which panicked
+        sized = self.native.TableLayout(sized=True, offset_type="uint8")
+        for offset_type, raises in (
+            ("uint32", True),
+            ("uint16", True),
+            ("uint8", False),
+        ):
+            writer = self.native.TableWriter(0, sized)
+            writer.start_table_with_offset_type(0, offset_type)
+            with self.subTest(offset_type=offset_type):
+                if raises:
+                    with self.assertRaises(allowed):
+                        writer.bytes()
+                    with self.assertRaises(allowed):
+                        memoryview(writer)
+                else:
+                    self.assertEqual(bytes(writer.bytes()), b"\x01")
+
         reader = self.native.TableReader(bytes(8))
         for read in [
             lambda: reader.get_int8(-1),
@@ -771,6 +820,18 @@ class TestImplementations(unittest.TestCase):
                 if isinstance(outcomes[0], Raised) and method not in SCALAR_SETTERS:
                     return
 
+            # The bytes follow the end of each table of its own offset type
+            for method in reversed(self.unended(writers[0][1])):
+                outcomes = [
+                    outcome(
+                        partial(write, writer, implementation, method, (), description)
+                    )
+                    for implementation, writer in writers
+                ]
+                self.assertEqual(outcomes[1], outcomes[0], method)
+                if isinstance(outcomes[0], Raised):
+                    return
+
             for _, writer in writers:
                 write(writer, PURE, "release_views", (), description)
             written = [outcome(writer.bytes) for _, writer in writers]
@@ -779,6 +840,16 @@ class TestImplementations(unittest.TestCase):
             for _, writer in writers:
                 write(writer, PURE, "release_views", (), description)
                 STATES.pop(id(writer), None)
+
+    @staticmethod
+    def unended(writer: Any) -> list[str]:
+        """The calls that end the tables that were started and haven't
+        ended, in the order of their starts, from the first that
+        ``start_table_with_offset_type()`` started"""
+        ends = [method for method, _ in STATES[id(writer)].parents]
+        if "end_table_with_offset_type" not in ends:
+            return []
+        return ends[ends.index("end_table_with_offset_type") :]
 
     @given(data())
     def test_write_and_read_fixed_fields_as_each_other_whatever_the_values(
@@ -1035,6 +1106,7 @@ def create_writer(
     table_layout = layout_from(implementation, arguments, version)
     writer = implementation.TableWriter(fields, table_layout)
     writers.append((implementation, writer))
+    STATES[id(writer)] = WriterState(fields=[fields])
 
 
 @dataclass(frozen=True)
@@ -1128,6 +1200,7 @@ READS = [
     "get_vector_length",
     "get_vector_offset",
     "get_vector_item_offset",
+    "get_vector_item",
     "get_vector_offsets",
     "get_vector_item_bytes",
     "get_fields",
@@ -1135,6 +1208,7 @@ READS = [
     "iter_vector_fields",
     "get_strings",
     "get_string_vector_item",
+    "offset_size",
     "size",
     "version",
     "bytes",
@@ -1154,13 +1228,16 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     "get_vector_offset": tuples(POSITIONS, ITEMS),
     # The item, of the vector's count, which read() reads first
     "get_vector_item_offset": tuples(POSITIONS, ITEMS),
+    "get_vector_item": tuples(POSITIONS, ITEMS),
     "get_strings": tuples(POSITIONS),
     "get_string_vector_item": tuples(POSITIONS, ITEMS),
     "get_vector_offsets": tuples(POSITIONS),
     "get_vector_item_bytes": tuples(POSITIONS),
     "get_fields": tuples(POSITIONS),
     "get_vector_fields": tuples(POSITIONS),
-    "iter_vector_fields": tuples(POSITIONS),
+    # Whether the items are read by their index
+    "iter_vector_fields": tuples(POSITIONS, booleans()),
+    "offset_size": just(()),
     "size": just(()),
     "version": just(()),
     "bytes": just(()),
@@ -1173,17 +1250,28 @@ def read(
     method: str,
     args: tuple[Any, ...],
     description: Description,
+    item_offset_type: OffsetType | None = None,
 ) -> object:
-    if method in {"get_fields", "get_vector_fields"}:
+    if method == "get_fields":
         # A nested table's fields, for any offset type
         fields = fixed_fields_of(implementation, description)
-        return getattr(reader, method)(*args, fields)
+        return reader.get_fields(*args, fields)
+    if method == "get_vector_fields":
+        fields = item_fields_of(implementation, description, item_offset_type)
+        return reader.get_vector_fields(*args, fields)
     if method == "iter_vector_fields":
-        fields = fixed_fields_of(implementation, description)
+        position, by_index = args
+        fields = item_fields_of(implementation, description, item_offset_type)
         return _items_until_error(
-            reader.iter_vector_fields(*args, fields, lambda offset: ("read", offset))
+            reader.iter_vector_fields(
+                position, fields, lambda key: ("read", key), by_index=by_index
+            )
         )
-    if method in {"get_vector_item_offset", "get_string_vector_item"}:
+    if method in {
+        "get_vector_item_offset",
+        "get_vector_item",
+        "get_string_vector_item",
+    }:
         # The count that get_vector_length() returns, as the contract has it
         position, index = args
         count = reader.get_vector_length(position)
@@ -1261,6 +1349,12 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
         tuples(just(f"set_{kind}"), tuples(INDICES, field_values(code)))
         for kind, code in sorted(FORMATS.items())
     ]
+    counts = one_of(
+        just(description[0]),
+        integers(0, 4),
+        integers(5, 300),
+        integers(2**30, sys.maxsize),
+    )
     return one_of(
         *scalars,
         tuples(
@@ -1276,17 +1370,27 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
             tuples(INDICES, STRUCTS, one_of(integers(0, 4), POSITIONS), ALIGNMENTS),
         ),
         tuples(just("set_table"), tuples(INDICES, ALIGNMENTS)),
-        # Counts of more fields than _ZEROS holds the slots of, up to those
-        # whose slots no offset type addresses, which both reject before
-        # allocating them
-        tuples(
-            just("start_table"),
-            tuples(
-                one_of(integers(0, 4), integers(5, 300), integers(2**30, sys.maxsize))
-            ),
-        ),
+        # Counts of the description's fields, which set_fields() can then
+        # write, and of more fields than _ZEROS holds the slots of, up to
+        # those whose slots no offset type addresses, which both reject
+        # before allocating them
+        tuples(just("start_table"), tuples(counts)),
         # The parent that the last start_table() returned, as write() keeps it
         tuples(just("end_table"), just(())),
+        # A table of an offset type of its own, of any, and of what isn't one,
+        # which both reject, and its end, with what the start returned
+        tuples(
+            just("start_table_with_offset_type"),
+            tuples(
+                counts,
+                one_of(
+                    sampled_from(OFFSET_TYPES),
+                    sampled_from(OFFSET_TYPES),
+                    sampled_from(["uint64", "", None, 4, ["uint8"]]),
+                ),
+            ),
+        ),
+        tuples(just("end_table_with_offset_type"), just(())),
         # A view of the bytes that's released at once, one that's held, and the
         # release of those held, between which the bytes can't grow
         tuples(sampled_from(["bytes", "hold_view", "release_views"]), just(())),
@@ -1304,6 +1408,8 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
                 lists(tuples(values_of(description), FIELD_STRINGS), max_size=3),
                 # How far the items' len() is from their number
                 one_of(just(0), sampled_from([-1, 1])),
+                # The items' offset type, when they have one of their own
+                sampled_from([None, None, *OFFSET_TYPES]),
             ),
         ),
         tuples(just("set_string_vector"), tuples(INDICES, STRING_VECTOR_VALUES)),
@@ -1318,11 +1424,14 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
 @dataclass
 class WriterState:
     """What a writer's calls returned that later calls take back: the
-    parents that start_table() returned, and the vector that set_vector()
-    returned last, and the views of its bytes that the calls hold, until a
-    call releases them, or the test does"""
+    parents that start_table() and start_table_with_offset_type() returned,
+    each with the call that takes it back, the number of fields of the root
+    and of each table that was started and hasn't ended, the vector that
+    set_vector() returned last, and the views of its bytes that the calls
+    hold, until a call releases them, or the test does"""
 
-    parents: list[int] = field(default_factory=list)
+    fields: list[int]
+    parents: list[tuple[str, Any]] = field(default_factory=list)
     vector: int | None = None
     # Whether no field of the table has been written, so that set_fields()
     # may write its leading fields
@@ -1341,7 +1450,12 @@ def write(
     args: tuple[Any, ...],
     description: Description,
 ) -> object:
-    state = STATES.setdefault(id(writer), WriterState())
+    state = STATES[id(writer)]
+    of_offset_type = any(
+        end == "end_table_with_offset_type" for end, _ in state.parents
+    )
+    if method in {"bytes", "hold_view"} and of_offset_type:
+        return "a table of its own offset type hasn't ended"
     if method == "hold_view":
         view = memoryview(writer)
         state.views.append(view)
@@ -1353,15 +1467,31 @@ def write(
         return None
     if method == "set_fields" and not state.at_start:
         return "not the table's first call"
+    if method == "set_fields" and state.fields[-1] != description[0]:
+        # Outside the contract: the fast path writes the fields' slots over
+        # the table's, and the fallbacks differ in whose slots they keep
+        return "not fields of the table's number of fields"
     if method not in {"bytes", "hold_view", "release_views"}:
-        state.at_start = method == "start_table"
+        state.at_start = method in {"start_table", "start_table_with_offset_type"}
 
     if method == "start_table":
         parent = writer.start_table(*args)
-        state.parents.append(parent)
+        state.parents.append(("end_table", parent))
+        state.fields.append(args[0])
         return parent
-    if method == "end_table":
-        return writer.end_table(state.parents.pop() if state.parents else 0)
+    if method == "start_table_with_offset_type":
+        parent = writer.start_table_with_offset_type(*args)
+        state.parents.append(("end_table_with_offset_type", parent))
+        state.fields.append(args[0])
+        return parent
+    if method == "end_table" and not state.parents:
+        return writer.end_table(0)
+    if method in {"end_table", "end_table_with_offset_type"}:
+        # The table that was started last ends with the call of its start
+        if not state.parents or state.parents[-1][0] != method:
+            return "not the call that ends the table"
+        state.fields.pop()
+        return getattr(writer, method)(state.parents.pop()[1])
     if method == "set_vector":
         state.vector = writer.set_vector(*args)
         return state.vector
@@ -1374,8 +1504,8 @@ def write(
         fields = fixed_fields_of(implementation, description)
         return getattr(writer, method)(fields, values, string)
     if method == "set_vector_tables":
-        index, items, misreported = args
-        fields = fixed_fields_of(implementation, description)
+        index, items, misreported, item_offset_type = args
+        fields = item_fields_of(implementation, description, item_offset_type)
         has_string = description[2]
         # Each item's values as set_fields() takes them, and its string last
         tables = [

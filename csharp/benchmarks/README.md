@@ -22,6 +22,12 @@ lists of strings, which [its own](#lists-of-strings) describes, and
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items in a table
+  of `uint16` offsets, whose items and their nested tables have `uint8`
+  offsets, `workloads.tafla`'s `NarrowItemList`. Only tafla has offset
+  types, so its rows time the code that tafla-gen generates alone, with its
+  own A/A copy: serialize, deserialize, and the two reads of its items
+  below, through the generated views, which read each item within its end.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -41,7 +47,7 @@ reset, but their codecs write into new bytes, as their documentation's
 examples do, and this row times tafla-gen's alone, as the other languages'
 comparisons do.
 
-Seven more benchmarks time only tafla's reads of some of a table's fields,
+Nine more benchmarks time only tafla's reads of some of a table's fields,
 which time `TableReader`'s getters more closely than reading a whole
 workload, as tafla's other languages time their item reads. Each sums what it
 reads as doubles, rather than collecting values of its own. `TaflaReads.cs`
@@ -58,6 +64,10 @@ whose generated getter returns its span:
   last item**, which a reader can find without reading the others, from
   `Vector.GetInPlace()` or `GetStructArray()`'s bytes, and **sum every
   item**, in place, with `Vector.ItemsInPlace()` or from the structs' bytes.
+- **vector of 100 nested tables, narrow offsets**: the same two reads of its
+  items, by the generated views alone, from `Vector.Get()`'s bytes and with
+  `Vector.Items()`, since an item of another offset type than its vector's
+  table ends at its end.
 
 Three more benchmarks, the **nested writes**, come last, and time only
 tafla's ways of writing the nested tables of the documents and the vector,

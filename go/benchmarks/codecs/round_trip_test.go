@@ -51,6 +51,11 @@ func TestEveryCodecReadsBackWhatItWrote(t *testing.T) {
 				check(t, "vector of nested tables", list, codec.SerializeList, codec.DeserializeList, workloads.List.Same)
 			}
 
+			if codec, ok := codec.(codecs.NarrowListCodec); ok {
+				check(t, "vector of nested tables, narrow offsets", list,
+					codec.SerializeNarrowList, codec.DeserializeNarrowList, workloads.List.Same)
+			}
+
 			if codec, ok := codec.(codecs.StructsCodec); ok {
 				check(t, "array of structs", list, codec.SerializeStructs, codec.DeserializeStructs, workloads.List.Same)
 			}

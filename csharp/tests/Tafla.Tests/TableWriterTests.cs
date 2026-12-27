@@ -14,10 +14,10 @@ public class TableWriterTests
 {
     /// <summary>Tables of the offset types whose limits a test reaches: uint32's is 2 GiB</summary>
     private static readonly Gen<Table> ShortTables =
-        Strategy.TablesOf(Strategy.LayoutsOf(Gen.OneOf(OffsetType.UInt8, OffsetType.UInt16))).Select(Write.NestedInPlace);
+        Strategy.TablesOf(Strategy.LayoutsOf(Gen.OneOf(OffsetType.UInt8, OffsetType.UInt16))).Select(Write.NestedHeaderless);
 
     /// <summary>Tables of any layout, whose nested tables a writer writes in place</summary>
-    private static readonly Gen<Table> InPlaceTables = Strategy.Tables.Select(Write.NestedInPlace);
+    private static readonly Gen<Table> InPlaceTables = Strategy.Tables.Select(Write.NestedHeaderless);
 
     [Fact]
     public void ATableSizedAndWrittenFromAnyDescriptionHoldsTheBytesThatTableBuilderWrites() =>
@@ -527,7 +527,7 @@ public class TableWriterTests
 
             var fields = table.Fields.ToArray();
             fields[at % fields.Length] = replacements.Fields[with % replacements.Fields.Count];
-            var written = (table with { Fields = fields }).NestedInPlace();
+            var written = (table with { Fields = fields }).NestedHeaderless();
 
             var bytes = new byte[sized.Length + extra];
             bytes.AsSpan().Fill(fill);

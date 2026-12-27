@@ -255,21 +255,23 @@ auto try_read(Read read) -> std::optional<decltype(read())> {
 
 // The pieces of the descriptions
 
-/// A table nested with `set_table()` or in a vector, which has no header
-inline Nested item(std::vector<Field> fields) {
-    return {Source::builder, {Layout::headerless(OffsetType::uint32), std::nullopt, std::move(fields)}};
+/// A table nested with `set_table()` or in a vector, which has no header,
+/// and the offset type that its schema declares
+inline Nested item(std::vector<Field> fields, OffsetType offset_type = OffsetType::uint32) {
+    return {Source::builder, {Layout::headerless(offset_type), std::nullopt, std::move(fields)}};
 }
 
 inline Field nested(std::vector<Field> fields) {
     return {TableField{item(std::move(fields)), std::nullopt}};
 }
 
-/// A vector of the tables that `describe` describes each of `items` as
+/// A vector of the tables that `describe` describes each of `items` as, of
+/// `offset_type` offsets
 template <class Range, class Describe>
-Field vector_field(const Range& items, Describe describe) {
+Field vector_field(const Range& items, Describe describe, OffsetType offset_type = OffsetType::uint32) {
     VectorField vector;
     for (const auto& value : items) {
-        vector.items.push_back(item(describe(value)));
+        vector.items.push_back(item(describe(value), offset_type));
     }
     return {std::move(vector)};
 }

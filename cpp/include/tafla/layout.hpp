@@ -102,7 +102,8 @@ constexpr Offset padding(Offset offset, Alignment alignment) noexcept {
 /// A format creates its layout once, as a constant, and passes it to both the
 /// `TableBuilder` or `TableSizer` that writes the table and the `TableReader`
 /// that reads it, so that the two can't disagree. The default layout has the
-/// offset type `uint32` and no header slots, which nested tables have.
+/// offset type `uint32` and no header slots, which a nested table has unless
+/// it's given an offset type of its own.
 ///
 /// `Versioned` says whether the header holds a version, so that the compiler
 /// offers the layout's `version()` and `TableReader::version()` only where

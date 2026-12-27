@@ -36,6 +36,7 @@ set(TAFLA_TESTS
     format_test
     layout_test
     macros_test
+    nested_offset_types_test
     nesting_test
     presence_test
     round_trip_test

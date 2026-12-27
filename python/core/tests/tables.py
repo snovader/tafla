@@ -358,9 +358,11 @@ def write_table(
 ) -> memoryview[int]:
     """Writes a table with a ``TableWriter`` as its description sets it out.
     The writer writes the tables nested in it in place, so they must have no
-    header and its offset type, as ``nested_in_place()`` makes them. ``wrap``
-    returns what the fields are written through instead of the writer, which
-    can change the calls."""
+    header, as ``nested_in_place()`` makes them. One of another offset type
+    than its parent's is written between
+    ``start_table_with_offset_type()`` and ``end_table_with_offset_type()``.
+    ``wrap`` returns what the fields are written through instead of the
+    writer, which can change the calls."""
     layout = table["layout"]
     sized, offset_type = layout["sized"], layout["offsetType"]
     fields = len(table["fields"])
@@ -372,23 +374,27 @@ def write_table(
 
     target = writer if wrap is None else wrap(writer)
     for index, field in enumerate(table["fields"]):
-        write_field(target, index, field)
+        write_field(target, index, field, offset_type)
 
     return writer.bytes()
 
 
-def write_field(writer: TableWriter, index: int, field: Description) -> None:
+def write_field(
+    writer: TableWriter, index: int, field: Description, offset_type: OffsetType
+) -> None:
+    """Writes field ``index`` of a table of ``offset_type``, which the tables
+    nested in the field are compared with"""
     kind = field["type"]
 
     if kind == "absent":
         writer.set_absent(index)
     elif kind == "table":
         writer.set_table(index, alignment_of(field))
-        _write_nested(writer, field["table"])
+        _write_nested(writer, field["table"], offset_type)
     elif kind == "vector":
         vector = writer.set_vector(index, len(field["items"]))
         for item, nested in enumerate(field["items"]):
-            _write_nested(writer, nested["table"])
+            _write_nested(writer, nested["table"], offset_type)
             writer.set_item_end(vector, item)
     elif kind == "struct":
         scalars = field["fields"]
@@ -414,20 +420,36 @@ def write_field(writer: TableWriter, index: int, field: Description) -> None:
         getattr(writer, f"set_{kind}")(index, from_json(kind, field["value"]))
 
 
-def _write_nested(writer: TableWriter, table: Description) -> None:
-    parent = writer.start_table(len(table["fields"]))
-    for index, field in enumerate(table["fields"]):
-        write_field(writer, index, field)
-    writer.end_table(parent)
-
-
-def nested_in_place(table: Description) -> Description:
-    """Returns a table's description with every table nested in it made one
-    that a ``TableWriter`` writes in place: from its builder, without a header,
-    and with the root's offset type"""
+def _write_nested(
+    writer: TableWriter, table: Description, parent_offset_type: OffsetType
+) -> None:
+    """Writes a nested table in place, with its own offset type"""
     offset_type = table["layout"]["offsetType"]
+    fields = table["fields"]
+
+    if offset_type == parent_offset_type:
+        parent = writer.start_table(len(fields))
+        for index, field in enumerate(fields):
+            write_field(writer, index, field, offset_type)
+        writer.end_table(parent)
+    else:
+        state = writer.start_table_with_offset_type(len(fields), offset_type)
+        for index, field in enumerate(fields):
+            write_field(writer, index, field, offset_type)
+        writer.end_table_with_offset_type(state)
+
+
+def nested_in_place(
+    table: Description, *, root_offset_type: bool = False
+) -> Description:
+    """Returns a table's description with every table nested in it made one
+    that a ``TableWriter`` writes in place: from its builder and without a
+    header. Each keeps its own offset type, or takes the root's with
+    ``root_offset_type``, as tables that a ``FixedFields`` describes must."""
+    root = table["layout"]["offsetType"]
 
     def in_place(nested: Description) -> Description:
+        offset_type = root if root_offset_type else nested["layout"]["offsetType"]
         layout = {"sized": False, "versioned": False, "offsetType": offset_type}
         table = {"layout": layout, "fields": [field(each) for each in nested["fields"]]}
         if "missing" in nested:

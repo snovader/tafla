@@ -11,11 +11,17 @@ import {
 } from 'tafla';
 import { SUITE } from './cases.ts';
 import { readCheckedIn, testCases, testCheckedIn, thrownBy, validCaseNamed } from './checked-in.ts';
-import { fromJsonNumber, type Suite } from './description.ts';
+import { fromJsonNumber, type Suite, type TableDescription } from './description.ts';
 import { writeSuite, SUITE_DIRECTORY } from './files.ts';
 import { performRead } from './reads.ts';
 import { buildTo } from './rejections.ts';
-import { buildTable, readTable, DescriptionReader } from './tables.ts';
+import {
+    buildTable,
+    readTable,
+    writeTable,
+    writeTableForward,
+    DescriptionReader
+} from './tables.ts';
 
 // The checked-in suite, which the other implementations of tafla load too
 const files = await readCheckedIn(SUITE_DIRECTORY, 'cases.json', [
@@ -30,6 +36,46 @@ describe('the checked-in suite (run `yarn conformance:generate` to update it)', 
 });
 
 testCases('cases', suite, files);
+
+/**
+ * Whether every table nested in `table` has no header, so that a
+ * `TableWriter` writes it between `startTable()` and its end, with its own
+ * offset type where that differs from its parent's
+ */
+function nestsWithoutHeaders({ fields }: TableDescription): boolean {
+    const headerless = (nested: TableDescription): boolean =>
+        !nested.layout.sized && !nested.layout.versioned && nestsWithoutHeaders(nested);
+
+    return fields.every(
+        field =>
+            (field.type !== 'table' || headerless(field.table)) &&
+            (field.type !== 'vector' || field.items.every(item => headerless(item.table)))
+    );
+}
+
+describe('valid cases whose nested tables have no header', () => {
+    const cases = suite.valid.filter(({ table }) => nestsWithoutHeaders(table));
+
+    it('should include the cases of nested tables of other offset types', () => {
+        expect(cases.map(({ name }) => name)).toEqual(
+            expect.arrayContaining([
+                'mixed-width-readings',
+                'wide-items-in-narrow-table',
+                'nested-table-widths'
+            ])
+        );
+    });
+
+    it.each(cases)(
+        'should write $name byte for byte with a sizer and its writer, and forward, each nested table with its offset type',
+        ({ file, table }) => {
+            const bytes = files.bytesOf(file);
+
+            expect(writeTable(table)).toStrictEqual(bytes);
+            expect(writeTableForward(table, new Uint8Array(bytes.length))).toStrictEqual(bytes);
+        }
+    );
+});
 
 describe('equivalent cases', () => {
     it.each(suite.equivalent)('should read $name as $case', ({ file, case: name }) => {

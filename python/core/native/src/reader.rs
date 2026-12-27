@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -477,6 +479,14 @@ impl TableReader {
         reader.fields_at(py, fixed.plan(shape.size())?, 0)
     }
 
+    /// The offset size of the layout: the width in bytes of the table's
+    /// offsets, counts and item ends, which a view of a vector compares with
+    /// its items' to tell whether they're read in place
+    #[pyo3(name = "offset_size")]
+    const fn py_offset_size(&self) -> usize {
+        self.offset_size()
+    }
+
     fn bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         self.view(py).cloned()
     }
@@ -723,6 +733,30 @@ impl TableReader {
         Ok(self.offset_of(item))
     }
 
+    /// Returns the bytes of item ``index`` of the vector at ``position``,
+    /// from the item's start to its end, as a view of the buffer, for a
+    /// vector whose ``count`` ``get_vector_length()`` returned. The item is
+    /// a table of its own, which a reader of its own layout reads at
+    /// position 0, and can't read past the item's end: an item of another
+    /// offset type than this table's is read so.
+    /// ``get_vector_item_offset()`` returns the item's position instead, to
+    /// read it with this reader.
+    ///
+    /// Raises ``IndexError`` if ``index`` isn't below ``count``, and
+    /// ``DecodeError`` if the item's ends don't lie within the buffer, or the
+    /// item doesn't.
+    fn get_vector_item<'py>(
+        &self,
+        py: Python<'py>,
+        position: usize,
+        count: usize,
+        index: ItemIndex,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let item = self.item(py, position, count, index.0)?;
+        let start = self.offset_of(item);
+        self.slice(py, start, start + item.len())
+    }
+
     /// Returns the position of every item of the vector at ``position``,
     /// as 64-bit unsigned integers, since the buffer may be longer than
     /// 4 GiB, as a memory map of many tables is.
@@ -760,6 +794,10 @@ impl TableReader {
     /// Raises ``DecodeError`` if the vector's count or an item's ends don't
     /// lie within the buffer, as ``get_vector_offsets()`` does.
     ///
+    /// Items whose ``fields`` has a layout are tables of its offset type.
+    /// Where that isn't this table's, each item is read up to its own end,
+    /// rather than up to the buffer's.
+    ///
     /// Generated code calls it to read every field of every item at once.
     fn get_vector_fields<'py>(
         &self,
@@ -767,6 +805,12 @@ impl TableReader {
         position: usize,
         fields: &Bound<'_, FixedFields>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
+        let fixed = fields.get();
+        let size = fixed.item_offset_type(self.shape.offset_type)?.size();
+        if size != self.offset_size() {
+            return self.bounded_vector_fields(py, position, fixed.plan(size)?);
+        }
+
         // Every item's position first, as get_vector_offsets() reads them
         let offsets = self
             .core()
@@ -795,7 +839,11 @@ impl TableReader {
     /// ``position``, a table whose fields ``fields`` describes whole: each
     /// item's as ``get_fields()`` returns them, or, for an item whose offsets
     /// aren't those that its writer writes, what ``read`` returns for the
-    /// item's position, which the item's getters read.
+    /// item's position, which the item's getters read. With ``by_index``,
+    /// ``read`` takes the item's index in the vector instead, from which a
+    /// view of the vector finds both of an item's ends, as it must for an
+    /// item of another offset type than this table's, which is read up to
+    /// its end. Items whose ``fields`` has a layout are of its offset type.
     ///
     /// It reads each item's end when it reaches the item, after the end of
     /// the item before it, so it raises ``DecodeError`` for an item that
@@ -807,17 +855,25 @@ impl TableReader {
     ///
     /// Generated code calls it to iterate over the values of a vector's
     /// items, without reading them all at once.
+    #[pyo3(signature = (position, fields, read, *, by_index = false))]
     fn iter_vector_fields(
         slf: &Bound<'_, Self>,
         position: usize,
         fields: &Bound<'_, FixedFields>,
         read: Bound<'_, PyAny>,
+        by_index: bool,
     ) -> PyResult<VectorFields> {
         let reader = slf.get();
         let count = reader.get_vector_length(slf.py(), position)?;
-        fields.get().plan(reader.offset_size())?;
+        let item_size = fields
+            .get()
+            .item_offset_type(reader.shape.offset_type)?
+            .size();
+        fields.get().plan(item_size)?;
 
         Ok(VectorFields {
+            item_size,
+            by_index,
             reader: slf.clone().unbind(),
             fields: fields.clone().unbind(),
             read: read.unbind(),
@@ -918,74 +974,45 @@ impl TableReader {
         plan: &Plan,
         position: usize,
     ) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let Some(start) = position.checked_add(plan.header) else {
-            return Ok(None);
-        };
-        let Some(Checked { string: text }) = self.check_fields(py, plan, start) else {
-            return Ok(None);
-        };
-
-        // The tuple is created first, since creating it may run the garbage
-        // collector, and with it Python code, and the values create no
-        // objects that it tracks
-        let count = plan.values.len() + usize::from(text.is_some());
-        let tuple =
-            unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyTuple_New(count.cast_signed()))? };
-        for (index, &(at, kind)) in plan.values.iter().enumerate() {
-            // Within the fields, which check_fields() found within the bytes
-            let fields = &self.bytes_slice()[start..start + plan.len];
-            let value = values::read(py, kind, &fields[at..at + kind.size()])?;
-            tuple_set(&tuple, index, value)?;
-        }
-        if let Some(text) = text {
-            tuple_set(&tuple, plan.values.len(), text)?;
-        }
-
-        Ok(Some(unsafe { tuple.cast_into_unchecked() }))
+        fields_within(py, plan, position, self.bytes_slice())
     }
 
-    /// Checks that the fields of `plan` lie within the bytes at `start`,
-    /// with the offsets that the writer writes, and decodes their string.
-    /// Returns `None` otherwise.
-    fn check_fields<'py>(
+    /// The positions that a vector item's bytes lie between
+    fn item_range(&self, item: &[u8]) -> Range<usize> {
+        let start = self.offset_of(item);
+        start..start + item.len()
+    }
+
+    /// `get_vector_fields()` for items of another offset type than the
+    /// table's, of `plan`, each read up to its end
+    fn bounded_vector_fields<'py>(
         &self,
         py: Python<'py>,
+        position: usize,
         plan: &Plan,
-        start: usize,
-    ) -> Option<Checked<'py>> {
-        let bytes = self.bytes_slice();
-        let size = plan.size;
-        let end = start.checked_add(plan.len)?;
-        let fields = bytes.get(start..end)?;
+    ) -> PyResult<Option<Bound<'py, PyList>>> {
+        // Every item's range first, as get_vector_offsets() reads them
+        let ranges = self
+            .core()
+            .get_vector(position)
+            .and_then(|vector| {
+                vector
+                    .into_iter()
+                    .map(|item| item.map(|item| self.item_range(item)))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|error| core_error(py, &error))?;
 
-        for &(at, offset) in &plan.slots {
-            if read_slot(&fields[at..], size) != offset {
-                return None;
+        let mut items = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let item = &self.bytes_slice()[..range.end];
+            match fields_within(py, plan, range.start, item)? {
+                Some(values) => items.push(values),
+                None => return Ok(None),
             }
         }
 
-        let Some(at) = plan.string_length else {
-            return Some(Checked { string: None });
-        };
-        let length = read_slot(&fields[at..], size);
-        let text = bytes.get(end..end.checked_add(length)?)?;
-        let string = unsafe {
-            ffi::PyUnicode_DecodeUTF8(
-                text.as_ptr().cast(),
-                text.len().cast_signed(),
-                c"strict".as_ptr(),
-            )
-        };
-        if string.is_null() {
-            // Invalid UTF-8, which the getter raises for
-            drop(PyErr::take(py));
-            return None;
-        }
-
-        let string = unsafe { Bound::from_owned_ptr(py, string) };
-        Some(Checked {
-            string: Some(string),
-        })
+        Ok(Some(PyList::new(py, items)?))
     }
 
     /// Writes the position of each item of the vector at `at` into `slots`,
@@ -1005,6 +1032,84 @@ impl TableReader {
     }
 }
 
+/// The values of the fields of `plan`, of the table at `position` in `bytes`,
+/// which end where the table's reads must, as `get_fields()` returns them, or
+/// `None`
+#[inline]
+fn fields_within<'py>(
+    py: Python<'py>,
+    plan: &Plan,
+    position: usize,
+    bytes: &[u8],
+) -> PyResult<Option<Bound<'py, PyTuple>>> {
+    let Some(start) = position.checked_add(plan.header) else {
+        return Ok(None);
+    };
+    let Some(Checked { string: text }) = check_fields(py, plan, start, bytes) else {
+        return Ok(None);
+    };
+
+    // The tuple is created first, since creating it may run the garbage
+    // collector, and with it Python code, and the values create no
+    // objects that it tracks
+    let count = plan.values.len() + usize::from(text.is_some());
+    let tuple = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyTuple_New(count.cast_signed()))? };
+    for (index, &(at, kind)) in plan.values.iter().enumerate() {
+        // Within the fields, which check_fields() found within the bytes
+        let fields = &bytes[start..start + plan.len];
+        let value = values::read(py, kind, &fields[at..at + kind.size()])?;
+        tuple_set(&tuple, index, value)?;
+    }
+    if let Some(text) = text {
+        tuple_set(&tuple, plan.values.len(), text)?;
+    }
+
+    Ok(Some(unsafe { tuple.cast_into_unchecked() }))
+}
+
+/// Checks that the fields of `plan` lie within `bytes` at `start`, with the
+/// offsets that the writer writes, and decodes their string. Returns `None`
+/// otherwise.
+fn check_fields<'py>(
+    py: Python<'py>,
+    plan: &Plan,
+    start: usize,
+    bytes: &[u8],
+) -> Option<Checked<'py>> {
+    let size = plan.size;
+    let end = start.checked_add(plan.len)?;
+    let fields = bytes.get(start..end)?;
+
+    for &(at, offset) in &plan.slots {
+        if read_slot(&fields[at..], size) != offset {
+            return None;
+        }
+    }
+
+    let Some(at) = plan.string_length else {
+        return Some(Checked { string: None });
+    };
+    let length = read_slot(&fields[at..], size);
+    let text = bytes.get(end..end.checked_add(length)?)?;
+    let string = unsafe {
+        ffi::PyUnicode_DecodeUTF8(
+            text.as_ptr().cast(),
+            text.len().cast_signed(),
+            c"strict".as_ptr(),
+        )
+    };
+    if string.is_null() {
+        // Invalid UTF-8, which the getter raises for
+        drop(PyErr::take(py));
+        return None;
+    }
+
+    let string = unsafe { Bound::from_owned_ptr(py, string) };
+    Some(Checked {
+        string: Some(string),
+    })
+}
+
 /// An iterator over the values of a vector's items, which
 /// ``TableReader.iter_vector_fields()`` returns. It's for one thread at a
 /// time: in free-threaded Python, a call while another thread's call to it
@@ -1013,8 +1118,13 @@ impl TableReader {
 pub struct VectorFields {
     reader: Py<TableReader>,
     fields: Py<FixedFields>,
-    /// What reads an item that `get_fields()` can't, from its position
+    /// The offset size of the items, which are read up to their ends when
+    /// it isn't the reader's
+    item_size: usize,
+    /// What reads an item that `get_fields()` can't, from its index in the
+    /// vector when `by_index`, and otherwise from its position
     read: Py<PyAny>,
+    by_index: bool,
     /// The vector's position, and its count, whose ends lie within the bytes
     position: usize,
     count: usize,
@@ -1066,11 +1176,25 @@ impl VectorFields {
         self.start = end;
 
         let offset = self.position + start;
-        let plan = self.fields.get().plan(size)?;
-        match reader.fields_at(py, plan, offset)? {
-            Some(values) => Ok(values.into_any()),
-            None => self.read.bind(py).call1((offset,)),
+        let plan = self.fields.get().plan(self.item_size)?;
+        // An item of another offset type is read up to its end, which lies
+        // within the bytes
+        let bytes = reader.bytes_slice();
+        let bytes = if self.item_size == size {
+            bytes
+        } else {
+            &bytes[..self.position + end]
+        };
+        if let Some(values) = fields_within(py, plan, offset, bytes)? {
+            return Ok(values.into_any());
         }
+
+        let key = if self.by_index {
+            self.index - 1
+        } else {
+            offset
+        };
+        self.read.bind(py).call1((key,))
     }
 }
 

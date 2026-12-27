@@ -108,6 +108,38 @@ public class ExampleTests
     }
 
     [Fact]
+    public void StartsANestedTableWithAnOffsetTypeOfItsOwnAsTheReadmeShows()
+    {
+        var city = new TableSizer(1, new TableLayout { OffsetType = OffsetType.UInt8 });
+        city.AddString("Stockholm");
+
+        var sizer = new TableSizer(2, Layout);
+        sizer.AddFloat64();
+        sizer.AddTable(1);
+        sizer.AddTableBytes(1, city.GetByteLength()); // throws past 255 bytes
+
+        var writer = sizer.CreateWriter();
+        writer.SetFloat64(0, 59.3293);
+        writer.SetTable(1, 1);
+        var parent = writer.StartTable(1, OffsetType.UInt8);
+        writer.SetString(0, "Stockholm");
+        writer.EndTable(parent);
+        byte[] written = writer.Bytes;
+
+        var nested = new TableBuilder(1, new TableLayout { OffsetType = OffsetType.UInt8 });
+        nested.SetString("Stockholm");
+        var builder = new TableBuilder(2, Layout);
+        builder.SetFloat64(59.3293);
+        builder.SetTable(nested);
+
+        Assert.Equal(builder.ToArray(), written);
+
+        var reader = new TableReader(written, Layout);
+        var table = new TableReader(written.AsSpan(reader.RootOffset(1)), new TableLayout { OffsetType = OffsetType.UInt8 });
+        Assert.Equal("Stockholm", table.GetString(table.RootOffset(0)));
+    }
+
+    [Fact]
     public void WritesATableIntoABufferWriterAsTheReadmeShows()
     {
         string timeZone = "Europe/Stockholm";

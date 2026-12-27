@@ -78,6 +78,26 @@ public struct Vector: ~Escapable {
         return bytes.extracting(unchecked: Range(uncheckedBounds: (start, bytes.byteCount)))
     }
 
+    /// Returns the bytes of item `index`, a table without a header whose
+    /// offset type is `offsetType`: those of ``itemInPlace(at:)`` when that's
+    /// the vector's own offset type, and otherwise those of ``item(at:)``,
+    /// which end where the item does, so that a table with another offset
+    /// type than the vector's table is never read past its end. It's for a
+    /// table that vectors of different offset types hold, as generated code
+    /// reads one, where both are constants and the choice folds away.
+    /// `index` must be one of ``indices``, as for ``item(at:)``.
+    ///
+    /// Throws as ``item(at:)`` does.
+    @inlinable
+    @inline(__always)
+    @_lifetime(copy self)
+    public func item(at index: Int, offsetType: OffsetType) throws(DecodeError) -> RawSpan {
+        if offsetType == self.offsetType {
+            return try itemInPlace(at: index)
+        }
+        return try item(at: index)
+    }
+
     /// Where item `index` starts and ends in the bytes, which it lies within:
     /// its start is at most its end, which is at most the bytes' length
     @inlinable

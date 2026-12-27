@@ -100,6 +100,64 @@ public class RoundTripTests
         }
     }
 
+    /// <summary>
+    /// The vector in narrow offset types, which tafla-gen's code alone writes: a table of uint16
+    /// offsets, whose items and their pairs have uint8 offsets, of the bytes that builders of those
+    /// layouts write, shorter than the vector's in uint32 offsets
+    /// </summary>
+    [Fact]
+    public void TaflaGenReadsBackTheVectorOfNarrowOffsetsAndWritesTheBuildersBytes()
+    {
+        var list = Workloads.NewList(Workloads.ListItems);
+        TaflaGenNarrowCodec generated = default;
+        var bytes = generated.SerializeList(list);
+
+        Assert.True(generated.DeserializeList(bytes).Same(list));
+        Assert.Equal(Bits(TaflaReads.LastTable.Expected(list)), Bits(TaflaGenReads.NarrowLastTable.Read(bytes)));
+        Assert.Equal(Bits(TaflaReads.EveryTable.Expected(list)), Bits(TaflaGenReads.NarrowEveryTable.Read(bytes)));
+
+        var narrow = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var items = new NestedTable[list.Items.Length];
+        for (var index = 0; index < items.Length; index++)
+        {
+            var pair = new TableBuilder(2, narrow);
+            pair.SetFloat32(list.Items[index].First);
+            pair.SetFloat32(list.Items[index].Second);
+            var item = new TableBuilder(2, narrow);
+            item.SetFloat32(list.Items[index].Value);
+            item.SetTable(pair);
+            items[index] = item;
+        }
+
+        var builder = new TableBuilder(1, new TableLayout { OffsetType = OffsetType.UInt16 });
+        builder.SetVector(items);
+
+        Assert.Equal(builder.ToArray(), bytes);
+        Assert.True(bytes.Length < default(TaflaGenCodec).SerializeList(list).Length);
+    }
+
+    [Fact]
+    public void TheVectorOfNarrowOffsetsFollowsTheVectorInEachGroup()
+    {
+        var names = Comparison.All().Select(benchmark => (benchmark.Group, benchmark.Name)).ToList();
+
+        foreach (var (group, operations) in new[]
+        {
+            (Comparison.Codecs, new[] { "serialize", "deserialize" }),
+            (Comparison.Reads, ["read the last item", "sum every item"]),
+        })
+        {
+            var last = names.IndexOf((group, $"vector of 100 nested tables: {operations[^1]}"));
+            Assert.Equal(
+                operations.Select(operation => (group, $"vector of 100 nested tables, narrow offsets: {operation}")),
+                names.Skip(last + 1).Take(operations.Length)
+            );
+        }
+
+        var rows = Comparison.All().Where(benchmark => benchmark.Name.StartsWith("vector of 100 nested tables, narrow offsets", StringComparison.Ordinal));
+        Assert.All(rows, row => Assert.Equal(["tafla-gen", "tafla-gen A/A"], row.Variants.Select(variant => variant.Name)));
+    }
+
     [Fact]
     public void TaflaGenWritesIntoReusedBytes()
     {

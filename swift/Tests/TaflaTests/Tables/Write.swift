@@ -3,7 +3,18 @@ import Tafla
 // Sizes and writes tables as their descriptions set them out, with
 // TableSizer and TableWriter, which write the tables nested in them in place,
 // as the code that tafla-gen generates does: structs scalar by scalar, after
-// their setStruct(_:) and setStructArray(_:count:alignment:).
+// their setStruct(_:) and setStructArray(_:count:alignment:), and each nested
+// table in the offset type of its own layout.
+
+/// How the tests' sizer and writer start a nested table
+enum TableStart {
+    /// With startTable(fields:) where it has its parent's offset type, and
+    /// with startTable(fields:offsetType:) where it has another
+    case byParent
+    /// With startTable(fields:offsetType:), as generated code starts a table
+    /// that tables of several offset types hold, in each of them
+    case byOffsetType
+}
 
 extension Table {
     /// A sizer of the table's layout, version and number of fields, with no
@@ -13,10 +24,10 @@ extension Table {
     }
 
     /// A sizer of the table with every field added
-    func sized() throws(BuildError) -> TableSizer {
+    func sized(starting start: TableStart = .byParent) throws(BuildError) -> TableSizer {
         var sizer = try sizer()
         for field in fields {
-            sizer.add(field)
+            sizer.add(field, in: layout.offsetType, starting: start)
         }
 
         return sizer
@@ -24,34 +35,51 @@ extension Table {
 
     /// Sizes the table, and writes the fields of `written`, or its own, into
     /// the bytes that it sized. The tables nested in them are written in
-    /// place, so they must have no header and the root's offset type, as
-    /// `nestedInPlace()` makes them.
-    func write(as written: Table? = nil) throws(BuildError) -> [UInt8] {
+    /// place, each in its own offset type, so they must have no header, as
+    /// `nestsInPlace` tells and `nestedInPlace()` makes them.
+    func write(as written: Table? = nil, starting start: TableStart = .byParent) throws(BuildError) -> [UInt8] {
         let fields = (written ?? self).fields
+        let offsetType = layout.offsetType
 
-        return try sized().bytes { writer in
+        return try sized(starting: start).bytes { writer in
             for (index, field) in fields.enumerated() {
-                writer.set(index, field)
+                writer.set(index, field, in: offsetType, starting: start)
             }
         }
     }
 
     /// The table with every table nested in it made one that a `TableWriter`
-    /// writes in place: from its builder, without a header, and with the
-    /// root's offset type
+    /// writes in place: from its builder and without a header. Each keeps
+    /// its own offset type.
     func nestedInPlace() -> Table {
-        let layout = headerless(layout.offsetType)
-        return Table(
-            layout: self.layout, version: version, fields: fields.map { $0.nestedInPlace(layout) }, missing: missing)
+        Table(layout: layout, version: version, fields: fields.map { $0.nestedInPlace() }, missing: missing)
+    }
+
+    /// Whether no table nested in the table, at any depth, has a header, so
+    /// that a `TableWriter` writes them in place
+    var nestsInPlace: Bool {
+        fields.allSatisfy { field in
+            switch field {
+            case .table(let nested, _): nested.table.isInPlace
+            case .vector(let items): items.allSatisfy(\.table.isInPlace)
+            default: true
+            }
+        }
+    }
+
+    /// Whether the table has no header, and neither has any nested in it
+    private var isInPlace: Bool {
+        layout == headerless(layout.offsetType) && nestsInPlace
     }
 }
 
 extension Field {
     /// The field with the tables nested in it made ones that a `TableWriter`
-    /// writes in place, in `layout`
-    func nestedInPlace(_ layout: TableLayout) -> Field {
+    /// writes in place, each in its own offset type
+    func nestedInPlace() -> Field {
         func inPlace(_ nested: Nested) -> Nested {
-            let fields = nested.table.fields.map { $0.nestedInPlace(layout) }
+            let layout = headerless(nested.table.layout.offsetType)
+            let fields = nested.table.fields.map { $0.nestedInPlace() }
             return Nested(from: .builder, table: Table(layout: layout, fields: fields, missing: nested.table.missing))
         }
 
@@ -74,8 +102,8 @@ extension Field {
 }
 
 extension TableSizer {
-    /// Adds a field, with what decides its length
-    mutating func add(_ field: Field) {
+    /// Adds a field of a table of `offsetType`, with what decides its length
+    mutating func add(_ field: Field, in offsetType: OffsetType, starting start: TableStart = .byParent) {
         switch field {
         // An absent field takes no bytes but its offset
         case .absent: break
@@ -108,29 +136,40 @@ extension TableSizer {
             addStructArray(count: items.count, size: structSize(types), alignment: structAlignment(types))
         case .table(let nested, _):
             addTable(alignment: field.tableAlignment)
-            add(nested: nested.table)
+            add(nested: nested.table, in: offsetType, starting: start)
         case .vector(let items):
             addVector(count: items.count)
             for item in items {
-                add(nested: item.table)
+                add(nested: item.table, in: offsetType, starting: start)
             }
         case .stringVector(let utf8): addStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }
 
-    /// Adds the fields of a nested table or vector item
-    mutating func add(nested table: Table) {
-        let parent = startTable(fields: table.fields.count)
-        for field in table.fields {
-            add(field)
+    /// Adds the fields of a nested table or vector item of a table of
+    /// `offsetType`, in its own offset type
+    mutating func add(nested table: Table, in offsetType: OffsetType, starting start: TableStart = .byParent) {
+        let own = table.layout.offsetType
+
+        if start == .byParent && own == offsetType {
+            let parent = startTable(fields: table.fields.count)
+            for field in table.fields {
+                add(field, in: own, starting: start)
+            }
+            endTable(parent)
+        } else {
+            let parent = startTable(fields: table.fields.count, offsetType: own)
+            for field in table.fields {
+                add(field, in: own, starting: start)
+            }
+            endTable(parent)
         }
-        endTable(parent)
     }
 }
 
 extension TableWriter {
-    /// Writes a field as field `index` of the writer's table
-    mutating func set(_ index: Int, _ field: Field) {
+    /// Writes a field as field `index` of the writer's table, of `offsetType`
+    mutating func set(_ index: Int, _ field: Field, in offsetType: OffsetType, starting start: TableStart = .byParent) {
         switch field {
         case .absent: setAbsent(index)
         case .int8(let value): setInt8(index, value)
@@ -168,24 +207,35 @@ extension TableWriter {
             }
         case .table(let nested, _):
             setTable(index, alignment: field.tableAlignment)
-            write(nested: nested.table)
+            write(nested: nested.table, in: offsetType, starting: start)
         case .vector(let items):
             let vector = setVector(index, count: items.count)
             for (item, nested) in items.enumerated() {
-                write(nested: nested.table)
+                write(nested: nested.table, in: offsetType, starting: start)
                 setItemEnd(vector, item: item)
             }
         case .stringVector(let utf8): setStringVector(index, utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }
 
-    /// Writes the fields of a nested table or vector item
-    mutating func write(nested table: Table) {
-        let parent = startTable(fields: table.fields.count)
-        for (index, field) in table.fields.enumerated() {
-            set(index, field)
+    /// Writes the fields of a nested table or vector item of a table of
+    /// `offsetType`, in its own offset type, as the sizer added them
+    mutating func write(nested table: Table, in offsetType: OffsetType, starting start: TableStart = .byParent) {
+        let own = table.layout.offsetType
+
+        if start == .byParent && own == offsetType {
+            let parent = startTable(fields: table.fields.count)
+            for (index, field) in table.fields.enumerated() {
+                set(index, field, in: own, starting: start)
+            }
+            endTable(parent)
+        } else {
+            let parent = startTable(fields: table.fields.count, offsetType: own)
+            for (index, field) in table.fields.enumerated() {
+                set(index, field, in: own, starting: start)
+            }
+            endTable(parent)
         }
-        endTable(parent)
     }
 
     /// Writes a struct's scalars where the writer is, one after another,

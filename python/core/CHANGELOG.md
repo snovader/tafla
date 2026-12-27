@@ -14,6 +14,46 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables of an offset type of their own, written in place and read
+  within their bytes, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes, natively too:
+  - `TableWriter.start_table_with_offset_type(fields, offset_type)` and
+    `end_table_with_offset_type(parent)` start and end a nested table or
+    vector item of another offset type than its parent's, in place of
+    `start_table()` and `end_table()`. The table's offsets, counts and item
+    ends are of `offset_type`, and its offset in its parent, or its end in
+    the vector, of its parent's. The first returns what the second takes
+    back, and raises `ValueError` for what isn't an offset type, as
+    `TableLayout` does. The writer has no sizer, so a setter raises
+    `BuildError` for an offset, count or item end that doesn't fit the
+    table's offset type, and `end_table_with_offset_type()` for a last field
+    that makes the table longer than it addresses. The error's `length` is
+    that table's, counted from its own start, with its `offset_type`, rather
+    than the message's length. `bytes()` follows the end of every such
+    table.
+  - `TableBuilder.set_table()` and `set_vector()` write a builder of another
+    offset type than its parent's in place, between those calls, rather
+    than into bytes of its own that they copy. The bytes are the same.
+  - `TableReader.get_vector_item(position, count, index)` returns the bytes
+    of a vector's item, from its start to its end, which a `TableReader` of
+    the item's own layout reads, so that no read of an item of another
+    offset type passes the item's end. `TableReader.offset_size()` returns
+    the width of the reader's offsets, which a view of a vector compares
+    with its items'.
+  - `FixedFields` takes the `layout` of a vector's items, without a header,
+    when their offset type is their own. `TableWriter.set_vector_tables()`
+    then writes each item with that offset type and checks its length
+    against it, and `TableReader.get_vector_fields()` and
+    `iter_vector_fields()` read each item up to its end. With
+    `by_index=True`, `iter_vector_fields()` passes the index of an item
+    that its getters must read, rather than the item's position, from which
+    a view finds both of its ends.
+  - `TableWriter.write_array_table()`, which has no offset type to take,
+    still writes only a table of its parent's: the code that tafla-gen
+    generates writes a table that ends in arrays of numbers and has
+    another offset type than a parent's field by field, between
+    `start_table_with_offset_type()` and `end_table_with_offset_type()`.
 - `TableBuilder.set_absent()` and `TableWriter.set_absent()`, natively too,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as

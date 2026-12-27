@@ -61,6 +61,12 @@ tables and typed numeric columns, on generic table shapes:
   two Float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items and values in
+  tables of `uint8` offsets, each with its nested table of `uint8` offsets, in a
+  table of `uint16` offsets, as the shared schema's `NarrowItemList` declares
+  them. Only tafla-gen's code writes and reads it, with the same calls as the
+  vector before it, and with the same two reads of its items as below, so its
+  rows have that one column.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each, written with `StructWriter`
   and `setStructArray()` and read with `getStructArray()` and `readFloat32()`.

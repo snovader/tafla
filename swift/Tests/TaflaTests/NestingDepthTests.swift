@@ -138,7 +138,7 @@ private func checkBuildersInPlace(vector: Bool) {
 }
 
 /// Whether AddressSanitizer is linked in
-private let addressSanitized: Bool = {
+let addressSanitized: Bool = {
     // RTLD_DEFAULT, every image loaded, which Swift doesn't import
     #if canImport(Darwin)
         let loaded = UnsafeMutableRawPointer(bitPattern: -2)
@@ -151,7 +151,7 @@ private let addressSanitized: Bool = {
 /// Runs `body` on a thread of a 512 KiB stack, the size of a secondary
 /// thread's on Apple platforms, or of 8 MiB under AddressSanitizer, and
 /// returns its result
-private func onSmallStack<Value: Sendable>(_ body: @escaping @Sendable () -> Value) -> Value {
+func onSmallStack<Value: Sendable>(_ body: @escaping @Sendable () -> Value) -> Value {
     nonisolated(unsafe) var result: Value?
     let done = DispatchSemaphore(value: 0)
 

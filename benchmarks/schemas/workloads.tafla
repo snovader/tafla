@@ -43,6 +43,23 @@ table Pair {
     second: float32;
 }
 
+/// The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+/// offsets
+message NarrowItemList (offset_type: uint16) {
+    items: [NarrowItem];
+}
+
+/// A float32 and a nested table of two float32s, with uint8 offsets
+table NarrowItem (offset_type: uint8) {
+    value: float32;
+    pair: NarrowPair;
+}
+
+table NarrowPair (offset_type: uint8) {
+    first: float32;
+    second: float32;
+}
+
 /// A table holding the items as an array of structs
 message Triples {
     items: [Triple];

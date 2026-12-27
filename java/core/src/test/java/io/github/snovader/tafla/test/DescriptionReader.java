@@ -3,7 +3,10 @@ package io.github.snovader.tafla.test;
 import io.github.snovader.tafla.*;
 import io.github.snovader.tafla.test.FieldDescription.*;
 
+import jakarta.json.*;
+
 import java.util.*;
+import java.util.function.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -14,9 +17,17 @@ import static org.junit.jupiter.api.Assertions.*;
  * throws its {@link DecodeException}.
  *
  * <p>A nested table, from {@link TableBuilder#setTable} or in a vector, is read in place when it
- * has no header and its parent's offset type. Any other is read as a table of its own: a vector
- * item from its bytes, and a field from its position to the end of its parent, since its length
- * isn't written.</p>
+ * has no header and its parent's offset type. One without a header and of another offset type is
+ * read in the same bytes, as generated code reads it: a vector item by the reader that
+ * {@link TableReader#forVectorItem} bounds by the item's end, and a field by the reader from
+ * {@link TableReader#withOffsetType}, which reads to the end of its parent, since its length isn't
+ * written. A table with a header is a table of its own, read from a copy of its bytes: a vector
+ * item's, or a field's from its position to the end of its parent.</p>
+ *
+ * <p>The suite's errors count positions from the start of the table that reads them, as a reader
+ * of a copy of its bytes does. A reader that shares the bytes counts them from the start of the
+ * root's, so {@link #describe} takes the start of the nested table that threw from a decode
+ * error's positions.</p>
  *
  * <p>Descriptions don't hold a vector's item count or a table's size, so a strict reader checks
  * them: every vector must hold as many items as its description, and every sized table read from
@@ -32,11 +43,31 @@ final class DescriptionReader {
     private final TableReader reader;
     private final LayoutDescription layout;
     private final boolean strict;
+    /**
+     * Where the table that this reader reads in its parent's bytes starts, which the suite's errors
+     * count positions from, or 0 for a reader of bytes of its own
+     */
+    private final int start;
+    /** The reader of the bytes that this reader shares, which keeps where a failed read's table starts */
+    private final DescriptionReader shared;
+    /** The start of the innermost table, read in shared bytes, whose read threw a decode error */
+    private OptionalInt failedStart = OptionalInt.empty();
 
     private DescriptionReader(byte[] bytes, LayoutDescription layout, boolean strict) {
         this.reader = new TableReader(bytes, layout.tableLayout());
         this.layout = layout;
         this.strict = strict;
+        this.start = 0;
+        this.shared = this;
+    }
+
+    /** A reader of a table without a header at {@code start} of the parent's bytes, with {@code reader} */
+    private DescriptionReader(DescriptionReader parent, TableReader reader, LayoutDescription layout, int start) {
+        this.reader = reader;
+        this.layout = layout;
+        this.strict = parent.strict;
+        this.start = start;
+        this.shared = parent.shared;
     }
 
     static DescriptionReader strict(byte[] bytes, LayoutDescription layout) {
@@ -69,7 +100,50 @@ final class DescriptionReader {
     }
 
     FieldDescription readRootField(int index, FieldDescription field) {
+        failedStart = OptionalInt.empty();
         return readField(0, reader.rootOffset(index), field);
+    }
+
+    /**
+     * {@return the error that the last {@link #readRootField} threw as {@code cases.json} describes
+     * a decode error}: by its kind and numbers, with positions counted from the start of the table
+     * whose read threw, and the bytes available from there
+     */
+    JsonObject describe(DecodeException exception) {
+        var json = Rejections.describe(exception);
+        if (failedStart.isEmpty()) {
+            return json;
+        }
+
+        var from = failedStart.getAsInt();
+        var relative = Json.createObjectBuilder(json);
+        for (var position : List.of("position", "end")) {
+            if (json.containsKey(position)) {
+                relative.add(position, json.getJsonNumber(position).longValueExact() - from);
+            }
+        }
+        if (json.containsKey("available")) {
+            // A table that starts past the end has no bytes
+            relative.add("available", Math.max(json.getInt("available") - from, 0));
+        }
+
+        return relative.build();
+    }
+
+    /**
+     * {@return what {@code read} reads with {@code nested}}, a reader of a table in this reader's
+     * bytes, keeping where its table starts when it throws a decode error, unless a table nested
+     * in it kept its own start already
+     */
+    private <T> T within(DescriptionReader nested, Supplier<T> read) {
+        try {
+            return read.get();
+        } catch (DecodeException exception) {
+            if (shared.failedStart.isEmpty()) {
+                shared.failedStart = OptionalInt.of(nested.start);
+            }
+            throw exception;
+        }
     }
 
     /**
@@ -167,6 +241,15 @@ final class DescriptionReader {
         if (readsInPlace(table.layout())) {
             return readInPlace(position, table);
         }
+        if (table.layout().headerSize() == 0) {
+            var nestedReader = new DescriptionReader(
+                this,
+                reader.withOffsetType(table.layout().offsetType()),
+                table.layout(),
+                position
+            );
+            return within(nestedReader, () -> nestedReader.readInPlace(position, table));
+        }
 
         // Its length isn't written, so it's read up to the end of its parent, and its size slot, if
         // any, isn't that length. A position past the end leaves no bytes, which the first read
@@ -203,14 +286,61 @@ final class DescriptionReader {
         var read = new ArrayList<NestedTable>(items.size());
         for (int index = 0; index < Math.min(items.size(), offsets.length); index++) {
             var item = items.get(index);
-            var table = readsInPlace(item.table().layout())
-                ? readInPlace(offsets[index], item.table())
-                : new DescriptionReader(vector[index], item.table().layout(), strict).readTable(item.table());
-
-            read.add(new NestedTable(item.from(), table));
+            read.add(new NestedTable(item.from(), readItem(position, offsets, index, vector[index], item.table())));
         }
 
         return read;
+    }
+
+    /**
+     * Reads item {@code index} of the vector at {@code position}, whose items are at
+     * {@code offsets}: in place, within its end when it has no header and another offset type, or
+     * else from {@code bytes}, a copy of its own
+     */
+    private TableDescription readItem(int position, int[] offsets, int index, byte[] bytes, TableDescription table) {
+        var offset = offsets[index];
+        if (readsInPlace(table.layout())) {
+            return readInPlace(offset, table);
+        }
+        if (table.layout().headerSize() != 0) {
+            return new DescriptionReader(bytes, table.layout(), strict).readTable(table);
+        }
+
+        // The item's start and end are the same whether its ends are read together or one by one
+        var end = reader.getVectorItemEnd(position, index, offset);
+        var range = reader.getVectorItemRange(position, offsets.length, index);
+        assertEquals(offset, (int) range, "Item " + index + "'s start");
+        assertEquals(end, (int) (range >>> Integer.SIZE), "Item " + index + "'s end");
+        assertEquals(bytes.length, end - offset, "Item " + index + "'s length");
+
+        return readWithin(offset, end, table);
+    }
+
+    /**
+     * Reads the vector item without a header from {@code offset} to {@code end}, with the reader
+     * that {@link TableReader#forVectorItem} returns for its offset type: this one's for its own,
+     * and for another, one that reads within the item
+     */
+    private TableDescription readWithin(int offset, int end, TableDescription table) {
+        var itemReader = new DescriptionReader(
+            this,
+            reader.forVectorItem(table.layout().offsetType(), end),
+            table.layout(),
+            offset
+        );
+        return within(itemReader, () -> itemReader.readInPlace(offset, table));
+    }
+
+    /**
+     * {@return item {@code index}, without a header, of the vector that root field {@code field}
+     * holds}, read alone from its two ends, as {@code table} describes it
+     */
+    TableDescription readRootVectorItem(int field, int index, TableDescription table) {
+        failedStart = OptionalInt.empty();
+        var position = reader.rootOffset(field);
+        var range = reader.getVectorItemRange(position, reader.getVectorLength(position), index);
+
+        return readWithin((int) range, (int) (range >>> Integer.SIZE), table);
     }
 
     /**

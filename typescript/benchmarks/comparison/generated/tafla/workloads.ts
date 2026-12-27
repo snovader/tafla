@@ -27,6 +27,11 @@ import {
     TableSizer,
     TableWriter
 } from 'tafla';
+import {
+    fieldOffset8,
+    getVectorItemBounds16,
+    getVectorItemEnd
+} from 'tafla/generated';
 
 /** A small table: two float64s, an int64 and a 16-byte string */
 export class Record {
@@ -976,6 +981,477 @@ export class ItemList {
 /** The fields of an `ItemList`, to write */
 export interface ItemListFields {
     items: readonly ItemFields[];
+}
+
+export class NarrowPair {
+    /**
+     * The alignment that a parent pads a `NarrowPair` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    /**
+     * The byte length of a `NarrowPair`: its offsets and its fields, whose sizes
+     * the schema fixes, so that its parent writes it whole
+     */
+    static readonly SIZE = 10;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _end: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number, end: number) {
+        this._reader = reader;
+        this._position = position;
+        this._end = end;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `NarrowPair`
+     */
+    static read(
+        reader: TableReader,
+        position: number,
+        end: number
+    ): NarrowPairFields {
+        return {
+            first: reader.getFloat32(fieldOffset8(reader, position, 0, end, 4)),
+            second: reader.getFloat32(fieldOffset8(reader, position, 1, end, 4))
+        };
+    }
+
+    /**
+     * Adds a `NarrowPair` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, _fields: NarrowPairFields): void {
+        sizer.addTableBytes(1, NarrowPair.SIZE);
+    }
+
+    /**
+     * Writes a `NarrowPair` where its parent's writer is, after the
+     * field that holds it
+     */
+    static write(writer: TableWriter, fields: NarrowPairFields): void {
+        NarrowPair.writeAt(
+            writer.target(),
+            writer.reserveTableBytes(NarrowPair.SIZE),
+            fields
+        );
+    }
+
+    /**
+     * Writes a `NarrowPair` at `offset` in `bytes`, as its parent holds it: its
+     * offsets, and then its fields at them
+     *
+     * @throws {RangeError} If `bytes` end before the `NarrowPair` does.
+     */
+    static writeAt(
+        bytes: Uint8Array,
+        offset: number,
+        fields: NarrowPairFields
+    ): void {
+        bytes[offset] = 2;
+        bytes[offset + 1] = 6;
+
+        writeFloat32(bytes, offset + 2, fields.first);
+        writeFloat32(bytes, offset + 6, fields.second);
+    }
+
+    /**
+     * Writes a `NarrowPair` at `offset` in `view`, as `writeAt()` writes it
+     * into bytes
+     *
+     * @throws {RangeError} If `view` ends before the `NarrowPair` does.
+     */
+    static writeView(
+        view: DataView,
+        offset: number,
+        fields: NarrowPairFields
+    ): void {
+        view.setUint8(offset, 2);
+        view.setUint8(offset + 1, 6);
+        view.setFloat32(offset + 2, fields.first, true);
+        view.setFloat32(offset + 6, fields.second, true);
+    }
+
+    first(): number {
+        return this._reader.getFloat32(
+            fieldOffset8(this._reader, this._position, 0, this._end, 4)
+        );
+    }
+
+    second(): number {
+        return this._reader.getFloat32(
+            fieldOffset8(this._reader, this._position, 1, this._end, 4)
+        );
+    }
+
+    /**
+     * Reads every field into the `NarrowPairFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): NarrowPairFields {
+        return NarrowPair.read(this._reader, this._position, this._end);
+    }
+}
+
+/** The fields of a `NarrowPair`, to write */
+export interface NarrowPairFields {
+    first: number;
+    second: number;
+}
+
+/** A float32 and a nested table of two float32s, with uint8 offsets */
+export class NarrowItem {
+    /**
+     * The alignment that a parent pads a `NarrowItem` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    /**
+     * The byte length of a `NarrowItem`: its offsets and its fields, whose sizes
+     * the schema fixes, so that its parent writes it whole
+     */
+    static readonly SIZE = 16;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _end: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number, end: number) {
+        this._reader = reader;
+        this._position = position;
+        this._end = end;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `NarrowItem`
+     */
+    static read(
+        reader: TableReader,
+        position: number,
+        end: number
+    ): NarrowItemFields {
+        return {
+            value: reader.getFloat32(fieldOffset8(reader, position, 0, end, 4)),
+            pair: NarrowPair.read(
+                reader,
+                fieldOffset8(reader, position, 1, end),
+                end
+            )
+        };
+    }
+
+    /**
+     * Adds a `NarrowItem` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, _fields: NarrowItemFields): void {
+        sizer.addTableBytes(1, NarrowItem.SIZE);
+    }
+
+    /**
+     * Writes a `NarrowItem` where its parent's writer is, after the
+     * field that holds it
+     */
+    static write(writer: TableWriter, fields: NarrowItemFields): void {
+        NarrowItem.writeAt(
+            writer.target(),
+            writer.reserveTableBytes(NarrowItem.SIZE),
+            fields
+        );
+    }
+
+    /**
+     * Writes a `NarrowItem` at `offset` in `bytes`, as its parent holds it: its
+     * offsets, and then its fields at them
+     *
+     * @throws {RangeError} If `bytes` end before the `NarrowItem` does.
+     */
+    static writeAt(
+        bytes: Uint8Array,
+        offset: number,
+        fields: NarrowItemFields
+    ): void {
+        bytes[offset] = 2;
+        bytes[offset + 1] = 6;
+
+        writeFloat32(bytes, offset + 2, fields.value);
+        NarrowPair.writeAt(bytes, offset + 6, fields.pair);
+    }
+
+    /**
+     * Writes a `NarrowItem` at `offset` in `view`, as `writeAt()` writes it
+     * into bytes
+     *
+     * @throws {RangeError} If `view` ends before the `NarrowItem` does.
+     */
+    static writeView(
+        view: DataView,
+        offset: number,
+        fields: NarrowItemFields
+    ): void {
+        view.setUint8(offset, 2);
+        view.setUint8(offset + 1, 6);
+        view.setFloat32(offset + 2, fields.value, true);
+        NarrowPair.writeView(view, offset + 6, fields.pair);
+    }
+
+    /**
+     * Writes `NarrowItem`s one after another at `offset` in `bytes`, as a vector
+     * of them holds them. A run shorter than 128 bytes is written with the
+     * runtime's write functions, and a longer one through a `DataView`, which
+     * writes each scalar faster but takes longer to create.
+     *
+     * @throws {RangeError} If `bytes` end before the last `NarrowItem` does.
+     */
+    static writeItemsAt(
+        bytes: Uint8Array,
+        offset: number,
+        items: readonly NarrowItemFields[]
+    ): void {
+        const count = items.length;
+        const length = count * NarrowItem.SIZE;
+        if (length < 128) {
+            for (let i = 0; i < count; i++) {
+                NarrowItem.writeAt(
+                    bytes,
+                    offset + i * NarrowItem.SIZE,
+                    items[i]
+                );
+            }
+
+            return;
+        }
+
+        const view = viewOf(bytes, offset, length);
+        for (let i = 0; i < count; i++) {
+            NarrowItem.writeView(view, i * NarrowItem.SIZE, items[i]);
+        }
+    }
+
+    value(): number {
+        return this._reader.getFloat32(
+            fieldOffset8(this._reader, this._position, 0, this._end, 4)
+        );
+    }
+
+    pair(): NarrowPair {
+        return new NarrowPair(
+            this._reader,
+            fieldOffset8(this._reader, this._position, 1, this._end),
+            this._end
+        );
+    }
+
+    /**
+     * Reads every field into the `NarrowItemFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): NarrowItemFields {
+        return NarrowItem.read(this._reader, this._position, this._end);
+    }
+}
+
+/** The fields of a `NarrowItem`, to write */
+export interface NarrowItemFields {
+    value: number;
+    pair: NarrowPairFields;
+}
+
+/** A vector of `NarrowItem`s, which reads each item when it's asked for */
+export class NarrowItemVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): NarrowItem {
+        const item = getVectorItemBounds16(
+            this._reader,
+            this._position,
+            this._length,
+            index
+        );
+
+        return new NarrowItem(this._reader, item.start, item.end);
+    }
+
+    /**
+     * Reads the `NarrowItemFields` of every item, from the first to the last
+     *
+     * @throws {DecodeError} If an item lies outside the bytes.
+     */
+    fields(): NarrowItemFields[] {
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const items = new Array<NarrowItemFields>(count);
+        let start = position + (count + 1) * size;
+
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = NarrowItem.read(reader, start, end);
+            start = end;
+        }
+
+        return items;
+    }
+}
+
+/**
+ * The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+ * offsets
+ */
+export class NarrowItemList {
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, NarrowItemList.#LAYOUT);
+    }
+
+    /** Writes a `NarrowItemList` with every field */
+    static serialize(fields: NarrowItemListFields): Uint8Array {
+        const sizer = new TableSizer(1, NarrowItemList.#LAYOUT);
+        sizer.addVector(fields.items.length);
+        sizer.addTableBytes(fields.items.length, NarrowItem.SIZE);
+
+        const writer = sizer.writer();
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.items.length,
+            NarrowItem.SIZE
+        );
+        NarrowItem.writeItemsAt(writer.target(), items0, fields.items);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `NarrowItemList` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables. Bytes with room for the most
+     * bytes that its fields can take are written in one pass, without
+     * counting the table first. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: NarrowItemListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const room = 8 + 18 * fields.items.length;
+        if (!(room <= bytes.length && room <= 65535)) {
+            return NarrowItemList.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 1, NarrowItemList.#LAYOUT);
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.items.length,
+            NarrowItem.SIZE
+        );
+        NarrowItem.writeItemsAt(writer.target(), items0, fields.items);
+
+        return writer.finish(NarrowItemList.#LAYOUT);
+    }
+
+    /**
+     * Writes a `NarrowItemList` with every field into the start of `bytes`,
+     * as `serializeInto()` does when they may be shorter than the most bytes
+     * that its fields can take: it counts the table's bytes, and then writes
+     * them. It reads again the fields that `serializeInto()` read for their
+     * lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: NarrowItemListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(1, NarrowItemList.#LAYOUT);
+        sizer.addVector(fields.items.length);
+        sizer.addTableBytes(fields.items.length, NarrowItem.SIZE);
+
+        const writer = sizer.writer(bytes);
+        const items0 = writer.reserveTableVector(
+            0,
+            fields.items.length,
+            NarrowItem.SIZE
+        );
+        NarrowItem.writeItemsAt(writer.target(), items0, fields.items);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Reads every field, as `fields()` does, in one call
+     *
+     * @throws {DecodeError} If the message can't be read.
+     */
+    static read(bytes: Uint8Array): NarrowItemListFields {
+        return new NarrowItemList(bytes).fields();
+    }
+
+    items(): NarrowItemVector {
+        return new NarrowItemVector(this._reader, this._reader.rootOffset(0));
+    }
+
+    /**
+     * Reads every field into the `NarrowItemListFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): NarrowItemListFields {
+        return {
+            items: new NarrowItemVector(
+                this._reader,
+                this._reader.rootOffset(0)
+            ).fields()
+        };
+    }
+}
+
+/** The fields of a `NarrowItemList`, to write */
+export interface NarrowItemListFields {
+    items: readonly NarrowItemFields[];
 }
 
 /** An item's three float32s, 12 bytes aligned to 4 in an array */

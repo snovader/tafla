@@ -30,6 +30,13 @@ A table's layout is fixed by its format, and the reader must know it:
 
 The default layout has the offset type `uint32` and no header slots.
 
+Each nested table has its own layout, fixed independently of its parent's.
+The parent writes the offset of a table field, or the count and ends of a
+vector, in the parent's offset type. The nested table writes its own slots
+in its own offset type. Neither width is tagged in the bytes. For example,
+a vector can have four-byte ends and hold tables of at most 255 bytes each
+with one-byte offsets. The entire vector must still fit in the parent.
+
 ## Table
 
 A table is its header, then one offset per field, then the fields' values:
@@ -149,12 +156,14 @@ item read in place isn't bounded by its end, so an offset of its own can lead
 past it. Any other nested table is read as a table of its own, with its own
 layout and within its own bytes: a vector item from its start to its end, and
 a table field from its offset to the end of its parent, since its length isn't
-written.
+written. Nested reads stay within those bytes, even through further changes
+of offset type.
 
 Every implementation reads nested tables this way, so that all of them read
-the same values from the same bytes, or fail alike. A vector item whose end
-leaves it only its offsets, for example, reads its fields from the bytes after
-it, which its parent reads within.
+the same values from the same bytes, or fail alike. If a vector item's end
+leaves it only its offsets, an in-place reader can still read fields after
+that end. A reader of an item with another offset type fails when a field
+would extend past it.
 
 ### float16
 
@@ -191,6 +200,9 @@ format. A format whose fields change, such as that of messages that are
 stored or sent, appends fields, so that each field keeps its index and type
 in every version that has it, and a reader that knows more fields than a
 table holds finds which of them it lacks in one of two ways.
+
+Changing a table's offset type changes the positions and interpretation of
+its slots. Readers and writers must agree on it across revisions.
 
 ### Versions
 

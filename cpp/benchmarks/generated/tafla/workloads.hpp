@@ -18,6 +18,9 @@ class Document;
 class ItemList;
 class Pair;
 class Item;
+class NarrowItemList;
+class NarrowPair;
+class NarrowItem;
 class Triples;
 struct RecordFields;
 struct ColumnsFields;
@@ -25,6 +28,9 @@ struct DocumentFields;
 struct ItemListFields;
 struct PairFields;
 struct ItemFields;
+struct NarrowItemListFields;
+struct NarrowPairFields;
+struct NarrowItemFields;
 struct TriplesFields;
 
 /** An item's three float32s, 12 bytes aligned to 4 in an array */
@@ -124,7 +130,10 @@ struct Sample {
 };
 
 /** A vector of `Item`s, which reads each item when it's asked for */
-using ItemVector = ::tafla::TableVector<Item>;
+using ItemVector = ::tafla::TableVector<Item, ::tafla::kItemsInPlace>;
+
+/** A vector of `NarrowItem`s, which reads each item when it's asked for */
+using NarrowItemVector = ::tafla::TableVector<NarrowItem, 1>;
 
 /** An array of `Triple`s, which reads each struct when it's asked for */
 using TripleArray = ::tafla::StructArray<Triple>;
@@ -462,6 +471,193 @@ struct ItemFields {
     /**
      * Writes the `SIZE` bytes of an `Item`, its offsets and its fields, at `bytes_`, as its parent's writer would after
      * its offset
+     */
+    void to_bytes(std::uint8_t* bytes_) const noexcept;
+};
+
+/**
+ * The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+ * offsets
+ */
+class NarrowItemList {
+public:
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_offset_type(::tafla::OffsetType::uint16);
+
+    /** Reads a `NarrowItemList` from `bytes`, which it views */
+    explicit constexpr NarrowItemList(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes) {}
+
+    /**
+     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
+     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
+     * the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE NarrowItemVector items() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `NarrowItemList`, to write */
+struct NarrowItemListFields {
+    std::span<const NarrowItemFields> items{};
+
+    /**
+     * Writes a `NarrowItemList` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint16`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `NarrowItemList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+namespace generic {
+/**
+ * The fields of a `NarrowItemList`, to write, as `NarrowItemListFields` holds them, but whose `items` can be a view of
+ * any items that convert into its items rather than a span of them
+ */
+template <class T = std::span<const NarrowItemFields>>
+struct NarrowItemListFields {
+    /**
+     * A view of `NarrowItemFields`, or of any items that convert into them, such as `std::views::transform()` of the
+     * caller's own: a `std::span` of `NarrowItemFields` unless `T` is another
+     */
+    T items{};
+
+    /**
+     * Writes a `NarrowItemList` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint16`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `NarrowItemList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
+
+class NarrowPair {
+public:
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_offset_type(::tafla::OffsetType::uint8);
+
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr NarrowPair(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr NarrowPair() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float first() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float second() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `NarrowPair`, to write */
+struct NarrowPairFields {
+    float first{};
+    float second{};
+
+    /**
+     * The alignment that a parent pads a `NarrowPair` to: the largest alignment of its arrays and nested tables, or 1
+     */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
+
+    /** Adds a `NarrowPair` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /**
+     * Writes a `NarrowPair` where its parent's writer is, after the field or vector that holds it: a
+     * `tafla::TableWriter`, which checks each write, as a generic fields struct's is, or the unchecked writer that a
+     * plain fields struct's `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+
+    /** The byte length of a `NarrowPair` written whole: its offsets and its fields */
+    static constexpr std::size_t SIZE = 10;
+
+    /**
+     * Writes the `SIZE` bytes of a `NarrowPair`, its offsets and its fields, at `bytes_`, as its parent's writer would
+     * after its offset
+     */
+    void to_bytes(std::uint8_t* bytes_) const noexcept;
+};
+
+/** A float32 and a nested table of two float32s, with uint8 offsets */
+class NarrowItem {
+public:
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_offset_type(::tafla::OffsetType::uint8);
+
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr NarrowItem(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr NarrowItem() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float value() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE NarrowPair pair() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `NarrowItem`, to write */
+struct NarrowItemFields {
+    float value{};
+    NarrowPairFields pair;
+
+    /**
+     * The alignment that a parent pads a `NarrowItem` to: the largest alignment of its arrays and nested tables, or 1
+     */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
+
+    /** Adds a `NarrowItem` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /**
+     * Writes a `NarrowItem` where its parent's writer is, after the field or vector that holds it: a
+     * `tafla::TableWriter`, which checks each write, as a generic fields struct's is, or the unchecked writer that a
+     * plain fields struct's `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+
+    /** The byte length of a `NarrowItem` written whole: its offsets and its fields */
+    static constexpr std::size_t SIZE = 16;
+
+    /**
+     * Writes the `SIZE` bytes of a `NarrowItem`, its offsets and its fields, at `bytes_`, as its parent's writer would
+     * after its offset
      */
     void to_bytes(std::uint8_t* bytes_) const noexcept;
 };
@@ -831,6 +1027,128 @@ inline void ItemFields::to_bytes(std::uint8_t* bytes_) const noexcept {
     ::tafla::store_le(bytes_ + 4, std::uint32_t{12});
     ::tafla::store_le(bytes_ + 8, value);
     pair.to_bytes(bytes_ + 12);
+}
+
+inline NarrowItemVector NarrowItemList::items() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return NarrowItemVector(reader.get_vector(position));
+}
+
+inline ::tafla::Bytes NarrowItemListFields::serialize() const {
+    ::tafla::TableSizer sizer_(1, NarrowItemList::LAYOUT);
+    sizer_.add_fixed_vector(items.size(), NarrowItemFields::SIZE);
+
+    auto writer_ = sizer_.unchecked_writer();
+    writer_.template set_fixed_vector<NarrowItemFields>(0, items);
+
+    return writer_.finish();
+}
+
+inline std::size_t NarrowItemListFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(1, NarrowItemList::LAYOUT);
+    sizer_.add_fixed_vector(items.size(), NarrowItemFields::SIZE);
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    writer_.template set_fixed_vector<NarrowItemFields>(0, items);
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::NarrowItemListFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, NarrowItemFields>);
+
+    ::tafla::TableSizer sizer_(1, NarrowItemList::LAYOUT);
+    sizer_.add_fixed_vector(std::ranges::size(items), NarrowItemFields::SIZE);
+
+    auto writer_ = sizer_.writer();
+    writer_.template set_fixed_vector<NarrowItemFields>(0, items);
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::NarrowItemListFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, NarrowItemFields>);
+
+    ::tafla::TableSizer sizer_(1, NarrowItemList::LAYOUT);
+    sizer_.add_fixed_vector(std::ranges::size(items), NarrowItemFields::SIZE);
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.template set_fixed_vector<NarrowItemFields>(0, items);
+
+    return writer_.finish_into();
+}
+
+inline float NarrowPair::first() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_float32(position);
+}
+
+inline float NarrowPair::second() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.field_offset(0, 1);
+    return reader.get_float32(position);
+}
+
+inline void NarrowPairFields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(2);
+    sizer_.add_float32();
+    sizer_.add_float32();
+    sizer_.end_table(parent_);
+}
+
+template <bool Checked>
+inline void NarrowPairFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
+    const auto parent_ = writer_.start_table(2);
+    writer_.set_float32(0, first);
+    writer_.set_float32(1, second);
+    writer_.end_table(parent_);
+}
+
+inline void NarrowPairFields::to_bytes(std::uint8_t* bytes_) const noexcept {
+    bytes_[0] = std::uint8_t{2};
+    bytes_[1] = std::uint8_t{6};
+    ::tafla::store_le(bytes_ + 2, first);
+    ::tafla::store_le(bytes_ + 6, second);
+}
+
+inline float NarrowItem::value() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_float32(position);
+}
+
+inline NarrowPair NarrowItem::pair() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.field_offset(0, 1);
+    return NarrowPair(reader.get_table(position), 0);
+}
+
+inline void NarrowItemFields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(2, ::tafla::OffsetType::uint8);
+    sizer_.add_float32();
+    sizer_.add_table(NarrowPairFields::ALIGNMENT);
+    pair.size(sizer_);
+    sizer_.end_table(parent_);
+}
+
+template <bool Checked>
+inline void NarrowItemFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
+    const auto parent_ = writer_.start_table(2, ::tafla::OffsetType::uint8);
+    writer_.set_float32(0, value);
+    writer_.set_table(1, NarrowPairFields::ALIGNMENT);
+    pair.write(writer_);
+    writer_.end_table(parent_);
+}
+
+inline void NarrowItemFields::to_bytes(std::uint8_t* bytes_) const noexcept {
+    bytes_[0] = std::uint8_t{2};
+    bytes_[1] = std::uint8_t{6};
+    ::tafla::store_le(bytes_ + 2, value);
+    pair.to_bytes(bytes_ + 6);
 }
 
 inline TripleArray Triples::items() const {

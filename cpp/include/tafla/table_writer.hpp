@@ -277,6 +277,23 @@ private:
     std::uint64_t table_;
 };
 
+/// The table that a nested table or vector item with its own offset type was
+/// started in, and that table's offset type, which `TableSizer::end_table()`
+/// takes back
+class [[nodiscard]] SizerParentWithOffsetType {
+private:
+    friend class TableSizer;
+
+    SizerParentWithOffsetType(std::uint64_t table, OffsetType offset_type, std::size_t fields) noexcept
+        : table_(table), fields_(fields), offset_type_(offset_type) {}
+
+    std::uint64_t table_;
+    /// The number of the nested table's fields, the last of which a table
+    /// too long for its offset type names
+    std::size_t fields_;
+    OffsetType offset_type_;
+};
+
 /// Counts the bytes of a table, so that a `TableWriter` can write it into
 /// bytes of exactly that length.
 ///
@@ -321,7 +338,7 @@ class TableSizer {
 public:
     /// Starts sizing a table of `fields` fields in `layout`, which its
     /// readers must use too, and whose version its writer writes in the
-    /// header when it has one. Nested tables use the default layout.
+    /// header when it has one.
     ///
     /// Throws a `BuildError` if the layout's version doesn't fit in its
     /// offset type, or the header alone is too long for it, as
@@ -412,7 +429,8 @@ public:
     [[nodiscard]] BasicTableWriter<false> unchecked_writer(std::span<std::uint8_t> bytes) const;
 
     /// Starts the fields of a nested table or vector item of `fields` fields,
-    /// after its parent's `add_table()` or `add_vector()`
+    /// after its parent's `add_table()` or `add_vector()`, with the offset
+    /// type of the table that it's nested in
     [[nodiscard]] TAFLA_ALWAYS_INLINE SizerParent start_table(std::size_t fields) noexcept {
         SizerParent parent(table_);
         table_ = position_;
@@ -420,8 +438,37 @@ public:
         return parent;
     }
 
-    /// Ends the fields of the table that `start_table()` started
+    /// Starts the fields of a nested table or vector item of `fields` fields
+    /// with an offset type of its own, `offset_type`, as
+    /// `start_table(fields)` starts one with its parent's. The writer starts
+    /// the table with `TableWriter::start_table(fields, offset_type)`.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE SizerParentWithOffsetType start_table(std::size_t fields,
+                                                                            OffsetType offset_type) noexcept {
+        SizerParentWithOffsetType parent(table_, offset_type_, fields);
+        offset_type_ = offset_type;
+        table_ = position_;
+        add_saturating(detail::saturating_product(fields, width()));
+        return parent;
+    }
+
+    /// Ends the fields of the table that `start_table(fields)` started
     TAFLA_ALWAYS_INLINE void end_table(SizerParent parent) noexcept {
+        table_ = parent.table_;
+    }
+
+    /// Ends the fields of the table that `start_table(fields, offset_type)`
+    /// started, and goes on in its parent's offset type. A table longer than
+    /// its own offset type addresses, 255 bytes, 64 KiB or 4 GiB, is the
+    /// `BuildError` that `byte_length()` throws, which names the table's
+    /// last field and its length, unless a field before it failed.
+    TAFLA_ALWAYS_INLINE void end_table(SizerParentWithOffsetType parent) noexcept {
+        const auto length = position_ - table_;
+        if (!error_ && length > max_value(offset_type_)) [[unlikely]] {
+            const auto index = parent.fields_ == 0 ? 0 : parent.fields_ - 1;
+            error_ = BuildError::Details{BuildError::Kind::too_long, offset_type_, index, length};
+        }
+
+        offset_type_ = parent.offset_type_;
         table_ = parent.table_;
     }
 
@@ -665,6 +712,7 @@ private:
     friend class BasicTableWriter;
     /// Keeps them in the stack of its walk of the tables nested in place
     friend class detail::TableFields;
+    friend class WriterParentWithOffsetType;
 
     WriterParent() noexcept = default;
 
@@ -672,6 +720,26 @@ private:
 
     std::size_t table_;
     std::size_t fields_;
+};
+
+/// The table that a nested table or vector item with its own offset type was
+/// started in, and that table's offset type, which `TableWriter::end_table()`
+/// takes back. It's a type of its own, so that a `WriterParent` doesn't carry
+/// an offset type that tables of their parent's offset type would restore.
+class [[nodiscard]] WriterParentWithOffsetType {
+private:
+    template <bool>
+    friend class BasicTableWriter;
+    /// Keeps them in the stack of its walk of the tables nested in place
+    friend class detail::TableFields;
+
+    WriterParentWithOffsetType() noexcept = default;
+
+    WriterParentWithOffsetType(WriterParent parent, OffsetType offset_type) noexcept
+        : parent_(parent), offset_type_(offset_type) {}
+
+    WriterParent parent_;
+    OffsetType offset_type_;
 };
 
 /// The position of a vector that `TableWriter::set_vector()` wrote, and its
@@ -829,12 +897,31 @@ public:
         return parent;
     }
 
-    /// Ends the fields of the table that `start_table()` started
+    /// Starts the fields of a nested table or vector item of `fields`
+    /// fields with an offset type of its own, `offset_type`, as
+    /// `start_table(fields)` starts one with its parent's. The sizer counted
+    /// the table from `TableSizer::start_table(fields, offset_type)`, and
+    /// checked that the offset type addresses it.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE WriterParentWithOffsetType start_table(std::size_t fields,
+                                                                             OffsetType offset_type) noexcept {
+        const auto previous = std::exchange(offset_type_, offset_type);
+        return {start_table(fields), previous};
+    }
+
+    /// Ends the fields of the table that `start_table(fields)` started
     TAFLA_ALWAYS_INLINE void end_table(WriterParent parent) noexcept {
         table_ = parent.table_;
         fields_ = parent.fields_;
         // Only the root starts at 0, and only its offsets follow a header
         slots_ = parent.table_ == 0 ? header_size_ : parent.table_;
+    }
+
+    /// Ends the fields of the table that `start_table(fields, offset_type)`
+    /// started, and goes on in its parent's offset type, in which a
+    /// vector's `set_item_end()` then writes the item's end
+    TAFLA_ALWAYS_INLINE void end_table(WriterParentWithOffsetType parent) noexcept {
+        offset_type_ = parent.offset_type_;
+        end_table(parent.parent_);
     }
 
     /// Writes `std::int8_t` field `index`. So do the other scalars' setters.

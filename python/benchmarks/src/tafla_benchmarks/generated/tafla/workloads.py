@@ -670,6 +670,322 @@ class PairFields(TypedDict):
 type PairFieldValues = tuple[float, float]
 
 
+class NarrowItemList:
+    """The items of ``ItemList`` in tables of uint8 offsets, in a table of uint16
+    offsets
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout(offset_type="uint16")
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data, self._LAYOUT)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[NarrowItemListFields]) -> memoryview:
+        """Writes a ``NarrowItemList`` with every field"""
+        writer = TableWriter(1, cls._LAYOUT)
+        items = [
+            (item["value"], item["pair"]["first"], item["pair"]["second"])
+            for item in fields["items"]
+        ]
+        writer.set_vector_tables(0, NarrowItem._FIXED_FIELDS, items)
+
+        return writer.bytes()
+
+    @classmethod
+    def serialize_values(cls, items: Sequence[NarrowItemFieldValues], /) -> memoryview:
+        """Writes a ``NarrowItemList`` from every field's value, in their order, as
+        ``field_values()`` returns them, but a vector's as its items' values, as its
+        view's ``field_values()`` returns them
+        """
+        writer = TableWriter(1, cls._LAYOUT)
+        writer.set_vector_tables(0, NarrowItem._FIXED_FIELDS, items)
+
+        return writer.bytes()
+
+    def items(self) -> NarrowItemVector:
+        return NarrowItemVector(self._reader, self._reader.root_offset(0))
+
+    def fields(self) -> NarrowItemListFields:
+        """Reads every field at once, as ``serialize()`` takes them, with the items of
+        vectors and arrays of structs in lists.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {"items": NarrowItemVector(reader, reader.root_offset(0)).fields()}
+
+    def field_values(self) -> NarrowItemListFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (NarrowItemVector(reader, reader.root_offset(0)),)
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> NarrowItemListFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``NarrowItemList``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data, cls._LAYOUT)
+        return (NarrowItemVector(reader, reader.root_offset(0)),)
+
+
+class NarrowItemListFields(TypedDict):
+    """The fields of a ``NarrowItemList``, to write"""
+
+    items: Sequence[NarrowItemFields]
+
+
+type NarrowItemListFieldValues = tuple[NarrowItemVector]
+
+
+class NarrowItem:
+    """A float32 and a nested table of two float32s, with uint8 offsets"""
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``NarrowItem`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    _LAYOUT: Final = TableLayout(offset_type="uint8")
+
+    _FIXED_FIELDS: Final = _FixedFields(
+        2, "f", _FixedFields(2, "f", "f"), layout=_LAYOUT
+    )
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: NarrowItemFields) -> None:
+        """Writes a ``NarrowItem`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table_with_offset_type(2, "uint8")
+        writer.set_fields(
+            NarrowItem._FIXED_FIELDS,
+            (fields["value"], fields["pair"]["first"], fields["pair"]["second"]),
+        )
+        writer.end_table_with_offset_type(parent)
+
+    def value(self) -> float:
+        return self._reader.get_float32(self._reader.field_offset(self._position, 0))
+
+    def pair(self) -> NarrowPair:
+        return NarrowPair(self._reader, self._reader.field_offset(self._position, 1))
+
+    def fields(self) -> NarrowItemFields:
+        """Reads every field at once, as ``write()`` takes them, with a nested table's
+        fields as its ``fields()`` reads them.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return {"value": self.value(), "pair": self.pair().fields()}
+
+        return {"value": values[0], "pair": {"first": values[1], "second": values[2]}}
+
+    def field_values(self) -> NarrowItemFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a nested table's: its values, in place of it when they're
+        all of fixed size, and in a tuple of their own otherwise.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return (self.value(), *self.pair().field_values())
+
+        return values
+
+
+class NarrowItemFields(TypedDict):
+    """The fields of a ``NarrowItem``, to write"""
+
+    value: float
+    pair: NarrowPairFields
+
+
+type NarrowItemFieldValues = tuple[float, float, float]
+
+
+class NarrowItemVector:
+    """A vector of ``NarrowItem``s, which reads each item when it's asked for, so
+    an item whose bytes are corrupt raises ``DecodeError`` when it's read, rather
+    than when its parent's getter returns the vector
+    """
+
+    __slots__ = ("_length", "_position", "_reader")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Views the vector at ``position``, as its parent's getter finds it.
+
+        Raises ``DecodeError`` if the vector's count or the ends of its items lie
+        outside the bytes.
+        """
+        self._reader = reader
+        self._position = position
+        self._length = reader.get_vector_length(position)
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: int) -> NarrowItem:
+        """Reads item ``index``, without reading the others, counting from the end if
+        it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and
+        ``DecodeError`` if the item lies outside the bytes.
+        """
+        if index < 0:
+            index += self._length
+        data = self._reader.get_vector_item(self._position, self._length, index)
+        return NarrowItem(TableReader(data, NarrowItem._LAYOUT), 0)
+
+    def __iter__(self) -> Iterator[NarrowItem]:
+        """Reads the items one after another, after reading every item's end.
+
+        Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
+        """
+        reader = self._reader
+        for data in reader.get_vector_item_bytes(self._position):
+            yield NarrowItem(TableReader(data, NarrowItem._LAYOUT), 0)
+
+    def item_field_values(self, index: int) -> NarrowItemFieldValues:
+        """Reads the values of item ``index``, as ``NarrowItem.field_values()`` reads
+        them, without reading the others, counting from the end if it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and ``DecodeError``
+        for bytes that the item's getters can't read.
+        """
+        return self[index].field_values()
+
+    def field_values(self) -> list[NarrowItemFieldValues]:
+        """Reads every item's values at once, as ``NarrowItem.field_values()`` reads
+        each, in one call when the items' offsets are those that their writer
+        writes, and otherwise item by item
+        """
+        items = self._reader.get_vector_fields(self._position, NarrowItem._FIXED_FIELDS)
+        if items is None:
+            return [item.field_values() for item in self]
+
+        return items
+
+    def iter_field_values(self) -> Iterator[NarrowItemFieldValues]:
+        """Reads every item's values one after another, as ``NarrowItem.field_values()``
+        reads each, reading each item when it reaches it, so that it raises
+        ``DecodeError`` for an item that doesn't lie within the bytes when it
+        reaches it
+        """
+        reader = self._reader
+        return reader.iter_vector_fields(
+            self._position,
+            NarrowItem._FIXED_FIELDS,
+            self.item_field_values,
+            by_index=True,
+        )
+
+    def fields(self) -> list[NarrowItemFields]:
+        """Reads every item's fields at once, as ``NarrowItem.fields()`` reads each,
+        in one call when the items' offsets are those that their writer writes,
+        and otherwise item by item
+        """
+        items = self._reader.get_vector_fields(self._position, NarrowItem._FIXED_FIELDS)
+        if items is None:
+            return [item.fields() for item in self]
+
+        return [
+            {"value": values[0], "pair": {"first": values[1], "second": values[2]}}
+            for values in items
+        ]
+
+
+class NarrowPair:
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``NarrowPair`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    _FIXED_FIELDS: Final = _FixedFields(2, "f", "f")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: NarrowPairFields) -> None:
+        """Writes a ``NarrowPair`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        writer.write_table(
+            NarrowPair._FIXED_FIELDS, (fields["first"], fields["second"])
+        )
+
+    def first(self) -> float:
+        return self._reader.get_float32(self._reader.field_offset(self._position, 0))
+
+    def second(self) -> float:
+        return self._reader.get_float32(self._reader.field_offset(self._position, 1))
+
+    def fields(self) -> NarrowPairFields:
+        """Reads every field at once, as ``write()`` takes them.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return {"first": self.first(), "second": self.second()}
+
+        return {"first": values[0], "second": values[1]}
+
+    def field_values(self) -> NarrowPairFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return (self.first(), self.second())
+
+        return values
+
+
+class NarrowPairFields(TypedDict):
+    """The fields of a ``NarrowPair``, to write"""
+
+    first: float
+    second: float
+
+
+type NarrowPairFieldValues = tuple[float, float]
+
+
 class Triples:
     """A table holding the items as an array of structs"""
 

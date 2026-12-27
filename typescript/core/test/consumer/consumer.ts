@@ -15,8 +15,17 @@ import { rolldown, type OutputOptions } from 'rolldown';
 /** The directory of tafla's package */
 const PACKAGE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 
-/** The build of the package, as it's published, which a consumer bundles */
-const DIST = join(PACKAGE, 'dist', 'index.js');
+/**
+ * The build's one module, as it's published, which a consumer bundles
+ * through the entries that re-export its names
+ */
+const DIST = join(PACKAGE, 'dist', 'runtime.js');
+
+/** The build's entries, `tafla` and `tafla/generated` */
+const ENTRIES = new Set([
+    join(PACKAGE, 'dist', 'index.js'),
+    join(PACKAGE, 'dist', 'generated.js')
+]);
 
 /** A consumer's bundle of an entry module, minified as a site ships it */
 export interface ConsumerBundle {
@@ -83,7 +92,7 @@ export class Consumer {
             const { output } = await build.generate({ format: 'esm', minify });
             const [chunk] = output;
             const other = chunk.moduleIds.find(
-                id => id.startsWith(PACKAGE) && id !== DIST
+                id => id.startsWith(PACKAGE) && id !== DIST && !ENTRIES.has(id)
             );
 
             // Without the build, a bundle that leaves tafla to be imported
@@ -118,7 +127,7 @@ export class Consumer {
     async stripComments(input: string, output: string): Promise<string> {
         const build = await rolldown({
             input: join(this.#directory, input),
-            external: ['tafla'],
+            external: ['tafla', 'tafla/generated'],
             logLevel: 'warn'
         });
 

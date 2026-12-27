@@ -14,6 +14,40 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables with an offset type of their own, as "Reading nested
+  tables" in
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes
+  them: a headerless table nested in a table of another offset type, which
+  is limited by its own offset type, 255 or 65,535 bytes for `uint8` and
+  `uint16`, and read within its bounds, a vector's item within its end and
+  a field's table within its parent's bytes. `TableBuilder` nests a
+  builder or bytes of any layout, as before.
+  - `TableWriter.StartTable(int fields, OffsetType offsetType)` starts a
+    nested table or vector item whose offsets, counts, lengths and item
+    ends are of `offsetType`. `TableWriter.EndTable()` returns to the
+    parent's offset type after such a table, and changes nothing but the
+    table after one that `StartTable(int fields)` started, which has its
+    parent's offset type. The writer doesn't check the table's length
+    against its offset type: a `TableSizer` of the table's own does, in a
+    headerless layout of that offset type, whose `GetByteLength()` the
+    parent's sizer adds with `AddTableBytes()`.
+  - `Vector.GetTable(int index, OffsetType offsetType)` and
+    `Vector.Tables(OffsetType offsetType)` return the bytes of a headerless
+    item of `offsetType`: in place, on to the end of its parent's bytes,
+    for the vector's own offset type, and up to the item's end for another.
+  - The writes of several fields in one call stay those of tables of
+    `uint32` offsets whose parents have `uint32` offsets too:
+    `TableWriter.WriteArray()` writes a four-byte offset and count, so a
+    nested table of fixed fields and arrays is reserved whole only there,
+    and a table of another offset type, or nested in one, writes each
+    array with its setter, into the same bytes that `TableBuilder` writes.
+  - A generated `SerializeTo()` takes its buffer writer's memory for the
+    most bytes that the message can take, 3 for each UTF-16 code unit of a
+    string. Where that passes what a nested table's own `uint8` or
+    `uint16` offsets address, as from 80 or so code units in a table of
+    `uint8` offsets, the table may still fit, which only counting its
+    strings tells, so the message is written by `Serialize()` and copied,
+    and the buffer writer is asked for the message's length alone.
 - `TableWriter.ReservePrefix()` and `TableWriter.WriteArray()` let generated
   code write a group of fixed fields and numeric arrays at known positions.
 - `TableWriter.ReserveFixedVector()` writes a vector's count and

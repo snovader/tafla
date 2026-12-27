@@ -14,6 +14,34 @@ The first release.
 
 ### Added
 
+- A nested table or vector item can have an offset type of its own,
+  `uint8`, `uint16` or `uint32`, as SPEC.md's "Reading nested tables"
+  describes: its own offsets, counts and item ends are of that type, which
+  limits its length, and its offset in its parent, or its end in a vector,
+  stays of the parent's. `TableBuilder.setTable(_:alignment:)` and
+  `setVector(_:)` take builders of any offset type.
+  `TableSizer.startTable(fields:offsetType:)` and
+  `TableWriter.startTable(fields:offsetType:)` start such a table in place,
+  and return a `SizerOffsetTypeParent` and a `WriterOffsetTypeParent`, which
+  overloads of `TableSizer.endTable(_:)` and `TableWriter.endTable(_:)`
+  take, to go back to the parent's offset type. The sizer's then checks the
+  table's length against its own offset type, so that `byteLength` and
+  `bytes(_:)` throw `BuildError.tooLong` for a nested table longer than 255
+  bytes, 64 KiB or 4 GiB, with its last field, its length and its offset
+  type.
+  `startTable(fields:)` and the `endTable(_:)` of a `SizerParent` or
+  `WriterParent` still start and end a table in its parent's offset type.
+- `Vector.item(at:offsetType:)` returns the bytes of an item without a
+  header whose offset type is `offsetType`: in place, as
+  `itemInPlace(at:)` does, where that's the vector's own offset type, and up
+  to the item's end, as `item(at:)` does, where it's another, so that such
+  an item is never read past its end. A table field of another offset type
+  than its parent's is read from its position, up to its parent's end.
+- `TableWriter.writeArrayTable(fixed:arrays:)`, which writes a nested table
+  that ends in arrays in one reservation, stays for tables of `uint32`
+  offsets in a writer of `uint32` offsets: a table of another offset type,
+  or one that a table of another offset type holds, is written field by
+  field.
 - `TableSizer.addVector(count:tableSize:)` counts a whole vector of
   fixed-size tables, including each table's offsets.
 - `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size

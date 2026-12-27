@@ -24,6 +24,7 @@ import {
 } from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
+    endTableWithOffsetType,
     newTableWriter,
     structCount,
     FLOAT32,
@@ -468,15 +469,19 @@ export class TableBuilder {
 
     /**
      * Embeds a table, from its builder or its bytes, without a length prefix.
-     * Readers find its fields with `TableReader.fieldOffset()` from the field's
-     * offset, so its layout must be {@link TableLayout.DEFAULT}.
+     * Readers find the fields of a headerless table of this table's offset
+     * type with `TableReader.fieldOffset()` from the field's offset, and read
+     * a table of another offset type from that offset to this table's end,
+     * with a `TableReader` of its own layout.
      *
      * A builder must have all its fields set. `finalize()` writes it straight
      * into this table, without bytes of its own, so its values must not change
      * until then either. It can still be finalized or nested elsewhere too,
      * since a complete builder doesn't change. A builder that was finalized
-     * already, or whose layout has a header or another `offsetType`, is
-     * finalized and copied instead.
+     * already, or whose layout has a header, is finalized and copied instead.
+     * A headerless builder of another `offsetType` is written in place with
+     * its own offsets, and `finalize()` throws a `BuildError` if it's longer
+     * than its offset type addresses.
      *
      * The nested table's typed arrays are aligned from its own start, so it's
      * padded to start at a multiple of `alignment`, which they need to be read
@@ -509,9 +514,9 @@ export class TableBuilder {
      * Writes a vector of tables, from their builders or their bytes, after
      * the end of each, which lets readers find any item without reading the
      * others. Builders must have all their fields set, and are written
-     * straight into this table as `setTable()` writes them, except for those
-     * finalized already and those whose layout has a header or another
-     * `offsetType`, which are finalized and copied. Items aren't padded, so
+     * straight into this table as `setTable()` writes them, with their own
+     * offset type, except for those finalized already and those whose layout
+     * has a header, which are finalized and copied. Items aren't padded, so
      * their typed arrays are read as copies when they don't happen to be
      * aligned.
      *
@@ -1008,8 +1013,9 @@ export class TableBuilder {
     /**
      * Writes a builder straight into the writer, between `startTable()` and
      * `endTable()`, unless it was finalized already or its layout has a
-     * header or another offset type, which a table nested in the writer's
-     * doesn't. Those tables, and bytes, are copied.
+     * header, which a table nested in the writer's doesn't. Those tables,
+     * and bytes, are copied. A builder of another offset type than this
+     * table's starts with its own, and ends with the check of its length.
      */
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
@@ -1023,6 +1029,16 @@ export class TableBuilder {
             const parent = writer.startTable(table._fields);
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
+        } else if (
+            table._written === undefined &&
+            table._layout.headerSize() === 0
+        ) {
+            const parent = writer.startTable(
+                table._fields,
+                table._layout.offsetType()
+            );
+            table.#writeFields(writer, 0, table._fields);
+            endTableWithOffsetType(writer, parent);
         } else {
             TableWriter.copyTable(writer, table.bytes());
         }

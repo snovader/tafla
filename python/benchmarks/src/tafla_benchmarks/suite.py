@@ -14,19 +14,40 @@ from time import perf_counter
 from typing import Any
 
 from tafla_benchmarks.check import check_sum, serialize_checked, serialize_like
-from tafla_benchmarks.codecs import CODECS, TAFLA, DocumentWorkload, Workload, samples
+from tafla_benchmarks.codecs import (
+    CODECS,
+    NARROW_LIST,
+    TAFLA,
+    TAFLA_GEN,
+    DocumentWorkload,
+    Workload,
+    samples,
+)
 from tafla_benchmarks.codecs.tafla import DOCUMENT_FROM_BUILDERS, LIST_FROM_BUILDERS
-from tafla_benchmarks.item_access import ACCESSES, ItemAccess, sum_item, write_items
+from tafla_benchmarks.item_access import (
+    ACCESSES,
+    ItemAccess,
+    every_narrow_table_of_getter,
+    last_narrow_table_of_getter,
+    sum_item,
+    write_items,
+    write_narrow_items,
+)
 from tafla_benchmarks.workloads import (
     DOCUMENT_ROWS,
     LIST_ITEMS,
     RECORD,
     SAMPLE,
     DocumentInput,
+    ListInput,
     document_input,
     document_lists,
     list_input,
 )
+
+NARROW_VECTOR = f"vector of {LIST_ITEMS} nested tables, narrow offsets"
+"""The vector of nested tables whose tables have narrow offsets, which only
+tafla-gen's code writes and reads, as the TypeScript comparison names it"""
 
 IN_PLACE = "in place"
 """The nested writes' tafla codec, which records nested tables in place, and
@@ -83,11 +104,17 @@ def groups() -> list[Group]:
             partial(list_input, LIST_ITEMS),
         ),
         *_round_trip_groups(
+            NARROW_VECTOR,
+            [(TAFLA_GEN.name, NARROW_LIST)],
+            partial(list_input, LIST_ITEMS),
+        ),
+        *_round_trip_groups(
             f"array of {LIST_ITEMS} structs",
             [(c.name, c.structs) for c in CODECS],
             partial(list_input, LIST_ITEMS),
         ),
         *_access_groups(),
+        *_narrow_access_groups(),
         *_round_trip_groups(
             "fixed-size record", list(samples().items()), lambda: SAMPLE
         ),
@@ -185,6 +212,25 @@ def _access_group(
     ]
 
     return Group(name, tuple(variants))
+
+
+def _narrow_access_groups() -> list[Group]:
+    """Reads the last item of the vector of nested tables with narrow
+    offsets, and sums every item, with tafla-gen's getters, as
+    ``_access_groups()`` reads the vector of the default offsets"""
+    last = Variant(
+        TAFLA_GEN.name,
+        partial(_accessing_narrow, last_narrow_table_of_getter, last=True),
+    )
+    every = Variant(
+        TAFLA_GEN.name,
+        partial(_accessing_narrow, every_narrow_table_of_getter, last=False),
+    )
+
+    return [
+        Group(f"{NARROW_VECTOR}: read the last item", (last,)),
+        Group(f"{NARROW_VECTOR}: sum every item", (every,)),
+    ]
 
 
 def _document_groups(rows: int) -> list[Group]:
@@ -295,13 +341,28 @@ def _accessing(
     input = list_input(LIST_ITEMS)
     items = write_items(input)
     data = items.tables if tables else items.structs
+    check_sum(read, data, _expected_sum(input, last=last))
 
+    return Call(read, data)
+
+
+def _accessing_narrow(read: Callable[[Buffer], float], *, last: bool) -> Call[Buffer]:
+    """Reads the items of the vector with narrow offsets: the last one if
+    ``last``, or else every one"""
+    input = list_input(LIST_ITEMS)
+    data = write_narrow_items(input)
+    check_sum(read, data, _expected_sum(input, last=last))
+
+    return Call(read, data)
+
+
+def _expected_sum(input: ListInput, *, last: bool) -> float:
+    """The sum of the last item's float32s, or of every item's in order"""
     expected = 0.0
     for item in input.items[-1:] if last else input.items:
         expected += sum_item(item)
-    check_sum(read, data, expected)
 
-    return Call(read, data)
+    return expected
 
 
 @cache

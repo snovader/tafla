@@ -11,7 +11,7 @@ from tafla_benchmarks.codecs.protobuf import (
 )
 from tafla_benchmarks.codecs.struct_sample import STRUCT_SAMPLE
 from tafla_benchmarks.codecs.tafla import TAFLA
-from tafla_benchmarks.codecs.tafla_gen import TAFLA_GEN
+from tafla_benchmarks.codecs.tafla_gen import NARROW_LIST, TAFLA_GEN
 from tafla_benchmarks.workloads import SampleInput
 
 CODECS: tuple[Codec, ...] = (
@@ -57,6 +57,7 @@ __all__ = [
     "IMPLEMENTATION_VARIABLE",
     "MSGPACK",
     "MSGPACK_PURE",
+    "NARROW_LIST",
     "PROTOBUF",
     "PROTOBUF_NAMES",
     "STRUCT",

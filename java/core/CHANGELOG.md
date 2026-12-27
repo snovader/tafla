@@ -15,6 +15,48 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables and vector items with an offset type of their own, which may
+  differ from that of the table that holds them, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes. The parent writes the offset of the field, or the count and
+  ends of the vector, that holds such a table in its own offset type.
+  - `TableWriter.startTable(int fields, OffsetType offsetType)` starts a
+    nested table or vector item in `offsetType`, and returns a `long` that
+    holds the parent's start and offset size, which
+    `TableWriter.endTableWithOffsetType(long parent)` takes back. Nothing is
+    allocated for it. `startTable(int)` and `endTable(int)` are unchanged, and
+    write a table in its parent's offset type.
+  - `TableSizer.startTable(int fields, OffsetType offsetType)` and
+    `TableSizer.endTableWithOffsetType(long parent)` count the same table,
+    and throw a `BuildException` of the kind `TOO_LONG` when it ends if it's
+    longer than its own offset type addresses, 255 bytes or 64 KiB, with the
+    nested table's `offsetType()`, its length, and its last field as
+    `index()`.
+  - `TableReader.withOffsetType(OffsetType)` returns a reader of the nested
+    tables of another offset type in the same bytes, for a table field,
+    which reads as far as the reader that it comes from.
+    `TableReader.forVectorItem(OffsetType, int end)` returns the reader of a
+    vector item: the reader itself for an item of its own offset type, which
+    is read in place, and otherwise one that reads nothing at or past the
+    item's end, neither the item's fields nor the tables nested in it.
+    `size()` of either is the position where its reads end.
+  - `TableReader.getVectorItemRange(int position, int count, int index)`
+    returns an item's start and end in one `long`, reading each of its two
+    ends once, for `forVectorItem()`.
+  - `TableReader.structOffset(int position, int size)` checks a struct
+    against the end of the reader's bytes, which is the item's end in a
+    reader from `forVectorItem()`, for the code that tafla-gen generates to
+    read the struct straight from `bytes()`.
+  - `TableBuilder.setTable()` and `setVector()` write a builder without a
+    header whose layout has another offset type than its parent's straight
+    into the parent, in its own offset type, as they write one of the
+    parent's. It used to be written to bytes of its own, which were copied.
+    A builder whose layout has a header is still copied.
+  - The code that tafla-gen generates still writes a vector of tables of
+    fixed size together, with `TableWriter.setFixedVector()` and
+    `TableSizer.addFixedVector()`, only where the vector's table, its items
+    and the tables nested in them all have `uint32` offsets. It writes any
+    other vector item by item, field by field.
 - `TableBuilder.setAbsent()`, its `Item`'s, and `TableWriter.setAbsent()`,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as

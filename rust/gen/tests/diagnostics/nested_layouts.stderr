@@ -1,0 +1,23 @@
+error: `int8` isn't an offset type
+ --> nested_layouts.tafla:1:26
+  |
+1 | table Page (offset_type: int8, version: 1) {
+  |                          ^^^^ `offset_type` names the offset type: `uint8`, `uint16` or `uint32`
+
+error: a table can't have the attribute `version`
+ --> nested_layouts.tafla:1:32
+  |
+1 | table Page (offset_type: int8, version: 1) {
+  |                                ^^^^^^^ a table has no header and takes only `offset_type`
+
+error: `offset_type` is given twice
+ --> nested_layouts.tafla:5:35
+  |
+5 | table Label (offset_type: uint16, offset_type: uint32) {
+  |                                   ^^^^^^^^^^^
+
+error: unknown attribute `aligned`
+  --> nested_layouts.tafla:11:20
+   |
+11 |     pages: [Page] (aligned);
+   |                    ^^^^^^^ a field's only attribute is `since`, such as `since: 2`

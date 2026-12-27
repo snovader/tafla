@@ -78,97 +78,97 @@ struct Level1Fields;
 struct RootFields;
 
 /** A vector of `Level1`s, which reads each item when it's asked for */
-using Level1Vector = ::tafla::TableVector<Level1>;
+using Level1Vector = ::tafla::TableVector<Level1, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level2`s, which reads each item when it's asked for */
-using Level2Vector = ::tafla::TableVector<Level2>;
+using Level2Vector = ::tafla::TableVector<Level2, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level3`s, which reads each item when it's asked for */
-using Level3Vector = ::tafla::TableVector<Level3>;
+using Level3Vector = ::tafla::TableVector<Level3, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level4`s, which reads each item when it's asked for */
-using Level4Vector = ::tafla::TableVector<Level4>;
+using Level4Vector = ::tafla::TableVector<Level4, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level5`s, which reads each item when it's asked for */
-using Level5Vector = ::tafla::TableVector<Level5>;
+using Level5Vector = ::tafla::TableVector<Level5, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level6`s, which reads each item when it's asked for */
-using Level6Vector = ::tafla::TableVector<Level6>;
+using Level6Vector = ::tafla::TableVector<Level6, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level7`s, which reads each item when it's asked for */
-using Level7Vector = ::tafla::TableVector<Level7>;
+using Level7Vector = ::tafla::TableVector<Level7, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level8`s, which reads each item when it's asked for */
-using Level8Vector = ::tafla::TableVector<Level8>;
+using Level8Vector = ::tafla::TableVector<Level8, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level9`s, which reads each item when it's asked for */
-using Level9Vector = ::tafla::TableVector<Level9>;
+using Level9Vector = ::tafla::TableVector<Level9, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level10`s, which reads each item when it's asked for */
-using Level10Vector = ::tafla::TableVector<Level10>;
+using Level10Vector = ::tafla::TableVector<Level10, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level11`s, which reads each item when it's asked for */
-using Level11Vector = ::tafla::TableVector<Level11>;
+using Level11Vector = ::tafla::TableVector<Level11, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level12`s, which reads each item when it's asked for */
-using Level12Vector = ::tafla::TableVector<Level12>;
+using Level12Vector = ::tafla::TableVector<Level12, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level13`s, which reads each item when it's asked for */
-using Level13Vector = ::tafla::TableVector<Level13>;
+using Level13Vector = ::tafla::TableVector<Level13, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level14`s, which reads each item when it's asked for */
-using Level14Vector = ::tafla::TableVector<Level14>;
+using Level14Vector = ::tafla::TableVector<Level14, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level15`s, which reads each item when it's asked for */
-using Level15Vector = ::tafla::TableVector<Level15>;
+using Level15Vector = ::tafla::TableVector<Level15, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level16`s, which reads each item when it's asked for */
-using Level16Vector = ::tafla::TableVector<Level16>;
+using Level16Vector = ::tafla::TableVector<Level16, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level17`s, which reads each item when it's asked for */
-using Level17Vector = ::tafla::TableVector<Level17>;
+using Level17Vector = ::tafla::TableVector<Level17, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level18`s, which reads each item when it's asked for */
-using Level18Vector = ::tafla::TableVector<Level18>;
+using Level18Vector = ::tafla::TableVector<Level18, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level19`s, which reads each item when it's asked for */
-using Level19Vector = ::tafla::TableVector<Level19>;
+using Level19Vector = ::tafla::TableVector<Level19, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level20`s, which reads each item when it's asked for */
-using Level20Vector = ::tafla::TableVector<Level20>;
+using Level20Vector = ::tafla::TableVector<Level20, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level21`s, which reads each item when it's asked for */
-using Level21Vector = ::tafla::TableVector<Level21>;
+using Level21Vector = ::tafla::TableVector<Level21, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level22`s, which reads each item when it's asked for */
-using Level22Vector = ::tafla::TableVector<Level22>;
+using Level22Vector = ::tafla::TableVector<Level22, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level23`s, which reads each item when it's asked for */
-using Level23Vector = ::tafla::TableVector<Level23>;
+using Level23Vector = ::tafla::TableVector<Level23, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level24`s, which reads each item when it's asked for */
-using Level24Vector = ::tafla::TableVector<Level24>;
+using Level24Vector = ::tafla::TableVector<Level24, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level25`s, which reads each item when it's asked for */
-using Level25Vector = ::tafla::TableVector<Level25>;
+using Level25Vector = ::tafla::TableVector<Level25, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level26`s, which reads each item when it's asked for */
-using Level26Vector = ::tafla::TableVector<Level26>;
+using Level26Vector = ::tafla::TableVector<Level26, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level27`s, which reads each item when it's asked for */
-using Level27Vector = ::tafla::TableVector<Level27>;
+using Level27Vector = ::tafla::TableVector<Level27, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level28`s, which reads each item when it's asked for */
-using Level28Vector = ::tafla::TableVector<Level28>;
+using Level28Vector = ::tafla::TableVector<Level28, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level29`s, which reads each item when it's asked for */
-using Level29Vector = ::tafla::TableVector<Level29>;
+using Level29Vector = ::tafla::TableVector<Level29, ::tafla::kItemsInPlace>;
 
 /** A vector of `Level30`s, which reads each item when it's asked for */
-using Level30Vector = ::tafla::TableVector<Level30>;
+using Level30Vector = ::tafla::TableVector<Level30, ::tafla::kItemsInPlace>;
 
 /** A vector of `Leaf`s, which reads each item when it's asked for */
-using LeafVector = ::tafla::TableVector<Leaf>;
+using LeafVector = ::tafla::TableVector<Leaf, ::tafla::kItemsInPlace>;
 
 class Leaf {
 public:

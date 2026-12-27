@@ -76,10 +76,11 @@ type tableFields struct {
 
 // NewTableBuilder starts a table of fields fields in layout, which its
 // readers must use too, with the layout's version in its header when it has
-// one. Nested tables use the default layout, the zero [TableLayout]. It
-// fails with VersionTooLarge if the layout's version doesn't fit in its
-// offset type, or with HeaderTooLong if the header alone is too long for
-// it, and panics if fields is negative.
+// one. A nested table has a builder of its own, whose layout's offset type
+// may differ from this table's; the default layout, the zero [TableLayout],
+// has uint32 offsets. It fails with VersionTooLarge if the layout's version
+// doesn't fit in its offset type, or with HeaderTooLong if the header alone
+// is too long for it, and panics if fields is negative.
 func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
 	if err := layout.checkVersion(); err != nil {
 		return nil, err
@@ -344,10 +345,12 @@ type TableBytes []byte
 func (TableBytes) nestedTable() {}
 
 // SetTable embeds a table, from its builder or its bytes, without a length
-// prefix. Readers find its fields with [TableReader.FieldOffset] from the
-// field's position, which reads offsets of the parent's offset type, so the
-// table should have no header and the parent's offset type: that's the
-// default layout in a parent of uint32 offsets.
+// prefix. Readers find the fields of a table without a header and with the
+// parent's offset type in place, with [TableReader.FieldOffset] from the
+// field's position, which reads offsets of the parent's offset type. A
+// table of another offset type is read with a [TableReader] of its own
+// layout, over the bytes from the field's position to its parent's end,
+// which bounds it.
 //
 // A builder must have all its fields set. Without a header and with this
 // table's offset type, it's written straight into this table when this

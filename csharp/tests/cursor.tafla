@@ -1,9 +1,10 @@
 // Messages whose Serialize() encodes vectors of strings with a
 // StringCursor, in shapes that the example schemas lack: strings of the
 // message's own before its vectors, which the cursor continues, uint8
-// offsets, and tables that hold a vector of strings only through a table
-// declared after them, or through themselves, which tafla-gen finds by
-// repeating its search until nothing changes. Its code, generated in the
+// offsets, tables of narrower offset types than their parents, and tables
+// that hold a vector of strings only through a table declared after them,
+// or through themselves, which tafla-gen finds by repeating its search
+// until nothing changes. Its code, generated in the
 // namespace `Cursor`, lies in cursor/, which Tafla.Generated compiles and
 // Tafla.Tests runs, and rust/gen/tests/csharp_schemas.rs keeps it
 // generated.
@@ -61,4 +62,31 @@ message Tiny (offset_type: uint8) {
 message TinyTags (offset_type: uint8) {
     id: uint8;
     tags: [string];
+}
+
+/// A message of uint32 offsets that holds tables of uint16 offsets, which
+/// hold tables of uint8 offsets: each with a string and a vector of strings
+/// of its own, whose counts and ends are of its own table's offset type
+message Report {
+    title: string;
+    section: Section;
+    sections: [Section];
+    tags: [string];
+}
+
+/// A table of uint16 offsets in a message of uint32 offsets, with a note
+/// after its own strings and notes after its own vector of strings
+table Section (offset_type: uint16) {
+    heading: string;
+    note: Note;
+    lines: [string];
+    notes: [Note];
+    footer: string?;
+}
+
+/// A table of uint8 offsets in a table of uint16 offsets, of up to 255
+/// bytes
+table Note (offset_type: uint8) {
+    text: string;
+    words: [string];
 }

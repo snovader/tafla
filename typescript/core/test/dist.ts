@@ -3,7 +3,8 @@
 // bundle. `yarn package:check` runs it.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { TableBuilder, TableReader } from 'tafla';
+import { TableBuilder, TableReader, TableSizer } from 'tafla';
+import { endTableWithOffsetType, fieldOffset8 } from 'tafla/generated';
 
 const builder = new TableBuilder(1);
 builder.setString('tafla');
@@ -13,9 +14,35 @@ if (reader.getString(reader.rootOffset(0)) !== 'tafla') {
     throw new Error('The build read back another string');
 }
 
+// The entry for generated code writes and reads a nested table of uint8
+// offsets, with the classes of the other entry, which are the same classes
+const sizer = new TableSizer(1);
+sizer.addTable(1);
+const parent = sizer.startTable(1, 'uint8');
+sizer.addUint16();
+endTableWithOffsetType(sizer, parent);
+
+const writer = sizer.writer();
+writer.setTable(0, 1);
+const writerParent = writer.startTable(1, 'uint8');
+writer.setUint16(0, 0x0102);
+endTableWithOffsetType(writer, writerParent);
+
+const nested = new TableReader(writer.bytes());
+const end = nested.bytes().length;
+const field = fieldOffset8(nested, nested.rootOffset(0), 0, end, 2);
+
+if (nested.getUint16(field) !== 0x0102) {
+    throw new Error('The build read back another nested uint16');
+}
+
 // V8 keeps a module's source on its heap, at two bytes per character rather
 // than one if a single character is outside Latin-1.
-const bundle = readFileSync(new URL(import.meta.resolve('tafla')), 'utf8');
+// The package's one module, which its entries re-export
+const bundle = readFileSync(
+    new URL('runtime.js', import.meta.resolve('tafla')),
+    'utf8'
+);
 const wide = /[Ā-\u{10ffff}]/u.exec(bundle);
 
 if (wide != null) {

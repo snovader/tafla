@@ -1,5 +1,21 @@
 //! The English of generated documentation, which every target shares
 
+use super::fixed::FixedSizes;
+use crate::model::Definition;
+
+/// The length error of a message's serializer. Even a message that fits
+/// can hold a table that doesn't fit its own, narrower offsets.
+pub fn length_error(message: &Definition, sizes: &FixedSizes, offsets: &str) -> String {
+    if message
+        .held_tables()
+        .any(|index| sizes.checks_lengths(index))
+    {
+        format!("too long for its {offsets} offsets or a nested table is too long for its own")
+    } else {
+        format!("longer than its offset type, {offsets}, addresses")
+    }
+}
+
 /// A declaration's name in code, after its indefinite article: "a `Point`" or
 /// "an `Item`". Rust's documentation links the name instead.
 pub fn article(name: &str) -> String {

@@ -149,6 +149,46 @@ func (TaflaGen) DeserializeList(bytes []byte) (workloads.List, error) {
 	return list, nil
 }
 
+// SerializeNarrowList writes the list as SerializeList does, from the
+// schema's NarrowItemList: a table of uint16 offsets, whose items and their
+// pairs have uint8 offsets.
+func (TaflaGen) SerializeNarrowList(list workloads.List) ([]byte, error) {
+	items := make([]gen.NarrowItemFields, len(list.Items))
+	for index, item := range list.Items {
+		items[index] = gen.NarrowItemFields{
+			Value: item.Value,
+			Pair:  gen.NarrowPairFields{First: item.First, Second: item.Second},
+		}
+	}
+
+	return gen.NarrowItemListFields{Items: items}.MarshalBinary()
+}
+
+func (TaflaGen) DeserializeNarrowList(bytes []byte) (workloads.List, error) {
+	items, err := gen.NewNarrowItemList(bytes).Items()
+	if err != nil {
+		return workloads.List{}, err
+	}
+
+	list := workloads.List{Items: make([]workloads.Item, 0, items.Len())}
+	for item, err := range items.All() {
+		if err != nil {
+			return workloads.List{}, err
+		}
+		fields, err := item.Fields()
+		if err != nil {
+			return workloads.List{}, err
+		}
+		list.Items = append(list.Items, workloads.Item{
+			Value:  fields.Value,
+			First:  fields.Pair.First,
+			Second: fields.Pair.Second,
+		})
+	}
+
+	return list, nil
+}
+
 func (TaflaGen) SerializeStructs(list workloads.List) ([]byte, error) {
 	items := make([]gen.Triple, len(list.Items))
 	for index, item := range list.Items {

@@ -14,6 +14,31 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- A nested table or vector item can have an offset type of its own,
+  `uint8`, `uint16` or `uint32`, whatever its parent's, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes:
+  - `TableBuilder::set_table()` and `set_vector()` write a headerless
+    builder of any offset type straight into its parent, rather than only
+    one of the parent's offset type. Each builder limits its own length by
+    its own offset type, and its parent's by the parent's.
+  - `TableWriter::start_table_with_offset_type(fields, offset_type)` starts
+    a nested table or vector item whose offsets, counts, lengths and ends
+    are of `offset_type`, and returns the `WriterParent` that
+    `TableWriter::end_table(parent)` takes back, as for a table that
+    `start_table()` started, to return to the parent's offset type. The
+    writer doesn't check the table's length against `offset_type`: the
+    table is sized by a `TableSizer` of its own, of a headerless layout of
+    `offset_type`, whose `byte_length()` does, and added to its parent's
+    sizer with `add_table_bytes()`.
+  - `Vector::get_table(index, offset_type)` and
+    `Vector::tables(offset_type)` return the bytes to read a headerless
+    item of `offset_type` offsets from: in place, as `get_in_place()` and
+    `iter_in_place()` return them, when it's the vector's own offset type,
+    and within the item's end, as `get()` and `iter()` return them, when
+    it's another.
+  - `BuildError::TooLong` names a nested table that is too long for an
+    offset type of its own, with that offset type, as it names the root.
 - `ArrayView::values()` reads the same elements as `iter()` through a
   slice iterator, for collecting transformed elements or combining arrays
   with `zip()`. The named `Iter` and both `IntoIterator` implementations

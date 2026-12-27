@@ -19,6 +19,15 @@ from builders and in place, as [Nested builders](#nested-builders) describes.
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items and values
+  in tables of `uint8` offsets, each with its nested table of `uint8`
+  offsets, in a table of `uint16` offsets, as the shared schema's
+  `NarrowItemList` declares them. Only tafla-gen's code writes and reads it,
+  with the same calls as the vector before it, and with the same two reads
+  of its items as below, **read the last item** and **sum every item**, so
+  its four groups time **tafla-gen** and **tafla-gen A/A** alone. Its items
+  have another offset type than the table that holds them, so each is read
+  within its own bytes.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.

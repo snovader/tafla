@@ -35,6 +35,24 @@ import Workloads
     try checkItemAccess(TaflaGenCodec(), name: "tafla-gen")
 }
 
+@Test func taflaGenReadsBackTheVectorWithNarrowOffsets() throws {
+    try checkNarrowList(TaflaGenCodec())
+}
+
+@Test func narrowOffsetsHoldTheVectorsValuesInFewerBytes() throws {
+    let codec = TaflaGenCodec()
+    let list = List(items: listItems)
+
+    let narrow = try codec.serializeNarrowList(list)
+    let wide = try codec.serializeList(list)
+
+    // A uint16 offset, count and 100 ends, and 100 items of four uint8
+    // offsets and three float32s, where the other has uint32s
+    #expect(narrow.count == 2 + 2 + 100 * 2 + 100 * 16)
+    #expect(wide.count == 4 + 4 + 100 * 4 + 100 * 28)
+    #expect(try codec.deserializeNarrowList(narrow).isSame(as: codec.deserializeList(wide)))
+}
+
 @Test func taflasSeparateBuildersWriteTheBytesOfItsWritesInPlace() throws {
     try checkNestedWrites(TaflaCodec())
 }

@@ -57,7 +57,7 @@ type, offset size, vector, builder and decode error.
 | `table_length.hpp`     | The arithmetic that `TableBuilder` and `TableSizer` count a table's length in |
 | `bytes.hpp`            | `Bytes`, the bytes of a written table                                         |
 | `structs.hpp`          | The `Struct` concept and `StructArray<T>`, a view of an array of structs      |
-| `table_vector.hpp`     | `TableVector<T>`, a view of a vector of the tables that `T` reads             |
+| `table_vector.hpp`     | `TableVector<T, ItemOffsetSize>`, a view of a vector of the tables `T` reads  |
 | `string_vector.hpp`    | `StringVector`, a view of a vector of strings                                 |
 | `element.hpp`          | The `Element` concept, and `load_le()` and `store_le()` of records' scalars   |
 
@@ -98,6 +98,26 @@ includes the whole runtime instead.
   shares what it owns, or writes it at once, so that it may then change or be
   destroyed, and only what it borrows must outlive the parent's
   `to_bytes()`.
+- **A nested table can have its own offset type.** A table writes its
+  fields' offsets, and the count and ends of its vectors, in its own offset
+  type, and a table nested in it, as a field or a vector's item, may have
+  another, as `SPEC.md`'s "Reading nested tables" describes. A nested
+  `TableBuilder` of any offset type without a header is written straight
+  into its parent, and `TableSizer` and `TableWriter` start such a table
+  with `start_table(fields, offset_type)`, whose `end_table()` goes on in
+  the parent's offset type, and in the sizer checks that the table's own
+  offset type addresses it. They return a parent of another type than
+  `start_table(fields)` does, so that tables of their parent's offset type
+  neither carry nor restore one. A reader reads a nested table of its
+  parent's offset type in place, and one of another within its own bytes: a
+  field from the bytes that `TableReader::get_table()` returns, which end
+  where its parent's do, and a vector's item from its start to its end, as
+  `Vector::get()` returns it. `TableVector<T, ItemOffsetSize>` takes the
+  offset size of its items, and compares it with that of the table that
+  holds the vector: `TableVector<Page, 1>` reads a page of `uint8` offsets
+  in place in a table of `uint8` offsets, and only up to its end in a table
+  of `uint16` offsets. `TableVector<Item, tafla::kItemsInPlace>` reads
+  items that only tables of their own offset type hold, without comparing.
 - **Nested tables can be recorded in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` record a nested table, or each item of a
   vector, straight among the builder's fields, through the
@@ -430,6 +450,17 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   or arbitrary, and fail with a `BuildError` where they can't be written.
   Examples document the messages of the errors and the limits of `size_t`
   that the suite can't describe.
+- `nested_offset_types_test`: tables nested in tables of other offset
+  types, narrower and wider, two levels down, among fields of every type:
+  they read back their values, and `TableBuilder`, from builders and in
+  place, and `TableSizer` with each writer, through
+  `start_table(fields, offset_type)`, write the same bytes or fail alike. A
+  vector's item of another offset type than its table's, with any of its
+  bytes overwritten, reads each field as the same value or the same decode
+  error whatever follows it, as `generated_layouts_test` checks of the
+  generated code's pages. Examples hold a nested table of exactly the 255 or
+  65,535 bytes that its offset type addresses, and fail with one more, also
+  where the nested table fits and the table that holds it doesn't.
 - `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from

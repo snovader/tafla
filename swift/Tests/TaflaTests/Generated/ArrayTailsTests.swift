@@ -5,7 +5,11 @@ import Testing
 // The code generated from Tests/array_tails.tafla, whose nested tables end in
 // arrays of numbers: it reserves such a table whole where the schema fixes
 // the padding before each array, and stores each array where the one before
-// it ends. GeneratedTests.swift checks the properties that every message has.
+// it ends. A table of another offset type than uint32, or than a table that
+// holds it, isn't reserved whole, since such a table stores uint32 offsets
+// and counts: `Narrow` holds them, written field by field.
+// GeneratedTests.swift checks the properties that every message has, among
+// them that each writes what TableBuilder writes.
 
 let arrayTailsMessages = [
     Message(
@@ -13,12 +17,43 @@ let arrayTailsMessages = [
         layout: .default,
         draw: { $0.trace() },
         read: { bytes throws(DecodeError) in try TraceFields(reading: Trace(bytes)) }
-    )
+    ),
+    Message(
+        "array_tails.Narrow",
+        layout: TableLayout(offsetType: .uint16),
+        draw: { draw in
+            NarrowFields(
+                levels: draw.levels(),
+                items: draw.array(most: 3) { $0.levels() },
+                wide: WideFields(base: draw.integer(), keys: draw.integers(most: 4), bytes: draw.integers(most: 4))
+            )
+        },
+        read: { bytes throws(DecodeError) in
+            let narrow = Narrow(bytes)
+            let view = try narrow.items
+            var items: [LevelsFields] = []
+            for index in view.indices {
+                items.append(try LevelsFields(reading: view[index]))
+            }
+
+            let wide = try narrow.wide
+            return try NarrowFields(
+                levels: LevelsFields(reading: narrow.levels),
+                items: items,
+                wide: WideFields(base: wide.base, keys: Array(wide.keys), bytes: Array(wide.bytes))
+            )
+        }
+    ),
 ]
 
 let arrayTailsStructs = [StructCase("array_tails.Position", Position.self, size: 9) { $0.position() }]
 
 extension TraceFields: GeneratedFields {}
+extension NarrowFields: GeneratedFields {}
+
+extension LevelsFields: OffsetTypeFields {
+    static let offsetType = OffsetType.uint8
+}
 extension Position: GeneratedStruct {}
 
 extension Kind: GeneratedEnum {
@@ -71,6 +106,16 @@ extension Draw {
 
     mutating func position() -> Position {
         Position(x: float(), y: float(), z: integer())
+    }
+
+    mutating func levels() -> LevelsFields {
+        LevelsFields(base: integer(), counts: integers(most: 4), levels: integers(most: 4))
+    }
+}
+
+extension LevelsFields {
+    init(reading levels: borrowing Levels) throws(DecodeError) {
+        try self.init(base: levels.base, counts: Array(levels.counts), levels: Array(levels.levels))
     }
 }
 
@@ -189,6 +234,35 @@ struct ArrayTailsTests {
             let built = try build(fields, layout: Trace.layout, version: nil)
             #expect(try fields.serialize() == built, "arrays of \(first), \(second), \(third) and \(fourth) elements")
         }
+    }
+
+    // A table of uint8 offsets and counts in one of uint16 offsets, whose
+    // uint32s start at 8, after its three offsets, a uint32 and their count,
+    // and one of uint32 offsets after it, each written field by field
+    @Test func writesTablesOfOtherOffsetTypesFieldByField() throws {
+        let levels = LevelsFields(base: 1, counts: [2], levels: [-3, 4])
+        let fields = NarrowFields(
+            levels: levels,
+            items: [levels, LevelsFields(base: 0, counts: [], levels: [])],
+            wide: WideFields(base: 5, keys: [6], bytes: [7])
+        )
+
+        let levelsBytes: [UInt8] = [3, 7, 12, 1, 0, 0, 0, 1, 2, 0, 0, 0, 2, 253, 4]
+        let emptyBytes: [UInt8] = [3, 7, 8, 0, 0, 0, 0, 0, 0]
+        let wideBytes: [UInt8] =
+            [12, 0, 0, 0, 16, 0, 0, 0, 24, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 0, 7]
+        // Each table padded to 4, the largest alignment of its arrays, from
+        // the root's start: the levels after the root's three offsets and 2
+        // bytes of padding, and the items unpadded, after their count and
+        // ends. Each part has its type, which Swift 6.2 doesn't otherwise
+        // infer for the sum in reasonable time.
+        let offsets: [UInt8] = [8, 0, 23, 0, 56, 0, 0, 0]
+        let countAndEnds: [UInt8] = [2, 0, 21, 0, 30, 0]
+        let padding: [UInt8] = [0, 0, 0]
+        let expected = offsets + levelsBytes + countAndEnds + levelsBytes + emptyBytes + padding + wideBytes
+
+        #expect(try fields.serialize() == expected)
+        #expect(try build(fields, layout: Narrow.layout, version: nil) == expected)
     }
 
     // Series that share one array of samples make a message of 4 GiB, a byte

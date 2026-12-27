@@ -172,6 +172,14 @@ struct ListShape {
     static constexpr std::string_view name = "vector of nested tables";
 };
 
+/// The vector of nested tables in tables of narrow offsets: items of `uint8`
+/// offsets, each with its nested table of `uint8` offsets, in a table of
+/// `uint16` offsets, as the shared schema's `NarrowItemList` declares them
+struct NarrowListShape {
+    using Value = List;
+    static constexpr std::string_view name = "vector of nested tables, narrow offsets";
+};
+
 struct StructsShape {
     using Value = List;
     static constexpr std::string_view name = "array of structs";

@@ -1,7 +1,8 @@
 // The checks that every codec reads back exactly what it wrote, with floats
-// compared by their bits, and sums column a to the same bits, and that tafla's
-// separate builders write the bytes of its writes in place, which the
-// comparison runs before timing them, and the tests run too.
+// compared by their bits, and sums column a to the same bits, that tafla-gen
+// reads back the vector with narrow offsets and sums its items to the same
+// bits, and that tafla's separate builders write the bytes of its writes in
+// place, which the comparison runs before timing them, and the tests run too.
 
 import Workloads
 
@@ -82,6 +83,33 @@ public func checkItemAccess(_ access: some ItemAccess, name: String) throws {
     ]
     for (items, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
         throw ReadBackError(description: "\(name) sums \(items) to \(sum) rather than \(expected)")
+    }
+}
+
+/// Checks that `codec` reads back the vector of nested tables with narrow
+/// offsets, and sums its last item and every item to the sums of the list's
+/// items, with the same bits
+public func checkNarrowList(_ codec: TaflaGenCodec) throws {
+    let list = List(items: listItems)
+    try checkRoundTrip(
+        codec, "the vector with narrow offsets", list, codec.serializeNarrowList, codec.deserializeNarrowList
+    ) {
+        $0.isSame(as: $1)
+    }
+
+    let bytes = try codec.serializeNarrowList(list)
+    let sums = list.items.map { sumItem($0.value, $0.first, $0.second) }
+    guard let lastSum = sums.last else {
+        throw NoItems()
+    }
+
+    let reads = [
+        ("the last item", try codec.lastNarrowTable(bytes), lastSum),
+        ("every item", try codec.everyNarrowTable(bytes), sums.reduce(0, +)),
+    ]
+    for (items, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
+        let vector = "the vector with narrow offsets"
+        throw ReadBackError(description: "\(codec.name) sums \(items) of \(vector) to \(sum) rather than \(expected)")
     }
 }
 

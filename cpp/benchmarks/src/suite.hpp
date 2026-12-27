@@ -1,7 +1,8 @@
 // The comparison's benchmarks: each workload's serialize and deserialize, and
 // a document's column summed per element, through every codec that encodes
-// it, the large document written by tafla-gen into reused bytes, the ways to
-// read tafla's items, and tafla's nested writes, and the strings suite's, each
+// it, the large document written by tafla-gen into reused bytes, the vector
+// of nested tables with narrow offsets through tafla-gen, the ways to read
+// tafla's items, and tafla's nested writes, and the strings suite's, each
 // shape's serialize and deserialize. Every codec is checked to read back exactly what
 // it wrote before anything is timed.
 
@@ -44,6 +45,13 @@ using Codecs = std::conditional_t<std::endian::native == std::endian::little,
 /// The name of tafla's codec again, timed beside itself, an A/A pair whose
 /// ratio shows the harness's noise
 inline constexpr std::string_view kTaflaAgain = "tafla A/A";
+
+/// The name of tafla-gen's code again, the A/A pair of the benchmarks that
+/// only it runs
+inline constexpr std::string_view kTaflaGenAgain = "tafla-gen A/A";
+
+/// The vector of nested tables with narrow offsets
+inline constexpr std::string_view kNarrowVector = "vector of 100 nested tables, narrow offsets";
 
 /// The values that the codecs write and read, which outlive the benchmarks
 struct Inputs {
@@ -135,7 +143,7 @@ inline Benchmark serialize_into_benchmark(const std::string& name, const Documen
     Benchmark into{name + ": serialize into reused bytes", {}};
     const auto expected = TaflaGen().serialize(DocumentShape{}, input);
 
-    for (const std::string_view variant_name : {TaflaGen::name, std::string_view("tafla-gen A/A")}) {
+    for (const std::string_view variant_name : {TaflaGen::name, kTaflaGenAgain}) {
         const auto bytes = std::make_shared<std::vector<std::uint8_t>>(expected.size());
         const auto length = TaflaGen().serialize_into(DocumentShape{}, input, *bytes);
         if (length != expected.size() || !std::equal(bytes->begin(), bytes->end(), expected.data())) {
@@ -177,9 +185,37 @@ inline std::array<Benchmark, 4> item_access(const List& list) {
     };
     add(TaflaItems(), std::string(TaflaItems::name));
     add(TaflaGenItems(), std::string(TaflaGenItems::name));
-    add(TaflaGenItems(), "tafla-gen A/A");
+    add(TaflaGenItems(), std::string(kTaflaGenAgain));
 
     return groups;
+}
+
+/// The vector of nested tables with narrow offsets, written and read by
+/// tafla-gen's code alone, and again as its A/A pair: the values of the
+/// vector before it, in items of `uint8` offsets in a table of `uint16`
+/// offsets. Its serialize and deserialize, and then the two reads of its
+/// items that `item_access()` times of the vector before it.
+inline std::array<Benchmark, 4> narrow_list(const List& list) {
+    const std::string name(kNarrowVector);
+    std::array<Benchmark, 2> workload{Benchmark{name + ": serialize", {}}, Benchmark{name + ": deserialize", {}}};
+    std::array<Benchmark, 2> reads{Benchmark{name + ": read the last item", {}},
+                                   Benchmark{name + ": sum every item", {}}};
+
+    const TaflaGenItems access;
+    const auto tables = std::make_shared<const Bytes>(TaflaGen().serialize(NarrowListShape{}, list));
+    check_narrow_items(access, list, *tables);
+
+    for (const std::string_view variant_name : {TaflaGen::name, kTaflaGenAgain}) {
+        add_variants<NarrowListShape>(workload, TaflaGen(), variant_name, list);
+        reads[0].variants.push_back(variant(std::string(variant_name), [access, tables] {
+            return access.last_narrow_table(opaque(tables.get())->span());
+        }));
+        reads[1].variants.push_back(variant(std::string(variant_name), [access, tables] {
+            return access.every_narrow_table(opaque(tables.get())->span());
+        }));
+    }
+
+    return {std::move(workload[0]), std::move(workload[1]), std::move(reads[0]), std::move(reads[1])};
 }
 
 /// A group of the nested writes: tafla's writer of `input`, which records
@@ -237,6 +273,7 @@ inline std::vector<Benchmark> benchmarks(const Inputs& inputs) {
         }
     }
     append(workload<ListShape>("vector of 100 nested tables", inputs.list));
+    append(narrow_list(inputs.list));
     append(workload<StructsShape>("array of 100 structs", inputs.list));
     append(workload<SampleShape>("fixed-size record", inputs.sample));
     append(item_access(inputs.list));

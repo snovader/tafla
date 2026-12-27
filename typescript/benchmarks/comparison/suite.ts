@@ -16,6 +16,10 @@ import {
     type ListInput
 } from './workloads.ts';
 
+/** The vector of nested tables, and the same vector with narrow offsets */
+const VECTOR = `vector of ${LIST_ITEMS} nested tables`;
+const NARROW_VECTOR = `${VECTOR}, narrow offsets`;
+
 /**
  * Runs every workload through every codec with benk, reads the items of
  * tafla's vector and array of structs with each of `accesses`, and writes
@@ -83,12 +87,8 @@ function suiteGroups(
             `document of ${DOCUMENT_ROWS[DOCUMENT_ROWS.length - 1]} rows: serialize into reused bytes`,
             documents[documents.length - 1]
         ),
-        ...workloadGroups(
-            codecs,
-            `vector of ${LIST_ITEMS} nested tables`,
-            c => c.list,
-            list
-        ),
+        ...workloadGroups(codecs, VECTOR, c => c.list, list),
+        ...narrowListGroups(codecs, list),
         ...workloadGroups(
             codecs,
             `array of ${LIST_ITEMS} structs`,
@@ -143,6 +143,28 @@ function nestedWriteGroups(
                 }
             ]
         }
+    ];
+}
+
+/**
+ * The vector of nested tables with narrow offsets, written and read by the
+ * codecs that have it, which is tafla-gen's alone: the values of the vector
+ * before it, in items of uint8 offsets in a table of uint16 offsets
+ */
+function narrowListGroups(codecs: Codec[], list: ListInput): Group[] {
+    const narrow = codecs.flatMap(({ name, narrowList }) =>
+        narrowList == null ? [] : [{ name, workload: narrowList }]
+    );
+
+    return [
+        group(`${NARROW_VECTOR}: serialize`, narrow, ({ workload }) => {
+            return () => workload.serialize(list);
+        }),
+        group(`${NARROW_VECTOR}: deserialize`, narrow, ({ workload }) => {
+            const bytes = workload.serialize(list);
+
+            return () => workload.deserialize(bytes);
+        })
     ];
 }
 
@@ -204,22 +226,47 @@ function reusedBytesGroup(
  * every item, in tafla's bytes
  */
 function accessGroups(accesses: ItemAccess[], list: ListInput): Group[] {
-    const { tables, structs } = writeItems(list);
-    const vector = `vector of ${LIST_ITEMS} nested tables`;
+    const { tables, narrowTables, structs } = writeItems(list);
     const array = `array of ${LIST_ITEMS} structs`;
 
     return [
-        group(`${vector}: read the last item`, accesses, access => {
+        group(`${VECTOR}: read the last item`, accesses, access => {
             return () => access.lastTable(tables);
         }),
-        group(`${vector}: sum every item`, accesses, access => {
+        group(`${VECTOR}: sum every item`, accesses, access => {
             return () => access.everyTable(tables);
         }),
+        ...narrowAccessGroups(accesses, narrowTables),
         group(`${array}: read the last item`, accesses, access => {
             return () => access.lastStruct(structs);
         }),
         group(`${array}: sum every item`, accesses, access => {
             return () => access.everyStruct(structs);
+        })
+    ];
+}
+
+/**
+ * The same two reads of the vector with narrow offsets, by the accesses that
+ * read it, which is tafla-gen's getters alone
+ */
+function narrowAccessGroups(
+    accesses: ItemAccess[],
+    bytes: Uint8Array
+): Group[] {
+    const narrow = accesses.flatMap(
+        ({ name, lastNarrowTable, everyNarrowTable }) =>
+            lastNarrowTable == null || everyNarrowTable == null
+                ? []
+                : [{ name, last: lastNarrowTable, every: everyNarrowTable }]
+    );
+
+    return [
+        group(`${NARROW_VECTOR}: read the last item`, narrow, ({ last }) => {
+            return () => last(bytes);
+        }),
+        group(`${NARROW_VECTOR}: sum every item`, narrow, ({ every }) => {
+            return () => every(bytes);
         })
     ];
 }
@@ -268,6 +315,14 @@ function printSizes(
         print(
             `  ${codec.name.padEnd(16)} ${sizes.map(size => String(size).padStart(11)).join('')}`
         );
+    }
+
+    for (const { name, narrowList } of codecs) {
+        if (narrowList != null) {
+            print(
+                `  ${name.padEnd(16)} ${String(narrowList.serialize(list).length).padStart(11)}  the vector with narrow offsets`
+            );
+        }
     }
 }
 
@@ -348,6 +403,15 @@ function checkRoundTrips(
             codec.list.deserialize(codec.list.serialize(list)),
             list
         );
+        const { narrowList } = codec;
+        if (narrowList != null) {
+            assertEqual(
+                codec.name,
+                'list with narrow offsets',
+                narrowList.deserialize(narrowList.serialize(list)),
+                list
+            );
+        }
         assertEqual(
             codec.name,
             'structs',
@@ -365,7 +429,7 @@ function checkRoundTrips(
 
 /** Checks that every access reads the items' float32s, and sums them alike */
 function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
-    const { tables, structs } = writeItems(list);
+    const { tables, narrowTables, structs } = writeItems(list);
     const last = sumItem(list.items[list.items.length - 1]);
     let every = 0;
     for (const item of list.items) {
@@ -373,13 +437,17 @@ function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
     }
 
     for (const access of accesses) {
+        // An access that doesn't read the vector with narrow offsets sums
+        // nothing of it to compare
         const sums = [
             access.lastTable(tables),
             access.everyTable(tables),
             access.lastStruct(structs),
-            access.everyStruct(structs)
+            access.everyStruct(structs),
+            access.lastNarrowTable?.(narrowTables) ?? last,
+            access.everyNarrowTable?.(narrowTables) ?? every
         ];
-        const expected = [last, every, last, every];
+        const expected = [last, every, last, every, last, every];
 
         if (!sums.every((sum, i) => Object.is(sum, expected[i]))) {
             throw new Error(

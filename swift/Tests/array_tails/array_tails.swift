@@ -1051,3 +1051,321 @@ public struct PairFields: Hashable, Sendable {
         bytes.store(self.second, at: offset + 10)
     }
 }
+
+@frozen
+public struct Narrow: ~Escapable {
+    /// The layout that a `Narrow` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(offsetType: .uint16) }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `Narrow` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var levels: Levels {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return Levels(bytes: _bytes, position: field)
+        }
+    }
+
+    /// A view of the items, which reads each `Levels` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var items: LevelsVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(1)
+            return try LevelsVector(_reader.vector(at: field))
+        }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var wide: Wide {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(2)
+            return Wide(bytes: _bytes, position: field)
+        }
+    }
+}
+
+/// The fields of a `Narrow`, to write
+public struct NarrowFields: Hashable, Sendable {
+    public var levels: LevelsFields
+    public var items: [LevelsFields]
+    public var wide: WideFields
+
+    public init(levels: LevelsFields, items: [LevelsFields], wide: WideFields) {
+        self.levels = levels
+        self.items = items
+        self.wide = wide
+    }
+
+    /// Writes a `Narrow` with every field.
+    ///
+    /// Throws a `BuildError` if it's too long for its `uint16` offsets or a nested table is too long for its own.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 3, layout: Narrow.layout)
+        sizer.addTable(alignment: LevelsFields.alignment)
+        self.levels.add(to: &sizer)
+        sizer.addVector(count: self.items.count)
+        for item in self.items {
+            item.add(to: &sizer)
+        }
+        sizer.addTable(alignment: WideFields.alignment)
+        self.wide.add(to: &sizer)
+
+        return try sizer.bytes { writer in
+            writer.setTable(0, alignment: LevelsFields.alignment)
+            self.levels.write(to: &writer)
+            let vector1 = writer.setVector(1, count: self.items.count)
+            for (index, item) in self.items.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector1, item: index)
+            }
+            writer.setTable(2, alignment: WideFields.alignment)
+            self.wide.write(to: &writer)
+        }
+    }
+}
+
+@frozen
+public struct Levels: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the table's bytes, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: TableLayout(offsetType: .uint8)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var base: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var counts: ArrayView<UInt32> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.uint32Array(at: _reader.fieldOffset(1, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var levels: ArrayView<Int8> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.int8Array(at: _reader.fieldOffset(2, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `Levels`, to write
+public struct LevelsFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Levels` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .four
+
+    public var base: UInt32
+    public var counts: [UInt32]
+    public var levels: [Int8]
+
+    public init(base: UInt32, counts: [UInt32], levels: [Int8]) {
+        self.base = base
+        self.counts = counts
+        self.levels = levels
+    }
+
+    /// Adds a `Levels` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 3, offsetType: .uint8)
+        sizer.addUInt32()
+        sizer.addUInt32Array(count: self.counts.count)
+        sizer.addInt8Array(count: self.levels.count)
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Levels` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 3, offsetType: .uint8)
+        writer.setUInt32(0, self.base)
+        writer.setUInt32Array(1, self.counts)
+        writer.setInt8Array(2, self.levels)
+        writer.endTable(parent)
+    }
+}
+
+/// A vector of `Levels`s, which reads each item when it's asked for
+@frozen
+public struct LevelsVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public subscript(index: Int) -> Levels {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try Levels(bytes: vector.item(at: index), position: 0)
+        }
+    }
+}
+
+@frozen
+public struct Wide: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the bytes in the default layout, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var base: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var keys: ArrayView<UInt32> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.uint32Array(at: _reader.fieldOffset(1, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var bytes: ArrayView<UInt8> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.uint8Array(at: _reader.fieldOffset(2, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `Wide`, to write
+public struct WideFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Wide` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .four
+
+    public var base: UInt32
+    public var keys: [UInt32]
+    public var bytes: [UInt8]
+
+    public init(base: UInt32, keys: [UInt32], bytes: [UInt8]) {
+        self.base = base
+        self.keys = keys
+        self.bytes = bytes
+    }
+
+    /// Adds a `Wide` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 3, offsetType: .uint32)
+        sizer.addUInt32()
+        sizer.addUInt32Array(count: self.keys.count)
+        sizer.addUInt8Array(count: self.bytes.count)
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Wide` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 3, offsetType: .uint32)
+        writer.setUInt32(0, self.base)
+        writer.setUInt32Array(1, self.keys)
+        writer.setUInt8Array(2, self.bytes)
+        writer.endTable(parent)
+    }
+}

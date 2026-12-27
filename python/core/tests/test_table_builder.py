@@ -546,9 +546,10 @@ class TestNestedBuilders(unittest.TestCase):
     def test_writes_a_builder_that_was_finalized_or_of_any_layout_as_the_bytes_that_it_writes(
         self, table: Description, length: int
     ) -> None:
-        """A builder that was finalized, or whose layout has a header or
-        another offset type than its parent's, is copied as a table nested as
-        bytes is; any other is written in place, as the same bytes"""
+        """A builder that was finalized, or whose layout has a header, is
+        copied as a table nested as bytes is; any other is written in place,
+        one of another offset type than its parent's between the writer's
+        calls that take an offset type, as the same bytes"""
         own = bytes(build_table(table).bytes())
         finalized = build_table(table)
         finalized.finalize()

@@ -21,6 +21,11 @@ comparison's nested writes time how `TableBuilder` writes nested tables, which
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items in tables
+  with offset types of their own, the list's uint16 and each item's and its
+  pair's uint8, which the schema's `NarrowItemList` declares. Only tafla-gen's
+  code writes and reads it, so its rows time that code alone: serialize,
+  deserialize, and the two reads of items below.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -62,6 +67,11 @@ collecting items of its own, and `itemaccess/` holds them:
   to them in memory, as they are here.
 - **tafla-gen A/A** reads with the generated getters again, an A/A pair that
   shows the harness's noise.
+
+Two groups read the items of the vector in narrow offsets the same two ways,
+with the generated getters alone. Each item there has another offset type
+than the list, so its view bounds it by its end, rather than reading it in
+place.
 
 Three groups, the **nested writes**, come after all the others and time only
 tafla's writes of the documents of 100 and 100,000 rows and of the vector of

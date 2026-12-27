@@ -1,5 +1,6 @@
 // Sizes and writes tables as their descriptions set them out, with
-// `TableSizer` and `TableWriter`, which write tables nested in them in place
+// `TableSizer` and `TableWriter`, which write tables nested in them in
+// place, each with its own offset type
 
 #ifndef TAFLA_TEST_WRITE_HPP
 #define TAFLA_TEST_WRITE_HPP
@@ -19,8 +20,10 @@ namespace tafla::test {
 TableSizer sizer_of(const Table& table);
 
 /// Sizes and writes the table. The tables nested in it are written in place,
-/// so they must have no header and its offset type, as `nested_in_place()`
-/// makes them.
+/// so they must have no header, as `nested_in_place()` makes them. Each has
+/// its own offset type: one with the offset type of the table that holds it
+/// starts with `start_table(fields)`, and one with another with
+/// `start_table(fields, offset_type)`.
 Bytes write(const Table& table);
 
 /// Sizes the table `sized`, and writes the fields of `written` into the bytes
@@ -40,17 +43,18 @@ Bytes write_unchecked(const Table& table);
 std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> bytes);
 
 /// The table with every table nested in it made one that a `TableWriter`
-/// writes in place: from its builder, without a header, and with the root's
-/// offset type
+/// writes in place: from its builder and without a header, with the offset
+/// type that it has
 Table nested_in_place(const Table& table);
 
-/// Adds the field to the sizer, with what decides its length
-void add_field(const Field& field, TableSizer& sizer);
+/// Adds the field of a table of `offset_type` offsets to the sizer, with
+/// what decides its length
+void add_field(const Field& field, TableSizer& sizer, OffsetType offset_type);
 
-/// Writes the field as field `index` of the writer's table, through a
-/// `TableWriter` or an unchecked writer
+/// Writes the field as field `index` of the writer's table, of `offset_type`
+/// offsets, through a `TableWriter` or an unchecked writer
 template <bool Checked>
-void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index);
+void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index, OffsetType offset_type);
 
 }  // namespace tafla::test
 

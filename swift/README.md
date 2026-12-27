@@ -75,7 +75,12 @@ then the fields in the order they were set:
   4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
   `TableLayout.default` has no header and `uint32` offsets.
 - Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+  header, and its offsets count from its own start. It can have an offset
+  type of its own, which its own offsets, counts and vector item ends are
+  of, and which limits its length. Its offset in its parent, or the end of a
+  vector's item, is of the parent's offset type. A reader of the parent's
+  bytes in the nested table's layout reads it from its position, up to its
+  parent's end.
 - A struct is its scalars, one after another without padding, which
   `setStruct()` writes from their bytes and `struct(at:size:)` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -93,6 +98,9 @@ then the fields in the order they were set:
   from two ends without reading the others. An item without a header and with
   its parent's offset type is read in place, from the bytes that
   `Vector.itemInPlace(at:)` returns, which run on to the end of its parent's.
+  A headerless item with an offset type of its own is read from
+  `Vector.item(at:offsetType:)`, which returns those bytes when the type is
+  the vector's, and otherwise `item(at:)`'s, which end where the item does.
 - A vector of strings is a vector whose items are the strings' UTF-8, one
   after another, without a count or padding of their own, so
   `StringVector`'s subscript finds any string from two ends without reading
@@ -319,6 +327,14 @@ and so do each vector item's, after the vector's `addVector(count:)` and
 For a vector of tables of fixed size, `addVector(count:tableSize:)` counts
 the entire vector in one call, including all its tables.
 
+A nested table or vector item has its parent's offset type, unless the sizer
+and the writer both start it with `startTable(fields:offsetType:)`, which
+gives it an offset type of its own until the `endTable(_:)` that takes what
+the call returned. The sizer then checks its length against that type too:
+`byteLength` and `bytes(_:)` throw `BuildError.tooLong` for a nested table
+longer than the 255 bytes, 64 KiB or 4 GiB that its own offset type
+addresses, naming its last field, its length and its offset type.
+
 A struct's scalars follow its `setStruct(_:)`, and an array's structs its
 `setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
 struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
@@ -338,7 +354,10 @@ holds the bytes before the arrays as a `StructWriter`, `fixed`, for the
 table's offsets and those fields. `storeArray(_:padding:offsetAt:)` then
 stores each array where the one before it ends, with its padding, count and
 offset. The sizer adds such a table with `addStruct(size:)`: its length while
-its arrays are empty, and then the elements of each array.
+its arrays are empty, and then the elements of each array. Such a table has
+`uint32` offsets and counts, so the generated code writes a table of another
+offset type, or one whose offset type differs from that of a table that
+holds it, field by field.
 
 Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
 collection of structs in one array. Counting the items can take a separate
@@ -509,8 +528,18 @@ The tests are:
   rather than the run.
 - `TableWriterTests.swift`: `TableSizer` and `TableWriter` write the tables
   that `TableBuilder` writes from the same descriptions, whose nested tables
-  `Tables/Write.swift` writes in place, and fail as it fails, with examples of
-  the writer's own errors and of what stops the program.
+  `Tables/Write.swift` writes in place, each in its own offset type, and fail
+  as it fails, with examples of the writer's own errors and of what stops the
+  program.
+- `NestedOffsetTypeTests.swift`: tables whose nested tables and vector items
+  have other offset types than their parents', two deep, are written alike by
+  `TableBuilder` and by `TableSizer` and `TableWriter`, and read back; a
+  vector's item of another offset type reads the same values or decode error
+  whatever follows it, with its own bytes overwritten; a nested table is
+  limited to what its own offset type addresses, and to what its parent's
+  does, which the sizer checks where the table ends, also past 4 GiB of
+  `uint32` offsets; and a chain of forty tables of mixed offset types is
+  written and read.
 - `StringVectorTests.swift`: reading every string of a vector of strings
   reads what reading each from its ends reads, and fails where the first
   string that fails does, in overwritten and arbitrary bytes, with examples
@@ -543,7 +572,11 @@ The tests are:
   fixed-size tables. `ArrayTailsTests.swift` runs that of
   `Tests/array_tails.tafla`, whose nested tables end in arrays: with every
   combination of empty and short arrays, and at the length that the offset
-  type's limit rejects.
+  type's limit rejects, and tables of other offset types, which are written
+  field by field. `LayoutsTests.swift` writes and reads pages of `uint8`
+  offsets in batches of `uint16` and of `uint8` offsets, up to each's limit
+  and 25 deep, and a vector's item of another offset type, whose bytes are
+  overwritten, reads the same whatever follows it.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

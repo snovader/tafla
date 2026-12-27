@@ -169,6 +169,91 @@ type TraceFieldValues = tuple[
 ]
 
 
+class Outline:
+    """A table that ends in arrays of numbers and has an offset type of its own,
+    after a name that shifts it
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout.DEFAULT
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[OutlineFields]) -> memoryview:
+        """Writes an ``Outline`` with every field"""
+        writer = TableWriter(2, cls._LAYOUT)
+        writer.set_string(0, fields["name"])
+        writer.set_table(1, Narrow.ALIGNMENT)
+        Narrow.write(writer, fields["narrow"])
+
+        return writer.bytes()
+
+    def name(self) -> str:
+        return self._reader.get_string(self._reader.root_offset(0))
+
+    def narrow(self) -> Narrow:
+        return Narrow(
+            TableReader(self._reader.bytes(), Narrow._LAYOUT),
+            self._reader.root_offset(1),
+        )
+
+    def fields(self) -> OutlineFields:
+        """Reads every field at once, as ``serialize()`` takes them, with a nested
+        table's fields as its ``fields()`` reads them.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        name = reader.get_string(reader.root_offset(0))
+        narrow = Narrow(
+            TableReader(reader.bytes(), Narrow._LAYOUT), reader.root_offset(1)
+        )
+        return {"name": name, "narrow": narrow.fields()}
+
+    def field_values(self) -> OutlineFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a nested table's: its values, in place of it when they're
+        all of fixed size, and in a tuple of their own otherwise.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        name = reader.get_string(reader.root_offset(0))
+        narrow = Narrow(
+            TableReader(reader.bytes(), Narrow._LAYOUT), reader.root_offset(1)
+        )
+        return (name, narrow.field_values())
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> OutlineFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating an ``Outline``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data)
+        name = reader.get_string(reader.root_offset(0))
+        narrow = Narrow(
+            TableReader(reader.bytes(), Narrow._LAYOUT), reader.root_offset(1)
+        )
+        return (name, narrow.field_values())
+
+
+class OutlineFields(TypedDict):
+    """The fields of an ``Outline``, to write"""
+
+    name: str
+    narrow: NarrowFields
+
+
+type OutlineFieldValues = tuple[str, NarrowFieldValues]
+
+
 class Summary:
     """No fields before the arrays, and elements of every size, whose last ones,
     of single bytes, end the table unaligned
@@ -771,6 +856,87 @@ class FlaggedFields(TypedDict):
 
 
 type FlaggedFieldValues = tuple[int, memoryview[float], list[bool]]
+
+
+class Narrow:
+    """An offset type of its own, which the call that writes a table in one
+    doesn't take: its fields are written one by one, between the calls that
+    take and restore the offset type
+    """
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 8
+    """The alignment that a parent pads a ``Narrow`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    _LAYOUT: Final = TableLayout(offset_type="uint8")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: NarrowFields) -> None:
+        """Writes a ``Narrow`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table_with_offset_type(3, "uint8")
+        writer.set_uint16(0, fields["base"])
+        writer.set_uint16_array(1, fields["values"])
+        writer.set_float64_array(2, fields["wide"])
+        writer.end_table_with_offset_type(parent)
+
+    def base(self) -> int:
+        return self._reader.get_uint16(self._reader.field_offset(self._position, 0))
+
+    def values(self) -> memoryview[int]:
+        return self._reader.get_uint16_array(
+            self._reader.field_offset(self._position, 1)
+        )
+
+    def wide(self) -> memoryview[float]:
+        return self._reader.get_float64_array(
+            self._reader.field_offset(self._position, 2)
+        )
+
+    def fields(self) -> NarrowFields:
+        """Reads every field at once, as ``write()`` takes them.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {
+            "base": reader.get_uint16(reader.field_offset(self._position, 0)),
+            "values": reader.get_uint16_array(reader.field_offset(self._position, 1)),
+            "wide": reader.get_float64_array(reader.field_offset(self._position, 2)),
+        }
+
+    def field_values(self) -> NarrowFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (
+            reader.get_uint16(reader.field_offset(self._position, 0)),
+            reader.get_uint16_array(reader.field_offset(self._position, 1)),
+            reader.get_float64_array(reader.field_offset(self._position, 2)),
+        )
+
+
+class NarrowFields(TypedDict):
+    """The fields of a ``Narrow``, to write"""
+
+    base: int
+    values: Buffer | Iterable[int]
+    wide: Buffer | Iterable[float]
+
+
+type NarrowFieldValues = tuple[int, memoryview[int], memoryview[float]]
 
 
 @dataclass(frozen=True, slots=True, init=False)

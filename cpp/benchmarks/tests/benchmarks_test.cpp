@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iterator>
@@ -28,7 +29,7 @@ namespace {
 TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
     const Inputs inputs;
     const auto all = benchmarks(inputs);
-    EXPECT_EQ(all.size(), 22U);
+    EXPECT_EQ(all.size(), 26U);
 
     for (const auto& benchmark : all) {
         EXPECT_GE(benchmark.variants.size(), 2U) << benchmark.name;
@@ -36,6 +37,51 @@ TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
             variant.loop(1);
         }
     }
+}
+
+/// The vector with narrow offsets follows the vector of nested tables, with
+/// its serialize and deserialize and the two reads of its items, each through
+/// tafla-gen's code and its A/A pair
+TEST(NarrowOffsets, FollowTheVectorOfNestedTablesThroughTaflaGenAlone) {
+    const Inputs inputs;
+    const auto all = benchmarks(inputs);
+    const auto first =
+        std::ranges::find(all, "vector of 100 nested tables, narrow offsets: serialize", &Benchmark::name);
+    ASSERT_GE(std::distance(first, all.end()), 4);
+    ASSERT_NE(first, all.begin());
+    EXPECT_EQ(std::prev(first)->name, "vector of 100 nested tables: deserialize");
+
+    const std::vector<std::string> groups{first[0].name, first[1].name, first[2].name, first[3].name};
+    EXPECT_EQ(groups, (std::vector<std::string>{"vector of 100 nested tables, narrow offsets: serialize",
+                                                "vector of 100 nested tables, narrow offsets: deserialize",
+                                                "vector of 100 nested tables, narrow offsets: read the last item",
+                                                "vector of 100 nested tables, narrow offsets: sum every item"}));
+    for (std::size_t index = 0; index < 4; ++index) {
+        std::vector<std::string> variants;
+        for (const auto& variant : first[static_cast<std::ptrdiff_t>(index)].variants) {
+            variants.push_back(variant.name);
+        }
+        EXPECT_EQ(variants, (std::vector<std::string>{"tafla-gen", "tafla-gen A/A"})) << groups[index];
+    }
+}
+
+/// tafla-gen's code reads back the vector with narrow offsets, whose items
+/// take 16 bytes each after their 2-byte ends, with the bits of every float,
+/// and sums its items as the list's are summed
+TEST(NarrowOffsets, TaflaGenReadsBackTheItemsAndSumsThem) {
+    const auto nan = std::bit_cast<float>(0x7fc0'1234U);
+    const auto infinity = std::numeric_limits<float>::infinity();
+    const Inputs inputs;
+
+    for (const auto& list : {inputs.list, List{{{-0.0F, nan, infinity}, {0.0F, -0.0F, -infinity}}}}) {
+        const auto bytes = TaflaGen().serialize(NarrowListShape{}, list);
+        EXPECT_EQ(bytes.size(), 2 + 2 + list.items.size() * (2 + 16));
+        EXPECT_TRUE(same(TaflaGen().deserialize(NarrowListShape{}, bytes.span()), list));
+        EXPECT_NO_THROW(check_narrow_items(TaflaGenItems(), list, bytes));
+    }
+
+    const auto empty = TaflaGen().serialize(NarrowListShape{}, List{});
+    EXPECT_TRUE(TaflaGen().deserialize(NarrowListShape{}, empty.span()).items.empty());
 }
 
 /// The nested writes come last, each group with tafla's writer in place

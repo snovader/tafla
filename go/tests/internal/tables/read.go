@@ -340,6 +340,10 @@ func (r descriptionReader) readVector(position int, items Vector) (Field, error)
 		return nil, fmt.Errorf("%w: a vector of %d items, rather than %d", ErrMismatch, vector.Len(), len(items))
 	}
 
+	if err := r.checkTables(vector, items, iterated, inPlace); err != nil {
+		return nil, err
+	}
+
 	read := make(Vector, 0, len(items))
 	for index, nested := range items {
 		var table Table
@@ -360,6 +364,50 @@ func (r descriptionReader) readVector(position int, items Vector) (Field, error)
 	}
 
 	return read, nil
+}
+
+// checkTables checks that GetTable and Tables find each item without a
+// header as its offset type has it read: in place where that's its parent's,
+// and within its own end otherwise
+func (r descriptionReader) checkTables(vector tafla.Vector, items Vector, bounded, inPlace []item) error {
+	for _, offsetType := range OffsetTypes {
+		expected := bounded
+		if offsetType == r.reader.Layout().OffsetType() {
+			expected = inPlace
+		}
+		described := func(index int) bool {
+			return items[index].Table.Layout == Headerless(offsetType)
+		}
+
+		any := false
+		for index := range items {
+			if !described(index) {
+				continue
+			}
+			any = true
+
+			bytes, err := vector.GetTable(index, offsetType)
+			if !sameItem(item{bytes, err}, expected[index]) {
+				return fmt.Errorf("%w: GetTable finds item %d otherwise than its offset type has it read", ErrMismatch, index)
+			}
+		}
+		if !any {
+			continue
+		}
+
+		index := 0
+		for bytes, err := range vector.Tables(offsetType) {
+			if described(index) && !sameItem(item{bytes, err}, expected[index]) {
+				return fmt.Errorf("%w: Tables finds item %d otherwise than GetTable", ErrMismatch, index)
+			}
+			index++
+		}
+		if index != vector.Len() {
+			return fmt.Errorf("%w: Tables iterates over %d of %d items", ErrMismatch, index, vector.Len())
+		}
+	}
+
+	return nil
 }
 
 // sameItem reports whether two items are the same bytes, from the same

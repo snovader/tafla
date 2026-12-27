@@ -14,7 +14,7 @@ namespace Tafla.Tests;
 public class BufferWriterTableTests
 {
     /// <summary>Tables of any layout, whose nested tables a writer writes in place</summary>
-    private static readonly Gen<Table> Tables = Strategy.Tables.Select(Write.NestedInPlace);
+    private static readonly Gen<Table> Tables = Strategy.Tables.Select(Write.NestedHeaderless);
 
     /// <summary>
     /// The bytes that a buffer writer holds already, of any length, so that the table starts at any

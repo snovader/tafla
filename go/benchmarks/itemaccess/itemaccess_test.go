@@ -29,6 +29,27 @@ func TestEveryWayReadsTheSameSums(t *testing.T) {
 		everySum += float64(item.Value) + float64(item.First) + float64(item.Second)
 	}
 
+	narrow, err := codecs.TaflaGen{}.SerializeNarrowList(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, way := range itemaccess.NarrowWays() {
+		for _, read := range []struct {
+			name     string
+			read     func([]byte) (float64, error)
+			expected float64
+		}{
+			{"last narrow table", way.LastNarrowTable, lastSum},
+			{"every narrow table", way.EveryNarrowTable, everySum},
+		} {
+			sum, err := read.read(narrow)
+			if err != nil || math.Float64bits(sum) != math.Float64bits(read.expected) {
+				t.Errorf("%s, %s: %v, %v rather than %v", way.Name(), read.name, sum, err, read.expected)
+			}
+		}
+	}
+
 	for _, way := range itemaccess.Ways() {
 		for _, read := range []struct {
 			name     string

@@ -481,10 +481,10 @@ struct Mark {
 };
 
 /** A vector of `Tree`s, which reads each item when it's asked for */
-using TreeVector = ::tafla::TableVector<Tree>;
+using TreeVector = ::tafla::TableVector<Tree, ::tafla::kItemsInPlace>;
 
 /** A vector of `Entry`s, which reads each item when it's asked for */
-using EntryVector = ::tafla::TableVector<Entry>;
+using EntryVector = ::tafla::TableVector<Entry, ::tafla::kItemsInPlace>;
 
 /** An array of `Segment`s, which reads each struct when it's asked for */
 using SegmentArray = ::tafla::StructArray<Segment>;
@@ -496,7 +496,7 @@ using PointArray = ::tafla::StructArray<Point>;
 using DocumentedArray = ::tafla::StructArray<Documented>;
 
 /** A vector of `Step`s, which reads each item when it's asked for */
-using StepVector = ::tafla::TableVector<Step>;
+using StepVector = ::tafla::TableVector<Step, ::tafla::kItemsInPlace>;
 
 /** An array of `Mark`s, which reads each struct when it's asked for */
 using MarkArray = ::tafla::StructArray<Mark>;
