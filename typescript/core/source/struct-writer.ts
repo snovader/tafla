@@ -81,7 +81,7 @@ export class StructWriter {
 
     /**
      * Writes `value` rounded to the nearest float16, ties to even, and a NaN
-     * as the quiet NaN of its sign, as `TableWriter.setFloat16()` writes it
+     * as the quiet NaN 0x7e00, as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
         this._view.setUint16(this._position, float16Bits(value), true);

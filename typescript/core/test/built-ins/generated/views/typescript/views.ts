@@ -5,6 +5,7 @@ import {
     arrayRoom,
     copyScratchStrings,
     encodeScratchString,
+    float16Bits,
     holdsScratchStrings,
     readFloat16,
     readFloat32,
@@ -1107,7 +1108,7 @@ export class Float16 {
         offset: number,
         fields: Float16Fields
     ): void {
-        view.setFloat16(offset, fields.x, true);
+        view.setUint16(offset, float16Bits(fields.x), true);
     }
 
     /**
