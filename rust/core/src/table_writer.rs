@@ -1140,6 +1140,12 @@ impl TableWriter {
 
     /// Records that the fields differ from those sized, where the first that
     /// did was written
+    // Generated code in another crate calls this after every checked write.
+    // Without its body, which such a crate has only with `#[inline]` or
+    // link-time optimization, LLVM must assume that the call changes any
+    // field of the writer. A generated `serialize()` of fixed fields then
+    // had up to twice the instructions, and took 1.1 to 1.4 times as long.
+    #[inline]
     #[cold]
     fn fail(&mut self) {
         self.error.get_or_insert(BuildError::NotAsSized {
