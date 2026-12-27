@@ -170,9 +170,11 @@ jobs:
               packages+=("$package")
             fi
           done
-          # The native wheels' maturin, toolchain and standard library, which
-          # other workflows build only for Linux
-          if touches python/scripts/test-wheels.sh python/core/pyproject.toml python/core/rust-toolchain.toml python/core/.cargo/config.toml; then
+          # The native wheels' checks, maturin, toolchain and standard library,
+          # which other workflows run or build with only for Linux
+          if touches python/scripts/check-native.sh python/scripts/test-wheels.sh \
+              python/core/pyproject.toml python/core/rust-toolchain.toml \
+              python/core/.cargo/config.toml; then
             packages+=(python)
           fi
           if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh; then
@@ -643,6 +645,11 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3t }} --features pyo3/abi3t-py315
+
+      # A Cargo other than the pinned nightly's builds them larger, without
+      # an error
+      - name: Check that the native modules are built for size
+        run: scripts/check-native.sh dist/*.whl
 
       # musl's run in Alpine, with uv's musl builds of CPython
       # and the latest uv, as setup-uv installs on the runner

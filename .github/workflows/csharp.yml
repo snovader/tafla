@@ -296,7 +296,7 @@ jobs:
   # The package that the release publishes to NuGet, which a project restores
   # from a local feed, as a user's would, and runs, just in time and compiled
   # ahead of time with Native AOT, whose analysis of the package fails on any
-  # warning
+  # warning, and which must link none of .NET's formatting of enums
   package:
     name: Package
     needs: [changes, locks]

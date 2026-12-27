@@ -465,6 +465,16 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   with the generated code. The library `tafla_first_include` compiles each
   header that tafla-gen generated in the repository, the benchmarks' among
   them, as the only include of a translation unit.
+- `scripts/check-error-messages.sh`, a script rather than a test: only
+  `detail::error_message()` builds text with `std::string`'s operations or
+  the standard library's formatting, out of line. Compilers inline the
+  concatenation of strings wherever it's written, which once took half of the
+  code that tafla-gen's writers and readers add to a program. It compiles the
+  headers with GCC, which `CXX=g++-16` names where `g++` is Clang, and lists
+  the functions that build text themselves, such as an error whose message
+  joins strings with `+`. It doesn't find text that's built without them, as
+  with `snprintf()`. A function that returns text to its caller would need an
+  exception in the script. CI runs it on Linux.
 - `package/`: a project that finds the installed package with
   `find_package(tafla)`, which CI builds after `cmake --install`, and which
   compiles the generated code of `shapes.tafla` against the installed

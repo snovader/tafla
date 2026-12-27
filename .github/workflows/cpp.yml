@@ -197,6 +197,13 @@ jobs:
           -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/tafla" ${{ matrix.options }}
           && cmake --build build-package && build-package/package_test
 
+      # An error that joins strings itself adds the code that joins them to
+      # every program that can throw it. The check needs GCC, which compiles
+      # inline functions that nothing calls.
+      - name: Check that one function builds the errors' messages
+        if: matrix.name == 'GCC on Linux'
+        run: scripts/check-error-messages.sh
+
   # A big-endian host, s390x, emulated by QEMU, which reads every array
   # through its byte-swapping path for real
   big-endian:

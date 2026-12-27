@@ -101,6 +101,18 @@ which [RELEASING.md](../RELEASING.md) lists, and tests each with it:
 scripts/test-wheels.sh dist
 ```
 
+`scripts/check-native.sh` checks that a wheel's native module, or the
+development environment's, is as small as the release builds it: stripped,
+aborting on a panic, and with the standard library that `core/.cargo/config.toml`
+describes. A build that misses one of them runs as well, but is larger, up to
+560 KB rather than 360 KB on macOS arm64 with the prebuilt library. CI checks
+the module of the tests' job, and the release every native wheel. The wheel
+that `uv build` builds from the source distribution fails it, as it should:
+
+```sh
+scripts/check-native.sh core/src/tafla/_native*.so
+```
+
 The benchmarks' tests check that their workloads have the TypeScript
 comparison's values, and that every codec in the comparison reads back what it
 wrote. `uv run --python 3.15 ...` runs the commands with another Python. Where

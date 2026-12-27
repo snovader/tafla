@@ -48,6 +48,10 @@ cases:
     touch: [python/core/pyproject.toml]
     packages: [python]
 
+  - name: a change to the check of the native wheels' modules
+    touch: [python/scripts/check-native.sh]
+    packages: [python]
+
   - name: a change to the Rust that builds the native wheels
     touch: [python/core/rust-toolchain.toml]
     packages: [python]
