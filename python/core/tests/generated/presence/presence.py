@@ -18,7 +18,7 @@ from typing import (
 
 from tafla import (
     DecodeError,
-    FixedFields,
+    FixedFields as _FixedFields,
     StringVector,
     TableLayout,
     TableReader,
@@ -368,7 +368,7 @@ class Point:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(4, "d", "d", "d")
+    _FIXED_FIELDS: Final = _FixedFields(4, "d", "d", "d")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -447,7 +447,7 @@ class PointV1:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "d", "d")
+    _FIXED_FIELDS: Final = _FixedFields(2, "d", "d")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -871,7 +871,7 @@ class Sample:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
-    _FIXED_FIELDS: Final = FixedFields(2, "I", "H", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "I", "H", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -1445,7 +1445,7 @@ class DetailV1:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(1, "B")
+    _FIXED_FIELDS: Final = _FixedFields(1, "B")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -1519,7 +1519,7 @@ class Wide:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
-    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -1701,7 +1701,7 @@ class Interval:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
-    _FIXED_FIELDS: Final = FixedFields(2, "i", "i", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "i", "i", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -1808,7 +1808,7 @@ class IntervalV1:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
-    _FIXED_FIELDS: Final = FixedFields(2, "i", "i", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "i", "i", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if

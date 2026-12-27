@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from struct import Struct, error
 from typing import ClassVar, Final, Literal, Protocol, Self, TypedDict, Unpack
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields as _FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -695,7 +701,7 @@ class Range:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "I", "I")
+    _FIXED_FIELDS: Final = _FixedFields(2, "I", "I")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -863,7 +869,7 @@ class Frame:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(3, "8s", FixedFields(2, "I", "I"), "H")
+    _FIXED_FIELDS: Final = _FixedFields(3, "8s", _FixedFields(2, "I", "I"), "H")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -955,7 +961,7 @@ class Tiny:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(sized=True, offset_type="uint8")
-    _FIXED_FIELDS: Final = FixedFields(2, "H", "B", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "H", "B", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -1048,7 +1054,7 @@ class Tagged:
     _LAYOUT: Final = TableLayout(
         sized=True, version=FORMAT_VERSION, offset_type="uint8"
     )
-    _FIXED_FIELDS: Final = FixedFields(3, "I", "8s", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", "8s", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -1150,7 +1156,7 @@ class Header:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(offset_type="uint8")
-    _FIXED_FIELDS: Final = FixedFields(3, "B", "H", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "B", "H", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -1266,7 +1272,7 @@ class Pixel:
     _LAYOUT: Final = TableLayout(
         sized=True, version=FORMAT_VERSION, offset_type="uint16"
     )
-    _FIXED_FIELDS: Final = FixedFields(2, "8s", "I", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "8s", "I", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -1362,7 +1368,7 @@ class Strip:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(offset_type="uint16")
-    _FIXED_FIELDS: Final = FixedFields(3, "I", "8s", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", "8s", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -1469,8 +1475,8 @@ class Box:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
-    _FIXED_FIELDS: Final = FixedFields(
-        3, "8s", "8s", FixedFields(2, "I", "I"), layout=_LAYOUT
+    _FIXED_FIELDS: Final = _FixedFields(
+        3, "8s", "8s", _FixedFields(2, "I", "I"), layout=_LAYOUT
     )
 
     def __init__(self, data: Buffer) -> None:
@@ -1591,11 +1597,11 @@ class Track:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
-    _FIXED_FIELDS: Final = FixedFields(
+    _FIXED_FIELDS: Final = _FixedFields(
         5,
         "I",
         "8s",
-        FixedFields(3, "8s", FixedFields(2, "I", "I"), "H"),
+        _FixedFields(3, "8s", _FixedFields(2, "I", "I"), "H"),
         layout=_LAYOUT,
     )
 
@@ -1914,7 +1920,7 @@ class Overflow:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(offset_type="uint8")
-    _FIXED_FIELDS: Final = FixedFields(2, "B", "256s", layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(2, "B", "256s", layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""

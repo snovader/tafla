@@ -969,6 +969,12 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Generated Python imports the runtime's `FixedFields` as `_FixedFields`.
+  The fields of a message, table or struct named `Fixed` are a class
+  named `FixedFields` too, which hid the runtime's, so that the module
+  failed to load with a `TypeError`. A schema can now declare `Fixed`,
+  and `FixedFields`, which the checker used to reject for every target.
+  Regenerate to get the import; code generated before still runs.
 - Generated TypeScript and JavaScript write every float16 NaN as `0x7e00`
   in arrays of structs and vectors of fixed-size tables, including nested
   fields. The `DataView` used for long runs could keep a sign or payload.

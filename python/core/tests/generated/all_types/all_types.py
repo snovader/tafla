@@ -9,7 +9,7 @@ from typing import ClassVar, Final, Literal, Protocol, Self, TypedDict, Unpack
 
 from tafla import (
     DecodeError,
-    FixedFields,
+    FixedFields as _FixedFields,
     StringVector,
     TableLayout,
     TableReader,
@@ -108,7 +108,7 @@ class Scalars:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
-    _FIXED_FIELDS: Final = FixedFields(
+    _FIXED_FIELDS: Final = _FixedFields(
         12, "b", "B", "h", "H", "i", "I", "q", "Q", "f", "d", "?", "e", layout=_LAYOUT
     )
 
@@ -896,7 +896,7 @@ class Keywords:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(6, "B", "B", "B", "B", "B", string=True)
+    _FIXED_FIELDS: Final = _FixedFields(6, "B", "B", "B", "B", "B", string=True)
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -2863,7 +2863,7 @@ class Step:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(3, "B", "24s", string=True)
+    _FIXED_FIELDS: Final = _FixedFields(3, "B", "24s", string=True)
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""

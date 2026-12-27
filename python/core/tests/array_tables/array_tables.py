@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from struct import Struct, error
 from typing import ClassVar, Final, Literal, Protocol, Self, TypedDict, Unpack
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields as _FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 class Kind(enum.IntEnum):
@@ -175,7 +181,7 @@ class Summary:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(4, arrays="qIeb")
+    _FIXED_FIELDS: Final = _FixedFields(4, arrays="qIeb")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -264,7 +270,7 @@ class Series:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(3, "B", arrays="dh")
+    _FIXED_FIELDS: Final = _FixedFields(3, "B", arrays="dh")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -408,8 +414,8 @@ class Marks:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(
-        6, "9s", "H", FixedFields(2, "e", "e"), "?", arrays="HB"
+    _FIXED_FIELDS: Final = _FixedFields(
+        6, "9s", "H", _FixedFields(2, "e", "e"), "?", arrays="HB"
     )
 
     def __init__(self, reader: TableReader, position: int) -> None:
@@ -615,7 +621,7 @@ class Rising:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(4, "I", arrays="HfQ")
+    _FIXED_FIELDS: Final = _FixedFields(4, "I", arrays="HfQ")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -936,7 +942,7 @@ class Range:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "e", "e")
+    _FIXED_FIELDS: Final = _FixedFields(2, "e", "e")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
