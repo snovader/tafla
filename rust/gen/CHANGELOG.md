@@ -267,6 +267,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The Rust target writes the fields of fixed size of a whole table and of a
+  whole message with one function, rather than with a loop in each. The
+  generated code is unchanged.
 - Swift writers reserve a nested table with one call when only required
   numeric arrays follow its fixed fields and the schema determines their
   padding, as Go's and C#'s do, rather than set each of its fields with the
