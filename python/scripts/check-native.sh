@@ -7,6 +7,8 @@
 #
 #   scripts/check-native.sh <wheel or module>...
 #
+# Needs uv to read a wheel, whose Python runs wheel_member.py.
+#
 # The wheel that pip builds from the source distribution fails, as it should:
 # it's built with any Rust, and without that configuration.
 
@@ -17,12 +19,15 @@ if [[ $# == 0 ]]; then
     exit 2
 fi
 
+scripts=$(cd "$(dirname "$0")" && pwd)
+
 # The module's bytes, for a wheel without the stub beside it, _native.pyi.
-# A wheel without a module, such as the pure-Python one, has none: unzip
-# fails, and the file is then reported as not the native module's.
+# A wheel without a module, such as the pure-Python one, has none:
+# wheel_member.py says so and fails, and the file is then reported as not the
+# native module's. So is a wheel that it couldn't read, with its error.
 module() {
     case "$1" in
-        *.whl) unzip -p "$1" 'tafla/_native*[!i]' 2> /dev/null || true ;;
+        *.whl) uv run --no-project python -I "$scripts/wheel_member.py" "$1" 'tafla/_native*[!i]' || true ;;
         *) cat "$1" ;;
     esac
 }
