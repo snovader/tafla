@@ -66,10 +66,18 @@ let package = Package(
             path: "Tests/inlining",
             swiftSettings: [lifetimes]
         ),
+        // Nested tables that end in arrays, which their writers reserve whole
+        .target(
+            name: "GeneratedArrayTails",
+            dependencies: ["Tafla"],
+            path: "Tests/array_tails",
+            swiftSettings: [lifetimes]
+        ),
         .testTarget(
             name: "TaflaTests",
             dependencies: [
                 "Tafla",
+                "GeneratedArrayTails",
                 "GeneratedInlining",
                 .product(name: "PropertyBased", package: "swift-property-based"),
             ] + generated.map { .target(name: $0.module) },

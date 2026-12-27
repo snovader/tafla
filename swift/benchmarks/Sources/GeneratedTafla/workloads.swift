@@ -279,12 +279,10 @@ public struct ColumnsFields: Hashable, Sendable {
 
     /// Adds a `Columns` to its parent's sizer, after the field or vector that holds it
     public func add(to sizer: inout TableSizer) {
-        let parent = sizer.startTable(fields: 4)
-        sizer.addInt64()
-        sizer.addUInt32Array(count: self.keys.count)
-        sizer.addFloat32Array(count: self.a.count)
-        sizer.addFloat32Array(count: self.b.count)
-        sizer.endTable(parent)
+        sizer.addStruct(size: 36)
+        sizer.addStruct(size: 4 &* self.keys.count)
+        sizer.addStruct(size: 4 &* self.a.count)
+        sizer.addStruct(size: 4 &* self.b.count)
     }
 
     /// Writes a `Columns` where its parent's writer is, after the field or vector that holds it
@@ -294,12 +292,16 @@ public struct ColumnsFields: Hashable, Sendable {
         @inline(__always)
     #endif
     public func write(to writer: inout TableWriter) {
-        let parent = writer.startTable(fields: 4)
-        writer.setInt64(0, self.base)
-        writer.setUInt32Array(1, self.keys)
-        writer.setFloat32Array(2, self.a)
-        writer.setFloat32Array(3, self.b)
-        writer.endTable(parent)
+        var arrays = 12 &+ 4 &* self.keys.count
+        arrays &+= 4 &* self.a.count
+        arrays &+= 4 &* self.b.count
+
+        var table = writer.writeArrayTable(fixed: 24, arrays: arrays)
+        table.fixed.store(UInt32(16), at: 0)
+        table.fixed.store(self.base, at: 16)
+        table.storeArray(self.keys, offsetAt: 4)
+        table.storeArray(self.a, offsetAt: 8)
+        table.storeArray(self.b, offsetAt: 12)
     }
 }
 

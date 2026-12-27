@@ -70,24 +70,28 @@ pub fn inlined_tables(
         .collect()
 }
 
-/// The items of the selected vectors and the tables nested in them.
+/// The items of the selected vectors and the tables nested in them
+pub fn in_vector_items(schema: &Schema, select: impl Fn(usize) -> bool) -> Vec<bool> {
+    let items =
+        (0..schema.definitions.len()).filter(|&index| schema.is_item(index) && select(index));
+
+    with_nested_tables(schema, items)
+}
+
+/// Whether each definition is one of `tables`, or a table nested in them.
 /// Follow only table fields. Each nested vector is considered separately,
 /// since a variable-size item can itself hold a vector of fixed-size tables.
-pub fn in_vector_items(schema: &Schema, select: impl Fn(usize) -> bool) -> Vec<bool> {
+pub fn with_nested_tables(schema: &Schema, tables: impl Iterator<Item = usize>) -> Vec<bool> {
     let mut reached = vec![false; schema.definitions.len()];
-    let mut stack: Vec<usize> = (0..schema.definitions.len())
-        .filter(|&index| schema.is_item(index) && select(index))
-        .collect();
+    let mut stack: Vec<usize> = tables.collect();
 
     while let Some(index) = stack.pop() {
-        if reached[index] {
-            continue;
-        }
-        reached[index] = true;
-
-        for field in &schema.definition(index).fields {
-            if let FieldType::Table(table) = field.field_type {
-                stack.push(table);
+        if !reached[index] {
+            reached[index] = true;
+            for field in &schema.definition(index).fields {
+                if let FieldType::Table(table) = field.field_type {
+                    stack.push(table);
+                }
             }
         }
     }

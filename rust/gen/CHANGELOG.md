@@ -267,6 +267,15 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Swift writers reserve a nested table with one call when only required
+  numeric arrays follow its fixed fields and the schema determines their
+  padding, as Go's and C#'s do, rather than set each of its fields with the
+  writer. The tables' bytes and the errors are unchanged. In Swift 6.4 on an
+  Apple M2 Pro, the benchmarks' document of 100 rows takes about 88 ns to
+  write rather than 121, and one of 100,000 as long as before. A message of
+  4 such tables of 3 arrays, of 10 elements each, takes 0.64 of the time, and
+  one of 20 takes 0.49. Regenerated code needs the release of the Swift
+  runtime with `TableWriter.writeArrayTable(fixed:arrays:)`.
 - Python writers write a nested table in one call when only required numeric
   arrays follow its fixed fields, of any element sizes, rather than set each
   of its fields with the writer. The tables' bytes and the exceptions are
