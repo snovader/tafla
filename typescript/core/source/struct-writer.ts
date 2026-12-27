@@ -35,7 +35,8 @@ export class StructWriter {
 
     bytes(): Uint8Array {
         this._position = 0;
-        return this._bytes.slice();
+        // Node's Buffer.slice() would share the bytes with the next struct.
+        return new Uint8Array(this._bytes);
     }
 
     setInt8(value: number): void {
@@ -80,7 +81,7 @@ export class StructWriter {
 
     /**
      * Writes `value` rounded to the nearest float16, ties to even, and a NaN
-     * as the quiet NaN of its sign, as `TableWriter.setFloat16()` writes it
+     * as the quiet NaN 0x7e00, as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
         this._view.setUint16(this._position, float16Bits(value), true);

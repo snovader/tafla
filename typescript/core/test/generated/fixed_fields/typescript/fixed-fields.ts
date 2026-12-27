@@ -78,9 +78,18 @@ export class Vec2 {
     /** Writes `Vec2`s one after another, as an array of them holds them */
     static serializeArray(items: readonly Vec2Fields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Vec2.SIZE);
-        const writer = new StructWriter(bytes);
-        for (const fields of items) {
-            Vec2.write(writer, fields);
+
+        if (items.length > 8) {
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Vec2.write(writer, fields);
+            }
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Vec2.writeAt(bytes, offset, fields);
+                offset += Vec2.SIZE;
+            }
         }
 
         return bytes;
@@ -196,9 +205,18 @@ export class Quad {
     /** Writes `Quad`s one after another, as an array of them holds them */
     static serializeArray(items: readonly QuadFields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Quad.SIZE);
-        const writer = new StructWriter(bytes);
-        for (const fields of items) {
-            Quad.write(writer, fields);
+
+        if (items.length > 1) {
+            const writer = new StructWriter(bytes);
+            for (const fields of items) {
+                Quad.write(writer, fields);
+            }
+        } else {
+            let offset = 0;
+            for (const fields of items) {
+                Quad.writeAt(bytes, offset, fields);
+                offset += Quad.SIZE;
+            }
         }
 
         return bytes;
@@ -333,6 +351,7 @@ export class Block {
     /** Writes `Block`s one after another, as an array of them holds them */
     static serializeArray(items: readonly BlockFields[]): Uint8Array {
         const bytes = new Uint8Array(items.length * Block.SIZE);
+
         const writer = new StructWriter(bytes);
         for (const fields of items) {
             Block.write(writer, fields);

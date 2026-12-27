@@ -1,7 +1,10 @@
 name: Dependabot
 
 # Approves Dependabot's pull requests and turns on auto-merge, so that GitHub
-# merges each one once the checks that the main branch's ruleset requires pass
+# merges each one once the checks that the main branch's ruleset requires pass.
+# An update of the nightly Rust that builds Python's native module waits for a
+# person to merge it, since the ruleset doesn't require the Release workflow's
+# jobs, which build and test the module's wheels for every platform.
 
 on:
   pull_request:
@@ -24,7 +27,10 @@ jobs:
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
-      - run: |
+      # The action takes the ecosystem from the pull request's branch, which
+      # spells rust-toolchain with an underscore
+      - if: ${{ steps.metadata.outputs.package-ecosystem != 'rust_toolchain' }}
+        run: |
           gh pr review --approve "$PR_URL"
           gh pr merge --auto --squash --match-head-commit "$PR_HEAD_SHA" "$PR_URL"
         env:

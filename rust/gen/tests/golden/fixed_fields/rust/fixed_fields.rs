@@ -1451,8 +1451,8 @@ impl ReadingFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 26] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..1].copy_from_slice(&2_u8.to_le_bytes());
-        bytes[1..2].copy_from_slice(&10_u8.to_le_bytes());
+        bytes[0] = 2_u8;
+        bytes[1] = 10_u8;
         bytes[2..10].copy_from_slice(&self.origin.to_bytes());
         bytes[10..26].copy_from_slice(&self.range.to_bytes());
 

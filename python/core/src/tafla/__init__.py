@@ -147,6 +147,8 @@ import, such as ones built for another Python, warn with ``RuntimeWarning``
 before the pure-Python ones are used. ``IMPLEMENTATION`` says which:
 ``"native"`` or ``"python"``. ``TableBuilder`` is Python in both, and writes through the chosen
 ``TableWriter``, so the implementations never mix.
+``tafla`` imports it when it's first used, so a program that only uses
+generated code doesn't load it.
 
 A native method does in one call what the pure-Python one does in several
 Python calls, so the tables that generated code writes and reads take about
@@ -372,7 +374,9 @@ the schema, so it doesn't check them again. Its contract:
   ``set_item_end()``.
 - ``set_fields()`` and ``write_table()`` take the ``FixedFields`` of the
   table's leading fields, and those fields' values in order, with a nested
-  table's in place of it.
+  table's in place of it. ``write_array_table()`` takes the ``FixedFields``
+  of a whole nested table that ends in arrays of numbers, and each array's
+  values after those.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the writer's bytes: one whose slot
@@ -390,6 +394,8 @@ keep that count for each nested table, so the contract doesn't promise it.
 Hand-written tables use ``TableBuilder``, which checks every field.
 """
 
+from typing import TYPE_CHECKING
+
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .errors import BuildError, BuildErrorKind, DecodeError, DecodeErrorKind
 from .float16 import float16_bits
@@ -401,8 +407,47 @@ from .implementation import (
     TableReader,
     TableWriter,
 )
-from .table_builder import TableBuilder
 from .types import OffsetSize, OffsetType
+
+# TableBuilder is imported when it's first used, since the code that tafla-gen
+# generates doesn't use it. With the native classes, that leaves out the
+# pure-Python modules that it imports too, of which the native ones import
+# elements themselves when they first need it. Type checkers see a plain
+# import, and not __getattr__(), which would have them take any name as an
+# attribute of tafla.
+#
+# In Python 3.14, a module with a __getattr__() has no specialized lookups, so
+# each tafla.TableReader takes 15 ns rather than 5. __getattr__() therefore
+# removes itself once it has imported TableBuilder, which is all that it's
+# for, so only a program that never uses TableBuilder keeps the slower
+# lookups. A name imported from tafla, as the generated code imports its
+# names, takes no longer, and neither does any lookup in 3.15, whose lazy
+# imports can replace this once 3.14 isn't supported.
+if TYPE_CHECKING:
+    from .table_builder import TableBuilder
+else:
+
+    def __getattr__(name: str) -> object:
+        # Stored as the module's global, so that Python calls this once for
+        # it. Threads that call it at once each store the same class, since
+        # the import system has them wait for the module.
+        global TableBuilder
+
+        if name == "TableBuilder":
+            from .table_builder import TableBuilder
+
+            # Python's own error for an unknown name is the one below.
+            # Another thread may have removed it already.
+            globals().pop("__getattr__", None)
+
+            return TableBuilder
+
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    def __dir__() -> list[str]:
+        # Without these two functions, which help() would list
+        return sorted({*globals(), "TableBuilder"} - {"__getattr__", "__dir__"})
+
 
 __all__ = [
     "IMPLEMENTATION",

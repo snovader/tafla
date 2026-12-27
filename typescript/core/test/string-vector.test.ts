@@ -305,6 +305,18 @@ describe('reading every string at once', () => {
         expectFailure(bytes.subarray(0, -1), { kind: 'invalid-utf8', position });
     });
 
+    it('should reject a truncated string even when the next string ends at the same offset', () => {
+        const bytes = tableOf(['a', 'b', '', 'c', '']);
+        const truncated = bytes.subarray(0, -1);
+
+        expectFailure(truncated, {
+            kind: 'out-of-range',
+            position: truncated.length,
+            byteLength: 1,
+            available: truncated.length
+        });
+    });
+
     it('should reject a decreasing end or truncated payload after a long valid prefix', () => {
         const strings = new Array<string>(8192).fill('');
         strings.push('a'.repeat(32), 'last');

@@ -34,10 +34,11 @@
 //! which its parent calls for each item. The `add(to:)` of a table that's sized
 //! once is left to the optimizer: forced inline, that of a document's columns
 //! made its `serialize()` some 5% slower, though shorter, in the time of the
-//! runtime's array writes that followed it. A table sized per item has its
-//! `add(to:)` forced inline where it's nested once too. A table that holds
-//! itself, or whose code with that of the tables inlined into it writes many
-//! fields, is left to the optimizer, as C++'s are.
+//! runtime's array writes that followed it, before such tables were reserved
+//! whole, as below. A table sized per item has its `add(to:)` forced inline
+//! where it's nested once too. A table that holds itself, or whose code with
+//! that of the tables inlined into it writes many fields, is left to the
+//! optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
@@ -64,11 +65,15 @@
 //! view and keeps its lifetime, or as a scalar's default, with `has<Field>`.
 //! For a vector of tables of fixed size, the sizer counts all the items
 //! at once. The writer reserves each item's bytes as for a struct, and
-//! stores its offsets and fields where the schema fixes them. Other tables
-//! go through the sizer and the writer field by field.
+//! stores its offsets and fields where the schema fixes them. A nested table
+//! whose fields of fixed size, if any, are followed only by arrays of numbers
+//! whose padding the schema fixes, an [`ArrayTail`], is reserved whole too,
+//! and its arrays stored one after another: through the writer, each array
+//! took a call that padded it, checked its room and switched on the offset
+//! type. Other tables go through the sizer and the writer field by field.
 
-use super::fixed::FixedSizes;
-use super::inlining::{in_vector_items, inlined_tables};
+use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
+use super::inlining::{in_vector_items, inlined_tables, with_nested_tables};
 use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
@@ -168,7 +173,7 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
-    let fixed = FixedSizes::new(schema, i32::MAX as usize);
+    let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     // A fixed-size item has a separate writer that isn't forced inline,
     // and its vector is sized in one call.
     let per_item = |index| fixed.table(index).is_none();
@@ -176,7 +181,7 @@ pub fn generate(
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS, per_item),
         sized_per_item: in_vector_items(schema, per_item),
-        fixed_items: in_vector_items(schema, |index| fixed.table(index).is_some()),
+        written_at_offsets: written_at_offsets(schema, &fixed),
         fixed,
     };
 
@@ -199,7 +204,7 @@ pub fn generate(
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
             Kind::Table(_) => generator.table(&mut writer, definition),
-            Kind::Struct(_) => generator.structure(&mut writer, definition),
+            Kind::Struct(_) => generator.structure(&mut writer, index),
         }
         if !definition.is_struct() {
             writer.blank();
@@ -232,6 +237,11 @@ pub fn generate(
 /// table forced inline.
 const INLINE_FIELDS: usize = 8;
 
+/// The longest table, or part of one before its arrays' elements, that the
+/// generated code lays out itself, whose positions an `Int` holds on a 32-bit
+/// host too
+const MAX_LAID_OUT: usize = i32::MAX as usize;
+
 struct Generator<'a> {
     schema: &'a Schema,
     /// Whether each table's `write(to:)` is forced inline into its parent's,
@@ -240,9 +250,9 @@ struct Generator<'a> {
     /// Whether each table's parent sizes it for each item of a vector, so that
     /// its `add(to:)` is forced inline too if its `write(to:)` is
     sized_per_item: Vec<bool>,
-    /// Tables that need a writer at fixed offsets, including those nested
-    /// in an item, even if they aren't themselves items
-    fixed_items: Vec<bool>,
+    /// Whether each table needs a writer at fixed offsets, and each struct's
+    /// is called by inlined code, as [`written_at_offsets()`] finds
+    written_at_offsets: Vec<bool>,
     /// Table sizes that fit a Swift `Int` even on 32-bit hosts
     fixed: FixedSizes,
 }
@@ -799,11 +809,16 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        writer.line(format!(
-            "let parent = sizer.startTable(fields: {count}{offsets})"
-        ));
-        self.adds(writer, definition);
-        writer.line("sizer.endTable(parent)");
+        let tail = array_tail(self.schema, &self.fixed, index);
+        if let Some(tail) = &tail {
+            add_array_table(writer, definition, tail);
+        } else {
+            writer.line(format!(
+                "let parent = sizer.startTable(fields: {count}{offsets})"
+            ));
+            self.adds(writer, definition);
+            writer.line("sizer.endTable(parent)");
+        }
         writer.close("}");
         writer.blank();
 
@@ -818,20 +833,25 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func write(to writer: inout TableWriter) {");
-        writer.line(format!(
-            "let parent = writer.startTable(fields: {count}{offsets})"
-        ));
-        self.writes(writer, definition);
-        writer.line("writer.endTable(parent)");
+        if let Some(tail) = &tail {
+            write_array_table(writer, definition, tail);
+        } else {
+            writer.line(format!(
+                "let parent = writer.startTable(fields: {count}{offsets})"
+            ));
+            self.writes(writer, definition);
+            writer.line("writer.endTable(parent)");
+        }
         writer.close("}");
 
-        if self.fixed_items[index] {
+        if self.written_at_offsets[index] {
             writer.blank();
             self.fixed_table_writer(writer, definition);
         }
     }
 
-    /// The offsets and fields of a vector item, or a table within it.
+    /// The offsets and fields of a table of fixed size, at any offset of the
+    /// bytes reserved for a vector's item or a table that ends in arrays.
     fn fixed_table_writer(&self, writer: &mut CodeWriter, definition: &Definition) {
         let prefix = self
             .fixed
@@ -843,39 +863,13 @@ impl Generator<'_> {
                 "Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian",
             ],
         );
-        // A table's public @inline(always) writer can call this method
-        // from the vector loop. Such a caller is @inlinable in Swift 6.3.
+        // A table's public @inline(always) writer can call this method, in
+        // the loop over a vector or for a table that ends in arrays, as it
+        // can a struct's. Such a caller is @inlinable in Swift 6.3.
         writer.line("@usableFromInline");
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
-        let bits = definition.offset_type().size() * 8;
-        for (index, position) in prefix.positions().iter().enumerate() {
-            let slot = fixed_offset(prefix.slot(index));
-            writer.line(format!("bytes.store(UInt{bits}({position}), at: {slot})"));
-        }
-        for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
-            Self::store_fixed(writer, field, &fixed_offset(position));
-        }
+        store_prefix(writer, definition, &prefix, "bytes", fixed_offset);
         writer.close("}");
-    }
-
-    /// One field of a struct or a fixed-size table
-    fn store_fixed(writer: &mut CodeWriter, field: &Field, at: &str) {
-        let field_name = identifier(&field.name);
-        writer.line(match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
-            }
-            FieldType::Scalar(Scalar::Float16) => {
-                format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
-            }
-            FieldType::Scalar(_) => {
-                format!("bytes.store({}, at: {at})", scalar_integer(field))
-            }
-            FieldType::Struct(_) | FieldType::Table(_) => {
-                format!("self.{field_name}.write(to: bytes, at: {at})")
-            }
-            _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
-        });
     }
 
     /// Adds each field to `sizer`, with what decides its length. An optional
@@ -1066,7 +1060,8 @@ impl Generator<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn structure(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn structure(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let layout = definition.struct_layout();
 
@@ -1186,9 +1181,12 @@ impl Generator<'_> {
             writer,
             &["Stores the scalars into `bytes` at `offset`, little-endian"],
         );
+        if self.written_at_offsets[index] {
+            writer.line("@usableFromInline");
+        }
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
         for (field, at) in self.struct_offsets(definition) {
-            Self::store_fixed(writer, field, &at);
+            store_fixed(writer, field, "bytes", &at);
         }
         writer.close("}");
         writer.close("}");
@@ -1266,6 +1264,159 @@ fn fixed_offset(position: usize) -> String {
     } else {
         format!("offset + {position}")
     }
+}
+
+/// The offsets and values of the fields of `prefix`, the first of
+/// `definition`, stored into `bytes`, an expression of a `StructWriter`, at
+/// the expressions that `at` gives of their positions in the table
+fn store_prefix(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+    bytes: &str,
+    at: impl Fn(usize) -> String,
+) {
+    let bits = prefix.width() * 8;
+    for (index, position) in prefix.positions().iter().enumerate() {
+        let slot = at(prefix.slot(index));
+        writer.line(format!("{bytes}.store(UInt{bits}({position}), at: {slot})"));
+    }
+    for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
+        store_fixed(writer, field, bytes, &at(position));
+    }
+}
+
+/// One field of a struct or of a table's fixed fields, stored into `bytes`,
+/// an expression of a `StructWriter`, at `at`
+fn store_fixed(writer: &mut CodeWriter, field: &Field, bytes: &str, at: &str) {
+    let field_name = identifier(&field.name);
+    writer.line(match field.field_type {
+        FieldType::Scalar(Scalar::Bool) => {
+            format!("{bytes}.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
+        }
+        FieldType::Scalar(Scalar::Float16) => {
+            format!("{bytes}.store(Float16Bits(self.{field_name}), at: {at})")
+        }
+        FieldType::Scalar(_) => {
+            format!("{bytes}.store({}, at: {at})", scalar_integer(field))
+        }
+        FieldType::Struct(_) | FieldType::Table(_) => {
+            format!("self.{field_name}.write(to: {bytes}, at: {at})")
+        }
+        _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
+    });
+}
+
+/// The fields of the nested table at `index` that its writer reserves whole:
+/// any fields of fixed size, and then only arrays of numbers. The runtime's
+/// `ArrayTableWriter` stores uint32 offsets and counts in its parent's bytes,
+/// so a table of another offset type, or one that changes its parent's, goes
+/// through the sizer and the writer.
+fn array_tail(schema: &Schema, fixed: &FixedSizes, index: usize) -> Option<ArrayTail> {
+    if schema.changes_offsets(index) {
+        return None;
+    }
+
+    fixed
+        .array_tail(schema, schema.definition(index), MAX_LAID_OUT)
+        .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
+}
+
+/// The calls that add a nested table of fixed fields and then arrays to its
+/// parent's sizer: its length while its arrays are empty, and then each
+/// array's elements. The sizer adds them up without overflowing, and fails
+/// for a table too long for its offsets as for any other field.
+fn add_array_table(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    writer.line(format!("sizer.addStruct(size: {})", tail.length()));
+    for array in tail.arrays() {
+        writer.line(format!(
+            "sizer.addStruct(size: {})",
+            elements_size(definition, array)
+        ));
+    }
+}
+
+/// The lines that write a nested table of fixed fields and then arrays into
+/// bytes that its parent's writer reserves in one call, of the length that
+/// [`add_array_table()`] added.
+fn write_array_table(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    let prefix = tail.prefix();
+
+    // The sizer checked the sum of the same terms, so it doesn't overflow.
+    // Each array adds its elements in a statement of its own: Swift's type
+    // checker took some 6 s for an expression of 8 of them.
+    let empty = tail.length() - prefix.end();
+    let (first, rest) = tail.arrays().split_first().expect("a tail has an array");
+    let keyword = if rest.is_empty() { "let" } else { "var" };
+    writer.line(format!(
+        "{keyword} arrays = {empty} &+ {}",
+        elements_size(definition, first)
+    ));
+    for array in rest {
+        writer.line(format!("arrays &+= {}", elements_size(definition, array)));
+    }
+    writer.blank();
+    writer.line(format!(
+        "var table = writer.writeArrayTable(fixed: {}, arrays: arrays)",
+        prefix.end()
+    ));
+
+    store_prefix(writer, definition, prefix, "table.fixed", |position| {
+        position.to_string()
+    });
+    for array in tail.arrays() {
+        let field = &definition.fields[array.field()];
+        let mut arguments = vec![text(format!("self.{}", identifier(&field.name)))];
+        if array.padding() > 0 {
+            arguments.push(text(format!("padding: {}", array.padding())));
+        }
+        arguments.push(text(format!("offsetAt: {}", prefix.slot(array.field()))));
+
+        let method = match field.field_type {
+            FieldType::Array(Scalar::Float16) => "table.storeFloat16Array",
+            _ => "table.storeArray",
+        };
+        writer.statement(&STYLE, "", &call(method, arguments), "");
+    }
+}
+
+/// The byte length of the elements of an array of an [`ArrayTail`], which
+/// fits in an `Int`, as an array's length in memory does
+fn elements_size(definition: &Definition, array: &TailArray) -> String {
+    let count = format!(
+        "self.{}.count",
+        identifier(&definition.fields[array.field()].name)
+    );
+    match array.size() {
+        1 => count,
+        size => format!("{size} &* {count}"),
+    }
+}
+
+/// The tables and structs that code inlined into other modules writes at
+/// fixed offsets: the items of vectors of tables of fixed size, and the
+/// fields before the arrays of a table that's reserved whole, with the tables
+/// nested in either, which these write in turn
+fn written_at_offsets(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
+    let items = (0..schema.definitions.len())
+        .filter(|&index| schema.is_item(index) && fixed.table(index).is_some());
+    let before_arrays = schema
+        .definitions
+        .iter()
+        .enumerate()
+        .flat_map(|(index, definition)| {
+            let tail = array_tail(schema, fixed, index);
+            let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
+
+            definition.fields[..fields]
+                .iter()
+                .filter_map(|field| match field.field_type {
+                    FieldType::Table(index) | FieldType::Struct(index) => Some(index),
+                    _ => None,
+                })
+        });
+
+    with_nested_tables(schema, items.chain(before_arrays))
 }
 
 /// The integer of a scalar field of `self`, which the runtime writes: an

@@ -83,6 +83,12 @@ The first release.
   has the kind and numbers that the suite describes, and so do those of its
   reads at the limits of each getter's bytes. Its `BuildError` of each of the
   suite's rejections does too, and the largest table next to each builds.
+- A release build for Apple's platforms leaves out what an app doesn't use of
+  the runtime, such as `TableBuilder` where only tafla-gen's code writes
+  tables: the package's manifest passes Swift 6.2 to 6.4 the compiler's flag
+  `-internalize-at-link`. An app of the benchmarks' workloads grows by 87 KB on
+  macOS, rather than by 168 KB, with tafla-gen's code, and by 110 KB, rather
+  than by 146 KB, with `TableBuilder`.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.
@@ -179,6 +185,14 @@ The first release.
   offset, little-endian, and stops the program for one past the struct. The
   code that tafla-gen generates writes its structs so, at constant offsets,
   whose checks the compiler folds.
+- `TableWriter.writeArrayTable(fixed:arrays:)`, which reserves a whole nested
+  table that ends in arrays of numbers after one check of the message's
+  length, for the code that tafla-gen generates. It returns an
+  `ArrayTableWriter`, whose `fixed` is a `StructWriter` of the bytes before
+  the arrays, and whose `storeArray(_:padding:offsetAt:)` and
+  `storeFloat16Array(_:padding:offsetAt:)` store each array after the one
+  before it. A store past the table stops the program, and so do arrays that
+  don't fill it.
 - `TableSizer` and `TableWriter` are inlined into the code that calls them,
   `TableSizer.init(fields:layout:)` and `byteLength` included, and throw
   their errors from functions of their own, so that the generated code

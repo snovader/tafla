@@ -1,13 +1,18 @@
 //! Java for `io.github.snovader.tafla`, one file per class. Messages
 //! and tables read fields lazily from their bytes and are written from
 //! records of their fields, which a `TableSizer` counts and a `TableWriter`
-//! then writes, nested tables in place. Structs are records, read and
+//! then writes, nested tables in place. A vector of tables whose size the
+//! schema fixes is counted and reserved at once, and its items written at
+//! the positions that `fixed.rs` works out. Structs are records, read and
 //! written in place with `VarHandle`s. Enums are classes of constants, of
 //! the primitive type that their fields read as. What may be missing is
 //! annotated with `JSpecify`'s `@Nullable`, as the runtime's API is.
 
 use std::fmt::Write;
+use std::iter;
 
+use super::fixed::FixedSizes;
+use super::inlining::in_vector_items;
 use super::java_package::KEYWORDS;
 use super::prose::article;
 use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_spans, text};
@@ -35,6 +40,12 @@ const STYLE: Style = Style {
     max_arguments_width: None,
 };
 
+/// The longest vector item that's written at fixed positions, in bytes.
+/// `HotSpot` never compiles a method of more than 8,000 bytes of bytecode, and
+/// a table's `write()` takes at most 36 for each of its fields, a `bool` of 5
+/// bytes with its offset, so 1,024 bytes of any fields stay within it.
+const MAX_FIXED_ITEM: usize = 1024;
+
 /// Names that getters and record components can't take, which names take a
 /// `_` after too: the methods of `Object` without parameters, which they would
 /// override, the methods of structs' records, and the parameters that they
@@ -53,6 +64,62 @@ const MEMBERS: [&str; 12] = [
     "wait",
     "write",
 ];
+
+/// The tables of fixed size that vectors hold, whose bytes a vector's writer
+/// reserves at once with the ends of its items. `writeItems()` and `write()`
+/// write every end and offset as a uint32, so these are the tables whose
+/// vectors' parents, they and the tables nested in them all have uint32
+/// offsets. Any other item is written field by field.
+struct FixedItems {
+    sizes: FixedSizes,
+    /// Whether each definition is such a table, by its index
+    items: Vec<bool>,
+    /// Whether each definition is such a table, or is nested in one, by its
+    /// index, so that it's written at a position in the reserved bytes
+    written_at: Vec<bool>,
+}
+
+impl FixedItems {
+    fn new(schema: &Schema) -> Self {
+        let sizes = FixedSizes::new(schema, MAX_FIXED_ITEM);
+        let items: Vec<bool> = (0..schema.definitions.len())
+            .map(|index| {
+                schema.is_item(index)
+                    && sizes.table(index).is_some()
+                    && schema.vector_offset_type(index) == Some(OffsetType::Uint32)
+                    && has_uint32_offsets(schema, index)
+            })
+            .collect();
+        let written_at = in_vector_items(schema, |index| items[index]);
+
+        Self {
+            sizes,
+            items,
+            written_at,
+        }
+    }
+
+    /// Whether the definition at `index` is a table of fixed size that a
+    /// vector holds, and that `writeItems()` writes
+    fn is_item(&self, index: usize) -> bool {
+        self.items[index]
+    }
+}
+
+/// Whether the table at `index` and the tables nested in it, which are of
+/// fixed size and so nest no deeper than their fields do, have uint32 offsets
+fn has_uint32_offsets(schema: &Schema, index: usize) -> bool {
+    let definition = schema.definition(index);
+
+    definition.offset_type() == OffsetType::Uint32
+        && definition
+            .fields
+            .iter()
+            .all(|field| match field.field_type {
+                FieldType::Table(nested) => has_uint32_offsets(schema, nested),
+                _ => true,
+            })
+}
 
 pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<GeneratedFile> {
     // Java reads `\u` as a Unicode escape even in comments, such as in a
@@ -78,6 +145,7 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
         contents,
     };
 
+    let fixed = FixedItems::new(schema);
     let mut files = Vec::new();
     for enumeration in &schema.enums {
         let mut writer = start();
@@ -89,12 +157,12 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
         let mut writer = start();
         match definition.kind {
             Kind::Message(layout) => {
-                imports(&mut writer, runtime, schema, index, Some(layout));
-                message(&mut writer, schema, definition, layout);
+                imports(&mut writer, runtime, schema, &fixed, index);
+                message(&mut writer, schema, &fixed, definition, layout);
             }
             Kind::Table(_) => {
-                imports(&mut writer, runtime, schema, index, None);
-                table(&mut writer, schema, index);
+                imports(&mut writer, runtime, schema, &fixed, index);
+                table(&mut writer, schema, &fixed, index);
             }
             Kind::Struct(_) => {
                 writer.line(format!("import {runtime}.DecodeException;"));
@@ -103,8 +171,7 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
                     writer.line(format!("import {runtime}.TableWriter;"));
                 }
                 writer.blank();
-                writer.line("import java.lang.invoke.MethodHandles;");
-                writer.line("import java.lang.invoke.VarHandle;");
+                handle_imports(&mut writer);
                 writer.line("import java.nio.ByteBuffer;");
                 writer.line("import java.nio.ByteOrder;");
                 writer.blank();
@@ -388,14 +455,27 @@ fn view_size(writer: &mut CodeWriter, items: &str) {
     writer.blank();
 }
 
+/// The imports of the `VarHandle`s that write scalars into bytes, but for
+/// `ByteOrder`'s, which follows them
+fn handle_imports(writer: &mut CodeWriter) {
+    writer.line("import java.lang.invoke.MethodHandles;");
+    writer.line("import java.lang.invoke.VarHandle;");
+}
+
+/// The imports of the message or table at `index`
 fn imports(
     writer: &mut CodeWriter,
     runtime: &str,
     schema: &Schema,
+    fixed: &FixedItems,
     index: usize,
-    layout: Option<Layout>,
 ) {
     let definition = schema.definition(index);
+    let written_at = fixed.written_at[index];
+    let layout = match definition.kind {
+        Kind::Message(layout) => Some(layout),
+        Kind::Table(_) | Kind::Struct(_) => None,
+    };
     let has = |predicate: fn(FieldType) -> bool| {
         definition
             .fields
@@ -448,8 +528,16 @@ fn imports(
         writer.line("import org.jspecify.annotations.Nullable;");
     }
 
-    if has_list {
+    // A table of fixed size that a vector holds writes a list of its items
+    let writes_items = fixed.is_item(index);
+    if written_at || has_list {
         writer.blank();
+    }
+    if written_at {
+        handle_imports(writer);
+        writer.line("import java.nio.ByteOrder;");
+    }
+    if has_list || writes_items {
         writer.line("import java.util.List;");
     }
     writer.blank();
@@ -479,7 +567,13 @@ fn version_of(writer: &mut CodeWriter) {
     writer.close("}");
 }
 
-fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, layout: Layout) {
+fn message(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    fixed: &FixedItems,
+    definition: &Definition,
+    layout: Layout,
+) {
     let name = &definition.name;
 
     writer.lines(&javadoc(&schema_docs(&definition.docs)));
@@ -533,7 +627,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
         article(name)
     )]));
     writer.open("public static byte[] serialize(Fields fields) {");
-    serialize_body(writer, schema, definition, Output::NewBytes);
+    serialize_body(writer, schema, fixed, definition, Output::NewBytes);
     writer.close("}");
     writer.blank();
 
@@ -555,7 +649,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
         "    them is written".to_owned(),
     ]));
     writer.open("public static int serializeInto(Fields fields, byte[] bytes) {");
-    serialize_body(writer, schema, definition, Output::GivenBytes);
+    serialize_body(writer, schema, fixed, definition, Output::GivenBytes);
     writer.close("}");
 
     if let Some(structure) = struct_fill(schema, definition) {
@@ -703,6 +797,7 @@ enum Output {
 fn serialize_body(
     writer: &mut CodeWriter,
     schema: &Schema,
+    fixed: &FixedItems,
     definition: &Definition,
     output: Output,
 ) {
@@ -713,13 +808,13 @@ fn serialize_body(
         &call("new TableSizer", arguments),
         ";",
     );
-    sizes(writer, schema, definition);
+    sizes(writer, schema, fixed, definition);
     writer.blank();
     writer.line(match output {
         Output::NewBytes => "var writer = sizer.writer();",
         Output::GivenBytes => "var writer = sizer.writer(bytes);",
     });
-    writes(writer, schema, definition);
+    writes(writer, schema, fixed, definition);
     writer.blank();
     writer.line(match output {
         Output::NewBytes => "return writer.bytes();",
@@ -756,7 +851,7 @@ fn layout_constant(writer: &mut CodeWriter, layout: Layout) {
     writer.dedent();
 }
 
-fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+fn table(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, index: usize) {
     let definition = schema.definition(index);
     let name = &definition.name;
 
@@ -779,7 +874,24 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
             "static final OffsetType OFFSETS = OffsetType.{offsets};"
         ));
     }
+    if fixed.is_item(index) {
+        let size = fixed.sizes.table(index).expect("a table of fixed size");
+        writer.blank();
+        writer.lines(&javadoc(&[format!(
+            "The byte length of every `{name}`, whose fields' sizes the schema fixes"
+        )]));
+        writer.line(format!("static final int SIZE = {size};"));
+    }
     writer.blank();
+    if fixed.written_at[index] {
+        // Its offsets are uint32s, and its scalars of any type
+        let scalars = iter::once(Scalar::Uint32).chain(scalars_of(definition));
+        var_handles(
+            writer,
+            "// In a vector's items, fields lie at fixed offsets, so they're written in place, little-endian",
+            scalars,
+        );
+    }
     writer.line("private final TableReader reader;");
     writer.line("private final int position;");
     writer.blank();
@@ -789,7 +901,7 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
     writer.close("}");
     writer.blank();
 
-    nested_size_and_write(writer, schema, index);
+    nested_size_and_write(writer, schema, fixed, index);
     getters(writer, schema, definition, false);
     writer.blank();
     fields_record(writer, schema, definition);
@@ -797,7 +909,12 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
 }
 
 /// The static methods with which a parent sizes and writes a nested table
-fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+fn nested_size_and_write(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    fixed: &FixedItems,
+    index: usize,
+) {
     let definition = schema.definition(index);
     let name = &definition.name;
     let fields = definition.fields.len();
@@ -819,7 +936,7 @@ fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, index: usize)
     ]));
     writer.open("public static void size(TableSizer sizer, Fields fields) {");
     writer.line(format!("var parent = sizer.{start};"));
-    sizes(writer, schema, definition);
+    sizes(writer, schema, fixed, definition);
     writer.line(format!("sizer.{end}(parent);"));
     writer.close("}");
     writer.blank();
@@ -833,8 +950,87 @@ fn nested_size_and_write(writer: &mut CodeWriter, schema: &Schema, index: usize)
     ]));
     writer.open("public static void write(TableWriter writer, Fields fields) {");
     writer.line(format!("var parent = writer.{start};"));
-    writes(writer, schema, definition);
+    writes(writer, schema, fixed, definition);
     writer.line(format!("writer.{end}(parent);"));
+    writer.close("}");
+
+    if fixed.written_at[index] {
+        writer.blank();
+        write_at(writer, schema, fixed, definition);
+    }
+    if fixed.is_item(index) {
+        writer.blank();
+        write_items(writer, definition);
+    }
+}
+
+/// The package-private `write()` of a table of fixed size that a vector
+/// holds, or that such a table nests, which writes its offsets and its fields
+/// at the positions that the schema fixes, from the table's own in the bytes
+/// that the vector reserved, as a struct writes its scalars
+fn write_at(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, definition: &Definition) {
+    let prefix = fixed
+        .sizes
+        .prefix(schema, definition)
+        .expect("a table of fixed size has positions within its size");
+
+    writer.lines(&javadoc(&[
+        format!(
+            "Writes {} at `offset` in `bytes`, which must hold it: its",
+            article(&definition.name)
+        ),
+        "offsets and its fields, at the positions that the schema fixes".to_owned(),
+    ]));
+    writer.open("static void write(Fields fields, byte[] bytes, int offset) {");
+    for (index, position) in prefix.positions().iter().enumerate() {
+        let slot = offset_expression("offset", prefix.slot(index));
+        writer.line(format!("INT32.set(bytes, {slot}, {position});"));
+    }
+    for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
+        let value = format!("fields.{}()", identifier(&field.name));
+        let at = offset_expression("offset", position);
+        writer.line(match field.field_type {
+            FieldType::Scalar(scalar) => format!("{};", struct_write(scalar, &at, &value)),
+            FieldType::Struct(_) => format!("{value}.write(bytes, {at});"),
+            FieldType::Table(table) => {
+                format!(
+                    "{}.write({value}, bytes, {at});",
+                    schema.definition(table).name
+                )
+            }
+            _ => unreachable!("a table of fixed size holds only fields of fixed sizes"),
+        });
+    }
+    writer.close("}");
+}
+
+/// The package-private `writeItems()` of a table of fixed size that a vector
+/// holds, which the runtime's `setFixedVector()` calls to fill the bytes that
+/// it reserved. The loop is here rather than in the runtime, so that the JIT
+/// compiles it for the lists of this item alone. Each end is written with its
+/// item, since a pass of its own over the ends was slower in Go, C# and Swift.
+fn write_items(writer: &mut CodeWriter, definition: &Definition) {
+    let name = &definition.name;
+
+    writer.lines(&javadoc(&[
+        format!("Writes the items of a vector of `{name}`s and their ends into `bytes`, where its"),
+        "parent's writer reserved them after the vector's count at `vector`".to_owned(),
+        String::new(),
+        "@return where the last item ends in `bytes`".to_owned(),
+    ]));
+    writer.open("static int writeItems(List<Fields> items, byte[] bytes, int vector) {");
+    writer.line("var slot = vector;");
+    // The ends are uint32s, as `FixedItems` selects the vectors
+    let width = OffsetType::Uint32.size();
+    writer.line(format!("var end = (items.size() + 1) * {width};"));
+    writer.open("for (var item : items) {");
+    writer.line("write(item, bytes, vector + end);");
+    writer.line("end += SIZE;");
+    writer.line(format!("slot += {width};"));
+    writer.line("INT32.set(bytes, slot, end);");
+    writer.close("}");
+    writer.blank();
+    writer.line("return vector + end;");
     writer.close("}");
 }
 
@@ -885,30 +1081,11 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     ));
     writer.blank();
 
-    let mut handles: Vec<&str> = Vec::new();
-    for (_, field_type, _) in &fields {
-        if let FieldType::Scalar(scalar) = field_type
-            && let Some((handle, array)) = var_handle(*scalar)
-            && !handles.contains(&handle)
-        {
-            if handles.is_empty() {
-                writer.line(
-                    "// The fields lie at fixed offsets, so they're read and written in place, \
-                     little-endian",
-                );
-            }
-            handles.push(handle);
-            writer.line(format!("private static final VarHandle {handle} ="));
-            writer.indent();
-            writer.line(format!(
-                "MethodHandles.byteArrayViewVarHandle({array}.class, ByteOrder.LITTLE_ENDIAN);"
-            ));
-            writer.dedent();
-        }
-    }
-    if !handles.is_empty() {
-        writer.blank();
-    }
+    var_handles(
+        writer,
+        "// The fields lie at fixed offsets, so they're read and written in place, little-endian",
+        scalars_of(definition),
+    );
 
     writer.lines(&javadoc(&[
         format!("Reads {} at `offset` in `bytes`", article(name)),
@@ -1074,6 +1251,43 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     writer.close("}");
 }
 
+/// The scalars that a struct or a table holds itself, rather than in the
+/// structs and tables nested in it
+fn scalars_of(definition: &Definition) -> impl Iterator<Item = Scalar> + '_ {
+    let types = definition.fields.iter().map(|field| field.field_type);
+    types.filter_map(|field_type| match field_type {
+        FieldType::Scalar(scalar) => Some(scalar),
+        _ => None,
+    })
+}
+
+/// The constants of the `VarHandle`s that access `scalars` in bytes, one for
+/// each width and kind, after a `comment` on what lies there, or nothing for
+/// scalars of single bytes
+fn var_handles(writer: &mut CodeWriter, comment: &str, scalars: impl IntoIterator<Item = Scalar>) {
+    let mut handles: Vec<&str> = Vec::new();
+    for (handle, array) in scalars.into_iter().filter_map(var_handle) {
+        if handles.contains(&handle) {
+            continue;
+        }
+
+        if handles.is_empty() {
+            writer.line(comment);
+        }
+        handles.push(handle);
+        writer.line(format!("private static final VarHandle {handle} ="));
+        writer.indent();
+        writer.line(format!(
+            "MethodHandles.byteArrayViewVarHandle({array}.class, ByteOrder.LITTLE_ENDIAN);"
+        ));
+        writer.dedent();
+    }
+
+    if !handles.is_empty() {
+        writer.blank();
+    }
+}
+
 /// Whether a struct declares a static `write()` of its values, which take
 /// a Java method's parameter slots after the bytes and the offset: the JVM's
 /// 255, which a record's constructor shares with `this`, as the checker
@@ -1123,10 +1337,10 @@ fn fields_record(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
 }
 
 /// The calls that add a table's fields to its sizer, in order
-fn sizes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
+fn sizes(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, definition: &Definition) {
     for field in &definition.fields {
         if !field.optional {
-            size(writer, schema, field);
+            size(writer, schema, fixed, field);
             continue;
         }
 
@@ -1136,13 +1350,13 @@ fn sizes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
             "if (fields.{}() != null) {{",
             identifier(&field.name)
         ));
-        size(writer, schema, field);
+        size(writer, schema, fixed, field);
         writer.close("}");
     }
 }
 
 /// The calls that add a field to its table's sizer
-fn size(writer: &mut CodeWriter, schema: &Schema, field: &Field) {
+fn size(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, field: &Field) {
     let value = format!("fields.{}()", identifier(&field.name));
     let (method, arguments) = match field.field_type {
         FieldType::StringVector => ("addStringVector".to_owned(), vec![text(value)]),
@@ -1187,6 +1401,16 @@ fn size(writer: &mut CodeWriter, schema: &Schema, field: &Field) {
         }
         FieldType::Vector(index) => {
             let table = &schema.definition(index).name;
+            if fixed.is_item(index) {
+                let arguments = vec![
+                    text(format!("{value}.size()")),
+                    text(format!("{table}.SIZE")),
+                ];
+                let call = call("sizer.addFixedVector", arguments);
+                writer.statement(&STYLE, "", &call, ";");
+                return;
+            }
+
             writer.line(format!("sizer.addVector({value}.size());"));
             writer.open(format!("for (var item : {value}) {{"));
             if let Some(alignment) = schema.item_alignment(field) {
@@ -1201,10 +1425,10 @@ fn size(writer: &mut CodeWriter, schema: &Schema, field: &Field) {
 }
 
 /// The calls that write a table's fields, in order, each with its index
-fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
+fn writes(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, definition: &Definition) {
     for (index, field) in definition.fields.iter().enumerate() {
         if !field.optional {
-            write(writer, schema, index, field);
+            write(writer, schema, fixed, index, field);
             continue;
         }
 
@@ -1215,13 +1439,19 @@ fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
         writer.line(format!("writer.setAbsent({index});"));
         writer.close("} else {");
         writer.indent();
-        write(writer, schema, index, field);
+        write(writer, schema, fixed, index, field);
         writer.close("}");
     }
 }
 
 /// The calls that write field `index` of a table
-fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field) {
+fn write(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    fixed: &FixedItems,
+    index: usize,
+    field: &Field,
+) {
     let value = format!("fields.{}()", identifier(&field.name));
     let position = text(index.to_string());
     let (method, arguments) = match field.field_type {
@@ -1271,6 +1501,13 @@ fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field) 
                 ";",
             );
             return;
+        }
+        FieldType::Vector(table_index) if fixed.is_item(table_index) => {
+            let table = &schema.definition(table_index).name;
+            (
+                "setFixedVector".to_owned(),
+                vec![position, text(value), text(format!("{table}::writeItems"))],
+            )
         }
         FieldType::Vector(table_index) => {
             // The vector's locals are named after the field's index, since

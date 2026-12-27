@@ -69,6 +69,16 @@ const MAX_CHARACTER_BYTES: u64 = 4;
 /// longest that `uint32` offsets address
 const MAX_WHOLE_TABLE: usize = 0xffff_ffff;
 
+/// V8 keeps new byte arrays of up to this length on its heap until a
+/// `DataView` asks for their `ArrayBuffer`. Writing a small standalone array
+/// with `writeAt()` avoids both creating the view and moving the bytes.
+const MAX_ON_HEAP_BYTES: usize = 64;
+
+/// A short array can hold many small structs. Writing 64 one-byte structs
+/// with `writeAt()` took 14% longer in a Node 26 sweep. Raising the cap
+/// to 32 slowed longer arrays of two-byte structs in Firefox.
+const MAX_SHORT_STRUCTS: usize = 16;
+
 /// The shortest run of structs, or of nested tables of fixed size, in bytes,
 /// that the generated code writes through a `DataView` rather than with the
 /// runtime's write functions. A `DataView` writes each scalar about 2 ns
@@ -379,6 +389,8 @@ struct Runs {
     items: Vec<bool>,
     /// Items and what they hold, which get `writeView()`
     viewed: Vec<bool>,
+    /// Whether a `writeView()` writes a float16, which needs `float16Bits()`
+    float16: bool,
 }
 
 impl Runs {
@@ -399,9 +411,11 @@ impl Runs {
         // Structs and tables of fixed size hold neither themselves nor
         // anything but structs and such tables, and each is visited once
         let mut viewed = items.clone();
+        let mut float16 = false;
         let mut pending: Vec<usize> = (0..items.len()).filter(|&index| items[index]).collect();
         while let Some(index) = pending.pop() {
             for field in &schema.definition(index).fields {
+                float16 |= field.field_type == FieldType::Scalar(Scalar::Float16);
                 if let FieldType::Struct(nested) | FieldType::Table(nested) = field.field_type
                     && !viewed[nested]
                 {
@@ -411,7 +425,11 @@ impl Runs {
             }
         }
 
-        Self { items, viewed }
+        Self {
+            items,
+            viewed,
+            float16,
+        }
     }
 }
 
@@ -583,6 +601,9 @@ impl Generator<'_> {
         }
         if layouts {
             values.push("endTableWithLayout".to_owned());
+        }
+        if self.runs.float16 {
+            values.push("float16Bits".to_owned());
         }
         values.extend(self.nested_reads());
         if self.has_sized_strings(true) {
@@ -1778,6 +1799,16 @@ impl Generator<'_> {
     fn fixed_view_write(&self, field: &Field, position: Expr) -> Expr {
         let value = format!("fields.{}", identifier(&field.name));
         match field.field_type {
+            // DataView.setFloat16() can keep a NaN's sign and payload. Use
+            // the same bits as writeFloat16() and StructWriter.setFloat16().
+            FieldType::Scalar(Scalar::Float16) => call(
+                "view.setUint16",
+                vec![
+                    position,
+                    call("float16Bits", vec![text(value)]),
+                    text("true"),
+                ],
+            ),
             FieldType::Scalar(scalar) => {
                 let mut arguments = vec![position, stored_value(scalar, &value)];
                 // A byte has no byte order
@@ -2543,6 +2574,71 @@ impl Generator<'_> {
         writer.close("}");
     }
 
+    /// `serializeArray()` writes into fresh bytes: a short array with
+    /// `writeAt()`, and a longer one through one `StructWriter`, whose faster
+    /// writes cover the cost of making its `DataView`. Both loops lie in the
+    /// method. A function of its own for the long loop adds a call to every
+    /// write, and `JavaScriptCore` inlines calls 5 deep: in its shell, 100
+    /// structs of three float16s then took 1.48 µs rather than 611 ns.
+    fn serialize_array(&self, writer: &mut CodeWriter, definition: &Definition, bytes: &str) {
+        let name = &definition.name;
+
+        self.doc(
+            writer,
+            &[format!(
+                "Writes `{name}`s one after another, as an array of them holds them"
+            )],
+            &[
+                format!("@param {{readonly {name}Fields[]}} items"),
+                format!("@returns {{{bytes}}}"),
+            ],
+        );
+        self.signature(
+            writer,
+            "static serializeArray",
+            &[("items", format!("readonly {name}Fields[]"))],
+            bytes,
+        );
+        writer.statement(
+            &STYLE,
+            "const bytes = ",
+            &call(
+                format!("new {bytes}"),
+                vec![text(format!("items.length * {name}.SIZE"))],
+            ),
+            ";",
+        );
+
+        writer.blank();
+
+        if let Some(limit) = short_array_limit(definition) {
+            writer.open(format!("if (items.length > {limit}) {{"));
+            write_long_array(writer, name);
+            writer.close("} else {");
+            writer.indent();
+            writer.line("let offset = 0;");
+            writer.open("for (const fields of items) {");
+            writer.statement(
+                &STYLE,
+                "",
+                &call(
+                    format!("{name}.writeAt"),
+                    vec![text("bytes"), text("offset"), text("fields")],
+                ),
+                ";",
+            );
+            writer.line(format!("offset += {name}.SIZE;"));
+            writer.close("}");
+            writer.close("}");
+        } else {
+            write_long_array(writer, name);
+        }
+
+        writer.blank();
+        writer.line("return bytes;");
+        writer.close("}");
+    }
+
     #[allow(clippy::too_many_lines)]
     fn structure(&self, writer: &mut CodeWriter, index: usize) {
         let bytes = self.built_in("Uint8Array");
@@ -2666,7 +2762,7 @@ impl Generator<'_> {
         // shares, whose bytes it would copy. A call from within another, from
         // a getter of its fields or a valueOf() that a write converts, then
         // writes bytes of its own. In Node 26, writing the comparison suites'
-        // Sample took 31 ns so, and 41 ns with the shared writer.
+        // Sample took 31 ns so, and 30 ns with the shared writer.
         self.signature(
             writer,
             "static serialize",
@@ -2685,42 +2781,7 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
 
-        self.doc(
-            writer,
-            &[format!(
-                "Writes `{name}`s one after another, as an array of them holds them"
-            )],
-            &[
-                format!("@param {{readonly {name}Fields[]}} items"),
-                format!("@returns {{{bytes}}}"),
-            ],
-        );
-        // A StructWriter's DataView writes each scalar into the bytes of an
-        // array, which lie outside V8's heap, faster than the write functions,
-        // which check each scalar's bounds themselves: in Node 26, 100 Triples
-        // took 780 ns so, and 1.3 µs with the write functions
-        self.signature(
-            writer,
-            "static serializeArray",
-            &[("items", format!("readonly {name}Fields[]"))],
-            &bytes,
-        );
-        writer.statement(
-            &STYLE,
-            "const bytes = ",
-            &call(
-                format!("new {bytes}"),
-                vec![text(format!("items.length * {name}.SIZE"))],
-            ),
-            ";",
-        );
-        writer.line("const writer = new StructWriter(bytes);");
-        writer.open("for (const fields of items) {");
-        writer.line(format!("{name}.write(writer, fields);"));
-        writer.close("}");
-        writer.blank();
-        writer.line("return bytes;");
-        writer.close("}");
+        self.serialize_array(writer, definition, &bytes);
         writer.blank();
 
         self.doc(
@@ -4597,6 +4658,23 @@ fn number_literal(value: f64) -> String {
 fn writer_fits(_writer: &CodeWriter, line: &str) -> bool {
     // Getters are indented once, in a class
     STYLE.indent.len() + line.len() <= STYLE.width
+}
+
+/// The most structs that `serializeArray()` writes with `writeAt()`, or
+/// none for a struct too long for one to stay on V8's heap
+fn short_array_limit(definition: &Definition) -> Option<usize> {
+    let size = definition.struct_layout().size;
+
+    (size <= MAX_ON_HEAP_BYTES).then(|| (MAX_ON_HEAP_BYTES / size).min(MAX_SHORT_STRUCTS))
+}
+
+/// The loop of `serializeArray()` that writes every struct through one
+/// `StructWriter` over `bytes`
+fn write_long_array(writer: &mut CodeWriter, name: &str) {
+    writer.line("const writer = new StructWriter(bytes);");
+    writer.open("for (const fields of items) {");
+    writer.line(format!("{name}.write(writer, fields);"));
+    writer.close("}");
 }
 
 /// The writes of field `index`, an array of structs or a vector of tables of

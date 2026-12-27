@@ -335,6 +335,17 @@ the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
 
+`writeArrayTable(fixed:arrays:)` reserves a whole nested table that ends in
+arrays of numbers, after one check of the message's length. The generated
+code uses it where the schema fixes the padding before each array: where no
+array has larger elements than the one before it, and only scalars, structs
+and tables of fixed size precede them. The `ArrayTableWriter` that it returns
+holds the bytes before the arrays as a `StructWriter`, `fixed`, for the
+table's offsets and those fields. `storeArray(_:padding:offsetAt:)` then
+stores each array where the one before it ends, with its padding, count and
+offset. The sizer adds such a table with `addStruct(size:)`: its length while
+its arrays are empty, and then the elements of each array.
+
 Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
 collection of structs in one array. Counting the items can take a separate
 pass for collections without random access. The closure takes each item
@@ -409,6 +420,27 @@ let flag = try record.flag  // true, the schema's default
 let hasFlag = try record.hasFlag  // false
 ```
 
+## App size
+
+A release build for Apple's platforms leaves out what an app doesn't use of
+the runtime, such as `TableBuilder` where only tafla-gen's code writes tables.
+Swift otherwise marks every public symbol of a package to be kept, so the
+package's manifest passes the compiler `-internalize-at-link`, which leaves
+the marks out and changes none of the runtime's instructions. With Swift 6.4,
+that about halved what the runtime adds to an app that only uses tafla-gen's
+code, and took a quarter off what it adds to one that uses `TableBuilder`;
+`CHANGELOG.md` has the figures.
+
+An app needs no setting for it. It's an unsafe flag to SwiftPM, which accepts
+one from a dependency of tools version 6.2 or later, and one of the compiler's
+frontend, which no version promises to keep, so the manifest passes it to
+Swift 6.2 to 6.4 only. With a later version, the package builds without it,
+until a release raises the limit. Projects of Xcode 26.0.1 to 26.6 and 27.3
+that depend on the package by version were checked to build with it.
+`AppSize/check.sh` builds an app that only reads tables, in a package of its
+own, and fails if it holds `TableBuilder`'s methods, which the tests' workflow
+runs on macOS.
+
 ## Conversions
 
 Each setter takes its field's own Swift type, such as `UInt8` for a `uint8`,
@@ -452,11 +484,12 @@ swift test -c release -Xswiftc -enable-testing
 swift test --scratch-path .build/portable -Xswiftc -DTAFLA_PORTABLE
 ASAN_OPTIONS=detect_leaks=0 swift test --scratch-path .build/asan --sanitize=address
 swift build --scratch-path .build/watchos --target Tafla --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
-swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources
 swift format lint --strict --configuration .swift-format ../Package.swift
+AppSize/check.sh
 ```
 
-`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources`
+`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources`
 formats the code as `.swift-format` configures it. LeakSanitizer, which
 AddressSanitizer runs on Linux, reports the conformance suite that the tests
 keep in a static, whose arrays Swift refers to from enum payloads, so
@@ -513,7 +546,10 @@ The tests are:
   values or decode errors, through its getters and views.
   `InliningTests.swift` also compiles and runs the code of
   `Tests/inlining.tafla`, where an inlined table writes a vector of
-  fixed-size tables.
+  fixed-size tables. `ArrayTailsTests.swift` runs that of
+  `Tests/array_tails.tafla`, whose nested tables end in arrays: with every
+  combination of empty and short arrays, and at the length that the offset
+  type's limit rejects.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

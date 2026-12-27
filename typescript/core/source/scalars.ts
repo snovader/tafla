@@ -66,9 +66,9 @@ export function storeInt64(
 }
 
 /**
- * The bits of `value` rounded to the nearest float16, ties to even, as
- * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
- * infinity, and those below the smallest normal float16 to its subnormals and
+ * Returns the bits of `value` rounded to the nearest float16, ties to even.
+ * As with `DataView.setFloat16()`, magnitudes from 65,520 round to infinity
+ * and those below the smallest normal float16 to its subnormals and
  * to zeros of their sign. A NaN is the quiet NaN 0x7e00, as `SPEC.md`
  * describes for a language whose NaN has no sign. ECMAScript leaves the bits
  * that a NaN is stored as to the engine: V8's optimized code keeps the top

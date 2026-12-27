@@ -21,6 +21,12 @@ import type { ElementSize } from './types.ts';
 // Little-endian reads straight from a Uint8Array, for small records at fixed
 // offsets, such as structs and stream frames, that aren't worth a TableReader.
 // Each throws a DecodeError if the value doesn't lie within `bytes`.
+//
+// The build inlines readScalar() and folds its size, as it does writeScalar()
+// below, leaving each width with one check of its range and a direct call to
+// its load. The code that tafla-gen generates reads a small message's fields
+// and their offsets through these, so they share the 920 bytes of bytecode
+// that TurboFan inlines into a function.
 
 // The bytes through which the floating-point and 64-bit reads below convert a
 // value, each of which sets the bits that it then reads. The writes in
@@ -32,17 +38,27 @@ const float32s = /* @__PURE__ */ new Float32Array(bits);
 // A 64-bit value's words are set little-endian, whatever the host's byte
 // order, and the value read from them. Adding an int64's words as bigints
 // allocates each of them, and took 26 ns a read rather than 5 to 10 in
-// Node 26. The build inlines read64() so each read sets the words itself.
-// Sharing that work in a runtime call made readFloat64() take 6% longer.
+// Node 26. readWords() returns this view rather than the value, which V8
+// would allocate wherever it calls the function rather than inlining it.
 const words64 = /* @__PURE__ */ new DataView(bits);
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
     return (readUint8(bytes, offset) << 24) >> 24;
 }
 
+// This one holds its check and load itself. Through readScalar(),
+// JavaScriptCore took 1.7 times as long to read a message of 16 uint8s, and
+// V8 up to 1.6 times as long to read uint8s in a loop.
 export function readUint8(bytes: Uint8Array, offset: number): number {
-    assertReadable(bytes, offset, SIZEOF_8);
-    return bytes[offset];
+    if (
+        Number.isSafeInteger(offset) &&
+        offset >= 0 &&
+        offset <= bytes.length - SIZEOF_8
+    ) {
+        return bytes[offset];
+    }
+
+    throw outOfRange(offset, SIZEOF_8, bytes.byteLength);
 }
 
 export function readInt16(bytes: Uint8Array, offset: number): number {
@@ -50,18 +66,11 @@ export function readInt16(bytes: Uint8Array, offset: number): number {
 }
 
 export function readUint16(bytes: Uint8Array, offset: number): number {
-    assertReadable(bytes, offset, SIZEOF_16);
-    return bytes[offset] | (bytes[offset + 1] << 8);
+    return readScalar(bytes, offset, loadUint16, SIZEOF_16);
 }
 
 export function readInt32(bytes: Uint8Array, offset: number): number {
-    assertReadable(bytes, offset, SIZEOF_32);
-    return (
-        bytes[offset] |
-        (bytes[offset + 1] << 8) |
-        (bytes[offset + 2] << 16) |
-        (bytes[offset + 3] << 24)
-    );
+    return readScalar(bytes, offset, loadInt32, SIZEOF_32);
 }
 
 export function readUint32(bytes: Uint8Array, offset: number): number {
@@ -69,11 +78,11 @@ export function readUint32(bytes: Uint8Array, offset: number): number {
 }
 
 export function readInt64(bytes: Uint8Array, offset: number): bigint {
-    return read64(bytes, offset, 'getBigInt64');
+    return readWords(bytes, offset).getBigInt64(0, true);
 }
 
 export function readUint64(bytes: Uint8Array, offset: number): bigint {
-    return read64(bytes, offset, 'getBigUint64');
+    return readWords(bytes, offset).getBigUint64(0, true);
 }
 
 /** Reads a float16, widened exactly to a number */
@@ -88,19 +97,52 @@ export function readFloat32(bytes: Uint8Array, offset: number): number {
 }
 
 export function readFloat64(bytes: Uint8Array, offset: number): number {
-    return read64(bytes, offset, 'getFloat64');
+    return readWords(bytes, offset).getFloat64(0, true);
+}
+
+/** Reads the 8 bytes at `offset` into `words64` */
+function readWords(bytes: Uint8Array, offset: number): DataView {
+    return readScalar(bytes, offset, loadWords, SIZEOF_64);
 }
 
 /* @inline */
-function read64<K extends 'getBigInt64' | 'getBigUint64' | 'getFloat64'>(
+function readScalar<T extends number | DataView>(
     bytes: Uint8Array,
     offset: number,
-    method: K
-): ReturnType<DataView[K]> {
-    assertReadable(bytes, offset, SIZEOF_64);
-    words64.setInt32(0, readInt32(bytes, offset), true);
-    words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
-    return words64[method](0, true) as ReturnType<DataView[K]>;
+    load: (bytes: Uint8Array, offset: number) => T,
+    size: ElementSize
+): T {
+    if (!(isOffset(offset) && offset <= bytes.length - size)) {
+        // V8 gives a second read of `length` the feedback of the check's, and
+        // then keeps this path in the code that it optimizes. `byteLength`
+        // has feedback of its own, which stays empty until a read fails.
+        throw outOfRange(offset, size, bytes.byteLength);
+    }
+
+    return load(bytes, offset);
+}
+
+// The loads don't check `offset`: readScalar() has
+
+function loadUint16(bytes: Uint8Array, offset: number): number {
+    return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+function loadInt32(bytes: Uint8Array, offset: number): number {
+    return (
+        bytes[offset] |
+        (bytes[offset + 1] << 8) |
+        (bytes[offset + 2] << 16) |
+        (bytes[offset + 3] << 24)
+    );
+}
+
+function loadWords(bytes: Uint8Array, offset: number): DataView {
+    // Node 24 inlines setInt32() in Maglev, deoptimizes there, and from then
+    // on calls it, which took twice as long. It doesn't with setUint32().
+    words64.setUint32(0, loadInt32(bytes, offset), true);
+    words64.setUint32(SIZEOF_32, loadInt32(bytes, offset + SIZEOF_32), true);
+    return words64;
 }
 
 /**

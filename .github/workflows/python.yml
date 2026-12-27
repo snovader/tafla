@@ -91,11 +91,12 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Rust builds the native classes, which uv installs with the workspace
+      # Rust builds the native classes, which uv installs with the workspace.
+      # The toolchain is the nightly that python/core/rust-toolchain.toml pins.
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: clippy, rustfmt
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 
@@ -206,6 +207,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 
@@ -218,6 +220,11 @@ jobs:
 
       - name: Check that tafla uses the native classes
         run: uv run --locked python -c "import tafla; assert tafla.IMPLEMENTATION == 'native', tafla.IMPLEMENTATION"
+
+      # uv builds the module as the release builds its wheels', with the
+      # pinned nightly and its standard library, but for the tests' hooks
+      - name: Check that the native module is built for size
+        run: scripts/check-native.sh core/src/tafla/_native*.so
 
       - name: Run tests
         run: uv run --locked python -m unittest discover -s core/tests -t core
@@ -254,6 +261,9 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
+      # The stable toolchain, which builds the wheel from the source distribution,
+      # as pip does. rustup installs the nightly that python/core pins when
+      # maturin packs the source distribution there.
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
@@ -272,7 +282,7 @@ jobs:
 
       - name: Build the pure-Python wheel
         working-directory: python/core
-        run: uv run --isolated --no-project --with 'uv-build==0.13.7' python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
+        run: uv run --isolated --locked --only-group pure-wheel python -c "import uv_build; print(uv_build.build_wheel('../dist'))"
 
       # The wheel that the source distribution built, and the pure-Python one
       - name: Test each wheel on its own
@@ -294,6 +304,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
+          rust-src-dir: python/core
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 

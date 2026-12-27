@@ -233,7 +233,8 @@ def _missing(repository: Repository, path: str, created: list[str]) -> bool:
 def dependabot_merge(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
     """The Dependabot workflow approves and auto-merges a pull request only
     for Dependabot, matched to its head commit, without checking it out or
-    running on pull_request_target, with gh stubbed."""
+    running on pull_request_target, and leaves the ecosystems that wait for a
+    person alone, with gh stubbed."""
     workflow = repository.workflow("dependabot.yml")
     fixture = fixtures["dependabot-merge"]
     failures = []
@@ -254,13 +255,21 @@ def dependabot_merge(repository: Repository, fixtures: dict[str, Any]) -> list[s
                 failures.append(
                     f"dependabot.yml {job_id}: {'runs' if runs else 'skips'} for {actor}"
                 )
-        with temporary_directory("dependabot") as temp:
-            failures += _check_merge_calls(job_id, job, fixture, temp)
+        for ecosystem, merges in fixture["ecosystems"].items():
+            with temporary_directory("dependabot") as temp:
+                failures += _check_merge_calls(
+                    job_id, job, fixture, ecosystem, merges, temp
+                )
     return failures
 
 
 def _check_merge_calls(
-    job_id: str, job: dict[str, Any], fixture: dict[str, Any], temp: Path
+    job_id: str,
+    job: dict[str, Any],
+    fixture: dict[str, Any],
+    ecosystem: str,
+    merges: bool,
+    temp: Path,
 ) -> list[str]:
     stubs_dir = temp / "stubs"
     stubs_dir.mkdir()
@@ -269,24 +278,24 @@ def _check_merge_calls(
     contexts = {
         "github": {"actor": "dependabot[bot]", "event": event},
         "secrets": {"GITHUB_TOKEN": "fixture-token"},
-        "steps": {"metadata": {"outputs": {}}},
+        "steps": {"metadata": {"outputs": {"package-ecosystem": ecosystem}}},
     }
     for step in job.get("steps", []):
-        if "run" in step:
+        if "run" in step and evaluate_condition(step.get("if"), contexts):
             result = run_step(
                 step, contexts=contexts, cwd=temp, temp=temp, env=stubs.env()
             )
             if result.exit_code != 0:
                 return [
-                    f"dependabot.yml {job_id}: exited {result.exit_code}: {result.output.strip()}"
+                    f"dependabot.yml {job_id}, {ecosystem}: exited {result.exit_code}: {result.output.strip()}"
                 ]
     url, sha = event["pull_request"]["html_url"], event["pull_request"]["head"]["sha"]
     expected = [
         [part.replace("{url}", url).replace("{sha}", sha) for part in call]
-        for call in fixture["gh_calls"]
+        for call in (fixture["gh_calls"] if merges else [])
     ]
     if stubs.calls("gh") != expected:
         return [
-            f"dependabot.yml {job_id}: calls gh with {stubs.calls('gh')}, rather than {expected}"
+            f"dependabot.yml {job_id}, {ecosystem}: calls gh with {stubs.calls('gh')}, rather than {expected}"
         ]
     return []

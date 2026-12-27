@@ -17,21 +17,28 @@ const decoder = /* @__PURE__ */ new TextDecoder('utf-8', {
 const SHORT_STRING = 32;
 
 /**
- * The longest ASCII string that `decodeShortUtf8()` reads from its bytes as
- * the arguments of one `String.fromCharCode()`, rather than
- * `decodeShortAscii()` from an array of them
+ * The most UTF-16 code units that `decodeUtf8()` makes a string of as the
+ * arguments of one `String.fromCharCode()`, rather than from an array of
+ * them, and the most bytes of ASCII that `decodeShortAscii()` leaves to it
  */
 const TINY_STRING = 8;
 
 /**
  * An array of each length up to {@link SHORT_STRING}, which
- * `decodeShortAscii()` fills with a string's bytes for
+ * `decodeShortAscii()` and `decodeUtf8()` fill with a string's code units for
  * `String.fromCharCode()`, rather than an array of its own for each string
  */
 const codesOfLength = /* @__PURE__ */ Array.from(
     { length: SHORT_STRING + 1 },
     (_, length) => new Array<number>(length)
 );
+
+/**
+ * The UTF-16 code units of the string that `decodeUtf8()` is reading, rather
+ * than an array of its own for each string. A read takes only the units that
+ * it has written, so it may leave any behind.
+ */
+const codeUnits = /* @__PURE__ */ new Uint16Array(SHORT_STRING);
 
 /** The most bytes that a UTF-16 code unit or a surrogate pair takes in UTF-8 */
 export const MAX_CHARACTER_BYTES = 4;
@@ -263,91 +270,74 @@ export function decodeShortUtf8(
     start: number,
     length: number
 ): string | undefined {
-    if (length > SHORT_STRING) {
-        return undefined;
+    if (!length) {
+        return '';
     }
 
-    if (length <= TINY_STRING) {
-        const ascii = decodeTinyAscii(bytes, start, length);
-        if (ascii !== undefined) {
-            return ascii;
-        }
+    if (length > SHORT_STRING) {
+        return undefined;
     }
 
     return decodeUtf8(bytes, start, length);
 }
 
 /**
- * Reads the `length` bytes from `start` in `bytes`, up to
- * {@link TINY_STRING}, as a string when they're ASCII, from the arguments of
- * one `String.fromCharCode()`, which takes less time than an array of them:
- * `TableReader` read tables of 16 empty strings in 0.75–0.79 times the time
- * of `decodeShortAscii()`'s array, and of 16 strings of 8 characters in
- * 0.74–0.86, in Node 24, 26 and 27. It's more than the 460 bytes of bytecode
- * that V8 inlines, so it stays a call from `decodeShortUtf8()`.
+ * Returns the first `length` of the UTF-16 code units, from 1 to
+ * {@link TINY_STRING}, as a string, from the arguments of one
+ * `String.fromCharCode()`, which takes less time than an array of them:
+ * `TableReader` read tables of 16 strings of 8 characters of ASCII in
+ * 0.74–0.86 times the time of `decodeShortAscii()`'s array in Node 24, 26
+ * and 27.
  */
-function decodeTinyAscii(
-    bytes: Uint8Array,
-    start: number,
-    length: number
-): string | undefined {
-    let bits = 0;
-    for (let i = 0; i < length; i++) {
-        bits |= bytes[start + i];
-    }
-
-    if (bits >= 0x80) {
-        return undefined;
-    }
-
-    // Loaded once, rather than at each call, which made this function 535
-    // bytes of bytecode rather than 470 in Node 26, and 530 rather than 465
-    // in Node 24 and 27
+function tinyString(units: Uint16Array, length: number): string {
+    // Loaded once, rather than at each call, which takes less bytecode
     const fromCharCode = String.fromCharCode;
-    const b = bytes;
-    const s = start;
     switch (length) {
-        case 0:
-            return '';
         case 1:
-            return fromCharCode(b[s]);
+            return fromCharCode(units[0]);
         case 2:
-            return fromCharCode(b[s], b[s + 1]);
+            return fromCharCode(units[0], units[1]);
         case 3:
-            return fromCharCode(b[s], b[s + 1], b[s + 2]);
+            return fromCharCode(units[0], units[1], units[2]);
         case 4:
-            return fromCharCode(b[s], b[s + 1], b[s + 2], b[s + 3]);
+            return fromCharCode(units[0], units[1], units[2], units[3]);
         case 5:
-            return fromCharCode(b[s], b[s + 1], b[s + 2], b[s + 3], b[s + 4]);
+            return fromCharCode(
+                units[0],
+                units[1],
+                units[2],
+                units[3],
+                units[4]
+            );
         case 6:
             return fromCharCode(
-                b[s],
-                b[s + 1],
-                b[s + 2],
-                b[s + 3],
-                b[s + 4],
-                b[s + 5]
+                units[0],
+                units[1],
+                units[2],
+                units[3],
+                units[4],
+                units[5]
             );
         case 7:
             return fromCharCode(
-                b[s],
-                b[s + 1],
-                b[s + 2],
-                b[s + 3],
-                b[s + 4],
-                b[s + 5],
-                b[s + 6]
+                units[0],
+                units[1],
+                units[2],
+                units[3],
+                units[4],
+                units[5],
+                units[6]
             );
         default:
             return fromCharCode(
-                b[s],
-                b[s + 1],
-                b[s + 2],
-                b[s + 3],
-                b[s + 4],
-                b[s + 5],
-                b[s + 6],
-                b[s + 7]
+                units[0],
+                units[1],
+                units[2],
+                units[3],
+                units[4],
+                units[5],
+                units[6],
+                units[7]
             );
     }
 }
@@ -361,25 +351,39 @@ function decodeTinyAscii(
  * past U+10FFFF.
  *
  * It's more bytecode than V8 inlines, so `decodeShortUtf8()` checks the
- * length for it, where a long string then costs no call.
+ * length for it, where a long string then costs no call. It reads ASCII of up
+ * to {@link TINY_STRING} bytes too: with a function of its own for that, small
+ * enough to inline, V8 inlined 854 bytes into `getString()` rather than 458,
+ * and most processes of Node 27 took about 4 ns longer to read any string.
  */
 function decodeUtf8(
     bytes: Uint8Array,
     start: number,
     length: number
 ): string | undefined {
-    // Appended, rather than stored into an array of a unit per byte that's
-    // shortened after, with which strings of 8 to 16 characters outside
-    // ASCII took 1.3–1.45 times as long to read in Node 24, 26 and 27
-    const codes: number[] = [];
-    const end = start + length;
-    let position = start;
+    // The ASCII at the start has a loop of its own. The loop below has
+    // branches that a process reading only ASCII never runs, with which V8 in
+    // Node 24 and 26 repeats the checks of both arrays for every byte, so
+    // that 8 bytes of ASCII took 1.5 times as long to read. It does so here
+    // too if this loop's exit leads straight into the next loop, without the
+    // statements between them.
+    let size = 0;
+    while (size < length) {
+        const byte = bytes[start + size];
+        if (byte >= 0x80) {
+            break;
+        }
 
+        codeUnits[size++] = byte;
+    }
+
+    const end = start + length;
+    let position = start + size;
     while (position < end) {
         const lead = bytes[position];
 
         if (lead < 0x80) {
-            codes.push(lead);
+            codeUnits[size++] = lead;
             position++;
         } else if (lead < 0xe0) {
             // 2 bytes hold U+0080 to U+07FF, so 0xC0 and 0xC1 are
@@ -393,7 +397,7 @@ function decodeUtf8(
                 return undefined;
             }
 
-            codes.push(((lead & 0x1f) << 6) | (second & 0x3f));
+            codeUnits[size++] = ((lead & 0x1f) << 6) | (second & 0x3f);
             position += 2;
         } else if (lead < 0xf0) {
             if (position + 2 >= end) {
@@ -413,7 +417,7 @@ function decodeUtf8(
                 return undefined;
             }
 
-            codes.push(unit);
+            codeUnits[size++] = unit;
             position += 3;
         } else {
             if (lead > 0xf4 || position + 3 >= end) {
@@ -441,12 +445,23 @@ function decodeUtf8(
                 return undefined;
             }
 
-            codes.push(
-                0xd800 | ((point - 0x10000) >> 10),
-                0xdc00 | (point & 0x3ff)
-            );
+            codeUnits[size++] = 0xd800 | ((point - 0x10000) >> 10);
+            codeUnits[size++] = 0xdc00 | (point & 0x3ff);
             position += 4;
         }
+    }
+
+    if (size <= TINY_STRING) {
+        return tinyString(codeUnits, size);
+    }
+
+    // apply() takes every element of an array, so the units go into the array
+    // of their number. Shortening one array to it with pop() instead took
+    // 1.15–1.2 times as long to read strings of varying lengths in Node 24,
+    // 26 and 27, and apply() of a subarray() of the units 1.5–2 times.
+    const codes = codesOfLength[size];
+    for (let i = 0; i < size; i++) {
+        codes[i] = codeUnits[i];
     }
 
     return String.fromCharCode.apply(null, codes);

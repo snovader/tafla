@@ -291,8 +291,9 @@ or read its tables, or a target couldn't generate its code:
   the boxes `Boolean`, `Long`, `Float` and `Double`, and `JSpecify`'s
   `Nullable` in Java, `Option` in Rust and `Int`, `RawSpan`, `Hashable` and
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
-  fields, the types of a float16's bits, `F16` in Rust and `Float16Bits` in
-  Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
+  fields, and its constants, such as `SIZE` and `INT32`, the types of a
+  float16's bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such
+  as `None` in Python and `Self` in Rust and Swift,
   and the members that C#'s generated types declare, which a type of the
   same name can't, such as a struct's `Size` and `Write()`, a record's
   `ToString()` and the `ToArray()` of the view of an array of `To`s,
@@ -421,7 +422,13 @@ it writes a table's leading fields of fixed size, whose offsets depend on no
 value, and a string after them, in one call that packs them with a `struct`,
 from a `FixedFields` that describes them: a nested table of only those fields
 is written whole, in its parent's call or in one of its own, and a vector of
-such tables in one call. Every table has `field_values()`, which reads its
+such tables in one call. A nested table whose fields of fixed size, if any,
+are followed only by required numeric arrays is written in one call too,
+`TableWriter.write_array_table()`, from a `FixedFields` that also names the
+type of each array's elements. The runtime pads the arrays as it writes them,
+so their elements can be of any sizes in any order. A table whose offset type
+differs from a parent's is started and ended with its own layout instead, and
+its arrays are written field by field. Every table has `field_values()`, which reads its
 fields' values into a tuple, `<Name>FieldValues`, each as its getter returns
 it, but a nested table's: its values, in place of it when they're all of
 fixed size, and in a tuple of their own otherwise. It reads the leading fields of fixed size in
@@ -464,10 +471,16 @@ fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
 whole, and a message of only those fields and a string after them is
 written into the bytes that the runtime's `AppendTable()` returns, without a
-sizer and a writer. In the default layout, 2 to 32 required strings can
-follow zero or more fixed fields. The writer counts their bytes together
-and writes their offsets, counts and bytes in a loop. The limit bounds the
-string headers on the stack to 512 bytes on 64-bit hosts.
+sizer and a writer. A nested table whose fields of fixed size, if any, are
+followed only by required numeric arrays of non-increasing element size has
+constant padding, so its writer reserves it once too, for a length that it
+adds up from the arrays', and writes each array's elements with the runtime's
+`PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
+those are, and their padding, for Go, C# and Swift, which reserve a table
+this way only if it and all its parents use 32-bit offsets. In the default layout, 2
+to 32 required strings can follow zero or more fixed fields. The writer counts
+their bytes together and writes their offsets, counts and bytes in a loop. The
+limit bounds the string headers on the stack to 512 bytes on 64-bit hosts.
 
 C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
@@ -560,6 +573,20 @@ and calls `TableWriter.WriteArray()` for each array at the position that
 the previous one returned. A table with an optional field, an array of
 bools, increasing element alignment or a change of offset type keeps the
 field-by-field array writes.
+Java writes a vector of tables of only fixed fields in one call, the
+runtime's `TableWriter.setFixedVector()`, to which it passes the table's
+`writeItems()`. That loops over the items once, and writes each at the
+positions that the schema fixes in the writer's bytes, with `VarHandle`s, as
+a struct writes itself, and then its end. The sizer adds the table's `SIZE`
+for every item at once, with `addFixedVector()`. The loop is in the generated
+code, rather than in the runtime with a call for each item, so that the JIT
+compiles it for one type of item: a shared loop was slower than writing the
+items field by field once a program wrote vectors of several types.
+Items longer than 1,024 bytes are written field by field, since `HotSpot`
+never compiles a method as long as the `write()` of the widest tables.
+`writeItems()` writes uint32 ends and offsets, so a vector is written this
+way only if its parents, its items and the tables nested in them all have
+32-bit offsets. Other vectors are written field by field.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -724,7 +751,8 @@ integer. A Go `<Struct>Array` also returns all of its structs at once, as the
 runtime's `ArrayView` returns arrays: `AsSlice()` in place, where the struct
 lies in memory as its bytes do, without a bool or a float16, and the bytes are aligned to
 it on a little-endian host, and `Slice()` in place where it can, and
-otherwise a copy.
+otherwise a copy. The writer copies an array of such structs at once on a
+little-endian host, whatever the bytes' alignment.
 
 Since a view reads an item without the items before it, it reads an item
 that corrupted ends start at the vector's count, where reading every item in
@@ -985,22 +1013,30 @@ A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`. For a vector
 of fixed-size tables, the sizer counts all items in one call. Each item's
 `write(to:at:)` writes its fields at the offsets known from the schema.
-It's `@usableFromInline` so an inlinable parent can call it. A nested table's
-`write(to:)` is forced inline into its parent's, with `@inline(always)` from
-Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
-6.2, so that the message's layout is a constant in the writes of the tables
-nested in it, rather than loaded from the writer at each field. Its
-`add(to:)` is forced inline too if it's a variable-size vector item or a
-table nested in such an item. This applies at every call to the method,
-even where the same table occurs once. For tables only ever sized once,
-the optimizer decides. Forcing a document's columns inline made its
-serialization some 5% slower. A table that holds itself, or whose methods
+It's `@usableFromInline` so an inlinable parent can call it. A nested table
+that ends in numeric arrays whose padding the schema fixes, which `ArrayTail`
+works out, is reserved whole with the runtime's `writeArrayTable()`, for a
+length that its `write(to:)` adds up from the arrays', in a statement for
+each: Swift's type checker took some 6 s for one expression of 8 arrays. The
+fields before the arrays are stored at the offsets known from the schema too,
+and each array where the one before it ends. `writeArrayTable()` stores
+uint32 offsets and counts, so a table with another offset type, or one that
+differs from a parent's, goes through the writer. A nested table's `write(to:)` is
+forced inline into its parent's, with `@inline(always)` from Swift 6.3, which
+makes it `@inlinable` too, and `@inline(__always)` in Swift 6.2, so that the
+message's layout is a constant in the writes of the tables nested in it,
+rather than loaded from the writer at each field. Its `add(to:)` is forced
+inline too if it's a variable-size vector item or a table nested in such an
+item. This applies at every call to the method, even where the same table
+occurs once. For tables only ever sized once, the optimizer decides. Forcing a
+document's columns inline made its serialization some 5% slower, before their
+arrays were reserved together. A table that holds itself, or whose methods
 write more than 8 fields with those of the tables inlined into them, is left
-to the optimizer, so the code of deeply nested tables grows linearly. A
-vector of fixed-size tables counts as one field because its item writer
-isn't forced inline. A struct reads itself from the start of bytes with
-`init(_:)`, writes itself with `serialize()` and writes an array of structs
-with `serializeArray(_:)`.
+to the optimizer, so the code of deeply nested tables grows linearly. A vector
+of fixed-size tables counts as one field because its item writer isn't forced
+inline. A struct reads itself from the start of bytes with `init(_:)`, writes
+itself with `serialize()` and writes an array of structs with
+`serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
 its runs of ASCII letters and digits, each from a capital letter, after
@@ -1712,21 +1748,36 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/go_strings.rs` checks the Go writers on either side of the
   trailing string limit and the code generated from `go/tests/string_fields.tafla`
   in `go/tests/stringfields`. The Go suite runs the message properties on it.
+- `tests/go_arrays.rs` checks which nested tables the Go writers reserve with
+  their arrays, and the code generated from `go/tests/array_tails.tafla` in
+  `go/tests/arraytails`, whose tests write it.
+- `tests/python_arrays.rs` checks the code generated from
+  `python/core/tests/array_tables.tafla` in `python/core/tests/array_tables`,
+  whose nested tables end in numeric arrays. The Python tests run the message
+  properties on it.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in
-  `go/tests/fixedvectors` and the C# in `csharp/tests/fixed_vectors`, whose
-  tests run it. Its items of 32, 33, 128 and 129 bytes lie on either side
-  of Go's limit and of C#'s and Rust's, and its `Pair` of two vectors of
+  `go/tests/fixedvectors`, the C# in `csharp/tests/fixed_vectors` and the
+  Java in the package `fixed_vectors` of Java's test module, whose tests run
+  it. Its items of 32, 33, 128 and 129 bytes lie on either side of Go's
+  limit and of C#'s and Rust's, and its `Pair` of two vectors of
   128-byte items, 264 bytes, lies just past the 256 from which C#'s
   serializers share one loop per item type. It runs the Rust, whose
-  conversions from borrowed rows write every vector of `Batch`.
+  conversions from borrowed rows write every vector of `Batch`. It also
+  checks the Java of `tests/java_item_limit.tafla`, in the package
+  `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
+  lie on either side of Java's limit, far past the others'.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
+- `tests/swift_arrays.rs` checks the code generated from
+  `swift/Tests/array_tails.tafla` in `swift/Tests/array_tails`, whose nested
+  tables end in numeric arrays. The Swift tests run the message properties on
+  it.
 - `tests/swift_inlining.rs` checks the inlining limit and the output of
   `swift/Tests/inlining.tafla`. The Swift tests compile and run its nested
   vector writer in a separate module.

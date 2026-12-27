@@ -1,0 +1,13 @@
+# Builds the standard library with the native module, without its feature
+# `backtrace`. The prebuilt library's panic handler prints a backtrace, and so
+# keeps the code that reads debug info in the module, a third of its code,
+# although the module is stripped of the symbols that it'd read. On macOS
+# arm64 the abi3 module was 360 KB rather than 560 KB without it. A panic
+# still prints its message and its place in the source.
+#
+# A stable Cargo ignores this table, and links the prebuilt library.
+[unstable]
+build-std = ["std", "panic_abort"]
+# The default features but `backtrace`. The release profile aborts on a panic,
+# but the crate's tests unwind.
+build-std-features = ["panic-unwind"]

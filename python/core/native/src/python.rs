@@ -45,6 +45,17 @@ pub struct Objects {
 static OBJECTS: PyOnceLock<Objects> = PyOnceLock::new();
 
 pub fn objects(py: Python<'_>) -> PyResult<&Objects> {
+    OBJECTS.get(py).map_or_else(|| init_objects(py), Ok)
+}
+
+#[cold]
+fn init_objects(py: Python<'_>) -> PyResult<&Objects> {
+    // `tafla` loads this module for `TableBuilder` alone, so it may not be
+    // loaded yet, and importing it runs Python code. That may include a
+    // signal handler or a finalizer that calls `objects()` too, which would
+    // wait forever for the cell if this thread were initializing it.
+    py.import("tafla.elements")?;
+
     OBJECTS.get_or_try_init(py, || {
         let errors = py.import("tafla.errors")?;
         let decode_error = errors.getattr("DecodeError")?.cast_into::<PyType>()?;

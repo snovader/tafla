@@ -1039,20 +1039,18 @@ impl Generator<'_> {
             item.write(writer);
         } else {
             let width_type = offset_type_name(definition.offset_type());
-            for (index, &position) in prefix.positions().iter().enumerate() {
-                let slot = prefix.slot(index);
-                writer.line(format!(
-                    "bytes[{}..{}].copy_from_slice(&{}_{width_type}.to_le_bytes());",
-                    integer(&slot),
-                    integer(&(slot + prefix.width())),
-                    integer(&position)
-                ));
+            for (index, position) in prefix.positions().iter().enumerate() {
+                let value = format!("{}_{width_type}", integer(position));
+                slot(
+                    writer,
+                    "bytes",
+                    prefix.slot(index),
+                    prefix.width(),
+                    &value,
+                    false,
+                );
             }
-
-            for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
-                let value = format!("self.{}", identifier(&field.name));
-                writer.line(fixed_field(field, range, value));
-            }
+            fixed_fields(writer, "bytes", definition, &prefix);
         }
         writer.blank();
         writer.line("bytes");
@@ -1909,30 +1907,20 @@ fn serialize_whole(
     ));
     for (index, position) in prefix.whole_positions().enumerate() {
         let value = format!("{}_{width_type}", integer(&position));
-        slot(writer, prefix.slot(index) - header, width, &value, false);
+        slot(
+            writer,
+            "fixed",
+            prefix.slot(index) - header,
+            width,
+            &value,
+            false,
+        );
     }
-    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
-        let value = format!("self.{}", identifier(&field.name));
-        let (start, end) = (range.start - header, range.end - header);
-        let bytes = match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                writer.line(format!("fixed[{}] = u8::from({value});", integer(&start)));
-                continue;
-            }
-            FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
-            FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-            _ => unreachable!("a whole message's fields before its string have fixed sizes"),
-        };
-        writer.line(format!(
-            "fixed[{}..{}].copy_from_slice(&{bytes});",
-            integer(&start),
-            integer(&end)
-        ));
-    }
+    fixed_fields(writer, "fixed", definition, prefix);
     // The string's length is the last offset's field
     if let (Some(string), Some(count)) = (&string, prefix.string()) {
         let value = format!("self.{string}.len() as {width_type}");
-        slot(writer, count - header, width, &value, true);
+        slot(writer, "fixed", count - header, width, &value, true);
     }
     writer.line("bytes.extend_from_slice(&fixed);");
     if let Some(string) = &string {
@@ -1966,12 +1954,37 @@ fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessag
     })
 }
 
+/// Writes the fields of `prefix`, the first of `definition`, into `array`, a
+/// local that holds the table's bytes after its header, at the positions that
+/// the schema fixes
+fn fixed_fields(
+    writer: &mut CodeWriter,
+    array: &str,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+) {
+    let header = prefix.header();
+
+    for (field, range) in definition.fields.iter().zip(prefix.ranges()) {
+        let value = format!("self.{}", identifier(&field.name));
+        let range = range.start - header..range.end - header;
+        writer.line(fixed_field(array, field, range, value));
+    }
+}
+
 /// Writes `value`, an expression of an offset type of `width` bytes, into
-/// the slot at `position` of a whole message's fixed bytes. A `cast` is
+/// the slot at `position` of `array`, a local of a table's bytes. A `cast` is
 /// parenthesized where it's a method's receiver.
-fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cast: bool) {
+fn slot(
+    writer: &mut CodeWriter,
+    array: &str,
+    position: usize,
+    width: usize,
+    value: &str,
+    cast: bool,
+) {
     if width == 1 {
-        writer.line(format!("fixed[{}] = {value};", integer(&position)));
+        writer.line(format!("{array}[{}] = {value};", integer(&position)));
         return;
     }
 
@@ -1981,7 +1994,7 @@ fn slot(writer: &mut CodeWriter, position: usize, width: usize, value: &str, cas
         value.to_owned()
     };
     writer.line(format!(
-        "fixed[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
+        "{array}[{}..{}].copy_from_slice(&{receiver}.to_le_bytes());",
         integer(&position),
         integer(&(position + width))
     ));
@@ -2053,17 +2066,22 @@ fn enum_of_bytes(writer: &mut CodeWriter, name: &str, enumeration: &str, read: &
 }
 
 /// The store of a field of a whole table at the position of its value.
-fn fixed_field(field: &Field, Range { start, end }: Range<usize>, value: String) -> String {
+fn fixed_field(
+    array: &str,
+    field: &Field,
+    Range { start, end }: Range<usize>,
+    value: String,
+) -> String {
     let bytes = match field.field_type {
         FieldType::Scalar(Scalar::Bool) => {
-            return format!("bytes[{}] = u8::from({value});", integer(&start));
+            return format!("{array}[{}] = u8::from({value});", integer(&start));
         }
         FieldType::Scalar(scalar) => le_bytes(field, scalar, value),
         FieldType::Struct(_) | FieldType::Table(_) => format!("{value}.to_bytes()"),
-        _ => unreachable!("whole tables hold scalars, structs and whole tables only"),
+        _ => unreachable!("fields of fixed size are scalars, structs and whole tables"),
     };
     format!(
-        "bytes[{}..{}].copy_from_slice(&{bytes});",
+        "{array}[{}..{}].copy_from_slice(&{bytes});",
         integer(&start),
         integer(&end)
     )
@@ -2123,7 +2141,7 @@ impl PackedItem {
                 return None;
             } else if range.start.is_multiple_of(4) {
                 let word = &mut self.words[range.start / 4];
-                word.store = Some(fixed_field(field, range, value));
+                word.store = Some(fixed_field("bytes", field, range, value));
             } else {
                 self.split(field, range, value);
             }

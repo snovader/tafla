@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
@@ -134,6 +135,20 @@ it.prop([fc.array(FIELD_PAIRS, { maxLength: 8 })])(
     }
 );
 
+it('should copy each struct written into a slice of a Node Buffer', () => {
+    const bytes = Buffer.alloc(4).subarray(1, 3);
+    const writer = new StructWriter(bytes);
+
+    writer.setUint16(0x0201);
+    const first = writer.bytes();
+    writer.setUint16(0x0403);
+    const second = writer.bytes();
+    bytes.fill(0);
+
+    expect(first).toStrictEqual(Uint8Array.of(1, 2));
+    expect(second).toStrictEqual(Uint8Array.of(3, 4));
+});
+
 it.prop([fc.array(FIELD_PAIRS, { minLength: 1, maxLength: 8 })])(
     'should write the next struct from the start after reset() discards an unfinished one',
     pairs => {
@@ -212,6 +227,42 @@ const READS: Array<
     [readFloat64, 8, (view, offset) => view.getFloat64(offset, true)]
 ];
 
+it('should preserve the sign bit of a shifted float32', () => {
+    const bytes = Uint8Array.of(0xff, 0, 0, 0, 0x80, 0, 0, 0x80, 0xbf);
+    expect(readFloat32(bytes, 1)).toBe(-0);
+    expect(readFloat32(bytes, 5)).toBe(-1);
+});
+
+it.each([-1, -Number.MIN_VALUE, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
+    'should reject an offset of %s with the range that each read asked for',
+    offset => {
+        const bytes = new Uint8Array(8);
+
+        for (const [read, byteLength] of READS) {
+            expect(() => read(bytes, offset)).toThrow(DecodeError);
+            expect(() => read(bytes, offset)).toThrow(
+                expect.objectContaining({
+                    detail: {
+                        kind: 'out-of-range',
+                        position: offset,
+                        byteLength,
+                        available: bytes.length
+                    }
+                })
+            );
+        }
+    }
+);
+
+it('should reject every read of a slice whose buffer was transferred', () => {
+    const bytes = new Uint8Array(16).subarray(2, 10);
+    bytes.buffer.transfer();
+
+    for (const [read] of READS) {
+        expect(() => read(bytes, 0)).toThrow(DecodeError);
+    }
+});
+
 it.prop([fc.uint8Array({ maxLength: 12 }), fc.integer({ min: -2, max: 14 }), SLICES])(
     'should read little-endian values within the bytes, and throw DecodeError past them',
     (bytes, offset, slice) => {
@@ -227,6 +278,20 @@ it.prop([fc.uint8Array({ maxLength: 12 }), fc.integer({ min: -2, max: 14 }), SLI
                 expect(() => read(sliced, offset)).toThrow(
                     `Read exceeds the supplied buffer: ${size} bytes at ${offset} of ${bytes.length}`
                 );
+            }
+        }
+    }
+);
+
+it.prop([fc.uint8Array({ minLength: 15, maxLength: 15 }), SLICES])(
+    'should read every type in turn at every alignment to 8 bytes',
+    (bytes, slice) => {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const sliced = sliceOf(bytes, slice);
+
+        for (let offset = 0; offset < 8; offset++) {
+            for (const [read, , reference] of READS) {
+                expect(read(sliced, offset)).toBe(reference(view, offset));
             }
         }
     }

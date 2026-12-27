@@ -678,7 +678,13 @@ symbols in a `.snupkg`, as the release publishes it, and
 `scripts/test-package.sh` tests the package as a project that uses it
 would: `tests/package` restores it from there and runs, and then runs
 compiled ahead of time with Native AOT, whose analysis of the trimmed package
-fails on any warning. Native AOT needs a C toolchain, and its packages come
+fails on any warning. It then fails if that app holds .NET's formatting of
+enums, about 70 KB, which tafla links into a small app or a native library as
+soon as the runtime formats an enum or boxes one, as an exception's value.
+`tests/package/Program.cs` calls the code that once did, so add a call there
+for new code that could. If no change of tafla's explains a failure, a new
+release of .NET may link it by itself: publish the program without its calls
+to tafla to see. Native AOT needs a C toolchain, and its packages come
 from nuget.org. Homebrew's .NET SDK, which is built from source, links
 executables of Native AOT with OpenSSL and Brotli, which
 `LIBRARY_PATH="$(brew --prefix openssl@3)/lib:$(brew --prefix brotli)/lib"`
@@ -767,6 +773,9 @@ The tests in `tests/Tafla.Tests` are:
   header or string past its room, as too long for its offset type, or for a
   buffer writer that gives too little, leaving the buffer writer as it was
   and giving the pool's bytes back.
+- `TableLayoutTests`: the names of offset types and the error of a value
+  that isn't one, which the runtime writes without .NET's formatting of
+  enums.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what

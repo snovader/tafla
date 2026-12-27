@@ -274,6 +274,47 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The Rust target writes the fields of fixed size of a whole table and of a
+  whole message with one function, rather than with a loop in each. The
+  generated code is unchanged.
+- Swift writers reserve a nested table with one call when only required
+  numeric arrays follow its fixed fields and the schema determines their
+  padding, as Go's and C#'s do, rather than set each of its fields with the
+  writer. The tables' bytes and the errors are unchanged. In Swift 6.4 on an
+  Apple M2 Pro, the benchmarks' document of 100 rows takes about 88 ns to
+  write rather than 121, and one of 100,000 as long as before. A message of
+  4 such tables of 3 arrays, of 10 elements each, takes 0.64 of the time, and
+  one of 20 takes 0.49. Regenerated code needs the release of the Swift
+  runtime with `TableWriter.writeArrayTable(fixed:arrays:)`.
+- Python writers write a nested table in one call when only required numeric
+  arrays follow its fixed fields, of any element sizes, rather than set each
+  of its fields with the writer. The tables' bytes and the exceptions are
+  unchanged. In CPython 3.14 on an Apple M2 Pro, the benchmarks' document of
+  100 rows takes about 875 ns to write rather than 1,088 with the native
+  classes, and 3,395 rather than 3,659 with the pure-Python ones. Regenerated
+  code needs the release of the Python runtime with
+  `TableWriter.write_array_table()`.
+- The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
+  is built for size, and to abort on a panic rather than unwind, with the
+  workspace's new `command` profile, which the wheels, a build from the
+  source distribution and `Tafla.Gen`'s commands use. On macOS arm64 the
+  command is 869 KB rather than 1,543 KB, and its wheel 487 KB, and a run
+  over the example schemas takes about 6.3 ms rather than 5.4 ms. A panic
+  prints its message as before, and then ends the process with an abort
+  rather than with exit code 101. The code that the command generates is
+  unchanged, and so are the WebAssembly module, which was already built for
+  size, and a build with `cargo install`.
+- The `tafla-gen` command in Windows' wheel on PyPI links the C runtime
+  statically, as the one in `Tafla.Gen` on NuGet does, so it runs on a host
+  without Visual C++'s `vcruntime140.dll`.
+- Go writers reserve a nested table with one call when only required numeric
+  arrays follow its fixed fields and the schema determines their padding, as
+  C#'s do, rather than set each of its fields with the writer. The tables'
+  bytes and the errors are unchanged. In Go 1.27 on an Apple M2 Pro, the
+  benchmarks' document of 100 rows takes about 143 ns to write rather than
+  167, and one of 100,000 as long as before. Regenerated code needs the
+  release of the Go runtime with `PutElements()`. The generator plans such
+  tables once for both languages, and the C# that it generates is unchanged.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays
@@ -315,6 +356,16 @@ first commits, for code built from its source before the release.
   A variable-size vector item reuses its parent's reader when their offset
   types match, even if another parent uses a different offset type.
   Use the matching TypeScript runtime when regenerating these schemas.
+- Generated Java writes a vector of tables of up to 1,024 bytes whose fields'
+  sizes the schema fixes in one call, with the runtime's
+  `TableWriter.setFixedVector()`, rather than field by field: the table's
+  `writeItems()` writes each item at the positions that the schema fixes, and
+  then its end. The sizer adds all the items at once, with
+  `TableSizer.addFixedVector()`, without reading them. The bytes are the
+  same. On JDK 25, the benchmarks' 100 nested tables took 0.24 µs to write
+  from their fields rather than 0.47, 8 of them 26 ns rather than 42, and
+  one 10 ns rather than 13. The code needs the Java runtime with these
+  methods.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
   of up to 128 bytes so it can see which stores fit the span. For wide
   tables the serializers share one loop per item type to limit code size.
@@ -655,6 +706,10 @@ first commits, for code built from its source before the release.
   0.69 to 0.97 of the time, 0.69 for those of 256 bytes, and tables of 15
   strings of 8 bytes and one of 256 in 0.93; lists of 100 strings or names
   took 1.01 to 1.02 times as long.
+- In generated TypeScript and JavaScript, `serializeArray()` now uses
+  `writeAt()` for up to 16 structs that together fit in 64 bytes. Longer
+  standalone arrays still use one `StructWriter`. Arrays and vectors inside
+  tables keep their existing choice of writer.
 - Generated TypeScript and JavaScript write a nested table whose fields'
   sizes the schema fixes whole, with its `writeAt()`, where its parent's
   writer reserves its `SIZE` bytes, and size a vector of them in one call, as
@@ -714,6 +769,13 @@ first commits, for code built from its source before the release.
   after zero or more fixed fields in the default layout with `AppendTable()`.
   One loop counts the strings' bytes and another writes them into new or
   reused storage.
+- Generated Go writes an array of structs that lie in memory as their bytes
+  do on every platform, those that `AsSlice()` can return in place, as one
+  copy on a little-endian host, through the Go runtime's `CopyStructs()`,
+  which regenerated code needs, rather than each struct's scalars in turn.
+  The bytes are the same. Structs with a bool or a float16, or whose scalars
+  Go would pad, are still written one by one, as every struct is on a
+  big-endian host.
 - Generated Go readers share one return through `checkedFields()` in each
   `Fields()` method. This shrinks the compiled code for the bounds and read
   checks while preserving the error of the first invalid field.
@@ -919,6 +981,10 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Generated TypeScript and JavaScript write every float16 NaN as `0x7e00`
+  in arrays of structs and vectors of fixed-size tables, including nested
+  fields. The `DataView` used for long runs could keep a sign or payload.
+  Regenerate with a runtime that exports `float16Bits()`.
 - Generated Rust puts the `{` of a method whose parameters lie on lines of
   their own on a line of its own when the line of its result is wider than
   rustfmt allows it to share, as for the `iter()` of a vector of a table
@@ -939,6 +1005,10 @@ first commits, for code built from its source before the release.
   generated TypeScript and JavaScript return when a nested table's size
   estimate exceeds its offset limit. The generated code now type-checks
   and `room()` returns a number for these schemas.
+- tafla-gen keeps declarations from taking the names of the constants of the
+  generated Java classes, `ALIGNMENT`, `LAYOUT`, `SIZE` and those of the
+  `VarHandle`s, such as `INT32`. A constant hid a table or struct of its name
+  within the class, so that the code of a table that nested it didn't compile.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.

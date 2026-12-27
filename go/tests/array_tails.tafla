@@ -1,0 +1,73 @@
+/// Nested tables that end in arrays of numbers. The generated code reserves
+/// Summary, Series and Marks whole, since the schema fixes the padding before
+/// each of their arrays, and writes Rising and Flagged field by field.
+/// The name shifts the tables after it, so that a series, which isn't
+/// aligned, starts at any position.
+message Trace {
+    summary: Summary;
+    name: string;
+    series: [Series];
+    marks: [Marks];
+    rising: Rising;
+    flagged: Flagged;
+}
+
+/// No fields before the arrays, the first of which is padded after the four
+/// offsets alone, and elements of every size. The last ones, of single bytes,
+/// end the table unaligned.
+table Summary {
+    totals: [int64];
+    counts: [uint32];
+    ratios: [float16];
+    levels: [int8];
+}
+
+/// Each array of 8-byte elements but the first is padded by 4 bytes after the
+/// one before it, however many elements that has
+table Series {
+    channel: uint8;
+    samples: [float64];
+    timestamps: [int64];
+    keys: [uint64];
+    offsets: [int16];
+}
+
+/// A struct and a nested table of fixed size, and arrays that need no padding
+table Marks {
+    origin: Position;
+    kind: Kind;
+    range: Range;
+    enabled: bool;
+    kinds: [Kind];
+    bytes: [uint8];
+}
+
+/// The padding of the second array depends on the length of the first
+table Rising {
+    base: uint32;
+    small: [uint16];
+    large: [float32];
+}
+
+/// Bools, which aren't numbers
+table Flagged {
+    base: uint32;
+    values: [float32];
+    flags: [bool];
+}
+
+struct Position {
+    x: float32;
+    y: float32;
+    z: uint8;
+}
+
+table Range {
+    low: float16;
+    high: float16;
+}
+
+enum Kind: uint16 {
+    none = 0;
+    peak = 1;
+}

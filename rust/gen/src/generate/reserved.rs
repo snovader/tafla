@@ -74,10 +74,12 @@ const PYTHON: &[&str] = &[
 /// `java.lang.invoke`, `java.nio` and `JSpecify`, whose `Nullable` annotates
 /// what may be missing, the classes of `java.lang` that it names, which a
 /// class of its package would hide, such as the boxes of optional scalars,
-/// and `Fields`, the record nested in each message and table, which would
-/// hide a declaration of that name. It names `java.util.Arrays` in full
+/// and `Fields`, the record nested in each message and table, and the
+/// constants of the generated classes, which would hide a declaration of
+/// that name. It names `java.util.Arrays` in full
 /// instead, since a schema may well declare `Arrays`.
 const JAVA: &[&str] = &[
+    "ALIGNMENT",
     "AbstractList",
     "Boolean",
     "Byte",
@@ -85,10 +87,16 @@ const JAVA: &[&str] = &[
     "ByteOrder",
     "DecodeException",
     "Double",
+    "FLOAT32",
+    "FLOAT64",
     "Fields",
     "Float",
+    "INT16",
+    "INT32",
+    "INT64",
     "IndexOutOfBoundsException",
     "Integer",
+    "LAYOUT",
     "List",
     "Long",
     "MethodHandles",
@@ -97,6 +105,7 @@ const JAVA: &[&str] = &[
     "OffsetType",
     "Override",
     "RandomAccess",
+    "SIZE",
     "Short",
     "String",
     "StringVector",

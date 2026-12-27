@@ -267,15 +267,23 @@ generator works out, since Go's compiler keeps the sizer's and the writer's
 fields in memory at every call. `TableSizer.AddFields()` adds a table's
 first such fields together, and `TableWriter.ReserveFields()` returns their
 bytes; `AddTableBytes()` and `ReserveTableBytes()` take a nested table of
-only such fields whole. For a vector of fixed-size tables,
-`ReserveFixedVector()` returns the bytes of all the ends and all the tables,
-so the generated code can write them without updating the writer for each
-item. `AppendTable()` appends the bytes of a table that its caller lays out
-entirely, such as a message of fixed-size fields and a string after them,
-and writes its header, without a sizer and a writer. These functions are
-exported for generated code, which lies in its user's package. They're
-outside the compatibility promise of the rest of the API and may change
-in any release, with the generator.
+only such fields whole. They also take one that ends in numeric arrays, whose
+padding the schema fixes when no array has larger elements than the one before
+it: the generated code adds the length of each array to the table's, reserves
+the table once, and writes each array's elements with `PutElements()`, which
+copies them in bulk on a little-endian host, at any alignment. For a vector
+of fixed-size tables, `ReserveFixedVector()` returns the bytes of all the
+ends and all the tables, so the generated code can write them without
+updating the writer for each item. An array of structs is written into the
+bytes that `ReserveStructArray()` returns: with `CopyStructs()`, as one copy
+of the structs' memory, on a little-endian host where the generator knows
+that they lie in memory as their bytes do, without padding, a bool or a
+float16, and otherwise struct by struct. `AppendTable()` appends the bytes of
+a table that its caller lays out entirely, such as a message of fixed-size
+fields and a string after them, and writes its header, without a sizer and a
+writer. These functions are exported for generated code, which lies in its
+user's package. They're outside the compatibility promise of the rest of the
+API and may change in any release, with the generator.
 
 A schema's optional field, which a table may leave out, is a
 `tafla.Optional` in the struct of fields that the generated code writes a
@@ -373,6 +381,9 @@ The tests in `tests/` are:
   does, and examples of the errors and of every boundary: signed zero, NaN,
   integer limits, empty arrays, the limits of each offset type, strings
   outside the Basic Multilingual Plane and unaligned bytes.
+- `structs_in_place_test.go`: arrays of structs that lie in memory as their
+  bytes do, read in place with `StructsInPlace()` and written with
+  `CopyStructs()`, at every alignment, on hosts of either byte order.
 - `fuzz_test.go`: native fuzz targets, which mirror `rust/fuzz`, and whose
   seeds, the conformance suite's tables and those of its cases of presence,
   run as tests.
@@ -389,6 +400,12 @@ The tests in `tests/` are:
   Rust. It checks items of 32 and 33 bytes, on either side of
   `TableWriter.ReserveFixedVector()`'s limit, and of 128 and 129, and the
   difference between an absent vector and an empty one.
+  `array_tails_test.go` runs the package in `tests/arraytails`, from
+  `tests/array_tails.tafla`, whose nested tables end in numeric arrays: with
+  every combination of empty and short arrays, and at the length that the
+  offset type's limit rejects.
+- `put_elements_test.go`: `PutElements()` writes the elements of every type
+  at any alignment, and nothing after them.
 
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
@@ -418,14 +435,15 @@ docker run --rm --platform linux/amd64 -v "$root:$root" -w "$PWD" alpine ./tafla
 
 ### Byte orders and word sizes
 
-On a little-endian host, arrays are read in place and copied in bulk. The
-build tag `tafla_portable` turns that off, so that every array is read and
-written element by element, through the path that a big-endian host takes,
-and `go test -tags tafla_portable ./...` tests that path on any host. CI also
-runs the tests on a big-endian host, `s390x` under qemu, and on a 32-bit one,
-`386`, where an `int` doesn't hold every `uint32` offset. With Docker, the
-same runs from `tests/`, and from `tests/generated`, with the repository
-mounted where the tests find the conformance suite:
+On a little-endian host, arrays, and arrays of structs that lie in memory as
+their bytes do, are read in place and copied in bulk. The build tag
+`tafla_portable` turns that off, so that every array is read and written
+element by element, or struct by struct, through the path that a big-endian
+host takes, and `go test -tags tafla_portable ./...` tests that path on any
+host. CI also runs the tests on a big-endian host, `s390x` under qemu, and on
+a 32-bit one, `386`, where an `int` doesn't hold every `uint32` offset. With
+Docker, the same runs from `tests/`, and from `tests/generated`, with the
+repository mounted where the tests find the conformance suite:
 
 ```sh
 root="$(git rev-parse --show-toplevel)"

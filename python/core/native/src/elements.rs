@@ -65,6 +65,33 @@ pub fn with_elements<R>(
     with_bytes(&elements, f)
 }
 
+/// The number of elements that an array of `values` probably has, for a
+/// writer to make room for it: the `len()` of an exact list or tuple, the
+/// items of a buffer, and 0 for anything else, or if either fails. A buffer's
+/// items are counted from the bytes that it exports rather than from its
+/// `len()`, which a class may define apart from them, so that the room is
+/// in proportion to what the array holds.
+#[inline]
+pub fn count_hint(values: &Bound<'_, PyAny>) -> usize {
+    if values.is_exact_instance_of::<PyList>() || values.is_exact_instance_of::<PyTuple>() {
+        return values.len().unwrap_or(0);
+    }
+    if unsafe { ffi::PyObject_CheckBuffer(values.as_ptr()) } == 0 {
+        return 0;
+    }
+
+    // Every exporter can fill this request, a slice with a step too
+    with_buffer(values, ffi::PyBUF_FULL_RO, |view| Ok(buffer_items(view))).unwrap_or(0)
+}
+
+/// The number of items in a buffer, whatever its shape
+fn buffer_items(view: &ffi::Py_buffer) -> usize {
+    let length = usize::try_from(view.len).unwrap_or(0);
+    let item_size = usize::try_from(view.itemsize).unwrap_or(0);
+
+    length.checked_div(item_size).unwrap_or(0)
+}
+
 /// Converts the elements of an exact `list` or `tuple` as `array(code,
 /// values)` converts them, into the bytes that `destination` returns for their
 /// byte length, in the host's byte order, and returns that length. This is

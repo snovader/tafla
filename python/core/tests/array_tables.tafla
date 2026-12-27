@@ -1,0 +1,72 @@
+/// Nested tables that end in arrays of numbers. The generated code writes
+/// Summary, Series, Marks and Rising in one call each, and Flagged field by
+/// field. The name shifts the tables after it, so that a series, which isn't
+/// aligned, starts at any position.
+message Trace {
+    summary: Summary;
+    name: string;
+    series: [Series];
+    marks: [Marks];
+    rising: Rising;
+    flagged: Flagged;
+}
+
+/// No fields before the arrays, and elements of every size, whose last ones,
+/// of single bytes, end the table unaligned
+table Summary {
+    totals: [int64];
+    counts: [uint32];
+    ratios: [float16];
+    levels: [int8];
+}
+
+/// One field before the arrays, which its writer packs and its readers read
+/// alone, and a name that Python reserves
+table Series {
+    channel: uint8;
+    samples: [float64];
+    class: [int16];
+}
+
+/// Fields of every fixed size, which its readers read in one call, with the
+/// description that its writer takes
+table Marks {
+    origin: Position;
+    kind: Kind;
+    range: Range;
+    enabled: bool;
+    kinds: [Kind];
+    bytes: [uint8];
+}
+
+/// Elements that grow, so that the padding of each array depends on the
+/// length of the one before it
+table Rising {
+    base: uint32;
+    small: [uint16];
+    medium: [float32];
+    large: [uint64];
+}
+
+/// Bools, which aren't numbers
+table Flagged {
+    base: uint32;
+    values: [float32];
+    flags: [bool];
+}
+
+struct Position {
+    x: float32;
+    y: float32;
+    z: uint8;
+}
+
+table Range {
+    low: float16;
+    high: float16;
+}
+
+enum Kind: uint16 {
+    none = 0;
+    peak = 1;
+}

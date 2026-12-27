@@ -4,9 +4,10 @@
 manifests:
   github-actions: ["action.yml", "*.yml"]
   npm: ["package.json"]
-  uv: ["uv.lock"]
+  uv: ["uv.lock", "pyproject.toml"]
   gradle: ["settings.gradle.kts", "build.gradle.kts", "gradle/libs.versions.toml"]
   cargo: ["Cargo.toml"]
+  rust-toolchain: ["rust-toolchain.toml"]
   gomod: ["go.mod"]
   swift: ["Package.swift"]
   nuget: ["*.csproj", "*.sln", "*.slnx", "Directory.Packages.props"]

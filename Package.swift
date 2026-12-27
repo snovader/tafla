@@ -2,6 +2,18 @@
 
 import PackageDescription
 
+// swift/Package.swift explains the flag
+#if compiler(<6.5)
+    let deadStripping: [SwiftSetting] = [
+        .unsafeFlags(
+            ["-Xfrontend", "-internalize-at-link"],
+            .when(platforms: [.macOS, .macCatalyst, .iOS, .tvOS, .watchOS, .visionOS], configuration: .release)
+        )
+    ]
+#else
+    let deadStripping: [SwiftSetting] = []
+#endif
+
 // The manifest from which other packages resolve tafla's runtime for Swift,
 // whose sources lie in swift/. SwiftPM resolves a package from the manifest at
 // the root of its repository, and its versions from tags such as 0.1.0, as
@@ -20,7 +32,7 @@ let package = Package(
         .target(
             name: "Tafla",
             path: "swift/Sources/Tafla",
-            swiftSettings: [.enableExperimentalFeature("Lifetimes")]
+            swiftSettings: [.enableExperimentalFeature("Lifetimes")] + deadStripping
         )
     ]
 )

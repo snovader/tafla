@@ -2,7 +2,8 @@
 //! target whose writer reserves a vector of fixed-size tables in one call,
 //! and the Rust of it run with conversions from the same caller-owned rows:
 //! vectors of 32-, 33-, 128- and 129-byte items, on either side of Go's limit
-//! and of Rust's and C#'s.
+//! and of Rust's and C#'s. Java's limit, far past them, has a schema and a
+//! test of its own.
 
 mod common;
 
@@ -13,7 +14,7 @@ mod generated;
 
 use std::path::Path;
 
-use common::{REPOSITORY, assert_no_differences, compare_tree};
+use common::{Golden, REPOSITORY, assert_no_differences, compare_tree};
 use generated::{
     At32Fields, At128Fields, Batch, BatchFields, Block, Past32Fields, Past128ByteItemLimitFields,
     Tagged, TaggedBlock,
@@ -23,14 +24,20 @@ use tafla::{BuildError, DecodeError, InPlaceTable, TableBuilder, TableLayout};
 use tafla_gen::{Options, Target, compile};
 
 /// The directory of each target's generated code, from the root of the
-/// repository, and the package of its C# namespace
-const TARGETS: [(Target, &str, Option<&str>); 3] = [
+/// repository, and the package of its Java classes, whose directory it is, or
+/// of its C# namespace
+const TARGETS: [(Target, &str, Option<&str>); 4] = [
     (Target::Rust, "rust/gen/tests/fixed_vectors", None),
     (Target::Go, "go/tests/fixedvectors", None),
     (
         Target::CSharp,
         "csharp/tests/fixed_vectors",
         Some("FixedVectors"),
+    ),
+    (
+        Target::Java,
+        "java/core/src/test/java/io/github/snovader/tafla/test/fixed_vectors",
+        Some("io.github.snovader.tafla.test.fixed_vectors"),
     ),
 ];
 
@@ -41,15 +48,69 @@ fn the_vector_writers_of_each_target_match_the_generated_code() {
     let mut differences = Vec::new();
 
     for (target, directory, package) in TARGETS {
-        let options = Options {
-            runtime: None,
-            package: package.map(|package| package.parse().unwrap()),
+        // Only Java's paths start with the directories of its package
+        let prefix = match (target, package) {
+            (Target::Java, Some(package)) => format!("{}/", package.replace('.', "/")),
+            _ => String::new(),
         };
-        let files = compile(path, source, target, &options).unwrap();
-        differences.extend(compare_tree(&Path::new(REPOSITORY).join(directory), &files));
+        let golden = Golden {
+            directory: Path::new(REPOSITORY).join(directory),
+            options: Options {
+                runtime: None,
+                package: package.map(|package| package.parse().unwrap()),
+            },
+            prefix,
+        };
+
+        let files = compile(path, source, target, &golden.options).unwrap();
+        differences.extend(compare_tree(&golden.directory, &golden.relative(files)));
     }
 
     assert_no_differences(&differences);
+}
+
+/// Java's limit keeps the bytecode of an item's `write()` within what
+/// `HotSpot` compiles, and is too far past the other targets' for the schema
+/// that they share to hold a table at it, so a schema of its own has a table
+/// of 1,024 bytes and one of 1,025, whose code Java's tests run
+#[test]
+fn java_writes_a_vector_at_once_for_items_of_up_to_1024_bytes_and_longer_ones_by_field() {
+    let path = "rust/gen/tests/java_item_limit.tafla";
+    let source = include_str!("java_item_limit.tafla");
+    let package = "io.github.snovader.tafla.test.item_limit";
+    let directory = package.replace('.', "/");
+    let golden = Golden {
+        directory: Path::new(REPOSITORY)
+            .join("java/core/src/test/java")
+            .join(&directory),
+        options: Options {
+            runtime: None,
+            package: Some(package.parse().unwrap()),
+        },
+        prefix: format!("{directory}/"),
+    };
+
+    let files = compile(path, source, Target::Java, &golden.options).unwrap();
+    let files = golden.relative(files);
+    assert_no_differences(&compare_tree(&golden.directory, &files));
+
+    let of = |name: &str| {
+        let file = files.iter().find(|file| file.path == name).unwrap();
+        file.contents.as_str()
+    };
+    let message = of("Rows.java");
+    for (item, size) in [("At1024", Some(1024)), ("Past1024", None)] {
+        let at_once = size.is_some();
+        let fixed = format!(", {item}::writeItems);");
+        let by_field = format!("{item}.write(writer, item);");
+        assert_eq!(message.contains(&fixed), at_once, "{item}");
+        assert_eq!(message.contains(&by_field), !at_once, "{item}");
+
+        let table = of(&format!("{item}.java"));
+        let constant = size.map(|size| format!("static final int SIZE = {size};"));
+        assert_eq!(constant.is_some_and(|c| table.contains(&c)), at_once);
+        assert_eq!(table.contains(" writeItems("), at_once, "{item}");
+    }
 }
 
 /// The bytes of every item: each table takes its fields from the start

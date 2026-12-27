@@ -114,6 +114,10 @@ first commits, for code built from its source before the release.
 - Make the writer's error path available for inlining across crates.
   The compiler can keep the offset type constant and omit copies of a
   fixed vector's item loop for the unused widths.
+- The README's Performance section names the release profile that its
+  figures are of, `lto = true` with `codegen-units = 1`, and what Cargo's
+  default profile costs: in one comparison, the code that tafla-gen generates
+  took 88 ns to write the benchmarks' document of 100 rows rather than 42 ns.
 - `TableWriter::set_structs()` fills each struct's bytes in place,
   avoiding iterator calls that could remain in the inner loop.
 - Scalar reads check the exact byte range of the value. Positions
