@@ -91,6 +91,8 @@ jobs:
               - "python/core/tests/array_tables/**"
               - "python/core/tests/generated/*/**"
               - "swift/Tests/Generated/*/**"
+              - "swift/Tests/array_tails.tafla"
+              - "swift/Tests/array_tails/**"
               - "swift/Tests/inlining.tafla"
               - "swift/Tests/inlining/**"
               - "typescript/core/test/generated/*/**"

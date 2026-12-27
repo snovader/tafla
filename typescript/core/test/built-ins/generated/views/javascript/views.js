@@ -5,6 +5,7 @@ import {
     arrayRoom,
     copyScratchStrings,
     encodeScratchString,
+    float16Bits,
     holdsScratchStrings,
     readFloat16,
     readFloat32,
@@ -1290,7 +1291,7 @@ export class Float16 {
      * @throws {RangeError} If `view` ends before the `Float16` does.
      */
     static writeView(view, offset, fields) {
-        view.setFloat16(offset, fields.x, true);
+        view.setUint16(offset, float16Bits(fields.x), true);
     }
 
     /**

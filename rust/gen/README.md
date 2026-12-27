@@ -424,10 +424,10 @@ followed only by required numeric arrays of non-increasing element size has
 constant padding, so its writer reserves it once too, for a length that it
 adds up from the arrays', and writes each array's elements with the runtime's
 `PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
-those are, and their padding, for Go and C#. In the default layout, 2 to 32
-required strings can follow zero or more fixed fields. The writer counts their
-bytes together and writes their offsets, counts and bytes in a loop. The limit
-bounds the string headers on the stack to 512 bytes on 64-bit hosts.
+those are, and their padding, for Go, C# and Swift. In the default layout, 2
+to 32 required strings can follow zero or more fixed fields. The writer counts
+their bytes together and writes their offsets, counts and bytes in a loop. The
+limit bounds the string headers on the stack to 512 bytes on 64-bit hosts.
 
 C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
@@ -951,22 +951,28 @@ A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`. For a vector
 of fixed-size tables, the sizer counts all items in one call. Each item's
 `write(to:at:)` writes its fields at the offsets known from the schema.
-It's `@usableFromInline` so an inlinable parent can call it. A nested table's
-`write(to:)` is forced inline into its parent's, with `@inline(always)` from
-Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
-6.2, so that the message's layout is a constant in the writes of the tables
-nested in it, rather than loaded from the writer at each field. Its
-`add(to:)` is forced inline too if it's a variable-size vector item or a
-table nested in such an item. This applies at every call to the method,
-even where the same table occurs once. For tables only ever sized once,
-the optimizer decides. Forcing a document's columns inline made its
-serialization some 5% slower. A table that holds itself, or whose methods
+It's `@usableFromInline` so an inlinable parent can call it. A nested table
+that ends in numeric arrays whose padding the schema fixes, which `ArrayTail`
+works out, is reserved whole with the runtime's `writeArrayTable()`, for a
+length that its `write(to:)` adds up from the arrays', in a statement for
+each: Swift's type checker took some 6 s for one expression of 8 arrays. The
+fields before the arrays are stored at the offsets known from the schema too,
+and each array where the one before it ends. A nested table's `write(to:)` is
+forced inline into its parent's, with `@inline(always)` from Swift 6.3, which
+makes it `@inlinable` too, and `@inline(__always)` in Swift 6.2, so that the
+message's layout is a constant in the writes of the tables nested in it,
+rather than loaded from the writer at each field. Its `add(to:)` is forced
+inline too if it's a variable-size vector item or a table nested in such an
+item. This applies at every call to the method, even where the same table
+occurs once. For tables only ever sized once, the optimizer decides. Forcing a
+document's columns inline made its serialization some 5% slower, before their
+arrays were reserved together. A table that holds itself, or whose methods
 write more than 8 fields with those of the tables inlined into them, is left
-to the optimizer, so the code of deeply nested tables grows linearly. A
-vector of fixed-size tables counts as one field because its item writer
-isn't forced inline. A struct reads itself from the start of bytes with
-`init(_:)`, writes itself with `serialize()` and writes an array of structs
-with `serializeArray(_:)`.
+to the optimizer, so the code of deeply nested tables grows linearly. A vector
+of fixed-size tables counts as one field because its item writer isn't forced
+inline. A struct reads itself from the start of bytes with `init(_:)`, writes
+itself with `serialize()` and writes an array of structs with
+`serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
 its runs of ASCII letters and digits, each from a capital letter, after
@@ -1704,6 +1710,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
+- `tests/swift_arrays.rs` checks the code generated from
+  `swift/Tests/array_tails.tafla` in `swift/Tests/array_tails`, whose nested
+  tables end in numeric arrays. The Swift tests run the message properties on
+  it.
 - `tests/swift_inlining.rs` checks the inlining limit and the output of
   `swift/Tests/inlining.tafla`. The Swift tests compile and run its nested
   vector writer in a separate module.

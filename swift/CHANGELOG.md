@@ -180,6 +180,14 @@ The first release.
   offset, little-endian, and stops the program for one past the struct. The
   code that tafla-gen generates writes its structs so, at constant offsets,
   whose checks the compiler folds.
+- `TableWriter.writeArrayTable(fixed:arrays:)`, which reserves a whole nested
+  table that ends in arrays of numbers after one check of the message's
+  length, for the code that tafla-gen generates. It returns an
+  `ArrayTableWriter`, whose `fixed` is a `StructWriter` of the bytes before
+  the arrays, and whose `storeArray(_:padding:offsetAt:)` and
+  `storeFloat16Array(_:padding:offsetAt:)` store each array after the one
+  before it. A store past the table stops the program, and so do arrays that
+  don't fill it.
 - `TableSizer` and `TableWriter` are inlined into the code that calls them,
   `TableSizer.init(fields:layout:)` and `byteLength` included, and throw
   their errors from functions of their own, so that the generated code

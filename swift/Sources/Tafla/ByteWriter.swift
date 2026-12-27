@@ -354,21 +354,10 @@ struct ByteWriter {
     /// stores them so, and one by one otherwise
     @inlinable
     mutating func writeElements<T: ArrayElement>(_ values: [T]) {
-        let size = MemoryLayout<T>.size
         // An array's byte length fits in an Int
-        let start = reserve(values.count &* size)
-
-        if elementsInHostOrder {
-            values.withUnsafeBytes { elements in
-                UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ elements.count])
-                    .copyMemory(from: elements)
-            }
-            return
-        }
-
-        for (index, element) in values.enumerated() {
-            element.store(to: address(start &+ index &* size))
-        }
+        let count = values.count &* MemoryLayout<T>.size
+        let start = reserve(count)
+        storeElements(of: values, into: UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count]))
     }
 
     /// Writes each bool as the byte 1 or 0, which is how a `Bool` holds it,
@@ -389,11 +378,9 @@ struct ByteWriter {
     @inlinable
     mutating func writeFloat16s(_ values: [Float]) {
         // An array's byte length fits in an Int
-        let start = reserve(values.count &* 2)
-
-        for (index, value) in values.enumerated() {
-            Float16Bits(value).store(to: address(start &+ index &* 2))
-        }
+        let count = values.count &* 2
+        let start = reserve(count)
+        storeFloat16s(of: values, into: UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count]))
     }
 
     /// Writes a slot of the offset type at the writer's position
@@ -508,5 +495,34 @@ struct ByteWriter {
             let end = UInt32(truncatingIfNeeded: position &- vector)
             writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
+    }
+}
+
+/// Stores the elements' little-endian bytes into `bytes`, which are of their
+/// length: in one copy where the host stores them so, and one by one otherwise
+@inlinable
+@inline(__always)
+func storeElements<T: ArrayElement>(of values: [T], into bytes: UnsafeMutableRawBufferPointer) {
+    if elementsInHostOrder {
+        values.withUnsafeBytes { elements in
+            bytes.copyMemory(from: elements)
+        }
+        return
+    }
+
+    // The bytes have a base where there's an element
+    for (index, element) in values.enumerated() {
+        element.store(to: bytes.baseAddress.unsafelyUnwrapped + index &* MemoryLayout<T>.size)
+    }
+}
+
+/// Stores each float rounded to a float16, little-endian, into `bytes`, which
+/// are of their length
+@inlinable
+@inline(__always)
+func storeFloat16s(of values: [Float], into bytes: UnsafeMutableRawBufferPointer) {
+    // The bytes have a base where there's an element
+    for (index, value) in values.enumerated() {
+        Float16Bits(value).store(to: bytes.baseAddress.unsafelyUnwrapped + index &* 2)
     }
 }

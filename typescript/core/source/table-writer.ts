@@ -850,7 +850,7 @@ export class TableWriter {
     /**
      * Writes `value` rounded to the nearest float16, ties to even, as
      * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
-     * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
+     * infinity, and every NaN is written as the quiet NaN 0x7e00
      */
     setFloat16(index: number, value: number): void {
         this.#setScalar(index, value, storeFloat16, SIZEOF_16);
