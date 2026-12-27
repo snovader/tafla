@@ -52,6 +52,10 @@ cases:
     touch: [python/scripts/check-native.sh]
     packages: [python]
 
+  - name: a change to the script that reads the wheels' members
+    touch: [python/scripts/wheel_member.py]
+    packages: [python, tafla-gen]
+
   - name: a change to the Rust that builds the native wheels
     touch: [python/core/rust-toolchain.toml]
     packages: [python]

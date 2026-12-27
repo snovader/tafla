@@ -173,11 +173,13 @@ jobs:
           # The native wheels' checks, maturin, toolchain and standard library,
           # which other workflows run or build with only for Linux
           if touches python/scripts/check-native.sh python/scripts/test-wheels.sh \
+              python/scripts/wheel_member.py \
               python/core/pyproject.toml python/core/rust-toolchain.toml \
               python/core/.cargo/config.toml; then
             packages+=(python)
           fi
-          if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh; then
+          if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh \
+              python/scripts/wheel_member.py; then
             packages+=(tafla-gen)
           fi
           if touches go/go.mod; then
@@ -795,14 +797,14 @@ jobs:
           manylinux: ${{ env.MANYLINUX }}
           args: --profile command --locked --out dist
 
-      # The import that a command linked with the C runtime's DLLs has. grep
-      # counts, and so reads the whole command, rather than end the pipe at
-      # the first match, which pipefail would take for a failure.
+      # The import that a command linked with the C runtime's DLLs has. The
+      # step fails if the wheel has no command to read, rather than count
+      # nothing in it.
       - name: Check that Windows' command links the C runtime statically
         if: runner.os == 'Windows'
         run: |
-          imports=$(unzip -p gen/dist/*.whl '*/scripts/tafla-gen.exe' | grep -a -c -i 'vcruntime140' || true)
-          if [[ "$imports" != 0 ]]; then
+          uv run --no-project python -I scripts/wheel_member.py gen/dist/*.whl '*/scripts/tafla-gen.exe' > "$RUNNER_TEMP/tafla-gen.exe"
+          if grep -a -q -i 'vcruntime140' "$RUNNER_TEMP/tafla-gen.exe"; then
             echo "::error::tafla-gen.exe imports vcruntime140.dll"
             exit 1
           fi
