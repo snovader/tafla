@@ -1458,9 +1458,9 @@ message without a version does the same.
 tafla-gen <typescript|javascript|python|java|rust|go|cpp|swift|csharp> <schema>... [--out <dir>] [--runtime <module>] [--package <package>]
 ```
 
-`cargo install tafla-gen` installs the command from crates.io. On npm,
-`@tafla/gen` holds the same command, which `npx @tafla/gen` runs without a
-Rust toolchain, as
+`cargo install tafla-gen` installs the command from crates.io with Rust
+1.101 or later. On npm, `@tafla/gen` holds the same command, which
+`npx @tafla/gen` runs without a Rust toolchain, as
 [its README](https://github.com/snovader/tafla/tree/main/typescript/gen#readme)
 describes.
 

@@ -3,7 +3,7 @@ name = "tafla-fuzz"
 version = "0.0.0"
 description = "Fuzz targets for tafla's reader and tafla-gen, run with cargo-fuzz"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.101"
 license = "MIT"
 publish = false
 

@@ -269,7 +269,7 @@ jobs:
       fail-fast: false
       matrix:
         # stable, and the workspace's rust-version
-        toolchain: ["stable", "1.88"]
+        toolchain: ["stable", "1.101"]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7

@@ -4,7 +4,7 @@ Binary tables of scalars, strings, arrays and structs, in tafla's format.
 `TableBuilder` writes a table at its exact size, copying arrays in bulk,
 and `TableReader` reads fields back by offset, borrowing arrays, strings and
 structs from the bytes. Every read checks that it stays within the bytes it was
-given.
+given. The crate requires Rust 1.101 or later.
 
 ```rust
 use tafla::{TableReader, DecodeError, TableBuilder, TableLayout};

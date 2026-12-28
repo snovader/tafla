@@ -46,7 +46,7 @@ command built for a platform, and installs it as a script:
 Linux has wheels for glibc, manylinux, and for musl, musllinux 1.2.
 
 On any other platform, pip builds the command from the source distribution,
-which holds the crate's sources and needs Rust 1.88 or later with cargo.
+which holds the crate's sources and needs Rust 1.101 or later with cargo.
 
 ## Development
 
