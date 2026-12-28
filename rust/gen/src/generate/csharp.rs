@@ -3488,10 +3488,9 @@ fn type_name_of(stem: &str) -> String {
         .split(|character: char| !character.is_ascii_alphanumeric())
         .map(|word| {
             let mut characters = word.chars();
-            characters
-                .next()
-                .map(|first| first.to_ascii_uppercase().to_string() + characters.as_str())
-                .unwrap_or_default()
+            characters.next().map_or_default(|first| {
+                first.to_ascii_uppercase().to_string() + characters.as_str()
+            })
         })
         .collect();
 
