@@ -178,8 +178,9 @@ jobs:
               python/core/.cargo/config.toml; then
             packages+=(python)
           fi
-          if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh \
-              python/scripts/wheel_member.py; then
+          # The command wheels use the same nightly as the native modules.
+          if touches python/gen/pyproject.toml python/core/rust-toolchain.toml \
+              python/scripts/test-gen-wheels.sh python/scripts/wheel_member.py; then
             packages+=(tafla-gen)
           fi
           if touches go/go.mod; then
@@ -748,10 +749,10 @@ jobs:
           if-no-files-found: error
 
   # Builds the wheel that holds the command for a platform, with the Rust
-  # workspace's lock file and its command profile, and tests it. One wheel serves every Python, since
-  # the command links none. maturin-action builds Linux's in a manylinux or
-  # musllinux container, and the others on the runner. For glibc, it chooses
-  # the manylinux, as auto asks.
+  # workspace's lock file and its command profile, and tests it. One wheel
+  # serves every Python, since the command links none. maturin-action builds
+  # Linux's in a manylinux or musllinux container, and the others on the
+  # runner. For glibc, it chooses the manylinux, as auto asks.
   pypi-gen-wheels:
     name: PyPI (tafla-gen, wheel, ${{ matrix.name }})
     needs: [plan, checks-rust]
@@ -778,24 +779,30 @@ jobs:
         with:
           enable-cache: false
 
-      # With the version of maturin that python/gen/pyproject.toml requires,
-      # and the latest stable toolchain, which maturin-action updates when a
-      # build names it: without a name, it'd build macOS's and Windows's
-      # commands with the Rust of the runner's image, which can be a release
-      # behind. Windows' command links the C runtime statically, as the one that
-      # csharp/scripts/build-gen.sh builds for Tafla.Gen does: it'd otherwise
-      # need Visual C++'s vcruntime140.dll, which Python has beside
-      # python.exe rather than beside a wheel's scripts.
+      # maturin-action reads the channel from its working directory. Share
+      # the pin only in this job so a build from source can use stable Rust.
+      - name: Use the native wheels' nightly for the command
+        run: cp core/rust-toolchain.toml gen/
+
+      # Rebuild std for size without backtraces, and without the feature to
+      # unwind, since the command profile aborts on a panic. Ask for its
+      # sources explicitly so the action installs them in the Linux containers
+      # too.
+      # Windows' command links the C runtime statically because Python puts
+      # vcruntime140.dll beside python.exe, away from the wheel's scripts.
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         with:
-          rust-toolchain: stable
+          rustup-components: rust-src
           working-directory: python/gen
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
-          args: --profile command --locked --out dist
+          args: >-
+            --profile command --locked --out dist
+            -Z build-std=std,panic_abort
+            -Z build-std-features=optimize_for_size
 
       # The import that a command linked with the C runtime's DLLs has. The
       # step fails if the wheel has no command to read, rather than count

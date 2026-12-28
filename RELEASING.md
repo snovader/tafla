@@ -126,9 +126,9 @@ one. The release publishes:
   later, which loads with the GIL too, and which pip prefers there to the
   `abi3` one. They're built with the nightly Rust that
   `python/core/rust-toolchain.toml` pins, and that Dependabot moves once a
-  month. A pull request that changes the pin builds and tests them all. Merge
-  it once they've passed: `main` doesn't require them, so Dependabot's isn't
-  auto-merged.
+  month. A pull request that changes the pin builds and tests the wheels of
+  both `tafla` and `tafla-gen`. Merge it once both sets have passed. Dependabot
+  leaves the merge to a person since `main` doesn't require those jobs.
 - A pure-Python `py3-none-any` wheel, which pip installs on any other platform
   or Python.
 - The source distribution, which builds the native module with Rust. pip
@@ -150,13 +150,15 @@ Python. The release publishes:
 - A wheel for each of the platforms of `tafla`'s native wheels, Linux as
   manylinux and `musllinux_1_2`, which holds the command built with
   `--locked` from the Rust workspace's lock file. It serves every Python,
-  since the command links none.
-- The source distribution, which holds the crate's sources, and from which
-  pip builds the command with cargo on any other platform. maturin leaves the
-  workspace's other members out of it, so cargo resolves it anew rather than
-  with `--locked`. The command has no dependencies, so it builds the same,
-  but cargo reads the index of crates.io for the tests' dependencies, which
-  it doesn't build.
+  since the command links none. The wheel job uses the nightly pinned in
+  `python/core/rust-toolchain.toml` and its `rust-src` component to rebuild
+  the standard library for size, without backtraces.
+- The source distribution, which holds the crate's sources. On other
+  platforms, pip builds the command with stable Rust and its prebuilt
+  standard library. The crate's `rust-version` sets the minimum Rust version.
+  maturin leaves the workspace's other members out of it, so cargo resolves
+  it anew without `--locked`. The command has no dependencies. Cargo reads
+  the index of crates.io for the tests' dependencies, which it doesn't build.
 
 `python/scripts/test-gen-wheels.sh` tests each wheel on its own: its command
 prints the wheel's version, and generates the golden Python of the example

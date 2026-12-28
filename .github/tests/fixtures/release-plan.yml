@@ -56,13 +56,17 @@ cases:
     touch: [python/scripts/wheel_member.py]
     packages: [python, tafla-gen]
 
-  - name: a change to the Rust that builds the native wheels
+  - name: a change to the Rust that builds both sets of wheels
     touch: [python/core/rust-toolchain.toml]
-    packages: [python]
+    packages: [python, tafla-gen]
 
   - name: a change to the standard library of the native wheels
     touch: [python/core/.cargo/config.toml]
     packages: [python]
+
+  - name: a change to the maturin that builds the command wheels
+    touch: [python/gen/pyproject.toml]
+    packages: [tafla-gen]
 
   # The audit's gap: an edit confined to a publish action builds no package,
   # so the Workflows workflow's checks are what test it
