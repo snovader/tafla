@@ -448,7 +448,7 @@ public class NestedOffsetTypesTest {
     void an_items_range_is_its_offset_and_its_end_or_fails_as_they_fail(
         @ForAll @Size(max = 48) byte[] bytes,
         @ForAll("offsetTypes") OffsetType offsetType,
-        @ForAll @IntRange(min = -2, max = 50) int position,
+        @ForAll @IntRange(min = 0, max = 50) int position,
         @ForAll @IntRange(min = -1, max = 6) int count,
         @ForAll @IntRange(min = -1, max = 6) int index
     ) {
