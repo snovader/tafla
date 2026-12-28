@@ -784,8 +784,10 @@ jobs:
       - name: Use the native wheels' nightly for the command
         run: cp core/rust-toolchain.toml gen/
 
-      # Rebuild std for size without backtraces. Ask for its sources
-      # explicitly so the action installs them in the Linux containers too.
+      # Rebuild std for size without backtraces, and without the feature to
+      # unwind, since the command profile aborts on a panic. Ask for its
+      # sources explicitly so the action installs them in the Linux containers
+      # too.
       # Windows' command links the C runtime statically because Python puts
       # vcruntime140.dll beside python.exe, away from the wheel's scripts.
       - name: Build the wheel
@@ -800,7 +802,7 @@ jobs:
           args: >-
             --profile command --locked --out dist
             -Z build-std=std,panic_abort
-            -Z build-std-features=panic-unwind,optimize_for_size
+            -Z build-std-features=optimize_for_size
 
       # The import that a command linked with the C runtime's DLLs has. The
       # step fails if the wheel has no command to read, rather than count
