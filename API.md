@@ -137,9 +137,9 @@ and end in one `long`, reading each end once. `forVectorItem(offsetType,
 end)` returns the reader itself for an item of its own offset type, and
 otherwise a reader that shares the array and its positions and reads
 nothing at or past the end. A table field of another offset type is read
-by the reader from `withOffsetType(offsetType)`. In C++, `ItemOffsetSize`
-is 1, 2 or 4, or `tafla::kItemsInPlace` for items that only tables of their
-own offset type hold.
+by the reader from `withOffsetType(offsetType)`. In C++, pass 1, 2 or 4 for
+`ItemOffsetSize` when the item's offset type can differ from its parent's.
+The default, `tafla::kItemsInPlace`, assumes they always match.
 
 The [in-place callbacks](#building-tables-in-place) use their parent's offset
 type.

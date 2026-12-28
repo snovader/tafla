@@ -30,12 +30,11 @@ inline constexpr std::size_t kItemsInPlace = 0;
 /// the items are read in place, from the bytes that
 /// `Vector::get_in_place()` returns, and otherwise each within its own
 /// bytes, from its start to its end, as `Vector::get()` returns them, as
-/// `SPEC.md`'s "Reading nested tables" describes. `kItemsInPlace` says
-/// instead that the items always have the offset type of the table that
-/// holds the vector, without comparing the two: a `T` that reads another
-/// offset type then misreads them, so it's for a table that is only ever
-/// an item of tables of its own offset type, as tafla-gen knows from the
-/// schema.
+/// `SPEC.md`'s "Reading nested tables" describes.
+///
+/// The default, `kItemsInPlace`, skips the comparison. Use `TableVector<T>`
+/// only when the items always have the offset type of the table that holds
+/// the vector. Otherwise specify the offset size that `T` reads.
 ///
 /// `T` needn't be complete where the view is named, so that a table can hold a
 /// vector of its own type, but only where it's used.
@@ -45,7 +44,7 @@ inline constexpr std::size_t kItemsInPlace = 0;
 /// and again as the next item's start. Reading an item throws a `DecodeError`
 /// if its bytes are corrupt. It views bytes that the caller owns, so it's
 /// valid for as long as they are.
-template <class T, std::size_t ItemOffsetSize>
+template <class T, std::size_t ItemOffsetSize = kItemsInPlace>
 class TableVector {
     static_assert(ItemOffsetSize == kItemsInPlace || ItemOffsetSize == 1 || ItemOffsetSize == 2 || ItemOffsetSize == 4,
                   "an item's offset size is 1, 2 or 4 bytes, or kItemsInPlace");

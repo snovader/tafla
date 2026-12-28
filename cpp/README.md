@@ -116,8 +116,9 @@ includes the whole runtime instead.
   offset size of its items, and compares it with that of the table that
   holds the vector: `TableVector<Page, 1>` reads a page of `uint8` offsets
   in place in a table of `uint8` offsets, and only up to its end in a table
-  of `uint16` offsets. `TableVector<Item, tafla::kItemsInPlace>` reads
-  items that only tables of their own offset type hold, without comparing.
+  of `uint16` offsets. `TableVector<Item>` defaults to `tafla::kItemsInPlace`.
+  It skips the comparison, so use it only when the items always have
+  their parent's offset type.
 - **Nested tables can be recorded in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` record a nested table, or each item of a
   vector, straight among the builder's fields, through the

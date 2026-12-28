@@ -435,7 +435,7 @@ Notes notes_of(std::span<const std::uint8_t> bytes, OffsetType offset_type) {
 /// without comparing
 TEST(NestedOffsetTypes, ATableVectorBoundsItsItemsOnlyInATableOfAnotherOffsetType) {
     using Notes = TableVector<Note, 1>;
-    using NotesInPlace = TableVector<Note, kItemsInPlace>;
+    using NotesInPlace = TableVector<Note>;
 
     for (const auto offset_type : {OffsetType::uint16, OffsetType::uint32}) {
         const auto bytes = notes_cut_short(offset_type);

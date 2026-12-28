@@ -31,10 +31,10 @@ first commits, for code built from its source before the release.
   tables and of vectors of fixed-size tables stay as they were, for tables
   whose own and whose parents' offsets are `uint32`, or in Python, for
   tables of their parents' offset type. Rust's whole-table writes take
-  every offset type. The code for a schema
-  whose tables all have `uint32` offsets is unchanged, but for C++'s
-  `TableVector<T, ::tafla::kItemsInPlace>`, whose second argument is now
-  required.
+  every offset type. For schemas with only `uint32` offsets the only
+  change is that generated C++ now names `::tafla::kItemsInPlace`
+  explicitly. It remains the default, so existing `TableVector<T>`
+  declarations still compile.
 - TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
   scalars. The view reads the count once and individual elements without
   copying an unaligned array. A missing field has no view. These getters
