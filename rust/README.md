@@ -9,7 +9,7 @@ rkyv, as its README describes.
 ## Development
 
 This is a Cargo workspace on stable Rust, as `rust-toolchain.toml` pins it,
-with a `rust-version` of 1.88. Run the commands below from this directory.
+with a `rust-version` of 1.101. Run the commands below from this directory.
 
 ```sh
 cargo fmt --all -- --check

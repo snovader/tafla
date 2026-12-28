@@ -153,7 +153,7 @@ jobs:
   # The native classes' Rust tests with the crate's rust-version, the oldest
   # Rust that builds the wheels from the source distribution
   msrv:
-    name: Test the native classes (Rust 1.88)
+    name: Test the native classes (Rust 1.101)
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
@@ -168,10 +168,10 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          toolchain: "1.88"
+          toolchain: "1.101"
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
-          cache-key: "1.88"
+          cache-key: "1.101"
 
       # Without uv's cache, which the job installs nothing into: it would save
       # an empty cache under the key of the other jobs with Python 3.14, which
@@ -184,7 +184,7 @@ jobs:
           working-directory: python
 
       - name: Run the native classes' Rust tests
-        run: PYO3_PYTHON="$(uv python find 3.14)" cargo +1.88 test --all-features
+        run: PYO3_PYTHON="$(uv python find 3.14)" cargo +1.101 test --all-features
 
   test:
     name: Test (Python ${{ matrix.python_version }})

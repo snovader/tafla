@@ -285,10 +285,8 @@ struct's unused lifetimes, its `Default` implemented by hand, and the `as`
 casts of the raw pointers that copy its scalars. prost's messages pass as they
 are.
 
-The crate builds on Rust 1.88, the workspace's `rust-version`, so
-`cargo +1.88 test` runs its tests too. Cargo's resolver picks versions of its
-dependencies that support 1.88, which leaves the other crates' dependencies as
-they were.
+The crate shares the workspace's minimum Rust version, 1.101, so
+`cargo +1.101 test` runs its tests too.
 
 ## Limitations
 

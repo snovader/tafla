@@ -105,6 +105,7 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The minimum Rust version for `tafla` rises from 1.88 to 1.101.
 - The README's Performance section names the release profile that its
   figures are of, `lto = true` with `codegen-units = 1`, and what Cargo's
   default profile costs: in one comparison, the code that tafla-gen generates

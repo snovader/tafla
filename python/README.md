@@ -73,7 +73,7 @@ host as big-endian, so that the tests take the byte-swapping branches on any
 host. The development environment builds the module with it, as
 `config-settings-package` in `pyproject.toml` asks, and the wheels without
 it, so the tests that need a hook skip with a wheel. CI runs the crate's
-tests with its `rust-version`, 1.88, too.
+tests with its `rust-version`, 1.101, too.
 
 `uv build --package tafla` builds the runtime's source distribution, which
 holds the Rust sources, and a wheel from it with the native module for this

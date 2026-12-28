@@ -122,6 +122,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- Building the native module from source now requires Rust 1.101 or later,
+  up from 1.88, to match the Rust runtime it uses. Installing a wheel
+  still requires no Rust toolchain.
 - `tafla` imports `TableBuilder` when it's first used, rather than when
   `tafla` is imported, so a program that only uses generated code loads less.
   In CPython 3.14 with the native classes, that's 34 KB of bytecode without
@@ -148,7 +151,7 @@ repository's first commits, for code built from its source before the release.
   360 KB rather than 698 KB, and the wheel 205 KB rather than 346 KB. A
   panic in the module prints its message without a backtrace, whatever
   `RUST_BACKTRACE` is. A build from the source distribution is stripped too,
-  but still takes any Rust from 1.88 up, and its standard library.
+  and uses the installed Rust toolchain's standard library.
 - The pure-Python `TableReader` uses the known offset size and header
   size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in

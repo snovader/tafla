@@ -6,7 +6,7 @@ name = "tafla-python"
 version = "0.0.0"
 description = "The native implementation of the classes of tafla's Python runtime that generated code uses"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.101"
 license = "MIT"
 publish = false
 

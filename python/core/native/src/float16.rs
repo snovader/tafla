@@ -1,7 +1,7 @@
 //! The conversions of float16s, IEEE 754 binary16s, to and from Python's
 //! floats, which are float64s, as `SPEC.md` fixes them and as the pure-Python
-//! runtime's `tafla.float16` converts them. Rust 1.88, the crate's
-//! `rust-version`, has no stable `f16`, so they're done on the bits.
+//! runtime's `tafla.float16` converts them. The crate's minimum
+//! Rust version has no stable `f16`, so they're done on the bits.
 
 /// 2^24, the reciprocal of the smallest subnormal float16
 const SUBNORMALS: f64 = 16_777_216.0;

@@ -267,6 +267,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Building `tafla-gen` from source now requires Rust 1.101 or later, up
+  from 1.88. This includes `cargo install` and builds from the PyPI source
+  distribution. The prebuilt wheels still run without Rust.
 - The Rust target writes the fields of fixed size of a whole table and of a
   whole message with one function, rather than with a loop in each. The
   generated code is unchanged.
