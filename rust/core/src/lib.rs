@@ -10,8 +10,15 @@ mod table_builder;
 mod table_length;
 mod table_reader;
 mod table_writer;
-mod utf8;
 mod vector;
+
+cfg_select! {
+    any(
+        all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"),
+        target_arch = "x86_64",
+    ) => { mod utf8; }
+    _ => { use core::str as utf8; }
+}
 
 pub use array_view::{ArrayView, Iter};
 pub use element::Element;

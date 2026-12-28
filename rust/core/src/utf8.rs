@@ -19,29 +19,7 @@
 // inlined into the functions below that enable the feature, or don't need
 // to.
 #![allow(clippy::inline_always)]
-#![cfg_attr(
-    not(any(
-        all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            target_endian = "little"
-        ),
-        target_arch = "x86_64"
-    )),
-    expect(
-        dead_code,
-        reason = "targets without SIMD read with `str::from_utf8()` alone"
-    )
-)]
 
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 use core::str::Utf8Error;
 
 /// Reads `bytes` as UTF-8, as `str::from_utf8()` does, with SIMD from 16
@@ -52,14 +30,6 @@ use core::str::Utf8Error;
 /// `str::from_utf8()`'s error if they aren't valid UTF-8.
 // Out of line, so that the getters that call it when a string isn't ASCII
 // don't grow: they're inlined into their callers, which is measured
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 #[inline(never)]
 pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     // Shorter than a block, each character on its own, where SIMD took up
@@ -82,27 +52,8 @@ pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     str::from_utf8(bytes)
 }
 
-/// Reads bytes as UTF-8 on targets without SIMD
-#[cfg(not(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-)))]
-pub use core::str::from_utf8;
-
 /// Whether `bytes`, shorter than a block, are valid UTF-8: each character in
 /// turn, by the ranges of RFC 3629 that `str::from_utf8()` checks
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 #[inline(always)]
 fn is_valid_short(bytes: &[u8]) -> bool {
     let mut index = 0;
@@ -181,11 +132,7 @@ const LEADS: [Lead; 64] = {
 };
 
 /// Whether `bytes`, 16 or more, are valid UTF-8
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little"
-))]
+#[cfg(target_arch = "aarch64")]
 fn is_valid(bytes: &[u8]) -> bool {
     // SAFETY: the target has NEON, as the `cfg` requires
     unsafe { validate::<core::arch::aarch64::uint8x16_t>(bytes) }
@@ -403,11 +350,7 @@ unsafe fn check<V: Block>(input: V, previous: V) -> V {
     }
 }
 
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little"
-))]
+#[cfg(target_arch = "aarch64")]
 mod neon {
     use core::arch::aarch64::{
         uint8x16_t, vandq_u8, vdupq_n_u8, veorq_u8, vextq_u8, vld1q_u8, vmaxvq_u8, vorrq_u8,
@@ -557,17 +500,7 @@ mod ssse3 {
 // The validator, as well as the readers' tests through `from_utf8()`: bytes
 // that it rejects are read again by `str::from_utf8()`, so that a validator
 // that rejected valid UTF-8 would only read it slower
-#[cfg(all(
-    test,
-    any(
-        all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            target_endian = "little"
-        ),
-        target_arch = "x86_64"
-    )
-))]
+#[cfg(test)]
 mod tests {
     use std::ops::Range;
 
