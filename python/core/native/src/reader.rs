@@ -134,7 +134,7 @@ impl TableReader {
     /// The position in the bytes of `bytes`, which lie within them
     #[inline]
     fn offset_of(&self, bytes: &[u8]) -> usize {
-        bytes.as_ptr() as usize - self.held.0.buf as usize
+        bytes.as_ptr().addr() - self.held.0.buf.addr()
     }
 
     /// A view of the elements of `bytes` in the host's byte order, from
