@@ -355,7 +355,7 @@ impl Parser<'_> {
         while self.peek().kind == TokenKind::Doc {
             let token = self.advance();
             let text = &self.text(token)[3..];
-            docs.push(text.strip_prefix(' ').unwrap_or(text).trim_end().to_owned());
+            docs.push(text.trim_prefix(' ').trim_end().to_owned());
             last = Some(token);
         }
 

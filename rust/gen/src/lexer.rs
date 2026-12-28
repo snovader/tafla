@@ -125,7 +125,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Diagnostic> {
 /// `\r\n` ends the comment, as a newline does.
 fn check_doc(source: &str, start: usize, end: usize) -> Result<(), Diagnostic> {
     let text = &source[start..end];
-    let text = text.strip_suffix('\r').unwrap_or(text);
+    let text = text.trim_suffix('\r');
 
     let Some((offset, character)) = text
         .char_indices()
