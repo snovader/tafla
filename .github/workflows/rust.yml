@@ -84,6 +84,8 @@ jobs:
               - "go/tests/generated/*/**"
               - "go/tests/array_tails.tafla"
               - "go/tests/arraytails/**"
+              - "go/tests/narrow_tails.tafla"
+              - "go/tests/narrowtails/**"
               - "go/tests/string_fields.tafla"
               - "go/tests/stringfields/**"
               - "java/core/src/test/java/io/github/snovader/tafla/test/generated/*/**"
