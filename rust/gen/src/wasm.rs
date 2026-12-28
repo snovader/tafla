@@ -98,7 +98,7 @@ fn hand_out(mut response: Vec<u8>) -> *mut u8 {
 ///
 /// As for `tafla_free`.
 unsafe fn take_back(pointer: *mut u8, length: usize) -> Box<[u8]> {
-    unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(pointer, length)) }
+    unsafe { Box::from_raw(pointer.cast_slice(length)) }
 }
 
 fn respond(request: &[u8]) -> Vec<u8> {
