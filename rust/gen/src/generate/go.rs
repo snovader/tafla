@@ -2950,7 +2950,7 @@ impl KeyRuns {
 /// least 1: its exponent, and its fraction in place of the fraction's
 /// logarithm
 fn log2ish(size: usize) -> f64 {
-    let exponent = usize::BITS - size.leading_zeros();
+    let exponent = size.bit_width();
     // A name's length is far below the 2^53 that an f64 holds exactly
     #[expect(clippy::cast_precision_loss)]
     let fraction = size as f64 / 2f64.powi(exponent.cast_signed());
