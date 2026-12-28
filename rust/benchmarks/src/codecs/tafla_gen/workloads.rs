@@ -692,10 +692,14 @@ impl NarrowItemFields {
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0] = 2_u8;
-        bytes[1] = 6_u8;
-        bytes[2..6].copy_from_slice(&self.value.to_le_bytes());
-        bytes[6..16].copy_from_slice(&self.pair.to_bytes());
+        let value2 = self.value.to_bits();
+
+        let word = (value2 << 16) | 0x0000_0602_u32;
+        bytes[0..4].copy_from_slice(&word.to_le_bytes());
+        let word = (value2 >> 16) | 0x0602_0000_u32;
+        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.pair.first.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.pair.second.to_le_bytes());
 
         bytes
     }

@@ -380,6 +380,14 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- The Rust of a small vector item of narrow offsets stores the item as
+  four-byte words, each combining the offsets and the bits of the fields
+  that lie in it, where a field straddles the words that the offsets of the
+  item and of the tables nested in it leave: an item of up to 32 bytes, of
+  whole words, with fields of four and eight bytes. It writes the same
+  bytes. LLVM vectorizes the writer's loop across items of 16 bytes, which
+  it didn't for their stores of mixed widths. Every other table's code is
+  unchanged.
 - TypeScript and JavaScript import the runtime's functions for changes of
   offset type and for aligned vectors only where needed, from
   `tafla/generated`, or with `--runtime`, from that one module. The

@@ -173,6 +173,13 @@ impl Golden {
     }
 }
 
+/// The schema of the Rust suite of packed items
+pub const PACKED_ITEMS: &str = "rust/benchmarks/src/packed_items/packed_items.tafla";
+
+/// The directory of the code of `PACKED_ITEMS` that the Rust target
+/// generates without packing, which the suite times beside the packed code
+pub const UNPACKED_ITEMS: &str = "rust/benchmarks/src/packed_items/unpacked";
+
 /// A schema of the benchmarks, relative to the repository, and the suites
 /// whose codecs tafla-gen generates from it
 pub struct BenchmarkSchema {
@@ -197,8 +204,9 @@ pub struct BenchmarkSuite {
 /// read the same table of strings and the same lists. Only TypeScript has
 /// the suite of optional fields and versions and the tests of strings that
 /// follow one another and of names that hide built-ins, whose schemas lie
-/// beside their code.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
+/// beside their code, and only Rust the suite of packed items, whose schema
+/// does too.
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 7] = [
     BenchmarkSchema {
         schema: "benchmarks/schemas/workloads.tafla",
         suites: &[
@@ -328,6 +336,16 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 6] = [
                 package: None,
             },
         ],
+    },
+    // Only the Rust that tafla-gen generates packs small vector items into
+    // words. `UNPACKED_ITEMS` is the suite's twin of this code.
+    BenchmarkSchema {
+        schema: PACKED_ITEMS,
+        suites: &[BenchmarkSuite {
+            target: "rust",
+            directory: "rust/benchmarks/src/packed_items/generated",
+            package: None,
+        }],
     },
     BenchmarkSchema {
         schema: "typescript/benchmarks/presence/presence.tafla",

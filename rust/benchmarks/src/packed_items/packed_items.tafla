@@ -1,0 +1,48 @@
+/// The vector items of the Rust suite of packed items, which tafla-gen's
+/// Rust writes as four-byte words: tables of narrow offsets, with fields
+/// that straddle the words that their offsets, and those of the tables
+/// nested in them, lie in
+
+/// A table holding a vector of items of 16 bytes
+message SmallItemList (offset_type: uint16) {
+    items: [SmallItem];
+}
+
+/// The item of the workloads' `NarrowItemList`: a float32 at 2, and a nested
+/// table of two float32s at 6, with uint8 offsets
+table SmallItem (offset_type: uint8) {
+    value: float32;
+    pair: SmallPair;
+}
+
+table SmallPair (offset_type: uint8) {
+    first: float32;
+    second: float32;
+}
+
+/// A table holding a vector of items of 32 bytes
+message LargeItemList {
+    items: [LargeItem];
+}
+
+/// A float64 at 6, a nested table of a struct, with an offset of four bytes
+/// at 14 and the struct at 18, and a nested table of two integers at 22,
+/// with uint16 offsets
+table LargeItem (offset_type: uint16) {
+    scale: float64;
+    measurement: Measurement;
+    interval: Interval;
+}
+
+table Measurement {
+    reading: Reading;
+}
+
+struct Reading {
+    value: float32;
+}
+
+table Interval (offset_type: uint8) {
+    first: int32;
+    last: uint32;
+}

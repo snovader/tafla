@@ -7,7 +7,9 @@ Criterion benchmarks. It runs the workloads of the TypeScript comparison in
 compare, and a comparison of how the crates write and read strings, which
 [Strings](#strings) describes. Its suite of
 [lists of strings](#lists-of-strings) times a vector of strings against a
-vector of tables of one string each. The comparison ends with the
+vector of tables of one string each, and its suite of
+[packed items](#packed-items) how tafla-gen's code writes small vector items
+as words and field by field. The comparison ends with the
 [nested writes](#nested-writes), which time tafla's ways of nesting the
 document's columns and the vector's items, and replace the suite of
 [nested builders](#nested-builders). Run the commands below from `rust/`.
@@ -1015,6 +1017,46 @@ deserialize groups, with a way that read each string with
 `StringVector::iter()`, which the suite doesn't keep: `to_vec()` read lists
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
+
+## Packed items
+
+`cargo bench -p tafla-benchmarks --bench packed_items` times how the code
+that tafla-gen generates writes a vector of 100 small items of narrow
+offsets, whose fields straddle the four-byte words that their offsets lie
+in. tafla-gen's Rust stores such an item as words that combine the offsets
+with the fields' bits. The suite's schema, `src/packed_items/packed_items.tafla`,
+which only this suite has, holds two such items:
+
+- an item of **16 bytes**, the item of the workloads' vector of nested
+  tables with narrow offsets: a float32 and a nested table of two float32s,
+  with `uint8` offsets;
+- an item of **32 bytes**, with `uint16` offsets: a float64, a nested table
+  of a struct, with `uint32` offsets, and a nested table of two integers,
+  with `uint8` offsets.
+
+tafla-gen generates `src/packed_items/generated/` from the schema, and
+`src/packed_items/unpacked/` from it without packing, which only its tests
+do: the code that it generated before it packed items, which writes each
+offset and each field with a store of its own. The two differ only in the
+items' `to_bytes()`, and one binary times both:
+
+- **tafla-gen packed**, the generated code;
+- **tafla-gen unpacked**, the code without packing;
+- **tafla-gen packed A/A**, the generated code again, an A/A pair that
+  shows the harness's noise.
+
+Each vector is serialized, and deserialized into the suite's items, which
+both ways do with the same getters, so those rows are a control. Before
+timing, each way must read back every item with the same bits, and write the
+bytes that the code without packing writes; `tests/round_trip.rs` checks the
+same, and the bytes against `TableBuilder`'s. The suite times them as the
+comparison does, and its results go to `target/criterion-packed-items`:
+
+```sh
+uptime
+cargo bench -p tafla-benchmarks --bench packed_items
+cargo run -p tafla-benchmarks --bin report -- target/criterion-packed-items
+```
 
 ## Nested writes
 

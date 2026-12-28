@@ -1,0 +1,123 @@
+// Vector items just outside each condition of the Rust target's packed
+// items, which it writes field by field, as it writes every other table.
+// But for the condition that its comment names, each would be packed.
+
+message Outside {
+    past32: [Past32];
+    odd: [Odd];
+    halves: [Halves];
+    wide_offsets: [WideOffsets];
+    flat: [Flat];
+    aligned: [Aligned];
+    long_struct: [LongStruct];
+    small_fields: [SmallFields];
+    optional: [Optional];
+    lone: Lone;
+}
+
+// 36 bytes, past the 32 of a packed item: the float64 at 2 straddles words
+table Past32 (offset_type: uint8) {
+    a: float64;
+    rest: Rest;
+}
+
+table Rest (offset_type: uint16) {
+    b: float64;
+    c: float64;
+    d: float32;
+}
+
+// 11 bytes, which aren't whole words
+table Odd (offset_type: uint8) {
+    a: float32;
+    one: One;
+}
+
+table One (offset_type: uint8) {
+    x: uint32;
+}
+
+// 16 bytes, with fields of two bytes: the float32 at 3, the float16 at 7,
+// and Stub at 9, with its uint16 at 10 and its uint32 at 12
+table Halves (offset_type: uint8) {
+    a: float32;
+    t: float16;
+    stub: Stub;
+}
+
+table Stub (offset_type: uint8) {
+    x: uint16;
+    y: uint32;
+}
+
+// 28 bytes, with offsets of four bytes: each Two's float32s straddle words,
+// at 10 and 14, and at 20 and 24
+table WideOffsets {
+    a: Two;
+    b: Two;
+}
+
+table Two (offset_type: uint8) {
+    x: float32;
+    y: float32;
+}
+
+// 16 bytes without a nested table, whose fields all start words, as they do
+// in every such table of whole words
+table Flat (offset_type: uint16) {
+    a: float32;
+    b: float64;
+}
+
+// 20 bytes, with a nested table whose offsets end a word, so that every
+// field starts one
+table Aligned (offset_type: uint16) {
+    a: float32;
+    pair: Pair;
+}
+
+table Pair (offset_type: uint16) {
+    x: float32;
+    y: float32;
+}
+
+// 24 bytes, with a struct of 12: the float32 at 3, the struct at 7, and
+// One at 19
+table LongStruct (offset_type: uint8) {
+    a: float32;
+    corner: Corner;
+    one: One;
+}
+
+struct Corner {
+    x: float32;
+    y: float32;
+    z: float32;
+}
+
+// 16 bytes, with a struct of four bytes whose fields are of two and of one:
+// the float32 at 3, the struct at 7, and One at 11
+table SmallFields (offset_type: uint8) {
+    a: float32;
+    parts: Parts;
+    one: One;
+}
+
+struct Parts {
+    t: uint16;
+    on: bool;
+    off: bool;
+}
+
+// A field that may be missing, so that the item's length isn't fixed
+table Optional (offset_type: uint8) {
+    a: float32;
+    one: One;
+    b: float32?;
+}
+
+// Sample's 16 bytes, in a table that no vector holds
+table Lone (offset_type: uint8) {
+    value: float32;
+    two: Two;
+}
