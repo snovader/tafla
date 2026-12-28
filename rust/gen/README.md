@@ -431,10 +431,13 @@ are followed only by required numeric arrays is written in one call too,
 `TableWriter.write_array_table()`, from a `FixedFields` that also names the
 type of each array's elements. The runtime pads the arrays as it writes them,
 so their elements can be of any sizes in any order. A table whose offset type
-differs from a parent's is written between
+differs from a parent's is written in one call as well, under every parent,
+when it's one of those two: `TableWriter.write_table_with_offset_type()` or
+`write_array_table_with_offset_type()`, which take the offset type from the
+layout of its `FixedFields` and check the table's length against it. Any
+other such table is written between
 `TableWriter.start_table_with_offset_type()` and
-`end_table_with_offset_type()` instead, its fields one by one, under every
-parent. Every table has `field_values()`, which reads its
+`end_table_with_offset_type()`. Every table has `field_values()`, which reads its
 fields' values into a tuple, `<Name>FieldValues`, each as its getter returns
 it, but a nested table's: its values, in place of it when they're all of
 fixed size, and in a tuple of their own otherwise. It reads the leading fields of fixed size in
@@ -482,11 +485,12 @@ followed only by required numeric arrays of non-increasing element size has
 constant padding, so its writer reserves it once too, for a length that it
 adds up from the arrays', and writes each array's elements with the runtime's
 `PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
-those are, and their padding, for Go, C# and Swift, which reserve a table
-this way only if it and all its parents use 32-bit offsets. In the default layout, 2
-to 32 required strings can follow zero or more fixed fields. The writer counts
-their bytes together and writes their offsets, counts and bytes in a loop. The
-limit bounds the string headers on the stack to 512 bytes on 64-bit hosts.
+those are, and their padding, for Go, C# and Swift. All three reserve the
+table with its own offset type, even when its parent uses another.
+In Go, a message without a header can end in 2 to 32 required strings after
+zero or more fixed fields at any offset width. The writer counts their bytes
+together and writes their offsets, counts and bytes in a loop. The limit
+bounds the string headers on the stack to 512 bytes on 64-bit hosts.
 
 C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
@@ -573,12 +577,15 @@ its first fixed fields, when there are two or more, are written with a
 private `PutTo()` into the bytes that `TableWriter.ReservePrefix()` returns,
 at constant positions, which the JIT inlines to drop the bounds checks.
 A nested table whose fixed fields are followed only by required numeric
-arrays of non-increasing element size has constant padding. If the table
-and all its parents use 32-bit offsets, its `WriteTo()` reserves it whole
-and calls `TableWriter.WriteArray()` for each array at the position that
-the previous one returned. A table with an optional field, an array of
-bools, increasing element alignment or a change of offset type keeps the
-field-by-field array writes.
+arrays of non-increasing element size has constant padding. Its `WriteTo()`
+reserves it whole and calls `TableWriter.WriteArray()` for each array at
+the position that the previous one returned, with the table's offset type
+when that's `uint8` or `uint16`, whatever offset types its parents have. A
+table whose parent has another offset type still checks its length with a
+sizer of its own, which adds its bytes in the same calls. A table with an
+optional field, an array of bools or increasing element alignment keeps the
+field-by-field array writes, and so does one that is longer than its offset
+type addresses while its arrays are empty, which no writer can write.
 Java writes a vector of tables of only fixed fields in one call, the
 runtime's `TableWriter.setFixedVector()`, to which it passes the table's
 `writeItems()`. That loops over the items once, and writes each at the
@@ -590,9 +597,13 @@ compiles it for one type of item: a shared loop was slower than writing the
 items field by field once a program wrote vectors of several types.
 Items longer than 1,024 bytes are written field by field, since `HotSpot`
 never compiles a method as long as the `write()` of the widest tables.
-`writeItems()` writes uint32 ends and offsets, so a vector is written this
-way only if its parents, its items and the tables nested in them all have
-32-bit offsets. Other vectors are written field by field.
+`writeItems()` writes each end in the offset type of the table that holds
+the vector, and an item's `write()` each offset in the item's own, so a
+vector is written this way whatever the offset types of its parent, of its
+items and of the tables nested in them are. A table of uint16 offsets holds
+a field in as little as 3 bytes, so a table of more than 222 fields is
+written field by field too, as is a vector's item that vectors in tables of
+two offset types hold, whose one `writeItems()` would write ends of one width.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -1041,9 +1052,11 @@ works out, is reserved whole with the runtime's `writeArrayTable()`, for a
 length that its `write(to:)` adds up from the arrays', in a statement for
 each: Swift's type checker took some 6 s for one expression of 8 arrays. The
 fields before the arrays are stored at the offsets known from the schema too,
-and each array where the one before it ends. `writeArrayTable()` stores
-uint32 offsets and counts, so a table with another offset type, or one that
-differs from a parent's, goes through the writer. A nested table's `write(to:)` is
+and each array where the one before it ends. A table of any offset type is
+written so: the offsets and counts stored are as wide as its own, which each
+array's store names, and the sizer checks the length of a table whose offset
+type differs from a parent's between its `startTable(fields:offsetType:)` and
+`endTable(_:)`. A nested table's `write(to:)` is
 forced inline into its parent's, with `@inline(always)` from Swift 6.3, which
 makes it `@inlinable` too, and `@inline(__always)` in Swift 6.2, so that the
 message's layout is a constant in the writes of the tables nested in it,
@@ -1817,7 +1830,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   conversions from borrowed rows write every vector of `Batch`. It also
   checks the Java of `tests/java_item_limit.tafla`, in the package
   `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
-  lie on either side of Java's limit, far past the others'.
+  lie on either side of Java's limit, far past the others', and the Java of
+  `tests/java_narrow_vectors.tafla`, in the package `narrow_vectors`, whose
+  vectors have ends and items of each offset type, and that items of 222
+  fields are written at once and those of 223 field by field.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

@@ -70,7 +70,9 @@ class TableWriter:
     instead, and each item is followed by ``set_item_end_aligned()``, which
     pad the items. A nested table or item of another offset type than its
     parent's lies between ``start_table_with_offset_type()`` and
-    ``end_table_with_offset_type()`` instead. Each field's offset is written
+    ``end_table_with_offset_type()`` instead, or is written whole by
+    ``write_table_with_offset_type()`` or
+    ``write_array_table_with_offset_type()``. Each field's offset is written
     as the writer reaches the field. ``TableBuilder`` writes through a writer
     too, once it has recorded its fields and counted their length, so the two
     write the same bytes for the same fields, and convert arrays, strings and
@@ -498,6 +500,92 @@ class TableWriter:
             slot += size
             data += pack(count)
             data += source
+
+    # The two calls below write a table of an offset type of its own whole.
+    # They're methods of their own, rather than an argument of write_table()
+    # and write_array_table(), so that a table of its parent's offset type,
+    # as every table of a schema without narrow offset types is, runs what
+    # it ran before them.
+
+    def write_table_with_offset_type(
+        self, fields: FixedFields, values: tuple[Any, ...], string: str = ""
+    ) -> None:
+        """Writes a nested table whose fields ``fields`` describes whole, as
+        ``write_table()`` does, for a table of the offset type of the layout
+        that ``fields`` was created with, which may be another than its
+        parent's: in place of ``start_table_with_offset_type()``,
+        ``set_fields()`` and ``end_table_with_offset_type()``. It writes the
+        bytes that they write, and raises ``BuildError`` as they do, for a
+        table longer than its offset type addresses, with that table's
+        length and offset type. The writer's offset type is its parent's
+        again when it returns.
+
+        Raises ``TypeError`` if the layout of ``fields`` has a header, which
+        only a message's has. Fields without a layout are a table of this
+        table's offset type, as ``write_table()`` writes them, but checked
+        against it.
+
+        Generated code calls it to write such a table of an offset type of
+        its own."""
+        size = fields._item_size(self.__size)
+        encoded = b""
+        try:
+            if fields._string:
+                encoded = string.encode()
+                packed = fields._packers[size](*values, len(encoded))
+            else:
+                packed = fields._packers[size](*values)
+        except _FIELD_ERRORS:
+            packed = None
+
+        if packed is None or len(packed) + len(encoded) > MAX_LENGTHS[size]:
+            # The setters raise for the value that can't be written, or for
+            # the table's length, between the calls that check it
+            parent = self.start_table_with_offset_type(
+                fields._fields, OFFSET_TYPES[size]
+            )
+            self.__set_each(fields, iter(values), string)
+            self.end_table_with_offset_type(parent)
+            return
+
+        data = self.__data
+        data += packed
+        data += encoded
+
+    def write_array_table_with_offset_type(
+        self, fields: FixedFields, values: tuple[Any, ...]
+    ) -> None:
+        """Writes a nested table of the fields that ``fields`` describes and
+        the arrays after them, as ``write_array_table()`` does, for a table
+        of the offset type of the layout that ``fields`` was created with,
+        which may be another than its parent's: in place of
+        ``start_table_with_offset_type()``, the fields' setters and
+        ``end_table_with_offset_type()``. It writes the bytes that they
+        write, and raises what they raise: ``BuildError`` for an offset or
+        count that doesn't fit the table's offset type, or for a last array
+        that makes the table longer than it addresses, with that table's
+        length and offset type. The writer's offset type is its parent's
+        again when it returns, and the table's when it raises.
+
+        Raises ``TypeError`` if the layout of ``fields`` has a header.
+
+        Generated code calls it to write such a table of an offset type of
+        its own."""
+        size = fields._item_size(self.__size)
+        data = self.__data
+        parent, origin = self.__size, self.__origin_of()
+
+        # The table's offset type and origin, as
+        # start_table_with_offset_type() takes them, around the call that
+        # writes a table of the writer's offset type
+        self.__origin = table = len(data)
+        self.__use_offset_size(size)
+        self.write_array_table(fields, values)
+        if len(data) - table > self.__max_length:
+            raise self.__too_long(len(data))
+
+        self.__origin = origin
+        self.__use_offset_size(parent)
 
     def __set_each(
         self, fields: FixedFields, values: Iterator[Any], string: str

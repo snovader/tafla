@@ -751,15 +751,23 @@ fn table_write(writer: &mut CodeWriter, schema: &Schema, index: usize, described
     let changes_offsets = schema.changes_offsets(index);
 
     // A table whose fields its `FixedFields` describes whole is written
-    // whole, without the calls that start and end it
-    if described == definition.fields.len() && !changes_offsets {
-        let method = if is_array_table(schema, index) {
-            "writer.write_array_table"
-        } else {
-            "writer.write_table"
+    // whole, without the calls that start and end it. One of another offset
+    // type than a parent's is written by the call that takes its offset
+    // type from the layout of its `FixedFields`, and checks its length
+    // against it.
+    if described == definition.fields.len() {
+        let method = match (is_array_table(schema, index), changes_offsets) {
+            (true, false) => "writer.write_array_table",
+            (true, true) => "writer.write_array_table_with_offset_type",
+            (false, false) => "writer.write_table",
+            (false, true) => "writer.write_table_with_offset_type",
         };
         set_fixed_fields(writer, schema, definition, described, method, name);
     } else {
+        // The leading fields of a table of another offset type than a
+        // parent's are still packed in one call, between the calls that
+        // take and restore the offset type around its other fields'
+        // setters, which a table of its parent's offset type has too
         let fields = definition.fields.len();
         if changes_offsets {
             let offset_type = format!("\"{}\"", definition.offset_type().name());
@@ -1164,7 +1172,12 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
 }
 
 /// Random and sequential reads. Only a table shared between vectors with
-/// different bounds needs to inspect the parent's offsets.
+/// different bounds needs to inspect the parent's offsets. An item of
+/// another offset type than its vector's is read by a reader of its own
+/// bytes, which end where the item does, as the format bounds it, so each
+/// such item costs a view of its bytes and a reader. The runtime's calls
+/// that read every item of fixed size at once, `get_vector_fields()` and
+/// `iter_vector_fields()`, bound each item themselves, without either.
 fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
     let table = &definition.name;
     writer.open(format!("def __getitem__(self, index: int) -> {table}:"));
@@ -1757,15 +1770,14 @@ fn fixed_prefix(schema: &Schema, definition: &Definition) -> (usize, usize) {
 /// Whether the definition at `index` is a nested table whose fields after
 /// those of fixed size, which may be none, are all required arrays of
 /// numbers, at least one, so that `TableWriter.write_array_table()` writes it
-/// in one call. The runtime pads each array as it writes it, so their
-/// elements may be of any sizes in any order, unlike those of
-/// [`ArrayTail`](super::fixed::ArrayTail). An array of bools, whose values
-/// its setter converts by their truth, isn't one of numbers.
+/// in one call, or `write_array_table_with_offset_type()` when it has
+/// another offset type than a parent's. The runtime pads each array as it
+/// writes it, so their elements may be of any sizes in any order, unlike
+/// those of [`ArrayTail`](super::fixed::ArrayTail). An array of bools, whose
+/// values its setter converts by their truth, isn't one of numbers.
 fn is_array_table(schema: &Schema, index: usize) -> bool {
     let definition = schema.definition(index);
-    // A table of another offset type than a parent's is started and ended
-    // with its offset type, around the fields that its setters write
-    if !definition.is_table() || schema.changes_offsets(index) {
+    if !definition.is_table() {
         return false;
     }
 
@@ -1811,7 +1823,15 @@ fn fixed_count(
     match field.field_type {
         FieldType::Scalar(_) | FieldType::Struct(_) => Some(1),
         FieldType::Table(index) => {
-            // FixedFields packs nested offsets with the containing table's width.
+            // A FixedFields packs and unpacks a nested table's offsets with
+            // the width of the table that holds it, in one Struct, so a
+            // nested table of another offset type isn't described with its
+            // parent's fields. Describing it there would take a width for
+            // each nested table in both runtimes' packers and readers, and
+            // a check of its own length against its own offset type, for a
+            // call saved: its `write()` writes it in one call of its own,
+            // `write_table_with_offset_type()`, and its reader reads it in
+            // one, `get_fields()`.
             let table = schema.definition(index);
             if table.offset_type() != offsets {
                 return None;
@@ -2244,7 +2264,9 @@ impl<'a> Reads<'a> {
                     let flat = is_flat(schema, index);
                     // A nested table without leading fields of fixed size is
                     // read here, from its position, and any other by its
-                    // reader, which reads those in one call
+                    // reader, which reads those in one call. One of another
+                    // offset type is read by its own reader too, since this
+                    // one reads offsets of its own table's width alone.
                     if !flat
                         && definition.offset_type() == nested.offset_type()
                         && fixed_fields(schema, index) == 0
@@ -2949,6 +2971,10 @@ fn vector_item_values(writer: &mut CodeWriter, schema: &Schema, index: usize, va
             "for bytes that the item's getters can't read.".to_owned(),
         ],
     );
+    // An item of another offset type than its vector's is read through its
+    // own reader, which `__getitem__()` creates over the item's bytes: one
+    // item's read doesn't repay a call of the runtime's that would bound it
+    // and read its fields in one, as `get_vector_fields()` does for all
     if is_fixed(schema, index) && schema.item_bounds(index) == ItemBounds::InPlace {
         writer.open("if index < 0:");
         writer.line("index += self._length");
@@ -3722,7 +3748,12 @@ fn docstring(writer: &mut CodeWriter, docs: &[String]) {
 }
 
 /// A field has no end of its own. Its reader shares the parent's bytes,
-/// with a new layout only when its offsets have another width.
+/// with a new layout only when its offsets have another width: a
+/// `TableReader` reads slots of one width, which it takes when it's
+/// created, so that no getter chooses a width for each read. A nested table
+/// of another offset type so costs a reader of its own, which then reads
+/// its fields as any other does, its fixed fields in one call of
+/// `get_fields()`.
 fn nested_reader(parent: &Definition, nested: &Definition, reader: &str, offset: Expr) -> Expr {
     let source = if parent.offset_type() == nested.offset_type() {
         text(reader)

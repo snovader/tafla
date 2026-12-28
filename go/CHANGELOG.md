@@ -48,11 +48,20 @@ first commits, for code built from its source before the release.
     `TableBuilder` already wrote a nested builder of another offset type,
     from its bytes.
   - The code that tafla-gen generates reserves a nested table that ends in
-    numeric arrays whole, with one `ReserveTableBytes()`, only where the
-    table's offsets and its parent's are `uint32`. It writes a table of
-    another offset type, or one nested in a table of another, field by
-    field, with the same bytes. `CopyStructs()` isn't limited by the offset
-    type: an array of structs is copied whole in a table of any.
+    numeric arrays whole, with one `ReserveTableBytes()`, in a table of any
+    offset type, whichever its parent's is, with the bytes that the writer's
+    setters write. Its sizer starts and ends a table of another offset type
+    than its parent's with `StartTableWithOffsetType()` and `EndTable()`
+    around the table's `AddTableBytes()`, for the check of its length.
+    `CopyStructs()` isn't limited by the offset type either: an array of
+    structs is copied whole in a table of any.
+- `Uint16FieldOffset()` and `Uint8FieldOffset()` read the offset of a field
+  of a table whose offsets are uint16s or uint8s, as `Uint32FieldOffset()`
+  reads a uint32 one, with the positions and errors of
+  `TableReader.FieldOffset()` and `RootOffset()`. They inline, at 54 and 42
+  of the compiler's budget of 80, into the getters that tafla-gen generates
+  for such tables, which called `FieldOffset()` or `RootOffset()` before.
+  `check-inlining.sh` lists them.
 - Aligned vectors of tables, as
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
   describes them: each item starts at a multiple of an alignment from the

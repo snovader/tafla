@@ -59,11 +59,18 @@ The first release.
     the first too.
   - `setVector(_:)`, `setVector(_:count:)` and `setItemEnd(_:item:)` are
     unchanged, and write vectors without padding.
-- `TableWriter.writeArrayTable(fixed:arrays:)`, which writes a nested table
-  that ends in arrays in one reservation, stays for tables of `uint32`
-  offsets in a writer of `uint32` offsets: a table of another offset type,
-  or one that a table of another offset type holds, is written field by
-  field.
+- `ArrayTableWriter.storeArray(_:padding:offsetAt:offsets:)` and
+  `storeFloat16Array(_:padding:offsetAt:offsets:)` take the integer of the
+  table's offset type, `UInt8.self`, `UInt16.self` or `UInt32.self`, the
+  default, and store the array's offset and count as it, so that
+  `TableWriter.writeArrayTable(fixed:arrays:)` writes a nested table that
+  ends in arrays in one reservation whatever its offset type and its
+  parent's. The code that tafla-gen generates writes such tables of `uint8`
+  and `uint16` offsets so, which it wrote field by field. The sizer checks
+  the length of one whose offset type differs from its parent's between
+  `startTable(fields:offsetType:)` and `endTable(_:)`, as before. The bytes
+  and the errors are unchanged, and so are the calls for tables of `uint32`
+  offsets.
 - `TableSizer.addVector(count:tableSize:)` counts a whole vector of
   fixed-size tables, including each table's offsets.
 - `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size

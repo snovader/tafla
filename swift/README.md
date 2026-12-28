@@ -392,13 +392,30 @@ code uses it where the schema fixes the padding before each array: where no
 array has larger elements than the one before it, and only scalars, structs
 and tables of fixed size precede them. The `ArrayTableWriter` that it returns
 holds the bytes before the arrays as a `StructWriter`, `fixed`, for the
-table's offsets and those fields. `storeArray(_:padding:offsetAt:)` then
-stores each array where the one before it ends, with its padding, count and
-offset. The sizer adds such a table with `addStruct(size:)`: its length while
-its arrays are empty, and then the elements of each array. Such a table has
-`uint32` offsets and counts, so the generated code writes a table of another
-offset type, or one whose offset type differs from that of a table that
-holds it, field by field.
+table's offsets and those fields. `storeArray(_:padding:offsetAt:offsets:)`
+then stores each array where the one before it ends, with its padding, count
+and offset. The sizer adds such a table with `addStruct(size:)`: its length
+while its arrays are empty, and then the elements of each array.
+
+The offsets and counts are `uint32`s unless `offsets` names the integer of
+the table's own offset type, `UInt8.self` or `UInt16.self`, and the caller
+stores the offsets of the fields before the arrays as it. A table of its
+parent's offset type is no longer than its parent, whose length the sizer
+checks. For one of another offset type, the sizer adds the same lengths
+between `startTable(fields:offsetType:)`, which adds the table's offsets, and
+`endTable(_:)`, which checks its length against its own type:
+
+```swift
+let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+sizer.addStruct(size: 5)  // a uint32 and the array's count, after 2 offsets
+sizer.addStruct(size: keys.count)
+sizer.endTable(parent)
+
+var table = writer.writeArrayTable(fixed: 6, arrays: 1 + keys.count)
+table.fixed.store(UInt8(2), at: 0)
+table.fixed.store(base, at: 2)
+table.storeArray(keys, offsetAt: 1, offsets: UInt8.self)
+```
 
 Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
 collection of structs in one array. Counting the items can take a separate
@@ -623,8 +640,10 @@ The tests are:
   fixed-size tables. `ArrayTailsTests.swift` runs that of
   `Tests/array_tails.tafla`, whose nested tables end in arrays: with every
   combination of empty and short arrays, and at the length that the offset
-  type's limit rejects, and tables of other offset types, which are written
-  field by field. `LayoutsTests.swift` writes and reads pages of `uint8`
+  type's limit rejects, and tables of `uint8` and `uint16` offsets, in tables
+  of the same offset type and of others, up to the 255 and 65,535 bytes that
+  theirs or their message's addresses and a byte past them.
+  `LayoutsTests.swift` writes and reads pages of `uint8`
   offsets in batches of `uint16` offsets, whose vector is aligned, as the
   conformance suite's aligned pages, and of `uint8` offsets, whose vector
   isn't, up to each's limit and 16 deep, and a vector's item of another

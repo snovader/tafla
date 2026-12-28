@@ -11,10 +11,33 @@ message Trace {
     flagged: Flagged;
 }
 
-/// A table that ends in arrays of numbers and has an offset type of its own,
-/// after a name that shifts it
+/// Tables of offset types of their own, uint8 and uint16, in a message of
+/// uint32 offsets, after a name that shifts them: two that end in arrays of
+/// numbers, as a field each and the first in a vector too, and two of fixed
+/// fields and a string
 message Outline {
     name: string;
+    narrow: Narrow;
+    medium: Medium;
+    tag: Tag;
+    code: Code;
+    narrows: [Narrow];
+}
+
+/// The tables of uint8 offsets in a message of the same offset type, whose
+/// length limits them, and one that only it holds, which is written as a
+/// table of its parent's offset type
+message Small (offset_type: uint8) {
+    narrow: Narrow;
+    tag: Tag;
+    local: Local;
+}
+
+/// The tables of uint16 offsets in a message of the same offset type, and
+/// one of uint8 offsets, which is the narrower
+message Middle (offset_type: uint16) {
+    medium: Medium;
+    code: Code;
     narrow: Narrow;
 }
 
@@ -62,13 +85,38 @@ table Flagged {
     flags: [bool];
 }
 
-/// An offset type of its own, which the call that writes a table in one
-/// doesn't take: its fields are written one by one, between the calls that
-/// take and restore the offset type
+/// An offset type of its own, which the call that writes it in one takes
+/// from its layout, as it does for each table below, and checks its length
+/// against: up to 255 bytes, which its last array's single bytes can make
+/// it exactly
 table Narrow (offset_type: uint8) {
     base: uint16;
     values: [uint16];
     wide: [float64];
+    levels: [uint8];
+}
+
+/// Up to 65,535 bytes, and no fields before the arrays
+table Medium (offset_type: uint16) {
+    wide: [float64];
+    values: [uint8];
+}
+
+/// Fixed fields and a string, which the call that writes a table of those
+/// alone in one takes the offset type for
+table Tag (offset_type: uint8) {
+    id: uint16;
+    text: string;
+}
+
+table Code (offset_type: uint16) {
+    id: uint32;
+    text: string;
+}
+
+/// The offset type of the only message that holds it
+table Local (offset_type: uint8) {
+    values: [uint16];
 }
 
 struct Position {

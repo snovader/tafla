@@ -33,13 +33,48 @@ first commits, for code built from its source before the release.
   and writing variable-size tables in place when the parent's offset
   type matches, even if another parent uses a different type. A read
   inside a bounded item keeps its end through every nested table.
-  The one-call writers of array tables and of vectors of fixed-size
-  tables stay as they were for tables whose own and whose parents'
-  offsets are `uint32`, or in Python, for tables of their parents'
-  offset type. Rust's whole-table writes take
-  every offset type. Generated C++ keeps `TableVector<T>` for items that
+  Rust's whole-table writes take every offset type, and so do the
+  one-call writers of Go, C#, Swift, Python and Java, as the entries
+  below describe. Generated C++ keeps `TableVector<T>` for items that
   always have the vector's offset type, so regenerating an existing
   schema still works with the earlier runtime.
+- The Go target reserves a nested table that ends in numeric arrays in one
+  call at `uint8` and `uint16` offsets too, under a parent of any offset
+  type, with the sizer's check of its length against its own offset type.
+  It lays out the several strings that end a message without a header in
+  one `AppendTable()` at any offset type, and reads the offset of each
+  field of a table of narrow offsets with the runtime's
+  `Uint16FieldOffset()` or `Uint8FieldOffset()`, which inline, as
+  `Uint32FieldOffset()` does. The bytes are unchanged. The Go generated for
+  a table or message of `uint8` or `uint16` offsets needs the release of
+  the Go runtime with those two functions.
+- The C# target reserves a nested table that ends in numeric arrays whole
+  at every offset type: a table of `uint8` or `uint16` offsets, or one
+  nested in a table of another offset type, writes its arrays with the
+  overload of `TableWriter.WriteArray()` that takes the offset type, which
+  needs the runtime of this release. The bytes are unchanged.
+- The Swift target's writers of array tables take every offset type. They
+  store offsets and counts as wide as the table's own, and their sizer
+  checks the length of a table that a parent of another offset type holds
+  against its own, with the error of a table written field by field. They
+  need the `offsets` argument of `ArrayTableWriter`'s stores in this
+  release of the Swift runtime. The bytes are unchanged.
+- The Python target writes a nested table of another offset type than a
+  parent's in one call too, when it's a table that it writes in one call
+  with its parent's offset type: one of fixed fields, with or without a
+  string after them, with `TableWriter.write_table_with_offset_type()`, in
+  place of `start_table_with_offset_type()`, `set_fields()` and
+  `end_table_with_offset_type()`, and one that ends in arrays of numbers
+  with `write_array_table_with_offset_type()`, in place of those calls
+  around a setter for each field. Such a table's `FixedFields` has its
+  layout, which the call takes the offset type from, and describes its
+  arrays. The bytes are the same, and so is the `BuildError` of a table too
+  long for its offset type. The generated code needs the runtime of this
+  release. The code for a schema whose tables have their parents' offset
+  types is unchanged. A table with other fields is still started and ended
+  with its offset type, and a nested table of fixed fields isn't described
+  with the fields of a parent of another offset type, whose `FixedFields`
+  packs offsets of one width: it's written by its own call.
 - A vector field of tables takes `(aligned)`, as `pages: [Page] (aligned)`.
   Its items are then padded so that each starts at a multiple of the item
   table's alignment from the start of the table that holds the vector, as
@@ -313,6 +348,17 @@ first commits, for code built from its source before the release.
 - Building `tafla-gen` from source now requires Rust 1.101 or later, up
   from 1.88. This includes `cargo install` and builds from the PyPI source
   distribution. The prebuilt wheels still run without Rust.
+- Generated Java writes a vector of fixed-size tables in one call, with
+  `TableWriter.setFixedVector()`, whatever the offset types of the table
+  that holds it, of its items and of the tables nested in them are: the
+  item's `writeItems()` writes each end in the offset type of the vector's
+  table, and `write()` each offset in the table's own. It used to write
+  such a vector field by field unless all of them had `uint32` offsets. The
+  bytes are the same, and so is the code of a schema whose tables all have
+  `uint32` offsets. An item of more than 222 fields, which only a table of
+  narrower offsets holds within 1,024 bytes, is written field by field, so
+  that `HotSpot` compiles its `write()`, and so is an item that vectors in
+  tables of two offset types hold.
 - The Rust target writes the fields of fixed size of a whole table and of a
   whole message with one function, rather than with a loop in each. The
   generated code is unchanged.
@@ -364,9 +410,9 @@ first commits, for code built from its source before the release.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays
-  follow its fixed fields, the schema determines their padding and the
-  table and all its parents use 32-bit offsets. Each array keeps its
-  own count. Regenerated code uses the new `Tafla` runtime helpers.
+  follow its fixed fields and the schema determines their padding. Each
+  array keeps its own count. Regenerated code uses the new `Tafla` runtime
+  helpers.
 - The TypeScript and JavaScript that tafla-gen generates mark the call that
   freezes an enum's object as removable, with a `/* @__PURE__ */`
   annotation, so that a consumer's bundle leaves out the enums that it

@@ -149,6 +149,11 @@ var messages = []message{
 
 	// Two required strings after a fixed prefix, from tests/string_fields.tafla
 	unversioned[stringfields.Label, stringfields.LabelFields]("string_fields.Label", tafla.Uint32, false, stringfields.NewLabel),
+	// The same after offsets and counts of a byte, and of two
+	unversioned[stringfields.ShortLabel, stringfields.ShortLabelFields](
+		"string_fields.ShortLabel", tafla.Uint8, false, stringfields.NewShortLabel),
+	unversioned[stringfields.Caption, stringfields.CaptionFields](
+		"string_fields.Caption", tafla.Uint16, false, stringfields.NewCaption),
 
 	// Nested tables that end in arrays of numbers, from tests/array_tails.tafla
 	unversioned[arraytails.Trace, arraytails.TraceFields]("array_tails.Trace", tafla.Uint32, false, arraytails.NewTrace),
@@ -156,6 +161,9 @@ var messages = []message{
 	// Tables of narrow offsets that end in arrays, and a wider one nested in
 	// them, from tests/narrow_tails.tafla
 	unversioned[narrowtails.Ledger, narrowtails.LedgerFields]("narrow_tails.Ledger", tafla.Uint16, false, narrowtails.NewLedger),
+	unversioned[narrowtails.Archive, narrowtails.ArchiveFields]("narrow_tails.Archive", tafla.Uint32, false, narrowtails.NewArchive),
+	unversioned[narrowtails.Shelf, narrowtails.ShelfFields]("narrow_tails.Shelf", tafla.Uint8, false, narrowtails.NewShelf),
+	unversioned[narrowtails.Roll, narrowtails.RollFields]("narrow_tails.Roll", tafla.Uint16, false, narrowtails.NewRoll),
 }
 
 // structs are every struct of the example schemas and of the Go tests' own,

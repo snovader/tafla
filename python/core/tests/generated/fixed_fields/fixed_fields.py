@@ -715,9 +715,9 @@ class Range:
         """Writes a ``Range`` where its parent's writer is, after the
         field or vector that holds it
         """
-        parent = writer.start_table_with_offset_type(2, "uint32")
-        writer.set_fields(Range._FIXED_FIELDS, (fields["start"], fields["end"]))
-        writer.end_table_with_offset_type(parent)
+        writer.write_table_with_offset_type(
+            Range._FIXED_FIELDS, (fields["start"], fields["end"])
+        )
 
     def start(self) -> int:
         return self._reader.get_uint32(self._reader.field_offset(self._position, 0))

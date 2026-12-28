@@ -70,7 +70,10 @@
 //! whose padding the schema fixes, an [`ArrayTail`], is reserved whole too,
 //! and its arrays stored one after another: through the writer, each array
 //! took a call that padded it, checked its room and switched on the offset
-//! type. Other tables go through the sizer and the writer field by field.
+//! type. Such a table has any offset type: the offsets and counts stored are
+//! as wide as its own, and the sizer checks its length against that type
+//! where a parent has another. Other tables go through the sizer and the
+//! writer field by field.
 
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::inlining::{in_vector_items, inlined_tables, with_nested_tables};
@@ -809,9 +812,10 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        let tail = array_tail(self.schema, &self.fixed, index);
+        let tail = array_tail(&self.fixed, self.schema, definition);
         if let Some(tail) = &tail {
-            add_array_table(writer, definition, tail);
+            let checked = self.schema.changes_offsets(index);
+            add_array_table(writer, definition, tail, checked);
         } else {
             writer.line(format!(
                 "let parent = sizer.startTable(fields: {count}{offsets})"
@@ -1307,32 +1311,56 @@ fn store_fixed(writer: &mut CodeWriter, field: &Field, bytes: &str, at: &str) {
     });
 }
 
-/// The fields of the nested table at `index` that its writer reserves whole:
-/// any fields of fixed size, and then only arrays of numbers. The runtime's
-/// `ArrayTableWriter` stores uint32 offsets and counts in its parent's bytes,
-/// so a table of another offset type, or one that changes its parent's, goes
-/// through the sizer and the writer.
-fn array_tail(schema: &Schema, fixed: &FixedSizes, index: usize) -> Option<ArrayTail> {
-    if schema.changes_offsets(index) {
-        return None;
-    }
-
+/// The fields of the nested table `definition` that its writer reserves
+/// whole: any fields of fixed size, and then only arrays of numbers. The
+/// table has any offset type, its parent's or another: the offsets and counts
+/// that the generated code and the runtime's `ArrayTableWriter` store are as
+/// wide as its own.
+///
+/// A table whose fields before its arrays end past what its offset type
+/// addresses goes through the sizer and the writer, since their offsets
+/// aren't values of its type to store. It's too long whatever its arrays
+/// hold, which the sizer fails for, so that no writer of it would run.
+fn array_tail(fixed: &FixedSizes, schema: &Schema, definition: &Definition) -> Option<ArrayTail> {
     fixed
-        .array_tail(schema, schema.definition(index), MAX_LAID_OUT)
-        .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
+        .array_tail(schema, definition, MAX_LAID_OUT)
+        .filter(|tail| tail.prefix().fits(MAX_LAID_OUT))
 }
 
 /// The calls that add a nested table of fixed fields and then arrays to its
 /// parent's sizer: its length while its arrays are empty, and then each
-/// array's elements. The sizer adds them up without overflowing, and fails
-/// for a table too long for its offsets as for any other field.
-fn add_array_table(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
-    writer.line(format!("sizer.addStruct(size: {})", tail.length()));
+/// array's elements. The sizer adds them up without overflowing.
+///
+/// A table of its parent's offset type is no longer than its parent, whose
+/// length the sizer checks. One that some parent holds in another offset type
+/// is `checked` against its own: the sizer starts and ends it as it does a
+/// table added field by field, with the same error for one too long, around
+/// its offsets, which the start adds, and the rest of its length.
+fn add_array_table(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    tail: &ArrayTail,
+    checked: bool,
+) {
+    let mut empty = tail.length();
+    if checked {
+        let fields = definition.fields.len();
+        writer.line(format!(
+            "let parent = sizer.startTable(fields: {fields}, offsetType: .{})",
+            definition.offset_type().name()
+        ));
+        empty -= tail.prefix().slot(fields);
+    }
+
+    writer.line(format!("sizer.addStruct(size: {empty})"));
     for array in tail.arrays() {
         writer.line(format!(
             "sizer.addStruct(size: {})",
             elements_size(definition, array)
         ));
+    }
+    if checked {
+        writer.line("sizer.endTable(parent)");
     }
 }
 
@@ -1371,6 +1399,10 @@ fn write_array_table(writer: &mut CodeWriter, definition: &Definition, tail: &Ar
             arguments.push(text(format!("padding: {}", array.padding())));
         }
         arguments.push(text(format!("offsetAt: {}", prefix.slot(array.field()))));
+        // The runtime's default is the default offset type's integer
+        if definition.offset_type() != OffsetType::Uint32 {
+            arguments.push(text(format!("offsets: UInt{}.self", prefix.width() * 8)));
+        }
 
         let method = match field.field_type {
             FieldType::Array(Scalar::Float16) => "table.storeFloat16Array",
@@ -1400,21 +1432,17 @@ fn elements_size(definition: &Definition, array: &TailArray) -> String {
 fn written_at_offsets(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
     let items = (0..schema.definitions.len())
         .filter(|&index| schema.is_item(index) && fixed.table(index).is_some());
-    let before_arrays = schema
-        .definitions
-        .iter()
-        .enumerate()
-        .flat_map(|(index, definition)| {
-            let tail = array_tail(schema, fixed, index);
-            let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
+    let before_arrays = schema.definitions.iter().flat_map(|definition| {
+        let tail = array_tail(fixed, schema, definition);
+        let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
 
-            definition.fields[..fields]
-                .iter()
-                .filter_map(|field| match field.field_type {
-                    FieldType::Table(index) | FieldType::Struct(index) => Some(index),
-                    _ => None,
-                })
-        });
+        definition.fields[..fields]
+            .iter()
+            .filter_map(|field| match field.field_type {
+                FieldType::Table(index) | FieldType::Struct(index) => Some(index),
+                _ => None,
+            })
+    });
 
     with_nested_tables(schema, items.chain(before_arrays))
 }

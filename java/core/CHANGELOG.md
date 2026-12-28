@@ -52,11 +52,13 @@ repository's first commits, for code built from its source before the release.
     into the parent, in its own offset type, as they write one of the
     parent's. It used to be written to bytes of its own, which were copied.
     A builder whose layout has a header is still copied.
-  - The code that tafla-gen generates still writes a vector of tables of
-    fixed size together, with `TableWriter.setFixedVector()` and
-    `TableSizer.addFixedVector()`, only where the vector's table, its items
-    and the tables nested in them all have `uint32` offsets. It writes any
-    other vector item by item, field by field.
+  - `TableWriter.setFixedVector()` and `TableSizer.addFixedVector()` write
+    and count a vector's count and ends in the offset type of the table
+    that holds it, as `setVector()` and `addVector()` do, so the code that
+    tafla-gen generates writes a vector of tables of fixed size together
+    whatever the offset types of that table, of the items and of the tables
+    nested in them are. A `TableWriter.VectorWrite` writes the ends in that
+    table's offset type.
 - Vectors of tables whose items are padded to an alignment, so that each
   item starts at a multiple of it from the start of the table that holds the
   vector, and the arrays of every item lie aligned in the table's bytes, as

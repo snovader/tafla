@@ -774,12 +774,10 @@ class NarrowItem:
         """Writes a ``NarrowItem`` where its parent's writer is, after the
         field or vector that holds it
         """
-        parent = writer.start_table_with_offset_type(2, "uint8")
-        writer.set_fields(
+        writer.write_table_with_offset_type(
             NarrowItem._FIXED_FIELDS,
             (fields["value"], fields["pair"]["first"], fields["pair"]["second"]),
         )
-        writer.end_table_with_offset_type(parent)
 
     def value(self) -> float:
         return self._reader.get_float32(self._reader.field_offset(self._position, 0))

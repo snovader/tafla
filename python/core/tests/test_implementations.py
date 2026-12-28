@@ -29,7 +29,9 @@ document, which holds every call that generated code makes:
   call, after the constructor, ``start_table()`` or
   ``start_table_with_offset_type()``, as its docstring says, and it and
   ``write_table()`` take the ``FixedFields`` of the table that they write,
-  of its number of fields. ``bytes()`` and ``memoryview()`` follow the end
+  of its number of fields, as ``write_table_with_offset_type()`` and
+  ``write_array_table_with_offset_type()`` do, created with the table's
+  layout, which has no header. ``bytes()`` and ``memoryview()`` follow the end
   of every table that ``start_table_with_offset_type()`` started, whose
   offset type the writer has until then.
 
@@ -1455,6 +1457,16 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
             sampled_from(["set_fields", "write_table"]),
             tuples(values_of(description), FIELD_STRINGS),
         ),
+        # A table of an offset type of its own, written whole, of any
+        # offset type, and one without a layout, of the table's own
+        tuples(
+            just("write_table_with_offset_type"),
+            tuples(
+                values_of(description),
+                FIELD_STRINGS,
+                sampled_from([None, *OFFSET_TYPES]),
+            ),
+        ),
         tuples(
             just("set_vector_tables"),
             tuples(
@@ -1557,6 +1569,10 @@ def write(
         values, string = args
         fields = fixed_fields_of(implementation, description)
         return getattr(writer, method)(fields, values, string)
+    if method == "write_table_with_offset_type":
+        values, string, table_offset_type = args
+        fields = item_fields_of(implementation, description, table_offset_type)
+        return writer.write_table_with_offset_type(fields, values, string)
     if method == "set_vector_tables":
         index, items, misreported, item_offset_type = args
         fields = item_fields_of(implementation, description, item_offset_type)

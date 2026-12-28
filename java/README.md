@@ -47,4 +47,6 @@ rewrite them with the generator rather than by hand. So is the package
 `FixedVectorsTest` writes, and `io.github.snovader.tafla.test.item_limit`,
 from `rust/gen/tests/java_item_limit.tafla`, whose items of 1,024 and 1,025
 bytes, on either side of the longest that's written at once, `ItemLimitTest`
-writes.
+writes, and `io.github.snovader.tafla.test.narrow_vectors`, from
+`rust/gen/tests/java_narrow_vectors.tafla`, whose vectors of tables of fixed
+size, with ends and offsets of each offset type, `NarrowVectorsTest` writes.

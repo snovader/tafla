@@ -350,13 +350,18 @@ values and leave the header and the other offsets alone.
 
 A nested table whose fixed fields are followed only by required numeric
 arrays of non-increasing element size has padding that its schema fixes.
-When the table and all its parents use 32-bit offsets, generated code adds
-its fixed bytes and each array's elements with `AddTableBytes()`, then
-reserves the whole table with `ReserveTableBytes()`. The static
-`WriteArray()` writes each array's padding, four-byte offset and count,
-and elements. It returns the position after the elements and throws an
-`ArgumentOutOfRangeException` for an array that the table's bytes don't
-hold. Other offset types keep the field-by-field array writes.
+Generated code adds its fixed bytes and each array's elements with
+`AddTableBytes()`, then reserves the whole table with
+`ReserveTableBytes()`. The static `WriteArray()` writes each array's
+padding, four-byte offset and count, and elements. It returns the position
+after the elements and throws an `ArgumentOutOfRangeException` for an array
+that the table's bytes don't hold. Its overload that takes an `OffsetType`
+writes the offset and the count of a table of `uint8` or `uint16` offsets,
+one or two bytes each, and doesn't check the table's length against the
+offset type. The sizer does: the parent's, where it has the table's offset
+type, and otherwise a sizer of the table's own, in the table's headerless
+layout, which takes the same `AddTableBytes()` calls after its offsets,
+and whose `GetByteLength()` the parent's sizer adds.
 
 A message of fixed-size fields followed by a string is written whole,
 without a sizer and a writer. Once `TableSizer.Utf8Length()` has counted

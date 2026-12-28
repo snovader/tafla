@@ -79,14 +79,18 @@ enum Kind: uint16 {
     peak = 1;
 }
 
-// Tables that end in arrays as `Summary` and `Series` do, which the generated
-// code doesn't reserve whole: a table reserved whole stores `uint32` offsets
-// and counts, so one with another offset type, or whose offset type differs
-// from that of a table that holds it, is written field by field.
+// Tables that end in arrays as `Summary` and `Series` do, with offset types
+// of their own, which the generated code reserves whole too: it stores their
+// offsets and counts as wide as their own offset type. The sizer checks the
+// length of a table whose offset type differs from that of a table that holds
+// it, `Levels`, `Wide` and `Runs`, against its own, and that of `Spans` and
+// `Codes` with their parent's, which has the same.
 message Narrow (offset_type: uint16) {
     levels: Levels;
     items: [Levels];
     wide: Wide;
+    spans: Spans;
+    rows: [Spans];
 }
 
 // `uint8` offsets and counts, in a table of `uint16` offsets
@@ -101,4 +105,47 @@ table Wide {
     base: uint32;
     keys: [uint32];
     bytes: [uint8];
+}
+
+// `uint16` offsets and counts, as those of the table that holds it. A struct
+// and a table of fixed size and `uint8` offsets lie before its arrays, the
+// first of which is padded by 6 bytes.
+table Spans (offset_type: uint16) {
+    origin: Position;
+    corner: Corner;
+    samples: [float64];
+    float16: [float16];
+    codes: [uint8];
+}
+
+table Corner (offset_type: uint8) {
+    float16: float16;
+    z: uint8;
+}
+
+// `uint8` offsets throughout, and a count and ends of one byte each
+message Small (offset_type: uint8) {
+    codes: Codes;
+    items: [Codes];
+}
+
+// `uint8` offsets and counts, as those of the table that holds it, whose
+// first array is padded by a byte
+table Codes (offset_type: uint8) {
+    enabled: bool;
+    pairs: [uint16];
+    bytes: [int8];
+}
+
+// `uint16` offsets and counts in a table of `uint32` offsets, the default,
+// without fields before its arrays
+message Wider {
+    runs: Runs;
+    rows: [Runs];
+}
+
+table Runs (offset_type: uint16) {
+    totals: [int64];
+    counts: [uint32];
+    levels: [int8];
 }

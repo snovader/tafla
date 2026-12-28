@@ -6,6 +6,11 @@ import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 import io.github.snovader.tafla.TableWriter;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+import java.util.List;
+
 public final class Reading {
     /**
      * The alignment that a parent pads a {@code Reading} to: the largest
@@ -15,6 +20,13 @@ public final class Reading {
 
     /** The offset type of every {@code Reading}, which differs from that of a table that holds it */
     static final OffsetType OFFSET_TYPE = OffsetType.UINT8;
+
+    /** The byte length of every {@code Reading}, whose fields' sizes the schema fixes */
+    static final int SIZE = 26;
+
+    // In a vector's items, fields lie at fixed offsets, so they're written in place, little-endian
+    private static final VarHandle INT16 =
+        MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final TableReader reader;
     private final int position;
@@ -46,6 +58,36 @@ public final class Reading {
         writer.setTable(1, Range.ALIGNMENT);
         Range.write(writer, fields.range());
         writer.endTableWithOffsetType(parent);
+    }
+
+    /**
+     * Writes a {@code Reading} at {@code offset} in {@code bytes}, which must hold it: its
+     * offsets and its fields, at the positions that the schema fixes
+     */
+    static void write(Fields fields, byte[] bytes, int offset) {
+        bytes[offset] = (byte) 2;
+        bytes[offset + 1] = (byte) 10;
+        fields.origin().write(bytes, offset + 2);
+        Range.write(fields.range(), bytes, offset + 10);
+    }
+
+    /**
+     * Writes the items of a vector of {@code Reading}s and their ends into {@code bytes}, where its
+     * parent's writer reserved them after the vector's count at {@code vector}
+     *
+     * @return where the last item ends in {@code bytes}
+     */
+    static int writeItems(List<Fields> items, byte[] bytes, int vector) {
+        var slot = vector;
+        var end = (items.size() + 1) * 2;
+        for (var item : items) {
+            write(item, bytes, vector + end);
+            end += SIZE;
+            slot += 2;
+            INT16.set(bytes, slot, (short) end);
+        }
+
+        return vector + end;
     }
 
     public Vec2 origin() {

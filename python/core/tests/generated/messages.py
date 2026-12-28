@@ -143,7 +143,12 @@ _ARRAY_TABLES: Kinds = {
         "base": "uint16",
         "values": "uint16",
         "wide": "float64",
+        "levels": "uint8",
     },
+    array_tables.MediumFields: {"wide": "float64", "values": "uint8"},
+    array_tables.TagFields: {"id": "uint16"},
+    array_tables.CodeFields: {"id": "uint32"},
+    array_tables.LocalFields: {"values": "uint16"},
 }
 
 # The Fields of each message of layouts.tafla, which are all of the same types
@@ -165,6 +170,10 @@ REFLECTION = Reflection(
     offset_types={
         fixed_fields.ReadingFields: "uint8",
         array_tables.NarrowFields: "uint8",
+        array_tables.MediumFields: "uint16",
+        array_tables.TagFields: "uint8",
+        array_tables.CodeFields: "uint16",
+        array_tables.LocalFields: "uint8",
     },
 )
 
@@ -255,8 +264,11 @@ MESSAGES: list[Message] = [
     Message(fixed_fields.Series, "uint16"),
     # Nested tables that end in arrays, from tests/array_tables.tafla
     Message(array_tables.Trace),
-    # One of an offset type of its own, which is written field by field
+    # Tables of offset types of their own, each written in one call that
+    # takes it, in messages of another offset type and of their own
     Message(array_tables.Outline),
+    Message(array_tables.Small, "uint8"),
+    Message(array_tables.Middle, "uint16"),
 ]
 """Every message of the example schemas but presence's, and the tests' own"""
 

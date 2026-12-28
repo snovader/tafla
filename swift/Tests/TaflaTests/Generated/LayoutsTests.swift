@@ -101,7 +101,7 @@ extension PageFields: AlignedVectorFields {
 }
 
 /// Whether both errors are of a table too long for the same offset type
-private func tooLongForTheSameOffsetType(_ written: BuildError, _ built: BuildError) -> Bool {
+func tooLongForTheSameOffsetType(_ written: BuildError, _ built: BuildError) -> Bool {
     guard case .tooLong(_, _, let writtenType) = written, case .tooLong(_, _, let builtType) = built else {
         return false
     }

@@ -102,6 +102,99 @@ fn nested_array_positions_require_constant_padding() {
     }
 }
 
+/// A table that ends in arrays is reserved whole in every offset type, under
+/// parents of any. A table of `uint8` or `uint16` offsets names its offset
+/// type to `WriteArray()`, and one whose parent has another offset type
+/// checks its length with a sizer of its own. A table of `uint32` offsets
+/// under parents of the same is written as it was.
+#[test]
+fn nested_array_positions_take_every_offset_type() {
+    let narrow = |offsets: &str| format!("WriteArray(bytes, global::Tafla.OffsetType.{offsets}, ");
+    for (table, parent, offset_type, own_sizer) in [
+        ("", "", None, false),
+        ("", "(offset_type: uint16)", None, true),
+        (
+            "(offset_type: uint16)",
+            "(offset_type: uint16)",
+            Some("UInt16"),
+            false,
+        ),
+        ("(offset_type: uint16)", "", Some("UInt16"), true),
+        (
+            "(offset_type: uint8)",
+            "(offset_type: uint8)",
+            Some("UInt8"),
+            false,
+        ),
+        (
+            "(offset_type: uint8)",
+            "(offset_type: uint16)",
+            Some("UInt8"),
+            true,
+        ),
+    ] {
+        let source = format!(
+            "table Data {table} {{ id: uint8; values: [uint16]; }}
+             message Root {parent} {{ data: Data; items: [Data]; }}"
+        );
+        let files = compile("arrays.tafla", &source, Target::CSharp, &Options::default()).unwrap();
+        let code = &files[0].contents;
+
+        assert!(
+            code.contains("writer.ReserveTableBytes((int)MaxByteLength())"),
+            "{source}"
+        );
+        assert!(!code.contains("StartTable(2"), "{source}");
+        for offsets in ["UInt8", "UInt16"] {
+            assert_eq!(
+                code.contains(&narrow(offsets)),
+                offset_type == Some(offsets),
+                "{source}"
+            );
+        }
+        assert_eq!(
+            code.contains("TableWriter.WriteArray(bytes, 4, "),
+            offset_type.is_none(),
+            "{source}"
+        );
+        assert_eq!(
+            code.contains("parent.AddTableBytes(1, sizer.GetByteLength());"),
+            own_sizer,
+            "{source}"
+        );
+    }
+}
+
+/// A table whose fixed fields and counts alone are longer than its offset
+/// type addresses can't be written, and its positions wouldn't fit the
+/// offsets that the generated code writes as constants, so its fields are
+/// added and written one by one, and the sizer rejects it.
+#[test]
+fn nested_arrays_past_their_offset_type_are_written_field_by_field() {
+    // Twelve offsets, seven blocks of 32 bytes, two uint64s, the two last
+    // fields and the count: 255 bytes with a uint8 and a uint8, and 256
+    // with a uint16 and a uint8
+    for (z, positioned) in [("uint8", true), ("uint16", false)] {
+        let blocks = (0..7)
+            .map(|index| format!("b{index}: Block;"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let source = format!(
+            "struct Block {{ a: uint64; b: uint64; c: uint64; d: uint64; }}
+             table Data (offset_type: uint8) {{
+                 {blocks} x: uint64; y: uint64; z: {z}; w: uint8; values: [uint8];
+             }}
+             message Root {{ data: Data; }}"
+        );
+        let files = compile("arrays.tafla", &source, Target::CSharp, &Options::default()).unwrap();
+        assert_eq!(
+            files[0].contents.contains("TableWriter.WriteArray("),
+            positioned,
+            "{source}"
+        );
+    }
+}
+
 /// An aligned vector is sized with `AddTable()` before each item and written
 /// with the runtime's aligned calls, which take the vector's count and its
 /// alignment, the largest element size of its items' arrays, so that the

@@ -1047,7 +1047,7 @@ func (NarrowItemList) layout() tafla.TableLayout {
 // read if its own bytes are corrupt.
 func (t NarrowItemList) Items() (NarrowItemVector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return NarrowItemVector{}, err
 	}
@@ -1204,7 +1204,7 @@ type NarrowItem struct {
 // Value fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t NarrowItem) Value() (float32, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	position, err := reader.FieldOffset(t.position, 0)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return 0, err
 	}
@@ -1213,8 +1213,7 @@ func (t NarrowItem) Value() (float32, error) {
 
 // Pair fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t NarrowItem) Pair() (NarrowPair, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	position, err := reader.FieldOffset(t.position, 1)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position+1)
 	if err != nil {
 		return NarrowPair{}, err
 	}
@@ -1348,7 +1347,7 @@ type NarrowPair struct {
 // First fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t NarrowPair) First() (float32, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	position, err := reader.FieldOffset(t.position, 0)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return 0, err
 	}
@@ -1358,7 +1357,7 @@ func (t NarrowPair) First() (float32, error) {
 // Second fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t NarrowPair) Second() (float32, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	position, err := reader.FieldOffset(t.position, 1)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position+1)
 	if err != nil {
 		return 0, err
 	}
