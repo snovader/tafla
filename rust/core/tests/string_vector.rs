@@ -8,6 +8,8 @@
 
 mod common;
 
+use std::assert_matches;
+
 use common::at_byte_offset;
 use proptest::{
     char,
@@ -269,13 +271,10 @@ fn test_rejects_an_impossible_count_passed_before_anything_allocates_for_it() {
 
     for count in [1, 0xffff_ffff, usize::MAX] {
         let item = reader.get_str_vector_item(0, count, 0);
-        assert!(
-            matches!(item, Some(Err(DecodeError::OutOfRange { .. }))),
-            "{count}: {item:?}"
-        );
+        assert_matches!(item, Some(Err(DecodeError::OutOfRange { .. })), "{count}");
     }
     let item = reader.get_str_vector_item(usize::MAX, usize::MAX, usize::MAX - 1);
-    assert!(matches!(item, Some(Err(DecodeError::OutOfRange { .. }))));
+    assert_matches!(item, Some(Err(DecodeError::OutOfRange { .. })));
 }
 
 #[test]
@@ -334,11 +333,9 @@ fn test_fails_for_strings_longer_or_more_than_those_sized() {
         let mut writer = sizer.writer().unwrap();
         writer.set_str_vector(0, written);
 
-        assert!(
-            matches!(
-                writer.into_bytes(),
-                Err(BuildError::NotAsSized { length: 18, .. })
-            ),
+        assert_matches!(
+            writer.into_bytes(),
+            Err(BuildError::NotAsSized { length: 18, .. }),
             "{written:?}"
         );
     }

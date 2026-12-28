@@ -15,6 +15,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::mem::discriminant;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -663,14 +664,14 @@ fn test_counts_lengths_past_any_usize_without_overflowing() {
         sizer.end_table(parent);
     }
 
-    assert!(matches!(
+    assert_matches!(
         sizer.writer(),
         Err(BuildError::TooLong {
             index: 2,
             offset_type: OffsetType::Uint32,
             ..
         })
-    ));
+    );
 }
 
 #[test]
@@ -701,7 +702,7 @@ fn test_table_bytes_fail_past_what_their_offsets_address_naming_the_last_field()
 
     // A table of no fields fails naming field 0, as the sizer does
     let error = TableWriter::table_bytes(0, TableLayout::DEFAULT, u64::MAX).unwrap_err();
-    assert!(matches!(error, BuildError::TooLong { index: 0, .. }));
+    assert_matches!(error, BuildError::TooLong { index: 0, .. });
 }
 
 #[test]
@@ -916,7 +917,7 @@ fn compare_fixed_vector<const N: usize>(offset: OffsetType, count: usize) {
     // Two header slots, three fields, the count, two scalars, and the items.
     let length = 6 * offset.size() + 3 + count * (offset.size() + N);
     if length > offset.max_value() as usize {
-        assert!(matches!(sizer.writer(), Err(BuildError::TooLong { .. })));
+        assert_matches!(sizer.writer(), Err(BuildError::TooLong { .. }));
         return;
     }
     assert_eq!(sizer.byte_length().unwrap(), length);
@@ -1025,7 +1026,7 @@ fn fixed_vectors_reject_mismatched_sizes_and_bad_indices() {
         writer.set_fixed_vector(index, &[42_u32, 77][..n], |x| x.to_le_bytes());
         let result = writer.into_bytes();
         if index == 0 {
-            assert!(matches!(result, Err(BuildError::NotAsSized { .. })));
+            assert_matches!(result, Err(BuildError::NotAsSized { .. }));
         } else {
             assert_eq!(result, Err(BuildError::TooManyFields { fields: 1 }));
         }
@@ -1040,10 +1041,7 @@ fn a_fixed_vector_rejects_an_end_region_that_would_wrap() {
     sizer.add_vector(0);
     let mut writer = sizer.writer().unwrap();
     writer.set_fixed_vector(0, &items, |()| []);
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1061,10 +1059,7 @@ fn a_panicking_conversion_cannot_publish_partial_fixed_vector_items() {
     }));
 
     assert!(conversion.is_err());
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1129,10 +1124,7 @@ fn rejects_a_struct_array_whose_byte_length_would_wrap() {
     sizer.add_struct_array(0, 4, Alignment::Four);
     let mut writer = sizer.writer().unwrap();
     writer.set_structs(0, &items, |()| [0; 4], Alignment::Four);
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1154,10 +1146,7 @@ fn a_panicking_conversion_cannot_publish_partial_structs() {
     }));
 
     assert!(conversion.is_err());
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]

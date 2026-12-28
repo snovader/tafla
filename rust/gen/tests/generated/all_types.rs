@@ -8,6 +8,7 @@
 #[path = "../golden/all_types/rust/all_types.rs"]
 mod generated;
 
+use std::assert_matches;
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Range;
@@ -1679,10 +1680,10 @@ fn a_tag_of_invalid_utf8_fails_alone() {
     let string_vectors = StringVectors::new(&bytes);
     let tags = string_vectors.tags().unwrap();
     assert_eq!(tags.get(0), Some(Ok("ok")));
-    assert!(matches!(
+    assert_matches!(
         tags.get(1),
         Some(Err(DecodeError::InvalidUtf8 { position, .. })) if position == bad
-    ));
+    );
     assert_eq!(tags.get(2), Some(Ok("fine")));
     assert_eq!(tags.to_vec(), Err(tags.get(1).unwrap().unwrap_err()));
 
