@@ -11,13 +11,9 @@
 //! AND of the three is nonzero where a pair makes one. Only the continuation
 //! bytes that the third and fourth bytes of a character must be lie beyond a
 //! pair, and they're compared on their own.
-// The vector operations are functions of a trait, so that one check serves
-// both instruction sets, as memchr does: on stable Rust, `#[target_feature]`
-// can't be combined with `#[inline(always)]`, and the intrinsics are unsafe
-// to call outside a function with the feature, even NEON, which every
-// aarch64 target that Rust supports with `std` has. The operations are
-// inlined into the functions below that enable the feature, or don't need
-// to.
+// The two instruction sets share one validator through the Block trait.
+// Each operation declares the feature its intrinsics need and inlines into
+// the validator after the target or the runtime check guarantees it.
 #![allow(clippy::inline_always)]
 
 use core::str::Utf8Error;
@@ -361,63 +357,75 @@ mod neon {
 
     impl Block for uint8x16_t {
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn load(bytes: &[u8; 16]) -> Self {
             unsafe { vld1q_u8(bytes.as_ptr()) }
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn splat(byte: u8) -> Self {
-            unsafe { vdupq_n_u8(byte) }
+            vdupq_n_u8(byte)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn after<const START: i32>(self, previous: Self) -> Self {
-            unsafe { vextq_u8::<START>(previous, self) }
+            vextq_u8::<START>(previous, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn shift_right_4(self) -> Self {
-            unsafe { vshrq_n_u8::<4>(self) }
+            vshrq_n_u8::<4>(self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn lookup(self, table: &[u8; 16]) -> Self {
-            unsafe { vqtbl1q_u8(Self::load(table), self) }
+            vqtbl1q_u8(unsafe { Self::load(table) }, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn shuffle(self, indices: Self) -> Self {
-            unsafe { vqtbl1q_u8(self, indices) }
+            vqtbl1q_u8(self, indices)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn and(self, other: Self) -> Self {
-            unsafe { vandq_u8(self, other) }
+            vandq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn or(self, other: Self) -> Self {
-            unsafe { vorrq_u8(self, other) }
+            vorrq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn xor(self, other: Self) -> Self {
-            unsafe { veorq_u8(self, other) }
+            veorq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn saturating_sub(self, other: Self) -> Self {
-            unsafe { vqsubq_u8(self, other) }
+            vqsubq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn is_ascii(self) -> bool {
-            unsafe { vmaxvq_u8(self) < 0x80 }
+            vmaxvq_u8(self) < 0x80
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn is_zero(self) -> bool {
-            unsafe { vmaxvq_u8(self) == 0 }
+            vmaxvq_u8(self) == 0
         }
     }
 }
@@ -434,65 +442,77 @@ mod ssse3 {
 
     impl Block for __m128i {
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn load(bytes: &[u8; 16]) -> Self {
             unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) }
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn splat(byte: u8) -> Self {
-            unsafe { _mm_set1_epi8(byte.cast_signed()) }
+            _mm_set1_epi8(byte.cast_signed())
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn after<const START: i32>(self, previous: Self) -> Self {
-            unsafe { _mm_alignr_epi8::<START>(self, previous) }
+            _mm_alignr_epi8::<START>(self, previous)
         }
 
         // x86 shifts no lanes narrower than 16 bits, so the bits shifted in
         // from the byte above are cleared
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn shift_right_4(self) -> Self {
-            unsafe { _mm_and_si128(_mm_srli_epi16::<4>(self), _mm_set1_epi8(0x0f)) }
+            _mm_and_si128(_mm_srli_epi16::<4>(self), _mm_set1_epi8(0x0f))
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn lookup(self, table: &[u8; 16]) -> Self {
-            unsafe { _mm_shuffle_epi8(Self::load(table), self) }
+            _mm_shuffle_epi8(unsafe { Self::load(table) }, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn shuffle(self, indices: Self) -> Self {
-            unsafe { _mm_shuffle_epi8(self, indices) }
+            _mm_shuffle_epi8(self, indices)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn and(self, other: Self) -> Self {
-            unsafe { _mm_and_si128(self, other) }
+            _mm_and_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn or(self, other: Self) -> Self {
-            unsafe { _mm_or_si128(self, other) }
+            _mm_or_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn xor(self, other: Self) -> Self {
-            unsafe { _mm_xor_si128(self, other) }
+            _mm_xor_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn saturating_sub(self, other: Self) -> Self {
-            unsafe { _mm_subs_epu8(self, other) }
+            _mm_subs_epu8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn is_ascii(self) -> bool {
-            unsafe { _mm_movemask_epi8(self) == 0 }
+            _mm_movemask_epi8(self) == 0
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn is_zero(self) -> bool {
-            unsafe { _mm_movemask_epi8(_mm_cmpeq_epi8(self, _mm_setzero_si128())) == 0xffff }
+            _mm_movemask_epi8(_mm_cmpeq_epi8(self, _mm_setzero_si128())) == 0xffff
         }
     }
 }
