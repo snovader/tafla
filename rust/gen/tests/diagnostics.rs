@@ -199,6 +199,21 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
     }
     let names: BTreeSet<String> = names_of_targets.into_values().flatten().collect();
 
+    // Nor can a declaration's `<Name>Fields` or `<Name>FieldValues`, which
+    // the generated code declares beside it, be such a name: Python imports
+    // the runtime's `FixedFields` as `_FixedFields`, for a table `Fixed`
+    for name in &names {
+        for suffix in ["Fields", "FieldValues"] {
+            let declaring = name
+                .strip_suffix(suffix)
+                .filter(|declaring| !declaring.is_empty());
+            if let Some(declaring) = declaring {
+                let source = format!("table {declaring} {{ x: uint8; }}");
+                assert!(parse(&source).is_err(), "{declaring} declares {name}");
+            }
+        }
+    }
+
     for name in names {
         let source = format!("table {name} {{ x: uint8; }}");
         let messages: Vec<String> = parse(&source)
@@ -531,6 +546,8 @@ fn imported_names(contents: &str) -> Vec<String> {
         let imported = list
             .split(',')
             .map(|name| name.trim().trim_start_matches("type ").trim())
+            // Python's `Name as _name` binds only the alias
+            .map(|name| name.rsplit_once(" as ").map_or(name, |(_, alias)| alias))
             .filter(|name| name.starts_with(|first: char| first.is_ascii_uppercase()));
         names.extend(imported.map(str::to_owned));
     }

@@ -3,7 +3,13 @@
 from collections.abc import Buffer, Iterable
 from typing import Final, TypedDict, Unpack
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields as _FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 class Uint8OffsetsVersioned:
@@ -17,7 +23,7 @@ class Uint8OffsetsVersioned:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION, offset_type="uint8")
-    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -142,7 +148,7 @@ class Uint16OffsetsSized:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(sized=True, offset_type="uint16")
-    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -250,7 +256,7 @@ class Uint16OffsetsVersioned:
     """
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION, offset_type="uint16")
-    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -375,7 +381,7 @@ class Uint32OffsetsSized:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout(sized=True)
-    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(3, "I", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""

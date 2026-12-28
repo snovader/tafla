@@ -215,8 +215,10 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     if versioned || has_struct {
         runtime_names.push("DecodeError");
     }
+    // By a name that no declaration takes, since declarations start with a
+    // letter: the `TypedDict` of a table named `Fixed` is `FixedFields` too
     if (0..schema.definitions.len()).any(|index| described_fields(schema, index) > 0) {
-        runtime_names.push("FixedFields");
+        runtime_names.push("FixedFields as _FixedFields");
     }
     if has_string_vector {
         runtime_names.push("StringVector");
@@ -1799,7 +1801,7 @@ fn fixed_description(
     if let Some(layout) = layout {
         arguments.push(text(format!("layout={layout}")));
     }
-    call("FixedFields", arguments)
+    call("_FixedFields", arguments)
 }
 
 /// The call that writes a table's first `count` fields with its

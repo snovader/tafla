@@ -24,7 +24,9 @@ fn imports_the_runtime_that_the_options_name() {
         (
             "python",
             "tables.tafla",
-            "from tables.tafla import FixedFields, TableLayout, TableReader, TableWriter\n",
+            // Too long for one line, with the name that `FixedFields` is
+            // imported by
+            "from tables.tafla import (\n",
         ),
         (
             "java",
@@ -91,7 +93,7 @@ fn imports_taflas_runtimes_by_default() {
         ("javascript", "} from 'tafla';\n"),
         (
             "python",
-            "from tafla import FixedFields, TableLayout, TableReader, TableWriter\n",
+            "from tafla import FixedFields as _FixedFields, TableLayout, TableReader, TableWriter\n",
         ),
         ("java", "import io.github.snovader.tafla.TableReader;\n"),
         ("rust", "use tafla::{"),
@@ -806,6 +808,27 @@ enum Level: uint16 { low = 0; }
     ] {
         assert!(files[0].contents.contains(write), "{}", files[0].contents);
     }
+}
+
+#[test]
+fn python_imports_the_runtimes_fixed_fields_by_a_name_that_no_table_declares() {
+    // The fields of a table `Fixed` are a `TypedDict` named `FixedFields`,
+    // as the runtime's class that describes them is
+    let source = "\
+message Whole { fixed: Fixed; count: uint32; }
+table Fixed { a: uint32; b: uint32; }
+";
+    let files = generate("whole.tafla", source, "python", &Options::default());
+    let module = &files[0].contents;
+
+    for line in [
+        "from tafla import FixedFields as _FixedFields, TableLayout, TableReader, TableWriter\n",
+        "    _FIXED_FIELDS: Final = _FixedFields(2, \"I\", \"I\")\n",
+        "class FixedFields(TypedDict):\n",
+    ] {
+        assert!(module.contains(line), "{module}");
+    }
+    assert!(!module.contains(" = FixedFields("), "{module}");
 }
 
 #[test]
