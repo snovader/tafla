@@ -4,7 +4,7 @@
 # README.md.
 [build-system]
 # The release's maturin-action builds with the same version
-requires = ["maturin==1.17.0"]
+requires = ["maturin==1.17.1"]
 build-backend = "maturin"
 
 [project]
