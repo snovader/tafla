@@ -303,7 +303,7 @@ first commits, for code built from its source before the release.
   example schemas on an Apple M2 Pro takes about 7.5 ms, up from 6.9 ms.
   A panic still prints its message and location, but `RUST_BACKTRACE` can
   no longer add a backtrace. Building from the source distribution still
-  works with stable Rust 1.88 or later.
+  works with the crate's minimum supported Rust version.
 - The `tafla-gen` command in Windows' wheel on PyPI links the C runtime
   statically, as the one in `Tafla.Gen` on NuGet does, so it runs on a host
   without Visual C++'s `vcruntime140.dll`.

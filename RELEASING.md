@@ -153,12 +153,12 @@ Python. The release publishes:
   since the command links none. The wheel job uses the nightly pinned in
   `python/core/rust-toolchain.toml` and its `rust-src` component to rebuild
   the standard library for size, without backtraces.
-- The source distribution, which holds the crate's sources, and from which
-  pip builds the command on any other platform with stable Rust 1.88 or
-  later and its prebuilt standard library. maturin leaves the workspace's
-  other members out of it, so cargo resolves it anew without `--locked`.
-  The command has no dependencies. Cargo reads the index of crates.io for
-  the tests' dependencies, which it doesn't build.
+- The source distribution, which holds the crate's sources. On other
+  platforms, pip builds the command with stable Rust and its prebuilt
+  standard library. The crate's `rust-version` sets the minimum Rust version.
+  maturin leaves the workspace's other members out of it, so cargo resolves
+  it anew without `--locked`. The command has no dependencies. Cargo reads
+  the index of crates.io for the tests' dependencies, which it doesn't build.
 
 `python/scripts/test-gen-wheels.sh` tests each wheel on its own: its command
 prints the wheel's version, and generates the golden Python of the example
