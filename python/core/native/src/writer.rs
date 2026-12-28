@@ -977,16 +977,7 @@ fn check_items(length: usize, count: usize) -> PyResult<()> {
 /// Writes `bytes` into the capacity `spare` at `at`, where they fit
 #[inline]
 fn write_into(spare: &mut [MaybeUninit<u8>], at: usize, bytes: &[u8]) {
-    let destination = &mut spare[at..at + bytes.len()];
-    // SAFETY: the destination is as long as the bytes, and u8 has no
-    // invalid values
-    unsafe {
-        ptr::copy_nonoverlapping(
-            bytes.as_ptr(),
-            destination.as_mut_ptr().cast::<u8>(),
-            bytes.len(),
-        );
-    }
+    spare[at..at + bytes.len()].write_copy_of_slice(bytes);
 }
 
 /// The order of a C-contiguous buffer, as `PyBuffer_IsContiguous()` takes it

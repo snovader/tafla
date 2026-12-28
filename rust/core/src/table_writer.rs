@@ -1,5 +1,4 @@
 use std::iter;
-use std::mem::MaybeUninit;
 
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout,
@@ -987,15 +986,11 @@ impl TableWriter {
         };
         let (ends, bodies) = output.split_at_mut(count * W);
         if W != 0 {
-            // Ends include the count slot and all the end slots. With
-            // for_each, Rust 1.88 can store whole offsets in this loop.
+            // Ends include the count slot and all the end slots.
             let mut end = W + ends.len();
             ends.as_chunks_mut::<W>().0.iter_mut().for_each(|slot| {
                 end += N;
-                let bytes = end.to_le_bytes();
-                for i in 0..W {
-                    slot[i].write(bytes[i]);
-                }
+                slot.write_copy_of_slice(&end.to_le_bytes()[..W]);
             });
         }
 
@@ -1006,10 +1001,7 @@ impl TableWriter {
         } else {
             let bodies = bodies.as_chunks_mut::<N>().0;
             items.iter().zip(bodies).for_each(|(item, body)| {
-                let bytes = to_bytes(item);
-                for i in 0..N {
-                    body[i].write(bytes[i]);
-                }
+                body.write_copy_of_slice(&to_bytes(item));
             });
         }
 
@@ -1075,8 +1067,7 @@ impl TableWriter {
     #[inline(always)]
     fn push_ends<const N: usize>(&mut self, bytes: &[u8]) {
         let length = bytes.len();
-        let (Some(&first), Some(&last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>())
-        else {
+        let (Some(first), Some(last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>()) else {
             return;
         };
         let spare = self.bytes.spare_capacity_mut();
@@ -1085,10 +1076,10 @@ impl TableWriter {
         };
 
         if let Some(to_first) = to.first_chunk_mut::<N>() {
-            *to_first = first.map(MaybeUninit::new);
+            to_first.write_copy_of_slice(first);
         }
         if let Some(to_last) = to.last_chunk_mut::<N>() {
-            *to_last = last.map(MaybeUninit::new);
+            to_last.write_copy_of_slice(last);
         }
 
         // SAFETY: The `length` bytes past the length lie within the
