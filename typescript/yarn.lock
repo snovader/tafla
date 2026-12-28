@@ -1128,15 +1128,15 @@ __metadata:
   languageName: node
   linkType: soft
 
-"msgpackr@npm:2.1.5":
-  version: 2.1.5
-  resolution: "msgpackr@npm:2.1.5"
+"msgpackr@npm:2.1.6":
+  version: 2.1.6
+  resolution: "msgpackr@npm:2.1.6"
   dependencies:
     msgpackr-extract: "npm:^3.0.6"
   dependenciesMeta:
     msgpackr-extract:
       optional: true
-  checksum: 10c0/a20d19aa8c1bd8927451a0e05259be8a62e04575423e6a0b596fff44f2fe337443bd35a24becdcb926a97404b763f9780162b2880841f785f268ba5f0ae0d01d
+  checksum: 10c0/cab1d121cab98d130ca840f4af52f50222dbe39f575f95139c2f4d3c704ecd616f7d164711af157da10d53355e5da1ffac35ae2c684d4075c135734ca8f3325a
   languageName: node
   linkType: hard
 
@@ -1521,7 +1521,7 @@ __metadata:
   dependencies:
     "@snovader/benk": "npm:^0.2.0"
     flatbuffers: "npm:25.9.23"
-    msgpackr: "npm:2.1.5"
+    msgpackr: "npm:2.1.6"
     protobufjs: "npm:8.8.1"
     tafla: "workspace:^"
   languageName: unknown
