@@ -1716,11 +1716,11 @@ inline void detail::TableFields::append_nested(NestedTable&& table, Alignment al
 
 template <class Parent>
 TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const {
-    using Level = TableFields::Level<Parent>;
+    using ParentLevel = Level<Parent>;
 
     const Word* words = values_.data();
     Levels<Parent> outer;
-    auto level = Level::table({}, fields_);
+    auto level = ParentLevel::table({}, fields_);
 
     for (;;) {
         // A table or vector that's written ends, and the walk goes on in the
@@ -1730,11 +1730,11 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
                 return;
             }
 
-            if (level.holds == Level::Holds::fields) {
+            if (level.holds == ParentLevel::Holds::fields) {
                 writer.end_table(level.parent);
             }
             level = outer.pop();
-            if (level.holds == Level::Holds::items) {
+            if (level.holds == ParentLevel::Holds::items) {
                 writer.set_item_end(level.vector, level.next - 1);
             }
             continue;
@@ -1742,10 +1742,10 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
 
         const Head head = (words++)->head;
         const std::size_t index = level.next++;
-        if (level.holds == Level::Holds::items) {
+        if (level.holds == ParentLevel::Holds::items) {
             if (head.kind == Kind::table) {
                 outer.push(level);
-                level = Level::table(start_table<Parent>(writer, head), head.count);
+                level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
             } else {
                 writer.copy_table({static_cast<const std::uint8_t*>((words++)->data), head.count});
                 writer.set_item_end(level.vector, index);
@@ -1757,11 +1757,11 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
             case Kind::table:
                 writer.set_table(index, head.alignment);
                 outer.push(level);
-                level = Level::table(start_table<Parent>(writer, head), head.count);
+                level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
                 break;
             case Kind::vector:
                 outer.push(level);
-                level = Level::vector_of(writer.set_vector(index, head.count), head.count);
+                level = ParentLevel::vector_of(writer.set_vector(index, head.count), head.count);
                 break;
             case Kind::struct_array: {
                 // Its bytes, and then its number of structs
