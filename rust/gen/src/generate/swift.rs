@@ -1958,8 +1958,8 @@ mod tests {
 
     #[test]
     fn test_keywords_are_sorted_and_distinct() {
-        assert!(KEYWORDS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(MEMBERS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(KEYWORDS.array_windows().all(|[left, right]| left < right));
+        assert!(MEMBERS.array_windows().all(|[left, right]| left < right));
         assert!(MEMBERS.iter().all(|member| !KEYWORDS.contains(member)));
     }
 
