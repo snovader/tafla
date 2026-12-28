@@ -14,10 +14,18 @@ mod vector;
 
 cfg_select! {
     any(
-        all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"),
+        all(
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little"
+        ),
         target_arch = "x86_64",
-    ) => { mod utf8; }
-    _ => { use core::str as utf8; }
+    ) => {
+        mod utf8;
+    }
+    _ => {
+        use core::str as utf8;
+    }
 }
 
 pub use array_view::{ArrayView, Iter};

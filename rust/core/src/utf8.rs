@@ -130,7 +130,8 @@ const LEADS: [Lead; 64] = {
 /// Whether `bytes`, 16 or more, are valid UTF-8
 #[cfg(target_arch = "aarch64")]
 fn is_valid(bytes: &[u8]) -> bool {
-    // SAFETY: the target has NEON, as the `cfg` requires
+    // SAFETY: `cfg_select!` in `lib.rs` includes this module on aarch64
+    // only for little-endian targets with NEON.
     unsafe { validate::<core::arch::aarch64::uint8x16_t>(bytes) }
 }
 
