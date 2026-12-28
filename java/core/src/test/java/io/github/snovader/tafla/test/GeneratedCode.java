@@ -120,6 +120,12 @@ final class GeneratedCode {
         "fixed_fields.Reading.Fields", OffsetType.UINT8
     );
 
+    /** The alignment of the items of each vector that the schemas declare {@code (aligned)} */
+    static final Map<String, Integer> ALIGNMENTS = Map.of(
+        "layouts.Batch.Fields.pages", 8,
+        "layouts.Page.Fields.children", 8
+    );
+
     /** Every message of the example schemas, but {@link #OVERFLOW} */
     static final List<GeneratedMessage> MESSAGES = Stream.of(
         Stream.of(

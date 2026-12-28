@@ -461,8 +461,9 @@ impl<'a> TableBuilder<'a> {
     /// The nested table's arrays are aligned from its own start, so it's
     /// padded to start at a multiple of an alignment, which they need to be
     /// read in place. For a builder, that's the largest alignment of its
-    /// arrays, of scalars and of structs, and of its nested tables, or 1 if
-    /// it has neither. For bytes, it's 4, which suits tables of 8-, 16- and
+    /// arrays, of scalars and of structs, of its nested tables, and of the
+    /// vectors that [`TableBuilder::set_vector_aligned()`] set on it, or 1
+    /// if it has none of them. For bytes, it's 4, which suits tables of 8-, 16- and
     /// 32-bit elements; [`TableBuilder::set_table_aligned()`] takes another.
     ///
     /// # Errors
@@ -493,7 +494,8 @@ impl<'a> TableBuilder<'a> {
     /// others. Builders must have all their fields set, and are written as
     /// `set_table()` writes them: straight into this table, or into bytes of
     /// their own, in their own layout, and copied. Items aren't padded, so
-    /// their arrays are read in place only when they happen to be aligned.
+    /// their arrays are read in place only when they happen to be aligned:
+    /// [`TableBuilder::set_vector_aligned()`] pads them.
     ///
     /// # Errors
     ///
@@ -505,6 +507,39 @@ impl<'a> TableBuilder<'a> {
         I::Item: Into<NestedTable<'a>>,
     {
         self.add_vector(items.into_iter().map(Into::into).collect(), 1)
+    }
+
+    /// Writes a vector of tables as [`TableBuilder::set_vector()`] does,
+    /// with each item padded to start at a multiple of `alignment` from
+    /// this table's start, so that a reader borrows the items' typed arrays
+    /// in place: [`Alignment::Eight`] for items that hold 64-bit arrays, or
+    /// the largest element size of the arrays that the items and the tables
+    /// nested in them hold. This table then needs `alignment` itself, as it
+    /// would for an array of such elements.
+    ///
+    /// The padding of the first item lies before the vector's count, and
+    /// that of each later item after the item before it, whose end includes
+    /// it. The last item has no padding after it, and an empty vector has
+    /// none at all. The padding counts towards this table's length, not
+    /// the items': an item as long as its own offset type allows still
+    /// fits. [`Alignment::One`] writes the bytes that `set_vector()` writes.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`TableBuilder::set_vector()`], of which
+    /// [`BuildError::TooLong`] is also that of a table that the padding
+    /// makes too long for its offset type.
+    pub fn set_vector_aligned<I>(
+        &mut self,
+        items: I,
+        alignment: Alignment,
+    ) -> Result<(), BuildError>
+    where
+        I: IntoIterator,
+        I::Item: Into<NestedTable<'a>>,
+    {
+        let items = items.into_iter().map(Into::into).collect();
+        self.add_aligned_vector(items, alignment, 1)
     }
 
     /// Records a table of `fields` fields nested in this one, in place, as a
@@ -734,6 +769,40 @@ impl<'a> TableBuilder<'a> {
         let depth = level + deepest;
 
         self.add_field(Field::Vector(items))?;
+        self.depth = self.depth.max(depth);
+
+        Ok(())
+    }
+
+    /// Sets a vector of tables that each start at a multiple of `alignment`
+    /// in a table at `level`, as [`TableBuilder::add_vector()`] sets one
+    /// whose items aren't padded
+    // Apart from `add_vector()`, which is left as it was, so that a vector
+    // without padding takes no check of an alignment, when it's set or
+    // when it's written
+    fn add_aligned_vector(
+        &mut self,
+        mut items: Vec<NestedTable<'a>>,
+        alignment: Alignment,
+        level: u16,
+    ) -> Result<(), BuildError> {
+        let mut deepest = 0;
+        for item in &items {
+            item.check_complete()?;
+            deepest = deepest.max(item.depth());
+        }
+        if nested_depth(level, deepest) > Self::MAX_IN_PLACE_DEPTH {
+            let vector = Field::AlignedVector(items, alignment);
+            self.check_next(&vector)?;
+            let Field::AlignedVector(nested, _) = vector else {
+                unreachable!("an aligned vector field")
+            };
+            items = within_depth(nested, level)?;
+            deepest = items.iter().map(NestedTable::depth).max().unwrap_or(0);
+        }
+        let depth = level + deepest;
+
+        self.add_field(Field::AlignedVector(items, alignment))?;
         self.depth = self.depth.max(depth);
 
         Ok(())
@@ -1162,6 +1231,27 @@ impl<'a> InPlaceTable<'_, 'a> {
         self.builder.add_vector(items, self.level)
     }
 
+    /// Sets a vector field as [`TableBuilder::set_vector_aligned()`] does.
+    /// Its items start at multiples of `alignment` from the start of the
+    /// table recorded in place, which needs `alignment` itself.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`TableBuilder::set_vector_aligned()`].
+    pub fn set_vector_aligned<I>(
+        &mut self,
+        items: I,
+        alignment: Alignment,
+    ) -> Result<(), BuildError>
+    where
+        I: IntoIterator,
+        I::Item: Into<NestedTable<'a>>,
+    {
+        let items = items.into_iter().map(Into::into).collect();
+        self.builder
+            .add_aligned_vector(items, alignment, self.level)
+    }
+
     /// Records a table nested in this one in place, as
     /// [`TableBuilder::set_table_with()`] does
     ///
@@ -1410,6 +1500,11 @@ enum Field<'a> {
     StrVector(Strs<'a>),
     /// A field left out, which takes an offset of 0 and no bytes
     Absent,
+    /// A vector whose items each start at a multiple of its alignment from
+    /// the table's start. It's a kind of its own, rather than a vector with
+    /// an alignment of 1 by default, so that a vector without padding is
+    /// counted and written as it was, without a check of its alignment.
+    AlignedVector(Vec<NestedTable<'a>>, Alignment),
 }
 
 /// The strings of a vector of strings, borrowed or owned, as a `Cow` of
@@ -1455,7 +1550,7 @@ impl Field<'_> {
                 matches!(bytes, Cow::Owned(_))
             }
             Self::Table(table) => table.owns(),
-            Self::Vector(_) => true,
+            Self::Vector(_) | Self::AlignedVector(..) => true,
             Self::StrVector(strings) => matches!(strings, Strs::Owned(_)),
         }
     }
@@ -1468,7 +1563,7 @@ impl Field<'_> {
     fn alignment(&self) -> Alignment {
         match self {
             Self::Array(array) => array.alignment(),
-            Self::StructArray { alignment, .. } => *alignment,
+            Self::StructArray { alignment, .. } | Self::AlignedVector(_, alignment) => *alignment,
             Self::Table(table) => table.alignment(),
             Self::Scalar(_)
             | Self::String(_)
@@ -1490,7 +1585,9 @@ impl Field<'_> {
         let byte_length = self.byte_length(length, width);
 
         match self {
-            Self::Vector(_) | Self::StrVector(_) => length.saturating_add(byte_length),
+            Self::Vector(_) | Self::AlignedVector(..) | Self::StrVector(_) => {
+                length.saturating_add(byte_length)
+            }
             Self::Scalar(_)
             | Self::Array(_)
             | Self::String(_)
@@ -1528,6 +1625,9 @@ impl Field<'_> {
                     length.saturating_add(item.byte_length() as u64)
                 })
             }
+            Self::AlignedVector(items, alignment) => {
+                aligned_vector_bytes(items, *alignment, offset, width)
+            }
             Self::Absent => 0,
             Self::StrVector(strings) => str_vector_bytes(strings.as_slice(), width),
         }
@@ -1563,9 +1663,55 @@ impl Field<'_> {
                     writer.set_item_end(vector, item);
                 }
             }
+            Self::AlignedVector(items, alignment) => {
+                write_aligned_vector(writer, index, items, *alignment);
+            }
             Self::Absent => writer.set_absent(index),
             Self::StrVector(strings) => writer.set_str_vector(index, strings.as_slice()),
         }
+    }
+}
+
+/// The byte length of a vector of `items` that each start at a multiple of
+/// `alignment`, when the vector would start at `offset` in a table of
+/// offsets `width` bytes wide: its count and ends, and each item after its
+/// padding. The first item's padding is counted here after the count and the
+/// ends, as `TableSizer` counts it, and written before them, which is the
+/// same number of bytes. The last item has none after it. The length
+/// saturates, as that of a vector without padding does.
+fn aligned_vector_bytes(
+    items: &[NestedTable<'_>],
+    alignment: Alignment,
+    offset: u64,
+    width: u64,
+) -> u64 {
+    let slots = vector_bytes(items.len(), width);
+
+    items.iter().fold(slots, |length, item| {
+        let padding = alignment.length_padding(offset.wrapping_add(length));
+
+        length
+            .saturating_add(padding)
+            .saturating_add(item.byte_length() as u64)
+    })
+}
+
+/// Writes a vector of `items` that each start at a multiple of `alignment`
+/// as field `index` of the current table
+// Out of line, so that `TableBuilder::write_table()`, which `Field::write()`
+// is inlined into, takes a call for an aligned vector rather than its
+// code, and writes every other field as it did
+#[inline(never)]
+fn write_aligned_vector(
+    writer: &mut TableWriter,
+    index: usize,
+    items: &[NestedTable<'_>],
+    alignment: Alignment,
+) {
+    let vector = writer.set_vector_aligned(index, items.len(), alignment);
+    for (item, table) in items.iter().enumerate() {
+        table.write(writer);
+        writer.set_item_end_aligned(vector, item, alignment);
     }
 }
 

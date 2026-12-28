@@ -479,7 +479,7 @@ type Uint32OffsetsSizedFieldValues = tuple[int, str, memoryview[int]]
 
 
 class Batch:
-    """Pages with offsets of their own type, between a tag and a tail"""
+    """Pages with independently sized offsets, aligned even after a short tag"""
 
     __slots__ = ("_reader",)
 
@@ -494,10 +494,11 @@ class Batch:
         """Writes a ``Batch`` with every field"""
         writer = TableWriter(3, cls._LAYOUT)
         writer.set_uint8(0, fields["tag"])
-        vector = writer.set_vector(1, len(fields["pages"]))
+        count = len(fields["pages"])
+        vector = writer.set_vector_aligned(1, count, 8)
         for i, item in enumerate(fields["pages"]):
             Page.write(writer, item)
-            writer.set_item_end(vector, i)
+            writer.set_item_end_aligned(vector, i, count, 8)
         writer.set_uint8(2, fields["tail"])
 
         return writer.bytes()
@@ -591,10 +592,11 @@ class Page:
         if value is None:
             writer.set_absent(2)
         else:
-            vector = writer.set_vector(2, len(value))
+            count = len(value)
+            vector = writer.set_vector_aligned(2, count, 8)
             for i, item in enumerate(value):
                 Page.write(writer, item)
-                writer.set_item_end(vector, i)
+                writer.set_item_end_aligned(vector, i, count, 8)
         writer.end_table_with_offset_type(parent)
 
     def values(self) -> memoryview[float]:

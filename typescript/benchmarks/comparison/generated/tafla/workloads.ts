@@ -30,7 +30,9 @@ import {
 import {
     fieldOffset8,
     getVectorItemBounds16,
-    getVectorItemEnd
+    getVectorItemEnd,
+    setItemEndAligned,
+    setVectorAligned
 } from 'tafla/generated';
 
 /** A small table: two float64s, an int64 and a 16-byte string */
@@ -1452,6 +1454,392 @@ export class NarrowItemList {
 /** The fields of a `NarrowItemList`, to write */
 export interface NarrowItemListFields {
     items: readonly NarrowItemFields[];
+}
+
+/**
+ * An array of float64s and a uint8 after it, which makes the table's length
+ * odd: 81 bytes with eight values
+ */
+export class Series {
+    /**
+     * The alignment that a parent pads a `Series` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 8;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `Series`
+     */
+    static read(reader: TableReader, position: number): SeriesFields {
+        return {
+            values: reader.getFloat64Array(reader.fieldOffset(position, 0)),
+            id: reader.getUint8(reader.fieldOffset(position, 1))
+        };
+    }
+
+    /**
+     * Adds a `Series` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, fields: SeriesFields): void {
+        const parent = sizer.startTable(2);
+        sizer.addFloat64Array(fields.values.length);
+        sizer.addUint8();
+        sizer.endTable(parent);
+    }
+
+    /**
+     * Writes a `Series` where its parent's writer is, after the
+     * field or vector that holds it
+     */
+    static write(writer: TableWriter, fields: SeriesFields): void {
+        const parent = writer.startTable(2);
+        writer.setFloat64Array(0, fields.values);
+        writer.setUint8(1, fields.id);
+        writer.endTable(parent);
+    }
+
+    /**
+     * The most bytes that a `Series` takes after the field or vector that
+     * holds it, for a forward write of its message
+     */
+    static room(fields: SeriesFields): number {
+        return 20 + arrayRoom(fields.values.length, 8);
+    }
+
+    values(): Float64Array {
+        return this._reader.getFloat64Array(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    /** Views the elements of `values()` without copying them */
+    valuesView(): views.Float64View {
+        return new views.Float64View(
+            this._reader,
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    id(): number {
+        return this._reader.getUint8(
+            this._reader.fieldOffset(this._position, 1)
+        );
+    }
+
+    /**
+     * Reads every field into the `SeriesFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): SeriesFields {
+        return Series.read(this._reader, this._position);
+    }
+}
+
+/** The fields of a `Series`, to write */
+export interface SeriesFields {
+    values: ArrayLike<number> | Float64Array;
+    id: number;
+}
+
+/** A vector of `Series`s, which reads each item when it's asked for */
+export class SeriesVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): Series {
+        return new Series(
+            this._reader,
+            this._reader.getVectorItemOffset(
+                this._position,
+                this._length,
+                index
+            )
+        );
+    }
+}
+
+/**
+ * A table holding a vector of series, whose items follow one another
+ * without padding, so that most of their arrays lie unaligned
+ */
+export class SeriesList {
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, SeriesList.#LAYOUT);
+    }
+
+    /** Writes a `SeriesList` with every field */
+    static serialize(fields: SeriesListFields): Uint8Array {
+        const sizer = new TableSizer(1, SeriesList.#LAYOUT);
+        sizer.addVector(fields.series.length);
+        for (const item of fields.series) {
+            Series.size(sizer, item);
+        }
+
+        const writer = sizer.writer();
+        const vector0 = writer.setVector(0, fields.series.length);
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            writer.setItemEnd(vector0, i);
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `SeriesList` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables. Bytes with room for the most
+     * bytes that its fields can take are written in one pass, without
+     * counting the table first. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: SeriesListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        let room = 12 + 4 * fields.series.length;
+        for (const item of fields.series) {
+            room += Series.room(item);
+        }
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return SeriesList.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 1, SeriesList.#LAYOUT);
+        const vector0 = writer.setVector(0, fields.series.length);
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            writer.setItemEnd(vector0, i);
+        }
+
+        return writer.finish(SeriesList.#LAYOUT);
+    }
+
+    /**
+     * Writes a `SeriesList` with every field into the start of `bytes`, as
+     * `serializeInto()` does when they may be shorter than the most bytes
+     * that its fields can take: it counts the table's bytes, and then writes
+     * them. It reads again the fields that `serializeInto()` read for their
+     * lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: SeriesListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(1, SeriesList.#LAYOUT);
+        sizer.addVector(fields.series.length);
+        for (const item of fields.series) {
+            Series.size(sizer, item);
+        }
+
+        const writer = sizer.writer(bytes);
+        const vector0 = writer.setVector(0, fields.series.length);
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            writer.setItemEnd(vector0, i);
+        }
+
+        return writer.bytes();
+    }
+
+    series(): SeriesVector {
+        return new SeriesVector(this._reader, this._reader.rootOffset(0));
+    }
+}
+
+/** The fields of a `SeriesList`, to write */
+export interface SeriesListFields {
+    series: readonly SeriesFields[];
+}
+
+/**
+ * The same series in a vector that pads each item to its alignment, 8, so
+ * that every array lies aligned in an aligned message
+ */
+export class AlignedSeriesList {
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, AlignedSeriesList.#LAYOUT);
+    }
+
+    /** Writes an `AlignedSeriesList` with every field */
+    static serialize(fields: AlignedSeriesListFields): Uint8Array {
+        const sizer = new TableSizer(1, AlignedSeriesList.#LAYOUT);
+        sizer.addVector(fields.series.length);
+        for (const item of fields.series) {
+            sizer.addTable(Series.ALIGNMENT);
+            Series.size(sizer, item);
+        }
+
+        const writer = sizer.writer();
+        const vector0 = setVectorAligned(
+            writer,
+            0,
+            fields.series.length,
+            Series.ALIGNMENT
+        );
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            setItemEndAligned(
+                writer,
+                vector0,
+                i,
+                fields.series.length,
+                Series.ALIGNMENT
+            );
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes an `AlignedSeriesList` with every field into the start of
+     * `bytes`, rather than into new bytes, and returns the view of them that
+     * holds it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables. Bytes with room for the most
+     * bytes that its fields can take are written in one pass, without
+     * counting the table first. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: AlignedSeriesListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        let room = 12 + 11 * fields.series.length;
+        for (const item of fields.series) {
+            room += Series.room(item);
+        }
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return AlignedSeriesList.#serializeIntoSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 1, AlignedSeriesList.#LAYOUT);
+        const vector0 = setVectorAligned(
+            writer,
+            0,
+            fields.series.length,
+            Series.ALIGNMENT
+        );
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            setItemEndAligned(
+                writer,
+                vector0,
+                i,
+                fields.series.length,
+                Series.ALIGNMENT
+            );
+        }
+
+        return writer.finish(AlignedSeriesList.#LAYOUT);
+    }
+
+    /**
+     * Writes an `AlignedSeriesList` with every field into the start of
+     * `bytes`, as `serializeInto()` does when they may be shorter than the
+     * most bytes that its fields can take: it counts the table's bytes, and
+     * then writes them. It reads again the fields that `serializeInto()`
+     * read for their lengths, so their getters run once more
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static #serializeIntoSized(
+        fields: AlignedSeriesListFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(1, AlignedSeriesList.#LAYOUT);
+        sizer.addVector(fields.series.length);
+        for (const item of fields.series) {
+            sizer.addTable(Series.ALIGNMENT);
+            Series.size(sizer, item);
+        }
+
+        const writer = sizer.writer(bytes);
+        const vector0 = setVectorAligned(
+            writer,
+            0,
+            fields.series.length,
+            Series.ALIGNMENT
+        );
+        for (let i = 0; i < fields.series.length; i++) {
+            Series.write(writer, fields.series[i]);
+            setItemEndAligned(
+                writer,
+                vector0,
+                i,
+                fields.series.length,
+                Series.ALIGNMENT
+            );
+        }
+
+        return writer.bytes();
+    }
+
+    series(): SeriesVector {
+        return new SeriesVector(this._reader, this._reader.rootOffset(0));
+    }
+}
+
+/** The fields of an `AlignedSeriesList`, to write */
+export interface AlignedSeriesListFields {
+    series: readonly SeriesFields[];
 }
 
 /** An item's three float32s, 12 bytes aligned to 4 in an array */

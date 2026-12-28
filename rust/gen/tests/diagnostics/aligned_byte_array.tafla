@@ -1,0 +1,7 @@
+message Batch {
+    pages: [Page] (aligned);
+}
+
+table Page {
+    data: [uint8];
+}

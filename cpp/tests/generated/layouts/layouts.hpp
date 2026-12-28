@@ -225,7 +225,7 @@ struct Uint32OffsetsSizedFields {
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
-/** Pages with offsets of their own type, between a tag and a tail */
+/** Pages with independently sized offsets, aligned even after a short tag */
 class Batch {
 public:
     /** The layout of the table, which its writer writes and its reader reads */
@@ -689,16 +689,17 @@ inline ::tafla::Bytes BatchFields::serialize() const {
     sizer_.add_uint8();
     sizer_.add_vector(pages.size());
     for (const auto& item_ : pages) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
         item_.size(sizer_);
     }
     sizer_.add_uint8();
 
     auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, tag);
-    const auto vector1_ = writer_.set_vector(1, pages.size());
+    const auto vector1_ = writer_.set_vector(1, pages.size(), ::tafla::Alignment::eight);
     for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
         pages[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
     }
     writer_.set_uint8(2, tail);
 
@@ -710,16 +711,17 @@ inline std::size_t BatchFields::serialize_into(std::span<std::uint8_t> bytes_) c
     sizer_.add_uint8();
     sizer_.add_vector(pages.size());
     for (const auto& item_ : pages) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
         item_.size(sizer_);
     }
     sizer_.add_uint8();
 
     auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, tag);
-    const auto vector1_ = writer_.set_vector(1, pages.size());
+    const auto vector1_ = writer_.set_vector(1, pages.size(), ::tafla::Alignment::eight);
     for (std::size_t index_ = 0; index_ < pages.size(); ++index_) {
         pages[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
     }
     writer_.set_uint8(2, tail);
 
@@ -735,17 +737,18 @@ inline ::tafla::Bytes generic::BatchFields<T>::serialize() const {
     sizer_.add_vector(std::ranges::size(pages));
     for (const auto& element_ : pages) {
         const ::layouts::PageFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
         item_.size(sizer_);
     }
     sizer_.add_uint8();
 
     auto writer_ = sizer_.writer();
     writer_.set_uint8(0, tag);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages));
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages), ::tafla::Alignment::eight);
     for (std::size_t index_ = 0; const auto& element_ : pages) {
         const ::layouts::PageFields& item_ = element_;
         item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
         ++index_;
     }
     writer_.set_uint8(2, tail);
@@ -762,17 +765,18 @@ inline std::size_t generic::BatchFields<T>::serialize_into(std::span<std::uint8_
     sizer_.add_vector(std::ranges::size(pages));
     for (const auto& element_ : pages) {
         const ::layouts::PageFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
         item_.size(sizer_);
     }
     sizer_.add_uint8();
 
     auto writer_ = sizer_.writer(bytes_);
     writer_.set_uint8(0, tag);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages));
+    const auto vector1_ = writer_.set_vector(1, std::ranges::size(pages), ::tafla::Alignment::eight);
     for (std::size_t index_ = 0; const auto& element_ : pages) {
         const ::layouts::PageFields& item_ = element_;
         item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
+        writer_.set_item_end(vector1_, index_, ::tafla::Alignment::eight);
         ++index_;
     }
     writer_.set_uint8(2, tail);
@@ -823,6 +827,7 @@ inline void PageFields::size(::tafla::TableSizer& sizer_) const {
     if (children.has_value()) {
         sizer_.add_vector(children->size());
         for (const auto& item_ : *children) {
+            sizer_.add_item_padding(::tafla::Alignment::eight);
             item_.size(sizer_);
         }
     }
@@ -839,10 +844,10 @@ inline void PageFields::write(::tafla::BasicTableWriter<Checked>& writer_) const
         writer_.set_absent(1);
     }
     if (children.has_value()) {
-        const auto vector2_ = writer_.set_vector(2, children->size());
+        const auto vector2_ = writer_.set_vector(2, children->size(), ::tafla::Alignment::eight);
         for (std::size_t index_ = 0; index_ < children->size(); ++index_) {
             (*children)[index_].write(writer_);
-            writer_.set_item_end(vector2_, index_);
+            writer_.set_item_end(vector2_, index_, ::tafla::Alignment::eight);
         }
     } else {
         writer_.set_absent(2);
@@ -863,6 +868,7 @@ inline void generic::PageFields<T>::size(::tafla::TableSizer& sizer_) const {
         sizer_.add_vector(std::ranges::size(*children));
         for (const auto& element_ : *children) {
             const ::layouts::PageFields& item_ = element_;
+            sizer_.add_item_padding(::tafla::Alignment::eight);
             item_.size(sizer_);
         }
     }
@@ -881,11 +887,11 @@ inline void generic::PageFields<T>::write(::tafla::TableWriter& writer_) const {
         writer_.set_absent(1);
     }
     if (children.has_value()) {
-        const auto vector2_ = writer_.set_vector(2, std::ranges::size(*children));
+        const auto vector2_ = writer_.set_vector(2, std::ranges::size(*children), ::tafla::Alignment::eight);
         for (std::size_t index_ = 0; const auto& element_ : *children) {
             const ::layouts::PageFields& item_ = element_;
             item_.write(writer_);
-            writer_.set_item_end(vector2_, index_);
+            writer_.set_item_end(vector2_, index_, ::tafla::Alignment::eight);
             ++index_;
         }
     } else {

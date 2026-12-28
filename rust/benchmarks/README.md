@@ -28,6 +28,21 @@ document's columns and the vector's items, and replace the suite of
   nested tables; `narrow_items.rs` holds it. An item's offset type isn't
   its vector's table's, so the generated views read each item within its
   own bytes, to its end.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a `uint8`
+  after it, which makes the table 81 bytes long. In the first, `SeriesList`
+  of the shared schema, the items follow one another, so that seven arrays
+  in eight lie unaligned. The second is `AlignedSeriesList`, whose vector is
+  `(aligned)`: each item is padded to start at a multiple of 8, so that
+  every array lies aligned in bytes that start at such a multiple in
+  memory, as a `Vec`'s do from the system's allocator. Series `i` has the id
+  `i` and the values `(8 * i + j) / 4`, which are exact, as are their sums.
+  Only tafla-gen's code writes and reads them, as in the other languages'
+  suites: they're serialized and deserialized, with each array read as
+  `ArrayView::to_cow()` returns it, the bytes themselves where it lies
+  aligned and a copy otherwise, and two more groups **read the last item's
+  array** and **sum every item's array**, each as that slice;
+  `series.rs` holds them.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.

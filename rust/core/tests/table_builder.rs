@@ -297,8 +297,8 @@ impl LongField {
                 types: vec![ScalarType::U16, ScalarType::U8],
                 items: vec![vec![Field::U16(1), Field::U8(2)]; units],
             },
-            Self::EmptyItems => Field::Vector(vec![nested(Source::Bytes, Vec::new()); units]),
-            Self::Item => Field::Vector(vec![nested(Source::Builder, bytes())]),
+            Self::EmptyItems => Field::Vector(vec![nested(Source::Bytes, Vec::new()); units], None),
+            Self::Item => Field::Vector(vec![nested(Source::Builder, bytes())], None),
             Self::NestedBytes => Field::Table {
                 nested: nested(Source::Bytes, bytes()),
                 alignment: None,

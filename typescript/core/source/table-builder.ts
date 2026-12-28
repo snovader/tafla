@@ -26,6 +26,8 @@ import { TableReader } from './table-reader.ts';
 import {
     endTableWithOffsetType,
     newTableWriter,
+    setItemEndAligned,
+    setVectorAligned,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -75,6 +77,12 @@ const FLOAT16 = 29;
 const FLOAT16_ARRAY = 30;
 /** A field left out, which takes an offset of 0 and no bytes */
 const ABSENT = 31;
+/**
+ * A vector whose items are padded, which `writeField()` writes rather than
+ * `#writeFields()`, so that the vectors whose items aren't are written as
+ * they were. Its value is the builder that holds it, with its items.
+ */
+const VECTOR_ALIGNED = 32;
 
 /** The size of a scalar of each kind, INT8 to FLOAT64 */
 const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
@@ -86,6 +94,12 @@ const MAX_ARRAY_LENGTH = 0xffff_ffff;
 // stores into it: each of them rejects a written builder, and a `fill` can't
 // write the builder that it's recording in, as `#assertComplete()` checks.
 const NO_RECORDS: unknown[] = [];
+
+/**
+ * The value of a field of kind `VECTOR_ALIGNED`: the builder that holds the
+ * vector, whose offset type decides how each item is written, and its items
+ */
+type AlignedVector = [TableBuilder, ReadonlyArray<TableBuilder | Uint8Array>];
 
 /**
  * The fields of a table that a {@link TableBuilder} records in place, which
@@ -516,19 +530,57 @@ export class TableBuilder {
      * others. Builders must have all their fields set, and are written
      * straight into this table as `setTable()` writes them, with their own
      * offset type, except for those finalized already and those whose layout
-     * has a header, which are finalized and copied. Items aren't padded, so
-     * their typed arrays are read as copies when they don't happen to be
-     * aligned.
+     * has a header, which are finalized and copied.
+     *
+     * By default items aren't padded, so their typed arrays are read as
+     * copies when they don't happen to be aligned. With an `alignment`,
+     * each item is padded to start at a multiple of it from the start of
+     * this table, as `setTable()` pads a single table, so that the arrays
+     * are read in place: pass the largest element size of the arrays that
+     * the items and the tables nested in them hold. The padding of the
+     * first item lies before the vector's count, and the last item takes
+     * none after it. An alignment of 1 pads nothing.
      *
      * @throws {BuildError} If a builder has fields left to set.
+     * @throws {RangeError} If `alignment` is given and isn't 1, 2, 4 or 8.
      */
-    setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
+    setVector(
+        vector: ReadonlyArray<TableBuilder | Uint8Array>,
+        alignment?: ElementSize
+    ): void {
+        if (alignment !== undefined) {
+            this.#setVectorAligned(vector, alignment);
+            return;
+        }
+
         let byteLength = vectorBytes(vector.length, this.#size());
         for (let i = 0; i < vector.length; i++) {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
 
         this.#addField(VECTOR, vector, byteLength);
+    }
+
+    /**
+     * `setVector()` with an alignment: the vector's length counts the
+     * padding before each item, as a sizer adds it, after the count and the
+     * ends for the first item, which is as long as the padding that the
+     * writer puts before them
+     */
+    #setVectorAligned(
+        vector: ReadonlyArray<TableBuilder | Uint8Array>,
+        alignment: ElementSize
+    ): void {
+        assertAlignment(alignment);
+        let byteLength = vectorBytes(vector.length, this.#size());
+        for (let i = 0; i < vector.length; i++) {
+            byteLength += padding(this._offset + byteLength, alignment);
+            byteLength += TableBuilder.#lengthOf(vector[i]);
+        }
+
+        const value: AlignedVector = [this, vector];
+        this.#addField(VECTOR_ALIGNED, value, byteLength, alignment);
+        this.#alignTo(alignment);
     }
 
     /**
@@ -1011,6 +1063,32 @@ export class TableBuilder {
     }
 
     /**
+     * Writes field `index`, a vector whose items are padded to `alignment`,
+     * as its builder's `#writeVector()` writes one whose items aren't. It's
+     * static, and internal to the package, so that `writeField()` can call
+     * it: `#writeFields()` then stays as it was.
+     *
+     * @internal
+     */
+    static writeVectorAligned(
+        writer: TableWriter,
+        index: number,
+        vector: AlignedVector,
+        alignment: ElementSize
+    ): void {
+        // By index, since destructuring an array takes its iterator
+        const builder = vector[0];
+        const items = vector[1];
+        const count = items.length;
+        const position = setVectorAligned(writer, index, count, alignment);
+
+        for (let i = 0; i < count; i++) {
+            builder.#writeTable(writer, items[i]);
+            setItemEndAligned(writer, position, i, count, alignment);
+        }
+    }
+
+    /**
      * Writes a builder straight into the writer, between `startTable()` and
      * `endTable()`, unless it was finalized already or its layout has a
      * header, which a table nested in the writer's doesn't. Those tables,
@@ -1051,7 +1129,7 @@ export class TableBuilder {
  * through the writer's setter of its kind.
  *
  * Its bytecode stays over V8's limit for inlining, 460 bytes, as `yarn
- * package:check` checks: 474 bytes in Node 26 and 461 in Node 27. So TurboFan
+ * package:check` checks: 624 bytes in Node 26. So TurboFan
  * compiles it on its own, with the setters that it calls, rather than
  * inlining it and them into `#writeFields()`, where they take the budget of
  * `#writeInPlace()`, `startTable()` and `endTable()`.
@@ -1137,6 +1215,15 @@ function writeField(
 
         case ABSENT:
             writer.setAbsent(index);
+            break;
+
+        case VECTOR_ALIGNED:
+            TableBuilder.writeVectorAligned(
+                writer,
+                index,
+                value as AlignedVector,
+                alignment
+            );
             break;
     }
 }

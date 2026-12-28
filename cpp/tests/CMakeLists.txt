@@ -26,6 +26,7 @@ target_link_libraries(tafla_test_common PUBLIC tafla::tafla tafla_warnings rapid
 target_compile_definitions(tafla_test_common PUBLIC TAFLA_CONFORMANCE="${PROJECT_SOURCE_DIR}/../conformance")
 
 set(TAFLA_TESTS
+    aligned_vectors_test
     array_view_test
     bools_test
     compatibility_test

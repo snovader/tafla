@@ -822,6 +822,252 @@ impl NarrowPairFields {
     }
 }
 
+/// A table holding a vector of series, whose items follow one another
+/// without padding, so that most of their arrays lie unaligned
+#[derive(Clone, Copy, Debug)]
+pub struct SeriesList<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> SeriesList<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT;
+
+    /// Reads a [`SeriesList`] from `bytes`
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// A view of the items, which reads each [`Series`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn series(&self) -> Result<SeriesVector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        Ok(SeriesVector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+}
+
+/// The fields of a [`SeriesList`], to write
+#[derive(Clone, Debug)]
+pub struct SeriesListFields<'a, T = SeriesFields<'a>> {
+    /// [`SeriesFields`], or items of any type `T` whose reference converts into them
+    pub series: &'a [T],
+}
+
+impl<'a, T> SeriesListFields<'a, T>
+where
+    &'a T: Into<SeriesFields<'a>>,
+{
+    /// Writes a [`SeriesList`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(1, SeriesList::LAYOUT)?;
+        sizer.add_vector(self.series.len());
+        for item in self.series {
+            let fields: SeriesFields<'a> = item.into();
+            fields.size(&mut sizer);
+        }
+
+        let mut writer = sizer.writer()?;
+        let vector = writer.set_vector(0, self.series.len());
+        for (index, item) in self.series.iter().enumerate() {
+            let fields: SeriesFields<'a> = item.into();
+            fields.write(&mut writer);
+            writer.set_item_end(vector, index);
+        }
+
+        writer.into_bytes()
+    }
+}
+
+/// The same series in a vector that pads each item to its alignment, 8, so
+/// that every array lies aligned in an aligned message
+#[derive(Clone, Copy, Debug)]
+pub struct AlignedSeriesList<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> AlignedSeriesList<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT;
+
+    /// Reads an [`AlignedSeriesList`] from `bytes`
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// A view of the items, which reads each [`Series`] when it's asked for, and
+    /// fails then if its bytes are corrupt
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
+    pub fn series(&self) -> Result<SeriesVector<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        Ok(SeriesVector {
+            vector: reader.get_vector(position)?,
+        })
+    }
+}
+
+/// The fields of an [`AlignedSeriesList`], to write
+#[derive(Clone, Debug)]
+pub struct AlignedSeriesListFields<'a, T = SeriesFields<'a>> {
+    /// [`SeriesFields`], or items of any type `T` whose reference converts into them
+    pub series: &'a [T],
+}
+
+impl<'a, T> AlignedSeriesListFields<'a, T>
+where
+    &'a T: Into<SeriesFields<'a>>,
+{
+    /// Writes an [`AlignedSeriesList`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(1, AlignedSeriesList::LAYOUT)?;
+        sizer.add_vector(self.series.len());
+        for item in self.series {
+            let fields: SeriesFields<'a> = item.into();
+            sizer.add_table(Alignment::Eight);
+            fields.size(&mut sizer);
+        }
+
+        let mut writer = sizer.writer()?;
+        let vector = writer.set_vector_aligned(0, self.series.len(), Alignment::Eight);
+        for (index, item) in self.series.iter().enumerate() {
+            let fields: SeriesFields<'a> = item.into();
+            fields.write(&mut writer);
+            writer.set_item_end_aligned(vector, index, Alignment::Eight);
+        }
+
+        writer.into_bytes()
+    }
+}
+
+/// An array of float64s and a uint8 after it, which makes the table's length
+/// odd: 81 bytes with eight values
+#[derive(Clone, Copy, Debug)]
+pub struct Series<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Series<'a> {
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    const fn new(bytes: &'a [u8], position: usize) -> Self {
+        Self { bytes, position }
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn values(&self) -> Result<ArrayView<'a, f64>, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 0)?;
+        reader.get_f64_array(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn id(&self) -> Result<u8, DecodeError> {
+        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let position = reader.field_offset(self.position, 1)?;
+        reader.get_u8(position)
+    }
+}
+
+/// The fields of a [`Series`], to write
+#[derive(Clone, Debug)]
+pub struct SeriesFields<'a> {
+    pub values: &'a [f64],
+    pub id: u8,
+}
+
+impl SeriesFields<'_> {
+    /// The alignment that a parent pads a [`Series`] to: the largest alignment of its
+    /// arrays and nested tables, or 1
+    pub const ALIGNMENT: Alignment = Alignment::Eight;
+
+    /// Adds a [`Series`] to its parent's sizer, after the field or vector that holds it
+    pub fn size(&self, sizer: &mut TableSizer) {
+        let parent = sizer.start_table(2);
+        sizer.add_f64_array(self.values.len());
+        sizer.add_u8();
+        sizer.end_table(parent);
+    }
+
+    /// Writes a [`Series`] where its parent's writer is, after the field or vector that holds it
+    pub fn write(&self, writer: &mut TableWriter) {
+        let parent = writer.start_table(2);
+        writer.set_f64_array(0, self.values);
+        writer.set_u8(1, self.id);
+        writer.end_table(parent);
+    }
+}
+
+impl From<&Self> for SeriesFields<'_> {
+    fn from(value: &Self) -> Self {
+        value.clone()
+    }
+}
+
+/// A vector of [`Series`]s, which reads each item when it's asked for
+#[derive(Clone, Copy, Debug)]
+pub struct SeriesVector<'a> {
+    vector: Vector<'a>,
+}
+
+impl<'a> SeriesVector<'a> {
+    /// The number of items
+    pub const fn len(&self) -> usize {
+        self.vector.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.vector.is_empty()
+    }
+
+    /// Reads item `index`, without reading the others, or returns `None` past the end
+    ///
+    /// # Errors
+    ///
+    /// Returns `Some` of a [`DecodeError`] if the item lies outside the bytes.
+    pub fn get(&self, index: usize) -> Option<Result<Series<'a>, DecodeError>> {
+        self.vector.get_in_place(index).map(Self::item)
+    }
+
+    /// Iterates over the items, reading each item's end once
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Result<Series<'a>, DecodeError>> + use<'a> {
+        self.vector.iter_in_place().map(Self::item)
+    }
+
+    /// Reads an item in place, from its bytes and those after it in the message
+    fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Series<'a>, DecodeError> {
+        Ok(Series::new(bytes?, 0))
+    }
+}
+
 /// A table holding the items as an array of structs
 #[derive(Clone, Copy, Debug)]
 pub struct Triples<'a> {

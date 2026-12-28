@@ -93,7 +93,13 @@ type (
 		Nested    Nested
 		Alignment tafla.Alignment
 	}
-	Vector []Nested
+	// Vector is a vector of tables set with SetVector, or with
+	// SetVectorAligned when the description gives an alignment, which is 0
+	// otherwise.
+	Vector struct {
+		Items     []Nested
+		Alignment tafla.Alignment
+	}
 	// Absent is a field left out of its table, whose offset is 0, which
 	// SetAbsent sets. Only the cases of presence hold it.
 	Absent struct{}
@@ -130,6 +136,12 @@ func (StructArray) isField()  {}
 func (TableField) isField()   {}
 func (Vector) isField()       {}
 func (Absent) isField()       {}
+
+// ItemAlignment returns the alignment that the vector's items start at, from
+// the start of its table: the one that its description gives, or 1.
+func (v Vector) ItemAlignment() tafla.Alignment {
+	return max(tafla.Align1, v.Alignment)
+}
 
 // Nested is a table nested from its builder or from the bytes that its
 // builder writes.
@@ -425,7 +437,7 @@ func EqualFields(a, b Field) bool {
 		return ok && a.Alignment == b.Alignment && equalNested(a.Nested, b.Nested)
 	case Vector:
 		b, ok := b.(Vector)
-		return ok && equalSlices(a, b, equalNested)
+		return ok && a.Alignment == b.Alignment && equalSlices(a.Items, b.Items, equalNested)
 	default:
 		return a == b
 	}

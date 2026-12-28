@@ -13,7 +13,10 @@
 /// ``startTable(fields:offsetType:)`` where it has an offset type of its own,
 /// as its sizer started it; the items of a vector follow
 /// its ``setVector(_:count:)`` the same way, each followed by
-/// ``setItemEnd(_:item:)``, which writes where it ends. An item of fixed
+/// ``setItemEnd(_:item:)``, which writes where it ends, or its
+/// ``setVector(_:count:alignment:)`` and
+/// ``setItemEnd(_:item:count:alignment:)``, which pad the items of an
+/// aligned vector. An item of fixed
 /// size can also be written whole with ``writeStruct(size:)``, and a table that
 /// ends in arrays with ``writeArrayTable(fixed:arrays:)``. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
@@ -470,6 +473,33 @@ public struct TableWriter: ~Copyable {
         return VectorPosition(position: position)
     }
 
+    /// Writes the offset and count of vector field `index` as
+    /// ``setVector(_:count:)`` does, after the padding that starts the
+    /// vector's first item, which follows the count and the `count` ends, at
+    /// a multiple of `alignment` from the table's start. A vector of no items
+    /// is its count alone, without padding. The items then follow as those
+    /// of ``setVector(_:count:)`` do, each followed by
+    /// ``setItemEnd(_:item:count:alignment:)`` with the same count and
+    /// alignment, which pads before the next item.
+    ///
+    /// The sizer adds such a vector with `TableSizer.addVector(count:)`, and
+    /// then `TableSizer.addTable(alignment:)` before each item's fields, the
+    /// first too. It pads after the ends, where the writer pads before the
+    /// count, by the same number of bytes, since both align the first item,
+    /// and before each later item as the writer does.
+    @inlinable
+    @inline(__always)
+    public mutating func setVector(_ index: Int, count: Int, alignment: Alignment) -> VectorPosition {
+        if count > 0 {
+            // Wrapping, since only the remainder matters
+            let ends = (count &+ 1) &* offsetType.size
+            let first = UInt64(truncatingIfNeeded: output.position &- table &+ ends)
+            output.writePadding(Int(alignment.padding(at: first)))
+        }
+
+        return setVector(index, count: count)
+    }
+
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
     @inline(__always)
@@ -479,6 +509,22 @@ public struct TableWriter: ~Copyable {
         let slot = vector.position &+ (item &+ 1) &* offsetType.size
         let end = output.position &- vector.position
         output.writeSlot(UInt32(truncatingIfNeeded: end), at: slot, offsetType: offsetType)
+    }
+
+    /// Writes the end of item `item` of a vector of `count` items that
+    /// ``setVector(_:count:alignment:)`` started, as ``setItemEnd(_:item:)``
+    /// does, after the padding that starts the next item at a multiple of
+    /// `alignment` from the table's start, which the end includes. The last
+    /// item has no padding after it, so that the vector ends where it does.
+    @inlinable
+    @inline(__always)
+    public mutating func setItemEnd(_ vector: VectorPosition, item: Int, count: Int, alignment: Alignment) {
+        if item &+ 1 < count {
+            let padding = alignment.padding(at: UInt64(truncatingIfNeeded: output.position &- table))
+            output.writePadding(Int(padding))
+        }
+
+        setItemEnd(vector, item: item)
     }
 
     /// Pads an array so that its elements, after its count, are aligned, and

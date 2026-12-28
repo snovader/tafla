@@ -91,6 +91,15 @@ extension PageFields: OffsetTypeFields {
     static let offsetType = OffsetType.uint8
 }
 
+// The vectors that the schema aligns, to a page's alignment, its values'
+extension BatchFields: AlignedVectorFields {
+    static let vectorAlignments = ["pages": Alignment.eight]
+}
+
+extension PageFields: AlignedVectorFields {
+    static let vectorAlignments = ["children": Alignment.eight]
+}
+
 /// Whether both errors are of a table too long for the same offset type
 private func tooLongForTheSameOffsetType(_ written: BuildError, _ built: BuildError) -> Bool {
     guard case .tooLong(_, _, let writtenType) = written, case .tooLong(_, _, let builtType) = built else {
@@ -133,7 +142,8 @@ private func pages(of view: borrowing PageVector) throws(DecodeError) -> [PageFi
 }
 
 /// A chain of `depth` pages, each but the innermost holding the next as its
-/// only child, which is 8 bytes and then 10 for each page that holds another
+/// only child, which is 8 bytes and then 16 for each page that holds another,
+/// whose child is aligned to 8
 private func chain(depth: Int) -> PageFields {
     var page = PageFields(values: [])
     for _ in 1..<depth {
@@ -196,8 +206,12 @@ struct LayoutsTests {
 
     // The batch's header, offsets, count and ends are uint16s, and each
     // page's offsets and counts, and the count and ends of its children,
-    // uint8s. A page's values are aligned to 8 from the page's own start.
-    @Test func writesAndReadsPagesWithOffsetsOfTheirOwnType() throws {
+    // uint8s. A page's values are aligned to 8 from the page's own start,
+    // and each page to 8 from its batch's: a byte of padding before the
+    // count puts the first at 16, and the 5 after its 19 bytes, which its
+    // end includes, the second at 40. The last page has none after it. These
+    // are the bytes of the conformance suite's aligned pages.
+    @Test func writesAndReadsAlignedPagesWithOffsetsOfTheirOwnType() throws {
         let first = PageFields(values: [1.5], label: "a", children: [])
         let child = PageFields(values: [-2], label: "bc", children: [])
         let second = PageFields(values: [], label: "", children: [child])
@@ -206,9 +220,13 @@ struct LayoutsTests {
         let bytes = try fields.serialize()
         #expect(bytes == (try build(fields, layout: Batch.layout, version: nil)))
 
-        let header: [UInt8] = [66, 0, 8, 0, 9, 0, 65, 0, 7, 2, 0, 25, 0, 56, 0]
+        let expected = try #require(Suite.shared.valid.first { $0.name == "aligned-pages" })
+        #expect(bytes == expected.bytes)
+
+        let header: [UInt8] = [77, 0, 8, 0, 10, 0, 76, 0, 7, 0, 2, 0, 30, 0, 66, 0]
         let firstPage: [UInt8] = [7, 16, 18, 0, 0, 0, 0, 1] + littleEndianBytes(Double(1.5).bitPattern) + [1, 97, 0]
-        #expect(Array(bytes.prefix(header.count + firstPage.count)) == header + firstPage)
+        let padding = [UInt8](repeating: 0, count: 5)
+        #expect(Array(bytes.prefix(40)) == header + firstPage + padding)
 
         try withSpan(of: bytes) { span in
             let pages = try Batch(span).pages
@@ -216,17 +234,41 @@ struct LayoutsTests {
             let label = try children?[0].label
             #expect(label == "bc")
         }
+
+        let cut = try #require(Suite.shared.invalid.first { $0.name == "aligned-page-cut-short" })
+        #expect(throws: DecodeError.outOfRange(position: 8, byteLength: 8, available: 8)) {
+            try withSpan(of: cut.bytes) { span in
+                _ = try Batch(span).pages[0].values
+            }
+        }
+    }
+
+    // A vector that isn't aligned, of the same pages, has no padding: its
+    // count follows the first page, and each page the one before it
+    @Test func writesPagesOfAVectorThatIsNotAlignedWithoutPadding() throws {
+        let first = PageFields(values: [], label: "a")
+        let pages = [PageFields(values: [1.5], label: "a"), PageFields(values: [], label: "b")]
+        let fields = SmallBatchFields(first: first, pages: pages)
+
+        let bytes = try fields.serialize()
+        #expect(bytes == (try build(fields, layout: SmallBatch.layout, version: nil)))
+        // The offsets, the first page padded to 8, of 10 bytes, the count
+        // and ends at 18, and pages of 18 and 10 bytes, from 21 to 49
+        let vector: [UInt8] = [2, 21, 31]
+        #expect(bytes.count == 49)
+        #expect(Array(bytes[18..<21]) == vector)
     }
 
     // A page of another offset type than its batch's ends where its item
-    // does: with the first page's end a byte early, its label, the last of
-    // its bytes, lies past it, though within the batch
+    // does: with the first page's end before its padding and a byte early,
+    // its label, the last of its bytes, lies past it, though within the batch
     @Test func boundsAPageOfAnotherOffsetTypeByItsEnd() throws {
         let pages = [PageFields(values: [1.5], label: "a"), PageFields(values: [], label: "b")]
         var bytes = try BatchFields(tag: 7, pages: pages, tail: 9).serialize()
-        // The first end, after the header, three offsets, the tag and the count
-        #expect(bytes[11] == 6 + 18)
-        bytes[11] -= 1
+        // The first end, after the header, three offsets, the tag, a byte of
+        // padding and the count: the count and ends, the page and its padding
+        #expect(bytes[12] == 6 + 18 + 6)
+        bytes[12] -= 6 + 1
 
         try withSpan(of: bytes) { span in
             let values = try Array(Batch(span).pages[0].values)
@@ -275,16 +317,18 @@ struct LayoutsTests {
 
     // A page's limit is its own offset type's, 255 bytes, in a batch of
     // uint16 offsets that has room for more: its three offsets, its values'
-    // padding and count, and its label's count and 246 bytes. A byte more
+    // padding and count, and its label's count and 246 bytes. The byte of
+    // padding after it, which aligns the next page, counts towards the batch
+    // alone, so a full page fits with a page after it. A byte more
     // fails, naming the page's last field, its length and its offset type.
-    @Test func limitsAPageToItsOwnOffsetType() throws {
+    @Test func limitsAPageToItsOwnOffsetTypeWithoutThePaddingAfterIt() throws {
         let empty = PageFields(values: [])
         let full = PageFields(values: [], label: String(repeating: "a", count: 246))
         let longer = PageFields(values: [], label: String(repeating: "a", count: 247))
 
         let fields = BatchFields(tag: 7, pages: [full, empty], tail: 9)
         let bytes = try fields.serialize()
-        #expect(bytes.count == 15 + 255 + 8 + 1)
+        #expect(bytes.count == 16 + 255 + 1 + 8 + 1)
         #expect(bytes == (try build(fields, layout: Batch.layout, version: nil)))
         try withSpan(of: bytes) { span in
             let label = try Batch(span).pages[0].label
@@ -312,26 +356,26 @@ struct LayoutsTests {
         #expect(try SmallBatchFields(first: empty, pages: [PageFields(values: [], label: "a")]).serialize().count == 28)
     }
 
-    // Pages 25 deep, each in its parent's offset type but the outermost,
+    // Pages 16 deep, each in its parent's offset type but the outermost,
     // fill 248 of a page's 255 bytes. They're written as TableBuilder writes
-    // them, which nests builders at any depth, and read back through 25
-    // vectors. One more page makes the outermost 258 bytes. The generated
+    // them, which nests builders at any depth, and read back through 16
+    // vectors. One more page makes the outermost 264 bytes. The generated
     // code recurses into each page, on a thread whose stack holds that many
     // of AddressSanitizer's frames too.
     @Test func writesAndReadsPagesNestedAsDeepAsTheirOffsetTypeHolds() throws {
         let deep = try onSmallStack { Result { try DeepPages() } }.get()
 
         #expect(deep.batch == deep.batchBuilt)
-        #expect(deep.batch.count == 13 + 248 + 1)
+        #expect(deep.batch.count == 16 + 248 + 1)
         #expect(deep.batchReadsBack)
 
         // In place, in a batch of the pages' offset type, which the first
-        // page's 8 bytes of padding and the vector's count leave room for 24 in
+        // page's 8 bytes of padding and the vector's count leave room for 15 in
         #expect(deep.small == deep.smallBuilt)
-        #expect(deep.small.count == 8 + 238 + 1)
+        #expect(deep.small.count == 8 + 232 + 1)
         #expect(deep.smallReadsBack)
 
-        #expect(deep.onePageMore == .tooLong(index: 2, length: 258, offsetType: .uint8))
+        #expect(deep.onePageMore == .tooLong(index: 2, length: 264, offsetType: .uint8))
     }
 }
 
@@ -348,20 +392,20 @@ private struct DeepPages: Sendable {
     let onePageMore: BuildError?
 
     init() throws {
-        let deepest = chain(depth: 25)
+        let deepest = chain(depth: 16)
         let batch = BatchFields(tag: 1, pages: [deepest], tail: 2)
         self.batch = try batch.serialize()
         batchBuilt = try build(batch, layout: Batch.layout, version: nil)
         batchReadsBack = try withSpan(of: self.batch) { span throws in try pages(of: Batch(span).pages) } == [deepest]
 
-        let small = SmallBatchFields(first: chain(depth: 24), pages: [])
+        let small = SmallBatchFields(first: chain(depth: 15), pages: [])
         self.small = try small.serialize()
         smallBuilt = try build(small, layout: SmallBatch.layout, version: nil)
         let first = try withSpan(of: self.small) { span throws in try PageFields(reading: SmallBatch(span).first) }
         smallReadsBack = first == small.first
 
         do {
-            _ = try BatchFields(tag: 1, pages: [chain(depth: 26)], tail: 2).serialize()
+            _ = try BatchFields(tag: 1, pages: [chain(depth: 17)], tail: 2).serialize()
             onePageMore = nil
         } catch {
             onePageMore = error

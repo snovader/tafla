@@ -879,7 +879,7 @@ impl Generator<'_> {
         for field in &definition.fields {
             let name = identifier(&field.name);
             if !field.optional {
-                self.add(writer, field.field_type, &format!("self.{name}"));
+                self.add(writer, field, &format!("self.{name}"));
                 continue;
             }
 
@@ -893,14 +893,14 @@ impl Generator<'_> {
             } else {
                 writer.open(format!("if let value = self.{name} {{"));
             }
-            self.add(writer, field.field_type, "value");
+            self.add(writer, field, "value");
             writer.close("}");
         }
     }
 
     /// Adds a field of `value` to `sizer`
-    fn add(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str) {
-        match field_type {
+    fn add(&self, writer: &mut CodeWriter, field: &Field, value: &str) {
+        match field.field_type {
             FieldType::StringVector => writer.line(format!("sizer.addStringVector({value})")),
             FieldType::Scalar(scalar) => {
                 writer.line(format!("sizer.add{}()", method(scalar.stored())));
@@ -943,6 +943,9 @@ impl Generator<'_> {
                 } else {
                     writer.line(format!("sizer.addVector(count: {value}.count)"));
                     writer.open(format!("for item in {value} {{"));
+                    if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                        writer.line(format!("sizer.addTable(alignment: {alignment})"));
+                    }
                     writer.line("item.add(to: &sizer)");
                     writer.close("}");
                 }
@@ -1026,9 +1029,22 @@ impl Generator<'_> {
             FieldType::Vector(table) => {
                 // Named after the field's index, since a table may hold
                 // several vectors
-                writer.line(format!(
-                    "let vector{index} = writer.setVector({index}, count: {value}.count)"
-                ));
+                let mut start = vec![
+                    text(index.to_string()),
+                    text(format!("count: {value}.count")),
+                ];
+                let mut end = vec![text(format!("vector{index}")), text("item: index")];
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    start.push(text(format!("alignment: {alignment}")));
+                    end.push(text(format!("count: {value}.count")));
+                    end.push(text(format!("alignment: {alignment}")));
+                }
+                writer.statement(
+                    &STYLE,
+                    &format!("let vector{index} = "),
+                    &call("writer.setVector", start),
+                    "",
+                );
                 writer.open(format!("for (index, item) in {value}.enumerated() {{"));
                 if let Some(size) = self.fixed.table(table) {
                     writer.line(format!(
@@ -1037,7 +1053,7 @@ impl Generator<'_> {
                 } else {
                     writer.line("item.write(to: &writer)");
                 }
-                writer.line(format!("writer.setItemEnd(vector{index}, item: index)"));
+                writer.statement(&STYLE, "", &call("writer.setItemEnd", end), "");
                 writer.close("}");
             }
         }

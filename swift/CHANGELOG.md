@@ -37,6 +37,28 @@ The first release.
   to the item's end, as `item(at:)` does, where it's another, so that such
   an item is never read past its end. A table field of another offset type
   than its parent's is read from its position, up to its parent's end.
+- A vector of tables can be aligned, as SPEC.md's "Alignment of nested
+  tables" describes: each item then starts at a multiple of the vector's
+  alignment, 1, 2, 4 or 8 bytes, from the start of the table that holds the
+  vector, so that the arrays of its items are aligned where that table is.
+  Zeroed padding before the vector's count aligns the first item, and
+  padding after each item but the last, which the item's end includes, the
+  next. A vector of no items has none, and an alignment of 1 writes the
+  bytes of a vector that isn't aligned. The padding counts towards the
+  length of the table that holds the vector, not the item's.
+  - `TableBuilder.setVector(_:alignment:)`, and
+    `TableBuilder.Item.setVector(_:alignment:)` for a table recorded in
+    place, write such a vector from builders or bytes. The builder's own
+    alignment, which a parent pads it to by default, is then at least the
+    vector's.
+  - `TableWriter.setVector(_:count:alignment:)` starts one in place, and
+    `TableWriter.setItemEnd(_:item:count:alignment:)` ends each of its
+    items, with the same count and alignment.
+  - `TableSizer` has no new method: it adds such a vector with
+    `addVector(count:)`, and then `addTable(alignment:)` before each item,
+    the first too.
+  - `setVector(_:)`, `setVector(_:count:)` and `setItemEnd(_:item:)` are
+    unchanged, and write vectors without padding.
 - `TableWriter.writeArrayTable(fixed:arrays:)`, which writes a nested table
   that ends in arrays in one reservation, stays for tables of `uint32`
   offsets in a writer of `uint32` offsets: a table of another offset type,

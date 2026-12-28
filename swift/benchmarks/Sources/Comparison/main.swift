@@ -1,6 +1,7 @@
 // Times tafla's codecs and the libraries that it's compared with on every
 // workload, interleaved, then tafla-gen's vector of nested tables with narrow
-// offsets, and tafla's writes of nested tables, in place and from separate
+// offsets and its vectors of series, unpadded and aligned, and tafla's writes
+// of nested tables, in place and from separate
 // builders, and prints each benchmark's fastest call, its ratio to tafla's,
 // or to the writes in place, the median call and what a call allocates.
 // README.md describes the method.
@@ -27,6 +28,7 @@ do {
     try benchmarks.addItemAccess(TaflaGenCodec(), name: "tafla-gen A/A")
 
     try benchmarks.addNarrowList(TaflaGenCodec())
+    try benchmarks.addSeriesLists(TaflaGenCodec())
 
     try benchmarks.addNestedWrites(TaflaCodec())
 } catch {

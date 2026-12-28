@@ -439,7 +439,11 @@ public final class TableSizer {
 
     /**
      * Adds a vector of {@code count} tables, whose fields then follow, each between
-     * {@link #startTable} and {@link #endTable}
+     * {@link #startTable} and {@link #endTable}.
+     *
+     * <p>For a vector that {@link TableWriter#setVectorAligned} writes, {@link #addTable} with the
+     * vector's alignment comes before each item's {@code startTable()}, the first too, and adds
+     * the item's padding. Nothing is added after the last item.</p>
      *
      * @throws IllegalArgumentException if {@code count} is negative
      */

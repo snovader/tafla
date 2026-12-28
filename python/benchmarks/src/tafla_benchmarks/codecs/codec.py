@@ -7,6 +7,7 @@ from tafla_benchmarks.workloads import (
     ListInput,
     RecordInput,
     SampleInput,
+    SeriesListInput,
 )
 
 
@@ -25,6 +26,17 @@ class Workload[I, O]:
 class DocumentWorkload(Workload[DocumentInput, DocumentOutput]):
     sum_a: Callable[[Buffer], float]
     """Sums column ``a`` through the library's own per-element accessor"""
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesWorkload(Workload[SeriesListInput, SeriesListInput]):
+    """A vector of series, whose arrays are read from the vector's items"""
+
+    sum_last: Callable[[Buffer], float]
+    """Reads the array of the last series alone, and sums its values"""
+
+    sum_every: Callable[[Buffer], float]
+    """Reads the array of every series, and sums their values in order"""
 
 
 @dataclass(frozen=True, slots=True)

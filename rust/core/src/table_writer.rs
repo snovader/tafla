@@ -841,6 +841,71 @@ impl TableWriter {
         VectorPosition { position, count }
     }
 
+    /// Writes the offset and count of vector field `index`, of `count`
+    /// tables, as [`TableWriter::set_vector()`] does, for a vector whose
+    /// items each start at a multiple of `alignment` from the table's
+    /// start, so that a reader borrows their typed arrays in place.
+    /// `alignment` is the items' own: the largest element size of the arrays
+    /// that they and the tables nested in them hold.
+    ///
+    /// The padding of the first item lies before the vector's count, so
+    /// that the item still follows the ends, where readers look for it. Each
+    /// item then ends with [`TableWriter::set_item_end_aligned()`], which
+    /// pads before the next one. An empty vector takes no padding, and
+    /// neither does one of [`Alignment::One`], which is written as
+    /// `set_vector()` writes it.
+    ///
+    /// The sizer takes no call of its own for it: add the vector with
+    /// [`TableSizer::add_vector()`], and then call
+    /// [`TableSizer::add_table()`] with `alignment` before each item's
+    /// [`TableSizer::start_table()`], the first included. The sizer then
+    /// pads the first item after the count and the ends, and the writer
+    /// before them, which is the same number of bytes.
+    ///
+    /// A vector whose padding, count and ends don't fit in the bytes that
+    /// the sizer counted fails as one that `set_vector()` has no room for,
+    /// before any of them is written.
+    #[inline]
+    pub fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: Alignment,
+    ) -> VectorPosition {
+        if count != 0 && alignment != Alignment::One {
+            let Some(padding) = self.vector_padding(count, alignment) else {
+                self.set_offset(index);
+                self.fail();
+
+                return VectorPosition {
+                    position: self.bytes.len(),
+                    count: 0,
+                };
+            };
+            self.push_zeros(padding);
+        }
+
+        self.set_vector(index, count)
+    }
+
+    /// Writes the end of item `item` of a vector that
+    /// [`TableWriter::set_vector_aligned()`] started with `alignment`, as
+    /// [`TableWriter::set_item_end()`] does, after the padding that the
+    /// next item needs, which the end includes. The last item takes none,
+    /// so the vector ends where its last item does.
+    #[inline]
+    pub fn set_item_end_aligned(
+        &mut self,
+        vector: VectorPosition,
+        item: usize,
+        alignment: Alignment,
+    ) {
+        if alignment != Alignment::One && item < vector.count.saturating_sub(1) {
+            self.push_zeros(alignment.padding(self.bytes.len().wrapping_sub(self.table)));
+        }
+        self.set_item_end(vector, item);
+    }
+
     /// Writes field `index`, a vector of tables of `N` bytes each.
     /// `to_bytes` returns one whole table, including its own offsets.
     /// If the vector fits, it runs for each item in order, even if `N` is 0.
@@ -942,6 +1007,28 @@ impl TableWriter {
         } else {
             self.fail();
         }
+    }
+
+    /// The padding before the count of a vector of `count` items, which
+    /// brings the first item, after the count and the ends, to a multiple of
+    /// `alignment` from the table's start, or `None` when the table has no
+    /// room for the padding, the count and the ends together. It's found
+    /// before the padding is written, so that a vector that doesn't fit
+    /// fails where it would start: with room for its padding alone,
+    /// `set_vector()` would fail after it.
+    #[inline]
+    fn vector_padding(&self, count: usize, alignment: Alignment) -> Option<usize> {
+        let width = self.offset_type.size();
+        let slots = count.checked_add(1)?.checked_mul(width)?;
+        // Wrapping, since only the remainder matters
+        let first = self
+            .bytes
+            .len()
+            .wrapping_sub(self.table)
+            .wrapping_add(slots);
+        let padding = alignment.padding(first);
+
+        (slots.checked_add(padding)? <= self.room()).then_some(padding)
     }
 
     /// Pads an array so that its elements, after its count, are aligned, and

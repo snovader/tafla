@@ -1,5 +1,6 @@
 import {
     toJsonNumber,
+    type Alignment,
     type FieldDescription,
     type JsonNumber,
     type LayoutDescription,
@@ -83,10 +84,12 @@ export function table(
 /** A vector of tables from their builders, as generated code writes it */
 export function vector(
     items: FieldDescription[][],
-    offsetType: OffsetType = 'uint32'
+    offsetType: OffsetType = 'uint32',
+    alignment?: Alignment
 ): FieldDescription {
     return {
         type: 'vector',
+        alignment,
         items: items.map(fields => ({
             from: 'builder',
             table: { layout: { ...DEFAULT_LAYOUT, offsetType }, fields }

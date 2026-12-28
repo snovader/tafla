@@ -603,6 +603,21 @@ public:
         add(detail::vector_bytes(count, width()));
     }
 
+    /// Adds the padding before an item of a vector whose items each start at
+    /// a multiple of `alignment` from the start of the table that holds the
+    /// vector, which `TableWriter::set_vector(index, count, alignment)`
+    /// writes. It follows `add_vector(count)`, before each item's
+    /// `start_table()`, the first included.
+    ///
+    /// It adds what `add_table(alignment)` adds, without counting a field,
+    /// since the items of a vector in the root belong to one of the root's
+    /// fields, which `add_vector()` counted. `add_table()` would count each
+    /// as a field of the root, and name a later field than the one that
+    /// made a table too long.
+    TAFLA_ALWAYS_INLINE void add_item_padding(Alignment alignment) noexcept {
+        add_saturating(detail::padding(position_ - table_, alignment));
+    }
+
     /// Adds a vector of `count` tables of `byte_length` bytes each, whose
     /// fields' sizes are all fixed, which `TableWriter::set_fixed_vector()`
     /// writes whole. It takes the place of `add_vector()` and each table's
@@ -1218,6 +1233,47 @@ public:
         const std::size_t slot = vector.position_ + (item + 1) * offset_size(offset_type_);
         const std::size_t end = written() > vector.position_ ? written() - vector.position_ : 0;
         set_slot(slot, end);
+    }
+
+    /// Writes the offset and count of vector field `index`, of `count`
+    /// tables, as `set_vector(index, count)` does, for a vector whose items
+    /// each start at a multiple of `alignment` from the start of the table
+    /// that holds the vector, so that a reader borrows the arrays of every
+    /// item in place. `alignment` is the largest alignment of the arrays of
+    /// an item and of the tables nested in it, as `SPEC.md`'s "Alignment of
+    /// nested tables" describes. Each item's end is then written with
+    /// `set_item_end(vector, item, alignment)`.
+    ///
+    /// It pads before the vector's count, so that the first item, which
+    /// follows the count and the ends, is aligned. A vector of no items
+    /// isn't padded, and `Alignment::one` writes what
+    /// `set_vector(index, count)` writes.
+    ///
+    /// The sizer adds the vector with `TableSizer::add_vector(count)`, and
+    /// then `TableSizer::add_item_padding(alignment)` before each item's
+    /// `start_table()`, the first included. It pads the first item after the
+    /// count and the ends, and the writer before them, which is the same
+    /// number of bytes, since the count and the ends lie between.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE VectorPosition set_vector(std::size_t index, std::size_t count,
+                                                                Alignment alignment) noexcept {
+        if (count != 0) {
+            // Wrapping, since only the remainder matters
+            const std::size_t first = written() + (count + 1) * offset_size(offset_type_) - table_;
+            push_zeros(detail::padding(first, alignment));
+        }
+        return set_vector(index, count);
+    }
+
+    /// Writes the end of item `item` of a vector that
+    /// `set_vector(index, count, alignment)` started, after padding that
+    /// brings the next item to a multiple of `alignment` from the start of
+    /// the table that holds the vector. The padding lies within the item's
+    /// end, and the last item has none.
+    TAFLA_ALWAYS_INLINE void set_item_end(VectorPosition vector, std::size_t item, Alignment alignment) noexcept {
+        if (item + 1 < vector.count_) {
+            push_zeros(detail::padding(written() - table_, alignment));
+        }
+        set_item_end(vector, item);
     }
 
     /// Writes field `index`, a vector of a `T` for each of `tables`, which

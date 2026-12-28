@@ -27,8 +27,11 @@
 # inlines beside them, and Vector.Tables into the loops over items of another
 # offset type than their vector's. TableSizer's EndTable costs 70, of which
 # 57 are its call of endOffsetType for a table of an offset type of its own,
-# so a function that starts and ends a table is past the budget itself. A
-# function that doesn't inline today, such as AddStringVector, SetBool,
+# so a function that starts and ends a table is past the budget itself.
+# SetItemEnd ends each item of a vector that isn't aligned, which
+# SetItemEndAligned must never take the place of: that one writes padding
+# too, costs 117, and is a call for each item of an aligned vector. A
+# function that doesn't inline today, such as it, AddStringVector, SetBool,
 # SetFloat16, GetFloat16 or GetString, isn't listed.
 set -eu
 

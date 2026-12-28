@@ -10,7 +10,8 @@ import Testing
 // its integer, an array of bools with `setBoolArray(_:)`, a float16 by its
 // name, a struct from its scalars' bytes, a nested table from its fields'
 // struct, in the offset type that its schema gives it, which the tests
-// declare with `OffsetTypeFields`, a vector from an array of them, a vector of
+// declare with `OffsetTypeFields`, a vector from an array of them, aligned
+// where the tests declare its field with `AlignedVectorFields`, a vector of
 // strings from an array of strings, and an optional field that's `nil` as
 // absent. Values read back
 // compare with those written by their bits, so that -0 and NaN count, and
@@ -80,6 +81,24 @@ func nestedLayout(of fields: Any) -> TableLayout {
     }
 
     return TableLayout(offsetType: narrow.offsetType)
+}
+
+/// The struct of the fields of a table whose schema aligns the items of some
+/// of its vectors, which `TableBuilder` then pads: the alignment of each such
+/// vector's item table, by the field's name. Every other vector is unpadded.
+protocol AlignedVectorFields {
+    static var vectorAlignments: [String: Alignment] { get }
+}
+
+/// The alignment of the items of the vector in field `name` of `fields`, a
+/// struct of a table's fields, or `nil` for a field that isn't an aligned
+/// vector
+func vectorAlignment(of name: String?, in fields: Any) -> Alignment? {
+    guard let name, let aligned = type(of: fields) as? any AlignedVectorFields.Type else {
+        return nil
+    }
+
+    return aligned.vectorAlignments[name]
 }
 
 /// The struct of a message's fields, which writes it
@@ -198,7 +217,8 @@ func builder(of fields: Any, layout: TableLayout, version: UInt32? = nil) throws
     var builder = try TableBuilder(
         fields: children.count, layout: version.map { layout.withVersion($0) } ?? layout)
     for child in children {
-        try builder.set(value: child.value, name: child.label)
+        let alignment = vectorAlignment(of: child.label, in: fields)
+        try builder.set(value: child.value, name: child.label, vectorAlignment: alignment)
     }
 
     return builder
@@ -209,8 +229,10 @@ extension TableBuilder {
     /// the `uint8` 0 or 1, an enum as its integer, a float or an array of
     /// floats named `float16Name` as float16s, a struct of fields as a table
     /// nested from its builder, which it's padded to the alignment of, as a
-    /// fields' struct is, and an optional field that's `nil` as absent
-    mutating func set(value: Any, name: String? = nil) throws(BuildError) {
+    /// fields' struct is, an array of them as a vector, whose items are
+    /// padded to `vectorAlignment` when it has one, and an optional field
+    /// that's `nil` as absent
+    mutating func set(value: Any, name: String? = nil, vectorAlignment: Alignment? = nil) throws(BuildError) {
         let parts = Mirror(reflecting: value)
         if parts.displayStyle == .optional {
             guard let wrapped = parts.children.first?.value else {
@@ -218,7 +240,7 @@ extension TableBuilder {
                 return
             }
 
-            try set(value: wrapped, name: name)
+            try set(value: wrapped, name: name, vectorAlignment: vectorAlignment)
             return
         }
 
@@ -251,7 +273,11 @@ extension TableBuilder {
             for item in items {
                 tables.append(.builder(try builder(of: item, layout: nestedLayout(of: item))))
             }
-            try setVector(tables)
+            if let vectorAlignment {
+                try setVector(tables, alignment: vectorAlignment)
+            } else {
+                try setVector(tables)
+            }
         default:
             try setTable(.builder(builder(of: value, layout: nestedLayout(of: value))))
         }

@@ -13,7 +13,12 @@ import {
     TableSizer,
     TableWriter
 } from 'tafla';
-import { endTableWithOffsetType, getVectorItemReader } from 'tafla/generated';
+import {
+    endTableWithOffsetType,
+    getVectorItemReader,
+    setItemEndAligned,
+    setVectorAligned
+} from 'tafla/generated';
 
 /** `uint8` offsets, after the largest version they hold */
 export class Uint8OffsetsVersioned {
@@ -792,7 +797,7 @@ export class Page {
             13 +
             arrayRoom(fields.values.length, 8) +
             (fields.label == null ? 0 : 3 * fields.label.length) +
-            (fields.children == null ? 0 : fields.children.length);
+            (fields.children == null ? 0 : 8 * fields.children.length);
         if (fields.children != null) {
             for (const item of fields.children) {
                 room += Page.room(item);
@@ -851,6 +856,7 @@ function sizePageFields(sizer: TableSizer, fields: PageFields): void {
     if (fields.children != null) {
         sizer.addVector(fields.children.length);
         for (const item of fields.children) {
+            sizer.addTable(Page.ALIGNMENT);
             sizePageInPlace(sizer, item);
         }
     }
@@ -872,10 +878,21 @@ function writePageFields(writer: TableWriter, fields: PageFields): void {
     if (fields.children == null) {
         writer.setAbsent(2);
     } else {
-        const vector2 = writer.setVector(2, fields.children.length);
+        const vector2 = setVectorAligned(
+            writer,
+            2,
+            fields.children.length,
+            Page.ALIGNMENT
+        );
         for (let i = 0; i < fields.children.length; i++) {
             writePageInPlace(writer, fields.children[i]);
-            writer.setItemEnd(vector2, i);
+            setItemEndAligned(
+                writer,
+                vector2,
+                i,
+                fields.children.length,
+                Page.ALIGNMENT
+            );
         }
     }
 }
@@ -893,7 +910,7 @@ export interface PageFields {
     children?: readonly PageFields[] | undefined;
 }
 
-/** Pages with offsets of their own type, between a tag and a tail */
+/** Pages with independently sized offsets, aligned even after a short tag */
 export class Batch {
     static readonly #LAYOUT = /* @__PURE__ */ (() =>
         TableLayout.create({ sized: true, offsetType: 'uint16' }))();
@@ -910,16 +927,28 @@ export class Batch {
         sizer.addUint8();
         sizer.addVector(fields.pages.length);
         for (const item of fields.pages) {
+            sizer.addTable(Page.ALIGNMENT);
             Page.size(sizer, item);
         }
         sizer.addUint8();
 
         const writer = sizer.writer();
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVector(1, fields.pages.length);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEnd(vector1, i);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
         }
         writer.setUint8(2, fields.tail);
 
@@ -943,7 +972,7 @@ export class Batch {
      * any of them is written.
      */
     static serializeInto(fields: BatchFields, bytes: Uint8Array): Uint8Array {
-        let room = 16 + 2 * fields.pages.length;
+        let room = 16 + 9 * fields.pages.length;
         for (const item of fields.pages) {
             room += Page.room(item);
         }
@@ -953,10 +982,21 @@ export class Batch {
 
         const writer = TableWriter.forward(bytes, 3, Batch.#LAYOUT);
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVector(1, fields.pages.length);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEnd(vector1, i);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
         }
         writer.setUint8(2, fields.tail);
 
@@ -981,16 +1021,28 @@ export class Batch {
         sizer.addUint8();
         sizer.addVector(fields.pages.length);
         for (const item of fields.pages) {
+            sizer.addTable(Page.ALIGNMENT);
             Page.size(sizer, item);
         }
         sizer.addUint8();
 
         const writer = sizer.writer(bytes);
         writer.setUint8(0, fields.tag);
-        const vector1 = writer.setVector(1, fields.pages.length);
+        const vector1 = setVectorAligned(
+            writer,
+            1,
+            fields.pages.length,
+            Page.ALIGNMENT
+        );
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
-            writer.setItemEnd(vector1, i);
+            setItemEndAligned(
+                writer,
+                vector1,
+                i,
+                fields.pages.length,
+                Page.ALIGNMENT
+            );
         }
         writer.setUint8(2, fields.tail);
 

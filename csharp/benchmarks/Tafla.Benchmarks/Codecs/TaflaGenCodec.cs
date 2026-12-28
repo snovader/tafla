@@ -271,3 +271,79 @@ internal readonly struct TaflaGenNarrowCodec : IListCodec
         return new ItemList(items);
     }
 }
+
+/// <summary>
+/// The vector of series, <c>workloads.tafla</c>'s <c>SeriesList</c>, written and read by the code
+/// that tafla-gen generates: a table holding a vector of tables, each an array of eight float64s and
+/// a uint8 after it, which makes the table 81 bytes long. The items follow one another without
+/// padding, so most of their arrays lie at positions that aren't multiples of 8. No other codec
+/// has an aligned vector to compare it with, so the workload's rows time tafla-gen's code alone.
+/// </summary>
+internal readonly struct TaflaGenSeriesCodec : ISeriesCodec
+{
+    public string Name => "tafla-gen";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeSeries(SeriesList list) => new Gen.SeriesListFields { Series = SeriesFields.Of(list) }.Serialize();
+
+    /// <summary>Reads every series through the vector's view: its array, into a new one, and its id.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public SeriesList DeserializeSeries(byte[] bytes)
+    {
+        var view = new Gen.SeriesList(bytes).Series;
+
+        var series = new Series[view.Count];
+        var index = 0;
+        foreach (var item in view)
+        {
+            series[index++] = new Series(item.Values.ToArray(), item.Id);
+        }
+
+        return new SeriesList(series);
+    }
+}
+
+/// <summary>
+/// The same series in a vector that the schema declares <c>(aligned)</c>,
+/// <c>workloads.tafla</c>'s <c>AlignedSeriesList</c>, whose items are each padded to start at a
+/// multiple of 8 from the table's start, so that every array lies aligned in an aligned message.
+/// </summary>
+internal readonly struct TaflaGenAlignedSeriesCodec : ISeriesCodec
+{
+    public string Name => "tafla-gen";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeSeries(SeriesList list) =>
+        new Gen.AlignedSeriesListFields { Series = SeriesFields.Of(list) }.Serialize();
+
+    /// <summary>Reads every series through the vector's view: its array, into a new one, and its id.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public SeriesList DeserializeSeries(byte[] bytes)
+    {
+        var view = new Gen.AlignedSeriesList(bytes).Series;
+
+        var series = new Series[view.Count];
+        var index = 0;
+        foreach (var item in view)
+        {
+            series[index++] = new Series(item.Values.ToArray(), item.Id);
+        }
+
+        return new SeriesList(series);
+    }
+}
+
+/// <summary>The generated fields of the series, which both vectors of them hold</summary>
+file static class SeriesFields
+{
+    public static Gen.SeriesFields[] Of(SeriesList list)
+    {
+        var series = new Gen.SeriesFields[list.Series.Length];
+        for (var index = 0; index < series.Length; index++)
+        {
+            series[index] = new Gen.SeriesFields { Values = list.Series[index].Values, Id = list.Series[index].Id };
+        }
+
+        return series;
+    }
+}

@@ -9,7 +9,7 @@ import io.github.snovader.tafla.TableSizer;
 
 import java.util.List;
 
-/** Pages with offsets of their own type, between a tag and a tail */
+/** Pages with independently sized offsets, aligned even after a short tag */
 public final class Batch {
     private static final TableLayout LAYOUT = TableLayout.builder()
         .sized(true)
@@ -28,17 +28,19 @@ public final class Batch {
         sizer.addUint8();
         sizer.addVector(fields.pages().size());
         for (var item : fields.pages()) {
+            sizer.addTable(8);
             Page.size(sizer, item);
         }
         sizer.addUint8();
 
         var writer = sizer.writer();
         writer.setUint8(0, fields.tag());
-        var vector1 = writer.setVector(1, fields.pages().size());
+        var count1 = fields.pages().size();
+        var vector1 = writer.setVectorAligned(1, count1, 8);
         var written1 = 0;
         for (var item : fields.pages()) {
             Page.write(writer, item);
-            writer.setItemEnd(vector1, written1++);
+            writer.setItemEndAligned(vector1, written1++, count1, 8);
         }
         writer.setUint8(2, fields.tail());
 
@@ -61,17 +63,19 @@ public final class Batch {
         sizer.addUint8();
         sizer.addVector(fields.pages().size());
         for (var item : fields.pages()) {
+            sizer.addTable(8);
             Page.size(sizer, item);
         }
         sizer.addUint8();
 
         var writer = sizer.writer(bytes);
         writer.setUint8(0, fields.tag());
-        var vector1 = writer.setVector(1, fields.pages().size());
+        var count1 = fields.pages().size();
+        var vector1 = writer.setVectorAligned(1, count1, 8);
         var written1 = 0;
         for (var item : fields.pages()) {
             Page.write(writer, item);
-            writer.setItemEnd(vector1, written1++);
+            writer.setItemEndAligned(vector1, written1++, count1, 8);
         }
         writer.setUint8(2, fields.tail());
 

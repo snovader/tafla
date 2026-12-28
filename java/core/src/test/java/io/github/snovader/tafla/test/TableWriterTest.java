@@ -472,6 +472,8 @@ public class TableWriterTest {
         );
         assertThrows(IllegalArgumentException.class, () -> writer.setTable(0, 3));
         assertThrows(IllegalArgumentException.class, () -> writer.setVector(0, -1));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, -1, 8));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, 0, 3));
         writer.setVector(0, 0);
 
         // The table's offset and the vector's count
@@ -499,9 +501,24 @@ public class TableWriterTest {
             bytes = Tables.write(writer, table, replacer);
         } catch (IndexOutOfBoundsException exception) {
             return; // A slot past the bytes
+        } catch (IllegalStateException exception) {
+            // The end of an item of a padded vector that isn't given as the last, or is and isn't,
+            // pads or doesn't, so the fields may not fill the table
+            assertTrue(padsItems(table), exception::getMessage);
+            return;
         }
 
         assertEquals(length, bytes.length);
+    }
+
+    /** {@return whether the table holds a vector, at any depth, whose items an alignment pads} */
+    private static boolean padsItems(TableDescription table) {
+        return table.fields().stream().anyMatch(field -> switch (field) {
+            case TableField nested -> padsItems(nested.table());
+            case VectorField vector -> vector.alignment().orElse(1) > 1
+                || vector.items().stream().anyMatch(item -> padsItems(item.table()));
+            default -> false;
+        });
     }
 
     @Provide

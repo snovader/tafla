@@ -437,7 +437,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 13), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 15), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -502,9 +502,17 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
             case 11:
                 writer.set_fixed_vector<FixedPair>(index, std::vector<FixedPair>(few, {1, 2}));
                 break;
-            default:
+            case 12:
                 if (!vectors.empty()) {
                     writer.set_item_end(vectors.back(), index);
+                }
+                break;
+            case 13:
+                vectors.push_back(writer.set_vector(index, count, alignment));
+                break;
+            default:
+                if (!vectors.empty()) {
+                    writer.set_item_end(vectors.back(), index, alignment);
                 }
                 break;
         }

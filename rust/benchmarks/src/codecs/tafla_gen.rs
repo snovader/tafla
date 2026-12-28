@@ -17,17 +17,18 @@ use std::borrow::Cow;
 use tafla::DecodeError;
 
 use self::generated::{
-    ColumnsFields, DocumentFields, ItemFields, ItemList, ItemListFields, NarrowItemFields,
-    NarrowItemList, NarrowItemListFields, NarrowPairFields, PairFields, RecordFields, Triple,
-    Triples, TriplesFields,
+    AlignedSeriesListFields, ColumnsFields, DocumentFields, ItemFields, ItemList, ItemListFields,
+    NarrowItemFields, NarrowItemList, NarrowItemListFields, NarrowPairFields, PairFields,
+    RecordFields, SeriesFields, SeriesListFields, SeriesVector, Triple, Triples, TriplesFields,
 };
 use self::strings::StringsFields;
 use crate::codec::{Codec, DocumentWorkload, Error, Workload};
 use crate::item_access::{ItemAccess, no_items, sum_item};
 use crate::string_workloads::{COUNT, Strings, StringsShape};
 use crate::workloads::{
-    Document, DocumentShape, Item, List, ListShape, NarrowListShape, Record, RecordShape, Sample,
-    SampleShape, StructsShape, sum_column,
+    AlignedSeriesListShape, Document, DocumentShape, Item, List, ListShape, NarrowListShape,
+    Record, RecordShape, Sample, SampleShape, Series, SeriesList, SeriesListShape, StructsShape,
+    sum_column, sum_values,
 };
 
 /// The code that tafla-gen generates from `workloads.tafla`.
@@ -176,6 +177,44 @@ impl Workload<NarrowListShape> for TaflaGen {
         }
 
         Ok(List { items })
+    }
+}
+
+/// The vector of series whose items follow one another without padding,
+/// which only the generated code writes. An array that lands unaligned in
+/// the bytes is copied.
+impl Workload<SeriesListShape> for TaflaGen {
+    type Bytes = Vec<u8>;
+
+    fn serialize(self, input: &SeriesList<'_>) -> Result<Vec<u8>, Error> {
+        Ok(SeriesListFields {
+            series: &input.series,
+        }
+        .serialize()?)
+    }
+
+    fn deserialize(self, bytes: &[u8]) -> Result<SeriesList<'_>, Error> {
+        Ok(read_series(generated::SeriesList::new(bytes).series()?)?)
+    }
+}
+
+/// The same series in the vector that the schema declares `(aligned)`,
+/// whose items each start at a multiple of 8, so that every array is
+/// borrowed from bytes that are aligned in memory
+impl Workload<AlignedSeriesListShape> for TaflaGen {
+    type Bytes = Vec<u8>;
+
+    fn serialize(self, input: &SeriesList<'_>) -> Result<Vec<u8>, Error> {
+        Ok(AlignedSeriesListFields {
+            series: &input.series,
+        }
+        .serialize()?)
+    }
+
+    fn deserialize(self, bytes: &[u8]) -> Result<SeriesList<'_>, Error> {
+        let list = generated::AlignedSeriesList::new(bytes);
+
+        Ok(read_series(list.series()?)?)
     }
 }
 
@@ -371,6 +410,86 @@ impl TaflaGen {
     }
 }
 
+/// The views of the vectors of series, which `series` times
+impl TaflaGen {
+    /// Sums the array of the last series of the vector without padding
+    ///
+    /// # Errors
+    ///
+    /// A decode error, or an error if the vector is empty.
+    pub fn last_series(self, bytes: &[u8]) -> Result<f64, Error> {
+        sum_last_series(generated::SeriesList::new(bytes).series()?)
+    }
+
+    /// Sums the arrays of every series of the vector without padding, in
+    /// order
+    ///
+    /// # Errors
+    ///
+    /// A decode error.
+    pub fn every_series(self, bytes: &[u8]) -> Result<f64, Error> {
+        Ok(sum_every_series(
+            generated::SeriesList::new(bytes).series()?,
+        )?)
+    }
+
+    /// Sums the array of the last series of the aligned vector
+    ///
+    /// # Errors
+    ///
+    /// A decode error, or an error if the vector is empty.
+    pub fn last_aligned_series(self, bytes: &[u8]) -> Result<f64, Error> {
+        sum_last_series(generated::AlignedSeriesList::new(bytes).series()?)
+    }
+
+    /// Sums the arrays of every series of the aligned vector, in order
+    ///
+    /// # Errors
+    ///
+    /// A decode error.
+    pub fn every_aligned_series(self, bytes: &[u8]) -> Result<f64, Error> {
+        let list = generated::AlignedSeriesList::new(bytes);
+
+        Ok(sum_every_series(list.series()?)?)
+    }
+}
+
+/// Reads every field of every series. An array is borrowed from the bytes
+/// where it lies aligned in memory, and copied otherwise, as
+/// `ArrayView::to_cow()` returns it.
+fn read_series(view: SeriesVector<'_>) -> Result<SeriesList<'_>, DecodeError> {
+    let mut series = Vec::with_capacity(view.len());
+    for item in view.iter() {
+        let item = item?;
+        series.push(Series {
+            values: item.values()?.to_cow(),
+            id: item.id()?,
+        });
+    }
+
+    Ok(SeriesList { series })
+}
+
+/// Sums the last series' array, as the slice that its getter's view
+/// returns: the bytes themselves where they lie aligned, and a copy
+/// otherwise
+fn sum_last_series(view: SeriesVector<'_>) -> Result<f64, Error> {
+    let last = view.len().checked_sub(1).ok_or_else(no_items)?;
+    let series = view.get(last).ok_or_else(no_items)??;
+
+    Ok(sum_values(&series.values()?.to_cow()))
+}
+
+/// Sums every series' array, each as [`sum_last_series()`] sums the last
+fn sum_every_series(view: SeriesVector<'_>) -> Result<f64, DecodeError> {
+    let mut sum = 0.0;
+    for series in view.iter() {
+        sum += sum_values(&series?.values()?.to_cow());
+    }
+
+    Ok(sum)
+}
+
 /// Sums an item of the vector, with the decode error that the hand-written
 /// `Tafla` returns from its own
 fn sum_table(item: &generated::Item<'_>) -> Result<f64, DecodeError> {
@@ -412,6 +531,17 @@ impl From<&Item> for NarrowItemFields {
                 first: item.first,
                 second: item.second,
             },
+        }
+    }
+}
+
+/// A workload's series, as the generated fields of either vector of series
+/// borrow it
+impl<'a> From<&'a Series<'_>> for SeriesFields<'a> {
+    fn from(series: &'a Series<'_>) -> Self {
+        Self {
+            values: &series.values,
+            id: series.id,
         }
     }
 }

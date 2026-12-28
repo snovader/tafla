@@ -119,6 +119,29 @@ includes the whole runtime instead.
   of `uint16` offsets. `TableVector<Item>` defaults to `tafla::kItemsInPlace`.
   It skips the comparison, so use it only when the items always have
   their parent's offset type.
+- **A vector's items can be aligned.** The items of a vector of tables
+  follow one another, so that an item's arrays are aligned in the message's
+  bytes only by chance, and a reader copies the others. A vector of aligned
+  items pads each item to start at a multiple of an alignment from the start
+  of the table that holds the vector, as `SPEC.md`'s "Alignment of nested
+  tables" describes, so that every array of every item is read in place. The
+  padding before an item lies within the end of the item before it, the last
+  item has none after it, and a vector of no items has none.
+  `TableBuilder::set_vector(items, alignment)` writes one from nested
+  tables, and gives the builder at least that alignment, so that a table
+  that nests it pads it too. `TableWriter::set_vector(index, count,
+  alignment)` and `set_item_end(vector, item, alignment)` are overloads of
+  the calls that write an unaligned vector, which they leave as they were,
+  and a `TableSizer` counts the padding with `add_item_padding(alignment)`
+  before each item's `start_table()`, after `add_vector(count)`. That
+  rather than `add_table(alignment)`, which counts a field of the root for
+  the index that `BuildError::too_long` names, and an item isn't one.
+  tafla-gen writes these calls for a vector that a schema declares
+  `(aligned)`. A reader needs none: the items' ends hold the padding, and
+  `Vector::get()` returns an item by them. An item of another offset type
+  than the table that holds the vector is read up to its end, which for
+  every item but the last includes the padding after it, bytes that no
+  offset of the item points to.
 - **Nested tables can be recorded in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` record a nested table, or each item of a
   vector, straight among the builder's fields, through the

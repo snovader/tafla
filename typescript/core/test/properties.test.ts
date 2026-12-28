@@ -66,13 +66,15 @@ describe('format rules', () => {
     it.prop([tables()])("should hold a sized table's byte length in its size slot", table => {
         for (const {
             table: { layout },
-            bytes
+            bytes,
+            endAlignment
         } of tablesIn(buildTable(table).bytes(), table)) {
             const { sized } = layout;
             const offsetSize = OFFSET_SIZES[layout.offsetType];
 
             if (sized) {
-                expect(readUnsigned(bytes, 0, offsetSize)).toBe(bytes.length);
+                const length = readUnsigned(bytes, 0, offsetSize);
+                expect(Math.ceil(length / endAlignment) * endAlignment).toBe(bytes.length);
             }
         }
     });
@@ -187,6 +189,12 @@ function expectLittleEndian(
         expect(readUnsigned(bytes, position, offsetSize)).toBe(count);
         expect(ends).toStrictEqual(ends.toSorted((a, b) => a - b));
         expect(ends.every(end => end >= (count + 1) * offsetSize)).toBe(true);
+        if (field.alignment != null) {
+            for (let i = 0; i < count; i++) {
+                const start = i === 0 ? (count + 1) * offsetSize : ends[i - 1];
+                expect((position + start) % field.alignment).toBe(0);
+            }
+        }
         return;
     }
 
@@ -504,6 +512,7 @@ describe('builder limits', () => {
     const unpaddedFields = FIELDS.filter(
         field =>
             field.type !== 'table' &&
+            !(field.type === 'vector' && field.alignment != null) &&
             !(isArrayField(field) && ELEMENT_SIZES[elementTypeOf(field.type)] > 1) &&
             !(field.type === 'struct[]' && structAlignment(field.fields) > 1)
     );

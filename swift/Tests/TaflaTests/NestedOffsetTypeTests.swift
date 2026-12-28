@@ -223,7 +223,7 @@ private func nestedTables(of table: Table) -> [Table] {
     table.fields.flatMap { field -> [Table] in
         switch field {
         case .table(let nested, _): [nested.table]
-        case .vector(let items): items.map(\.table)
+        case .vector(let items, _): items.map(\.table)
         default: []
         }
     }
@@ -313,7 +313,7 @@ private struct BoundedItem: Sendable {
     let corruption: ItemCorruption
 
     func check() throws {
-        guard case .vector(let items) = table.fields[field],
+        guard case .vector(let items, _) = table.fields[field],
             let (index, bytes, followed) = try corruption.apply(to: table.bytes(), layout: table.layout, field: field)
         else {
             Issue.record("Field \(field) holds no items")

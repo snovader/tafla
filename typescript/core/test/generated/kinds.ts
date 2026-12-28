@@ -1,6 +1,7 @@
 import { fc } from 'hypotes/fast-check';
 import { SCALAR_VALUES, STRINGS } from '../conformance/arbitraries.ts';
 import type {
+    Alignment,
     FieldDescription,
     OffsetType,
     ScalarType
@@ -77,6 +78,7 @@ export interface StructShape<F = unknown> {
 export interface VectorKind<F = unknown> {
     kind: 'vector';
     item: TableShape<F>;
+    alignment?: Alignment;
     /** Whether its view reads every item in one call with `fields()` */
     whole: boolean;
 }
@@ -164,9 +166,9 @@ export function array<Element extends ScalarType | 'bool'>(
 
 export function vector<F>(
     item: TableShape<F>,
-    { whole = true }: Whole = {}
+    { whole = true, alignment }: Whole & { alignment?: Alignment } = {}
 ): VectorKind<F> {
-    return { kind: 'vector', item, whole };
+    return { kind: 'vector', item, whole, alignment };
 }
 
 export function structs<F>(item: StructShape<F>): StructArrayKind<F> {
@@ -609,7 +611,11 @@ function describeValue(kind: Kind, value: unknown): FieldDescription {
             const items = (value as object[]).map(item =>
                 describeFields(kind.item, item)
             );
-            return descriptions.vector(items, kind.item.offsetType);
+            return descriptions.vector(
+                items,
+                kind.item.offsetType,
+                kind.alignment
+            );
         }
 
         case 'structs':

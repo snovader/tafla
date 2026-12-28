@@ -23,6 +23,14 @@ below from this directory.
 - **vector of 100 nested tables, narrow offsets**: the same items and values
   in a table of uint16 offsets, whose items and their nested tables have
   uint8 offsets. Only tafla-gen's code writes and reads it.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a uint8
+  after it, which makes the table 81 bytes long. In the first the items
+  follow one another, so that most of their arrays lie unaligned. The second
+  is the shared schema's `AlignedSeriesList`, whose vector is `(aligned)`:
+  each item is padded to 8, so that every array is aligned where the message
+  is. Series `i` has the id `i` and the values `(8 * i + j) / 4`, which are
+  exact, as are their sums. Only tafla-gen's code writes and reads them.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -55,6 +63,16 @@ offsets**, which tafla-gen's code alone writes and reads: **serialize**,
 vector of nested tables. An item of another offset type than its vector's
 table is read within its own bytes, up to its end, rather than in place.
 `Sources/Codecs/NarrowListCodec.swift` holds them.
+
+Eight groups after them time the **vector of 100 series** and the **vector
+of 100 series, aligned**, which tafla-gen's code alone writes and reads too,
+four each: **serialize**, **deserialize**, which reads every field of every
+series, **read the last item's array**, which sums the eight values of the
+last series alone, and **sum every item's array**. An array is summed
+through its `Span` where its bytes are aligned in memory, as those of the
+aligned vector are in an array of bytes, and otherwise through its
+`ArrayView`, which loads each element unaligned: neither copies it.
+`Sources/Codecs/SeriesListCodec.swift` holds them.
 
 Three groups after them, **nested writes**, time only tafla's writes of the
 tables nested in the workloads, with the documents' and the vector's values,
@@ -240,7 +258,8 @@ used fastest rounds from the previous alternating harness.
   with floats compared by their bits, and to sum column `a` to the same bits,
   and each way of reading tafla's items to sum them to the same bits.
   tafla-gen must read back the vector with narrow offsets too, and sum its
-  items to the same bits.
+  items to the same bits, and each vector of series, and sum its arrays to
+  the sums of the series' values.
   tafla's separate builders must write the complete bytes that it writes in
   place, which must read back as the workload's values.
   `swift test` runs the same checks, in `Tests/CodecsTests`, with the

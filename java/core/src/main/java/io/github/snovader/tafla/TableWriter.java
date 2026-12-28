@@ -13,7 +13,8 @@ import java.util.*;
  * parent's {@link #setTable}, between {@link #startTable} and {@link #endTable}; the items of a
  * vector follow its {@link #setVector} the same way, each followed by {@link #setItemEnd}, which
  * writes where it ends, or are written together, by {@link #setFixedVector}, where they all have
- * the same length. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
+ * the same length. {@link #setVectorAligned} and {@link #setItemEndAligned} write a vector whose
+ * items are each padded to an alignment. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
  * count their padding, so that each field lands where they counted it. The writer writes every
  * byte of the table, its padding's zeros too, so the bytes it's given needn't be zero.</p>
  *
@@ -30,8 +31,10 @@ import java.util.*;
  * and each vector item is followed by its {@link #setItemEnd}. A field index outside its table, or
  * an item outside its vector, writes an offset or end over another slot or field, so the table's
  * bytes are undefined, though never outside the writer's bytes: a slot past them throws an
- * {@link IndexOutOfBoundsException}. Hand-written tables use {@code TableBuilder}, which checks
- * every field.</p>
+ * {@link IndexOutOfBoundsException}. An item or count given to {@link #setItemEndAligned} that
+ * isn't the vector's also pads an item that it shouldn't, or doesn't pad one that it should, so
+ * the fields may not fill the bytes, which {@link #bytes()} throws for. Hand-written tables use
+ * {@code TableBuilder}, which checks every field.</p>
  *
  * <p>Fields that differ from those that the sizer added, such as values that changed in between,
  * never write outside the writer's bytes either. A field that would end past them throws an
@@ -631,6 +634,51 @@ public final class TableWriter {
     }
 
     /**
+     * Writes the offset and count of a vector of {@code count} tables as {@link #setVector} does,
+     * after the padding that starts its first item, which follows the count and the ends, at a
+     * multiple of {@code alignment} from the start of the table that holds the vector. The items
+     * then follow, each between {@link #startTable} and {@link #endTable} and then
+     * {@link #setItemEndAligned}, which pads to the next item. A vector without items isn't
+     * padded, and an alignment of 1 writes the bytes that {@code setVector()} writes.
+     *
+     * <p>The sizer has no call of its own for it: {@link TableSizer#addVector} adds the count and
+     * the ends, and {@link TableSizer#addTable(int) addTable(alignment)} before each item's
+     * {@link TableSizer#startTable}, the first too, adds the item's padding. The sizer so pads
+     * after the ends what the writer pads before the count, which is as many bytes, and neither
+     * pads after the last item.</p>
+     *
+     * {@snippet :
+     * sizer.addVector(pages.size());
+     * for (var page : pages) {
+     *     sizer.addTable(8);
+     *     // startTable(), the page's fields, endTable()
+     * }
+     *
+     * var vector = writer.setVectorAligned(0, pages.size(), 8);
+     * for (int i = 0; i < pages.size(); i++) {
+     *     // startTable(), the page's fields, endTable()
+     *     writer.setItemEndAligned(vector, i, pages.size(), 8);
+     * }
+     * }
+     *
+     * @param alignment what each item's start is padded to a multiple of: 1, 2, 4 or 8, the
+     *     largest alignment of the arrays of the items and of the tables nested in them
+     * @return the vector's position, which {@link #setItemEndAligned} takes
+     * @throws IllegalArgumentException if {@code count} is negative, or the alignment isn't 1, 2, 4
+     *     or 8
+     * @throws IndexOutOfBoundsException if the vector's padding, count and ends end past the bytes
+     */
+    public int setVectorAligned(int index, int count, int alignment) {
+        var slots = (TableSizer.checkCount(count) + 1L) * offsetSize;
+        var padding = TableLayout.padding(position - table + slots, alignment);
+        if (count != 0) {
+            pad(padding);
+        }
+
+        return setVector(index, count);
+    }
+
+    /**
      * Writes a vector of tables that all have the same length, which {@code write} writes together:
      * its offset and count, and then, with {@code write}, the end of each item and the items, one
      * after another. It writes the bytes that {@link #setVector} and its items' fields write, where
@@ -674,6 +722,26 @@ public final class TableWriter {
     /** Writes the end of item {@code item} of the vector, which was just written */
     public void setItemEnd(int vector, int item) {
         setLength(vector + (item + 1) * offsetSize, position - vector);
+    }
+
+    /**
+     * Writes the end of item {@code item} of a vector that {@link #setVectorAligned} started, which
+     * was just written, after the padding that starts the next item at a multiple of
+     * {@code alignment} from the start of the table that holds the vector. The end includes the
+     * padding. The last item gets none, so the vector ends where its last item does.
+     *
+     * @param count the count that {@code setVectorAligned()} took
+     * @param alignment the alignment that {@code setVectorAligned()} took
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     * @throws IndexOutOfBoundsException if the padding ends past the bytes
+     */
+    public void setItemEndAligned(int vector, int item, int count, int alignment) {
+        var padding = TableLayout.padding(position - table, alignment);
+        if (item + 1 < count) {
+            pad(padding);
+        }
+
+        setItemEnd(vector, item);
     }
 
     /**

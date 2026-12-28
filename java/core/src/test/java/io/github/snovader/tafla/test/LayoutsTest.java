@@ -90,6 +90,63 @@ public class LayoutsTest {
     }
 
     /**
+     * Generated code writes the suite's batch, whose pages and their own pages the schema declares
+     * {@code (aligned)}, byte for byte, into new bytes and into given ones, and reads a page within
+     * its end, which the padding after it is part of
+     */
+    @Example
+    void generated_code_writes_the_suites_aligned_pages_and_reads_each_within_its_end() throws IOException {
+        var directory = Path.of(System.getProperty("tafla.conformance"));
+        var first = new Page.Fields(new double[] {1.5}, "a", List.of());
+        var child = new Page.Fields(new double[] {-2}, "bc", List.of());
+        var second = new Page.Fields(new double[0], "", List.of(child));
+        var fields = new Batch.Fields((short) 7, List.of(first, second), (short) 9);
+
+        var expected = Files.readAllBytes(directory.resolve("valid/aligned-pages.bin"));
+        assertArrayEquals(expected, Batch.serialize(fields));
+
+        var reused = new byte[expected.length];
+        Arrays.fill(reused, (byte) 0xff);
+        assertEquals(expected.length, Batch.serializeInto(fields, reused));
+        assertArrayEquals(expected, reused);
+
+        var cut = Files.readAllBytes(directory.resolve("invalid/aligned-page-cut-short.bin"));
+        var broken = new Batch(cut).pages();
+        assertThrows(DecodeException.class, () -> broken.get(0).values());
+        assertThrows(DecodeException.class, () -> broken.iterator().next().valuesView());
+    }
+
+    /**
+     * A page as long as its uint8 offsets address, 255 bytes, is written before another page of an
+     * aligned vector, though the byte of padding between them makes its end lie 256 bytes from its
+     * start: the padding counts towards the batch. A page a byte longer is rejected for its own
+     * offset type.
+     */
+    @Example
+    void generated_code_charges_the_padding_after_a_full_page_to_the_batch() {
+        var empty = new Page.Fields(new double[0], null, null);
+        // Three offsets, the padded count of no values, and the label's count before its bytes
+        var full = new Page.Fields(new double[0], "a".repeat(255 - 8 - 1), null);
+        var longer = new Page.Fields(new double[0], "a".repeat(256 - 8 - 1), null);
+
+        var fields = new Batch.Fields((short) 7, List.of(full, empty), (short) 9);
+        var bytes = Batch.serialize(fields);
+        var message = GeneratedCode.messageNamed("layouts.Batch");
+        assertArrayEquals(Tables.build(message.describe(fields)).bytes(), bytes);
+        // The pages start at 16, and the second at the next multiple of 8 after the first's 255 bytes
+        assertEquals(16 + 256 + 8 + 1, bytes.length);
+
+        var pages = new Batch(bytes).pages();
+        assertEquals(full.label(), pages.get(0).label());
+        assertArrayEquals(new double[0], pages.get(1).values());
+
+        var tooLong = new Batch.Fields((short) 7, List.of(longer, empty), (short) 9);
+        var exception = assertThrows(BuildException.class, () -> Batch.serialize(tooLong));
+        assertEquals(OffsetType.UINT8, exception.offsetType());
+        assertEquals(256, exception.length());
+    }
+
+    /**
      * A page in a vector of its own offset type reads in place, as the format reads it, so its end
      * doesn't bound it: one that an end cuts short still reads its values
      */

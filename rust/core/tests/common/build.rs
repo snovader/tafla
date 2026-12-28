@@ -126,18 +126,21 @@ macro_rules! set_field_on {
                             None => target.set_table(table),
                         }
                     }
-                    Self::Vector(items) if Nested::all_record_in_place(items, in_place) => {
+                    Self::Vector(items, None) if Nested::all_record_in_place(items, in_place) => {
                         let fields = items.first().map_or(0, |item| item.table.fields.len());
                         target.set_vector_with(items.len(), fields, |index, item| {
                             set_fields(&items[index].table.fields, item, in_place)
                         })
                     }
-                    Self::Vector(items) => {
+                    Self::Vector(items, alignment) => {
                         let items = items
                             .iter()
                             .map(Nested::build)
                             .collect::<Result<Vec<_>, _>>()?;
-                        target.set_vector(items)
+                        match alignment {
+                            Some(alignment) => target.set_vector_aligned(items, *alignment),
+                            None => target.set_vector(items),
+                        }
                     }
                     Self::StringVector(strings) => {
                         let strings: Vec<&str> = strings.iter().map(String::as_str).collect();

@@ -1,0 +1,23 @@
+error: `aligned` has no effect on a vector of `Node`
+  --> aligned_without_arrays.tafla:15:24
+   |
+15 |     children: [Node]? (aligned);
+   |                        ^^^^^^^ no array in `Node`, its nested tables or its aligned vectors needs more than one-byte alignment
+
+error: `aligned` has no effect on a vector of `Label`
+  --> aligned_without_arrays.tafla:20:22
+   |
+20 |     labels: [Label] (aligned);
+   |                      ^^^^^^^ no array in `Label`, its nested tables or its aligned vectors needs more than one-byte alignment
+
+error: `aligned` has no effect on a vector of `Node`
+  --> aligned_without_arrays.tafla:22:20
+   |
+22 |     nodes: [Node] (aligned);
+   |                    ^^^^^^^ no array in `Node`, its nested tables or its aligned vectors needs more than one-byte alignment
+
+error: `aligned` has no effect on a vector of `Group`
+  --> aligned_without_arrays.tafla:23:23
+   |
+23 |     groups: [Group]? (aligned, since: 2);
+   |                       ^^^^^^^ no array in `Group`, its nested tables or its aligned vectors needs more than one-byte alignment

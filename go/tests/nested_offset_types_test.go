@@ -45,7 +45,7 @@ func TestGetTableReadsAnItemInPlaceForItsParentsOffsetTypeAndWithinItsEndForAnot
 		// them, in a table of uint16 offsets
 		table := tables.Table{
 			Layout: tables.Headerless(tafla.Uint16),
-			Fields: []tables.Field{tables.Vector{named(itemType, "one"), named(itemType, "two")}, tables.Uint8(9)},
+			Fields: []tables.Field{tables.Vector{Items: []tables.Nested{named(itemType, "one"), named(itemType, "two")}}, tables.Uint8(9)},
 		}
 		built := must(table.Bytes())
 		itemLength := 2*itemType.Size() + 3
@@ -91,7 +91,7 @@ func TestAnEndThatCutsAnItemShortFailsItsReadsOnlyWhereItsOffsetTypeIsntItsParen
 	for _, itemType := range tables.OffsetTypes {
 		table := tables.Table{
 			Layout: tables.Headerless(tafla.Uint16),
-			Fields: []tables.Field{tables.Vector{named(itemType, "one"), named(itemType, "two")}},
+			Fields: []tables.Field{tables.Vector{Items: []tables.Nested{named(itemType, "one"), named(itemType, "two")}}},
 		}
 		built := must(table.Bytes())
 		itemLength := 2*itemType.Size() + 3
@@ -228,7 +228,7 @@ func TestANestedTableAsLongAsItsOffsetTypeAddressesIsWrittenAndOneAByteLongerFai
 		holding := func(nested tables.Nested) []tables.Table {
 			return []tables.Table{
 				{Layout: tables.Headerless(tafla.Uint32), Fields: []tables.Field{tables.Uint8(1), tables.TableField{Nested: nested}, tables.Uint8(2)}},
-				{Layout: tables.Headerless(tafla.Uint32), Fields: []tables.Field{tables.Vector{nested, nested}, tables.Uint8(2)}},
+				{Layout: tables.Headerless(tafla.Uint32), Fields: []tables.Field{tables.Vector{Items: []tables.Nested{nested, nested}}, tables.Uint8(2)}},
 			}
 		}
 
@@ -281,7 +281,7 @@ func TestANestedTableThatFitsFailsWhereItsParentIsTooLongForANarrowerOffsetType(
 				Layout: tables.Headerless(offsetType),
 				Fields: []tables.Field{tables.Uint8(1), tables.TableField{Nested: longTable(wider, length-3*width-2)}, tables.Uint8(3)},
 			}}
-			return tables.Table{Layout: tables.Headerless(tafla.Uint32), Fields: []tables.Field{tables.Vector{parent}, tables.Uint8(2)}}
+			return tables.Table{Layout: tables.Headerless(tafla.Uint32), Fields: []tables.Field{tables.Vector{Items: []tables.Nested{parent}}, tables.Uint8(2)}}
 		}
 
 		table := holding(maxLength)
@@ -452,9 +452,9 @@ func TestACorruptedItemOfAnotherOffsetTypeReadsTheSameWhateverLiesAfterIt(t *tes
 		itemType := rapid.SampledFrom(others).Draw(t, "itemType")
 		items := rapid.SliceOfN(tables.TablesOf(rapid.Just(tables.Headerless(itemType))), 1, 3).Draw(t, "items")
 
-		vector := make(tables.Vector, len(items))
+		vector := tables.Vector{Items: make([]tables.Nested, len(items))}
 		for index, item := range items {
-			vector[index] = tables.Nested{From: tables.FromBuilder, Table: item}
+			vector.Items[index] = tables.Nested{From: tables.FromBuilder, Table: item}
 		}
 		table := tables.Table{Layout: layout, Fields: []tables.Field{tables.Uint8(1), vector, tables.String("after")}}
 		built, err := table.Bytes()
@@ -520,8 +520,8 @@ func TestWritesTablesNestedInTablesOfOtherOffsetTypesAsTableBuilderDoes(t *testi
 }
 
 // mixedOffsetTypes draws a table of layout that holds values, a table and a
-// vector of tables, depth deep, each of another offset type than the table
-// that holds it
+// vector of tables, aligned or not, depth deep, each of another offset type
+// than the table that holds it
 func mixedOffsetTypes(t *rapid.T, layout tables.Layout, depth int) tables.Table {
 	values := tables.TablesOf(rapid.Just(tables.Headerless(layout.OffsetType))).Draw(t, "values").WithoutNestedHeaders()
 	table := tables.Table{Layout: layout, Fields: values.Fields[:min(len(values.Fields), 2)]}
@@ -537,11 +537,12 @@ func mixedOffsetTypes(t *rapid.T, layout tables.Layout, depth int) tables.Table 
 		return tables.Nested{From: tables.FromBuilder, Table: mixedOffsetTypes(t, tables.Headerless(offsetType), depth-1)}
 	}
 
-	items := make(tables.Vector, rapid.IntRange(0, 2).Draw(t, "items"))
+	items := make([]tables.Nested, rapid.IntRange(0, 2).Draw(t, "items"))
 	for index := range items {
 		items[index] = nested()
 	}
-	table.Fields = append(table.Fields, tables.TableField{Nested: nested()}, items)
+	vector := tables.Vector{Items: items, Alignment: tables.ItemAlignments().Draw(t, "item alignment")}
+	table.Fields = append(table.Fields, tables.TableField{Nested: nested()}, vector)
 
 	return table
 }

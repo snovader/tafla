@@ -91,6 +91,96 @@ export function endTableWithOffsetType(
 }
 
 /**
+ * The zeros that pad a vector's item to its alignment, by their number, 0
+ * to 7. The writer copies them as it copies a table's bytes, with its check
+ * that they fit, so that it needs no write of padding besides its own, which
+ * every consumer of the class would hold. They're views of the same bytes,
+ * made once, since a view made for each item would cost more than its copy.
+ */
+const PADDINGS: readonly Uint8Array[] = /* @__PURE__ */ (() => {
+    const zeros = new Uint8Array(SIZEOF_64 - 1);
+
+    return Array.from({ length: SIZEOF_64 }, (_, length) =>
+        zeros.subarray(0, length)
+    );
+})();
+
+/**
+ * Writes the offset and count of vector field `index`, of `count` tables, as
+ * `TableWriter.setVector()` does, for a vector whose items each start at a
+ * multiple of `alignment` from the table's start, so that a reader borrows
+ * their typed arrays in place. `alignment` is the items' own: the largest
+ * element size of the arrays that they and the tables nested in them hold.
+ *
+ * The padding of the first item lies before the vector's count, so that the
+ * item still follows the ends, where readers look for it. Each item then
+ * ends with {@link setItemEndAligned}, which pads before the next one. An
+ * empty vector takes no padding.
+ *
+ * The sizer takes no call of its own for it: add the vector with
+ * `addVector(count)`, and then call `addTable(alignment)` before each item's
+ * `startTable()`, the first included. The sizer then pads the first item
+ * after the count and the ends, and the writer before them, which is the
+ * same number of bytes.
+ *
+ * It and `setItemEndAligned()` are functions rather than methods of the
+ * writer, so that a bundler leaves them out of code that writes no aligned
+ * vector, and so that `setVector()` and `setItemEnd()` stay as they are.
+ *
+ * @returns The vector's position, which `setItemEndAligned()` takes.
+ * @throws {RangeError} If `count` isn't a non-negative integer, `alignment`
+ * isn't 1, 2, 4 or 8, or the padding, the count and the ends don't fit, in
+ * which case none of them is written.
+ */
+export function setVectorAligned(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    alignment: ElementSize
+): number {
+    assertCount(count);
+    assertAlignment(alignment);
+
+    if (count !== 0) {
+        const slots = vectorBytes(count, writer.offsetSize());
+        const length = padding(writer.tableLength() + slots, alignment);
+        // Before the padding is written, so that a vector that doesn't fit
+        // leaves the writer and its bytes as they were
+        assertFits(writer.target(), writer.position() + length + slots);
+        TableWriter.copyTable(writer, PADDINGS[length]);
+    }
+
+    return writer.setVector(index, count);
+}
+
+/**
+ * Writes the end of item `item` of a vector that {@link setVectorAligned}
+ * started, as `TableWriter.setItemEnd()` does, after the padding that the
+ * next item needs, which the end includes. The last item takes none, so the
+ * vector ends where its last item does.
+ *
+ * @param count - The count that `setVectorAligned()` took.
+ * @param alignment - The alignment that `setVectorAligned()` took.
+ * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8, or the padding
+ * doesn't fit, before any of it is written.
+ */
+export function setItemEndAligned(
+    writer: TableWriter,
+    vector: number,
+    item: number,
+    count: number,
+    alignment: ElementSize
+): void {
+    assertAlignment(alignment);
+    if (item + 1 < count) {
+        const length = padding(writer.tableLength(), alignment);
+        TableWriter.copyTable(writer, PADDINGS[length]);
+    }
+
+    writer.setItemEnd(vector, item);
+}
+
+/**
  * Counts the bytes of a table, so that a {@link TableWriter} can write it
  * into bytes of exactly that length. It's for code that knows a table's
  * fields before it writes them, such as the code that tafla-gen generates,
@@ -937,6 +1027,15 @@ export class TableWriter {
      */
     tableLength(): number {
         return this._position - this._table;
+    }
+
+    /**
+     * Where the next field is written, from the start of `target()`
+     *
+     * @internal
+     */
+    position(): number {
+        return this._position;
     }
 
     /**

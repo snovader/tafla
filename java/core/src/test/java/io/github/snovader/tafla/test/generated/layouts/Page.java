@@ -43,6 +43,7 @@ public final class Page {
         if (fields.children() != null) {
             sizer.addVector(fields.children().size());
             for (var item : fields.children()) {
+                sizer.addTable(8);
                 Page.size(sizer, item);
             }
         }
@@ -64,11 +65,12 @@ public final class Page {
         if (fields.children() == null) {
             writer.setAbsent(2);
         } else {
-            var vector2 = writer.setVector(2, fields.children().size());
+            var count2 = fields.children().size();
+            var vector2 = writer.setVectorAligned(2, count2, 8);
             var written2 = 0;
             for (var item : fields.children()) {
                 Page.write(writer, item);
-                writer.setItemEnd(vector2, written2++);
+                writer.setItemEndAligned(vector2, written2++, count2, 8);
             }
         }
         writer.endTableWithOffsetType(parent);

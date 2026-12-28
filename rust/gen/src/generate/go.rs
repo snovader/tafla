@@ -1969,7 +1969,7 @@ impl<'a> Generator<'a> {
         for field in &definition.fields[plan.fixed()..] {
             let value = format!("{FIELDS}.{}", exported(&field.name));
             if !field.optional {
-                self.size(writer, field.field_type, &value, sizer);
+                self.size(writer, field, &value, sizer);
                 continue;
             }
 
@@ -1981,14 +1981,14 @@ impl<'a> Generator<'a> {
                 "_"
             };
             writer.open(format!("if {local}, ok := {value}.Get(); ok {{"));
-            self.size(writer, field.field_type, "value", sizer);
+            self.size(writer, field, "value", sizer);
             writer.close("}");
         }
     }
 
     /// The calls that add a field to its table's sizer
-    fn size(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str, sizer: &str) {
-        match field_type {
+    fn size(&self, writer: &mut CodeWriter, field: &Field, value: &str, sizer: &str) {
+        match field.field_type {
             FieldType::Scalar(scalar) => {
                 writer.line(format!("sizer.Add{}()", method(scalar.stored())));
             }
@@ -2026,6 +2026,9 @@ impl<'a> Generator<'a> {
                     writer.line(format!("sizer.AddTableBytes(len({value}), {size})"));
                 } else {
                     writer.open(format!("for index := range {value} {{"));
+                    if let Some(alignment) = self.schema.item_alignment(field) {
+                        writer.line(format!("sizer.AddTable({})", alignment_constant(alignment)));
+                    }
                     writer.line(format!("{value}[index].size({sizer})"));
                     writer.close("}");
                 }
@@ -2193,9 +2196,16 @@ impl<'a> Generator<'a> {
                 }
                 let assign = if locals.vector { "=" } else { ":=" };
                 locals.vector = true;
-                writer.line(format!(
-                    "vector {assign} writer.SetVector({index}, len({value}))"
-                ));
+                let alignment = self.schema.item_alignment(field).map(alignment_constant);
+                if let Some(align) = &alignment {
+                    writer.line(format!(
+                        "vector {assign} writer.SetVectorAligned({index}, len({value}), {align})"
+                    ));
+                } else {
+                    writer.line(format!(
+                        "vector {assign} writer.SetVector({index}, len({value}))"
+                    ));
+                }
                 writer.open(format!("for item := range {value} {{"));
                 match self.fixed.table(item_index) {
                     Some(size) => writer.line(format!(
@@ -2203,7 +2213,13 @@ impl<'a> Generator<'a> {
                     )),
                     None => writer.line(format!("{value}[item].write({table_writer})")),
                 }
-                writer.line("writer.SetItemEnd(vector, item)");
+                if let Some(align) = alignment {
+                    writer.line(format!(
+                        "writer.SetItemEndAligned(vector, item, len({value}), {align})"
+                    ));
+                } else {
+                    writer.line("writer.SetItemEnd(vector, item)");
+                }
                 writer.close("}");
             }
         }

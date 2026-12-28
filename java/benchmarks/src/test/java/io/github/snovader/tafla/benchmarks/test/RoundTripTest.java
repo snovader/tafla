@@ -253,6 +253,54 @@ public class RoundTripTest {
     }
 
     @Example
+    void should_read_back_the_vectors_of_series() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        assertReadBack(SeriesListWorkload.named(SeriesListWorkload.UNALIGNED), input);
+        assertReadBack(SeriesListWorkload.named(SeriesListWorkload.ALIGNED), input);
+        assertThrows(IllegalArgumentException.class, () -> SeriesListWorkload.named("padded"));
+    }
+
+    @Example
+    void should_sum_the_last_series_and_every_series_of_each_vector() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        for (var vector : List.of(SeriesListWorkload.UNALIGNED, SeriesListWorkload.ALIGNED)) {
+            var workload = SeriesListWorkload.named(vector);
+            var bytes = workload.serialize(input);
+
+            // The values are multiples of a quarter, so their sums are exact
+            assertEquals(1_591, workload.sumLastItem(bytes), vector);
+            assertEquals(79_900, workload.sumEveryItem(bytes), vector);
+        }
+    }
+
+    @Example
+    void should_write_the_vectors_of_series_as_builders_write_them_with_and_without_an_alignment() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        var items = new ArrayList<TableBuilder>();
+        for (var series : input.series()) {
+            var table = new TableBuilder(2);
+            table.setFloat64Array(series.values());
+            table.setUint8(series.id());
+            items.add(table);
+        }
+        var unaligned = new TableBuilder(1);
+        unaligned.setVector(items);
+        var aligned = new TableBuilder(1);
+        aligned.setVector(items, Long.BYTES);
+
+        var generated = SeriesListWorkload.named(SeriesListWorkload.UNALIGNED).serialize(input);
+        assertArrayEquals(unaligned.bytes(), generated);
+        assertEquals(8_508, generated.length);
+
+        var generatedAligned = SeriesListWorkload.named(SeriesListWorkload.ALIGNED).serialize(input);
+        assertArrayEquals(aligned.bytes(), generatedAligned);
+        assertEquals(9_201, generatedAligned.length);
+    }
+
+    @Example
     void should_write_the_builders_tables_from_generated_code() {
         var built = TaflaCodec.create();
         var generated = TaflaGenCodec.create();

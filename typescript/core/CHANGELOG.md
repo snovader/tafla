@@ -57,6 +57,29 @@ repository's first commits, for code built from its source before the release.
     module, now `dist/runtime.js`. Code that imports `tafla` is unchanged. Code
     generated with `--runtime` imports both entries' names from the one module
     that it names, so a vendored runtime is a copy of `dist/runtime.js`.
+- Aligned vectors of tables: a vector's items can be padded so that each starts
+  at a multiple of an alignment from the start of the table that holds the
+  vector, as `SPEC.md` describes under "Alignment of nested tables", so that the
+  items' typed arrays are read in place when the message is aligned. A vector
+  written without an alignment has the bytes that it had.
+  - `TableBuilder.setVector(vector, alignment)` takes the alignment as an
+    optional second argument, 1, 2, 4 or 8: the largest element size of the
+    arrays that the items and their nested tables hold. It throws `RangeError`
+    for any other value. Without it, or with 1, the items aren't padded.
+  - `setVectorAligned(writer, index, count, alignment)`, of the entry
+    `tafla/generated`, writes such a vector's offset and count on a
+    `TableWriter` in place of `setVector(index, count)`, after the padding that
+    aligns the first item, and returns the vector's position. It throws
+    `RangeError` for an invalid count or alignment, and when the padding, the
+    count and the ends don't fit the writer's bytes, before writing any of them.
+  - `setItemEndAligned(writer, vector, item, count, alignment)`, of the same
+    entry, ends an item in place of `setItemEnd(vector, item)`, after the
+    padding that aligns the next item, which the last item doesn't take.
+  - A `TableSizer` sizes such a vector with `addVector(count)` and then
+    `addTable(alignment)` before each item, the first included, which
+    `setVectorAligned()` documents. Neither method changed.
+  - `TableWriter.position()`, internal to the package, returns where the next
+    field is written, for `setVectorAligned()`'s check.
 - Typed views such as `Float32View` read individual elements of multibyte scalar
   arrays without copying unaligned bytes. `length()` returns the checked count
   and `get(index)` reads an element. `TableReader.offsetSize()` and

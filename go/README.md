@@ -113,6 +113,15 @@ and then the fields in the order they were set:
   that `Get()` returns are. `Vector.GetTable(i, offsetType)` and
   `Vector.Tables(offsetType)` choose between the two by the item's offset
   type. The count and the ends are of the parent's offset type.
+- A vector's items follow one another without padding, as `SetVector()`
+  writes them, so an array in an item is read in place only where the item
+  happens to lie aligned. `SetVectorAligned(tafla.Align8, items...)` pads
+  each item to start at a multiple of the alignment from the table's start,
+  1, 2, 4 or 8 bytes, so that the arrays in every item are read in place
+  wherever the table's own are. The first item's padding lies before the
+  vector's count, and each later item's after the item before it, within its
+  end. The last item has none after it. The padding counts towards the
+  length of the table that holds the vector, and not towards an item's.
 - A vector of strings is laid out as a vector is, with its strings' UTF-8 as
   its items, one after another without padding.
   `TableReader.GetStringVector()` returns a `StringVector`, whose `Get()`
@@ -297,6 +306,15 @@ can be present and empty. The generated code writes an absent field with
 a scalar's default where the table doesn't hold it, and `Has<Field>()` tells
 whether it does, or false after the zero value of any other field.
 
+A vector that its schema declares `(aligned)` is written with
+`TableWriter.SetVectorAligned(index, count, alignment)` and, after each
+item, `SetItemEndAligned(vector, item, count, alignment)`, in place of
+`SetVector()` and `SetItemEnd()`, which still write every other vector, in
+the instructions that they took before. The sizer has no call of its own for
+it: the vector is added with `AddVector(count)`, and each item, the first
+too, with `AddTable(alignment)` before its fields. The sizer then pads after
+the ends where the writer pads before the count, which is as many bytes.
+
 A nested table whose offset type isn't its parent's is started with
 `StartTableWithOffsetType()` rather than `StartTable()`, in the sizer and in
 the writer, and ended with the same `EndTable()`, which returns to the
@@ -383,6 +401,12 @@ The tests in `tests/` are:
   depth, which read back, have the offset 0 and are written by the sizer and
   the writer as `TableBuilder` writes them, and of the fields that a reader
   of a later revision finds missing.
+- `aligned_vectors_test.go`: aligned vectors of tables, whose alignment the
+  properties below draw with every vector: the bytes of vectors aligned to
+  1, 2, 4 and 8, the arrays of their items read in place, a table that the
+  padding alone makes too long for `uint8` and `uint16` offsets, and an item
+  as long as its own offset type addresses, which isn't charged for the
+  padding after it.
 - `round_trip_test.go`, `format_test.go`, `decode_error_test.go`,
   `string_vector_test.go`, `table_builder_test.go`,
   `builder_failures_test.go` and `table_writer_test.go`: properties of tables

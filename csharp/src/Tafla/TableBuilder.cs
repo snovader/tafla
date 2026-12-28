@@ -627,6 +627,60 @@ public sealed partial class TableBuilder
     }
 
     /// <summary>
+    /// Sets an aligned vector of tables, as <see cref="SetVector(ReadOnlySpan{NestedTable})"/> sets a
+    /// vector, with each item padded to start at a multiple of <paramref name="alignment"/> from this
+    /// table's start: the largest alignment of the items' arrays and nested tables, so that a reader
+    /// takes those arrays in place. The first item's padding goes before the vector's count, and that
+    /// of each later item after the item before it, within that item's end. The last item has no
+    /// padding after it, and an empty vector has none. The padding counts towards this table's length.
+    /// An alignment of 1 writes the bytes that <see cref="SetVector(ReadOnlySpan{NestedTable})"/> writes.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetVector(ReadOnlySpan{NestedTable})"/> throws it.</exception>
+    /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in a builder.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> isn't 1, 2, 4 or 8.</exception>
+    public void SetVector(ReadOnlySpan<NestedTable> items, int alignment)
+    {
+        TableLayout.CheckAlignment(alignment);
+
+        int width = _layout.OffsetSize;
+        long itemsStart = (items.Length + 1L) * width;
+        int padding = items.IsEmpty ? 0 : TableLayout.Padding(_length - _table.Start + itemsStart, alignment);
+
+        // Every item is at most as long as an array, and its padding less than 8, so their sum fits in a long
+        long length = itemsStart;
+        for (var index = 0; index < items.Length; index++)
+        {
+            length += PaddedLength(items, index, alignment);
+        }
+
+        var vector = AddField(padding, length, alignment);
+        WriteSlot(vector, (uint)items.Length);
+
+        long end = itemsStart;
+        for (var index = 0; index < items.Length; index++)
+        {
+            var item = items[index].Bytes;
+            item.CopyTo(vector[(int)end..]);
+
+            // The field's bytes are zero, and so is the padding
+            end += PaddedLength(items, index, alignment);
+            WriteSlot(vector[((index + 1) * width)..], (uint)end);
+        }
+    }
+
+    /// <summary>
+    /// The length of item <paramref name="index"/> of an aligned vector with the padding after it,
+    /// which every item but the last has. The items start at a multiple of
+    /// <paramref name="alignment"/>, so each one's padding is that of its own length.
+    /// </summary>
+    private static int PaddedLength(ReadOnlySpan<NestedTable> items, int index, int alignment)
+    {
+        var length = items[index].Bytes.Length;
+
+        return index + 1 < items.Length ? length + TableLayout.Padding(length, alignment) : length;
+    }
+
+    /// <summary>
     /// Records a vector of <paramref name="count"/> tables of <paramref name="fields"/> fields each
     /// in place, as <see cref="SetTable(int, Action{Item})"/> records one: <paramref name="fill"/>
     /// sets the fields of each item, in order, on the <see cref="Item"/> that it's given with the

@@ -86,6 +86,34 @@ internal sealed partial record ItemList([property: Key("items")] Item[] Items)
     }
 }
 
+/// <summary>A table of an array of float64s and a uint8 after it, which makes its length odd.</summary>
+internal readonly record struct Series(double[] Values, byte Id)
+{
+    public bool Same(Series other) => Id == other.Id && Bits.Same(Values, other.Values);
+}
+
+/// <summary>A table holding a vector of series tables, which only tafla-gen's code encodes.</summary>
+internal sealed record SeriesList(Series[] Series)
+{
+    public bool Same(SeriesList other)
+    {
+        if (Series.Length != other.Series.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < Series.Length; index++)
+        {
+            if (!Series[index].Same(other.Series[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 /// <summary>A fixed-size record of a uint32 and two float32s.</summary>
 [MessagePackObject(AllowPrivate = true)]
 internal readonly partial record struct Sample(
@@ -104,6 +132,9 @@ internal static class Workloads
 
     /// <summary>The items of the vector of nested tables and of the array of structs.</summary>
     public const int ListItems = 100;
+
+    /// <summary>The float64s of each series, which make its table 81 bytes long.</summary>
+    public const int SeriesValues = 8;
 
     public static readonly Record TheRecord = new(59.3293, 18.0686, -631_152_000, "tafla-benchmarks");
 
@@ -143,6 +174,40 @@ internal static class Workloads
         }
 
         return new ItemList(items);
+    }
+
+    /// <summary>
+    /// Series <c>i</c> has the id <c>i</c> and the values <c>(8 * i + j) / 4</c> for <c>j</c> from 0
+    /// to 7: quarters, which are exact as float64s, as are their sums, so that every language and
+    /// every order of adding them gives the same numbers.
+    /// </summary>
+    public static SeriesList NewSeriesList(int count)
+    {
+        var series = new Series[count];
+        for (var index = 0; index < count; index++)
+        {
+            var values = new double[SeriesValues];
+            for (var value = 0; value < values.Length; value++)
+            {
+                values[value] = (SeriesValues * index + value) / 4.0;
+            }
+
+            series[index] = new Series(values, (byte)index);
+        }
+
+        return new SeriesList(series);
+    }
+
+    /// <summary>Returns the sum of a series' values, in their order.</summary>
+    public static double SumValues(ReadOnlySpan<double> values)
+    {
+        var sum = 0.0;
+        foreach (var value in values)
+        {
+            sum += value;
+        }
+
+        return sum;
     }
 
     /// <summary>
@@ -190,6 +255,10 @@ internal static class Bits
 
     public static bool Same(float a, float b) =>
         BitConverter.SingleToUInt32Bits(a) == BitConverter.SingleToUInt32Bits(b);
+
+    /// <summary>Whether the float64s have the same bits, which their bytes are</summary>
+    public static bool Same(ReadOnlySpan<double> a, ReadOnlySpan<double> b) =>
+        System.Runtime.InteropServices.MemoryMarshal.AsBytes(a).SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(b));
 
     public static bool Same(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
     {

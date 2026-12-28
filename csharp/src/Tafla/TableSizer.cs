@@ -315,7 +315,8 @@ public struct TableSizer
     /// Adds a nested table, padded to start at a multiple of <paramref name="alignment"/>: the largest
     /// alignment of its arrays and of its own nested tables, or 1 if it has neither, as
     /// <see cref="TableBuilder.SetTable(TableBuilder)"/> pads a builder. Its fields then follow,
-    /// between <see cref="StartTable"/> and <see cref="EndTable"/>.
+    /// between <see cref="StartTable"/> and <see cref="EndTable"/>. It also adds the padding before
+    /// an item of an aligned vector, after <see cref="AddVector"/>, with the vector's alignment.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> isn't 1, 2, 4 or 8.</exception>
     public void AddTable(int alignment)
@@ -328,6 +329,10 @@ public struct TableSizer
     /// Adds a vector of <paramref name="count"/> tables: its count and the end of each item. The items'
     /// fields then follow, each item's between <see cref="StartTable"/> and <see cref="EndTable"/>.
     /// Items aren't padded, as <see cref="TableBuilder.SetVector(ReadOnlySpan{NestedTable})"/> doesn't pad them.
+    /// An aligned vector, which the writer starts with <see cref="TableWriter.SetVectorAligned"/>, is
+    /// added with this call and then <see cref="AddTable"/> with the vector's alignment before each
+    /// item, the first included, which counts the padding that the writer puts before the count and
+    /// between the items.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddVector(int count)

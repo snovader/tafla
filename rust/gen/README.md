@@ -226,19 +226,19 @@ enum        = doc* "enum" NAME ":" NAME "{" value* "}"
 value       = doc* NAME "=" "-"? INTEGER ";"
 ```
 
-### Choosing offsets
+### Choosing offsets and alignment
 
 ```text
 message Batch (sized, offset_type: uint16) {
     tag: uint8;
-    pages: [Page];
+    pages: [Page] (aligned);
     tail: uint8;
 }
 
 table Page (offset_type: uint8) {
     values: [float64];
     label: string? (since: 2);
-    children: [Page]? (since: 2);
+    children: [Page]? (aligned, since: 2);
 }
 ```
 
@@ -257,6 +257,24 @@ optional fields or variable-length values. A struct has neither field
 offsets nor an end per item. For rows that do need them, choosing the
 offset type of the row separately lets a large message hold many small
 tables. No reader has to discover their width from the bytes.
+
+By default, the items of a vector follow one another without padding.
+Use `(aligned)` when the message starts at a known alignment and a consumer
+needs typed slices of the arrays in each item. It aligns the pages above
+to 8, including pages with an empty array, whatever the lengths of the
+labels. It counts even arrays that may be absent, tables nested as fields
+and further aligned vectors. The checker rejects `(aligned)` when the
+item's alignment is one byte, as when its only array is a `[uint8]`.
+Add the attribute when an array first needs a larger alignment.
+See the format's
+[alignment rules](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables).
+
+Alignment costs up to seven bytes per item. It can save a copy when a
+getter returns typed storage, at the cost of retaining the message while
+a borrowed slice lives. Views that read one element at a time can already
+read unaligned bytes. If a transport shifts the whole message, even the
+aligned pages can need copies. A sized message's length doesn't include
+padding to align the next message in a stream.
 
 ### Rules
 
@@ -315,7 +333,11 @@ or read its tables, or a target couldn't generate its code:
   and `offset_type: NAME`, where the name is `uint8`, `uint16` or `uint32`.
   `since` is the first version that the reader reads, and needs a `version`
   no earlier than it.
-- A field's only attribute is `since: INTEGER`, the version of its message
+- A vector of tables takes `aligned`, without a value, if its item table
+  has an alignment above 1: an array of elements wider than a byte in
+  itself, in a table nested in it, or in the items of an aligned vector of
+  its own. A vector of strings always stores its strings back to back.
+- A field can take `since: INTEGER`, the version of its message
   that added it, after the message's `since` and up to its `version`, or the
   revision of a table or a message without a version, from 2. Every field
   after one with `since` has one too, no earlier, so that versions only

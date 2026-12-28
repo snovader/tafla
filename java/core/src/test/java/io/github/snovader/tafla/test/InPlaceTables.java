@@ -89,7 +89,7 @@ final class InPlaceTables {
             case TableField nested -> setTable(item, nested);
             case VectorField vector when recordsInPlace(vector, offsetType) ->
                 setVector(item::setVector, vector.items(), offsetType);
-            case VectorField vector -> setVector(item, vector.items());
+            case VectorField vector -> setVector(item, vector);
             case StringVectorField vector -> item.setStringVector(vector.values());
         }
     }
@@ -118,13 +118,24 @@ final class InPlaceTables {
     }
 
     /** Sets a vector that isn't recorded in place on the item, as {@link Tables#setField} does */
-    private static void setVector(TableBuilder.Item item, List<NestedTable> items) {
+    private static void setVector(TableBuilder.Item item, VectorField vector) {
+        var items = vector.items();
         var builders = items.stream().map(nested -> Tables.build(nested.table())).toList();
+        var alignment = vector.alignment();
 
         if (items.stream().allMatch(nested -> nested.from() == Source.BUILDER)) {
-            item.setVector(builders);
+            if (alignment.isPresent()) {
+                item.setVector(builders, alignment.getAsInt());
+            } else {
+                item.setVector(builders);
+            }
         } else {
-            item.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
+            var bytes = builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new);
+            if (alignment.isPresent()) {
+                item.setVector(bytes, alignment.getAsInt());
+            } else {
+                item.setVector(bytes);
+            }
         }
     }
 
@@ -172,10 +183,13 @@ final class InPlaceTables {
         return field.alignment().isEmpty() && recordsInPlace(field.from(), field.table(), offsetType);
     }
 
-    /** {@return whether the vector's items are each recorded in place, and hold as many fields} */
+    /**
+     * {@return whether the vector's items are each recorded in place, and hold as many fields}. A
+     * vector recorded in place doesn't pad its items, so one with an alignment isn't.
+     */
     private static boolean recordsInPlace(VectorField vector, OffsetType offsetType) {
         var items = vector.items();
-        return items.stream().allMatch(item ->
+        return vector.alignment().isEmpty() && items.stream().allMatch(item ->
             recordsInPlace(item.from(), item.table(), offsetType)
                 && item.table().fields().size() == items.getFirst().table().fields().size()
         );

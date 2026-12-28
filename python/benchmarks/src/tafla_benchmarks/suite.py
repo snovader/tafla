@@ -15,11 +15,14 @@ from typing import Any
 
 from tafla_benchmarks.check import check_sum, serialize_checked, serialize_like
 from tafla_benchmarks.codecs import (
+    ALIGNED_SERIES_LIST,
     CODECS,
     NARROW_LIST,
+    SERIES_LIST,
     TAFLA,
     TAFLA_GEN,
     DocumentWorkload,
+    SeriesWorkload,
     Workload,
     samples,
 )
@@ -40,14 +43,23 @@ from tafla_benchmarks.workloads import (
     SAMPLE,
     DocumentInput,
     ListInput,
+    SeriesListInput,
     document_input,
     document_lists,
     list_input,
+    series_list_input,
 )
 
 NARROW_VECTOR = f"vector of {LIST_ITEMS} nested tables, narrow offsets"
 """The vector of nested tables whose tables have narrow offsets, which only
 tafla-gen's code writes and reads, as the TypeScript comparison names it"""
+
+SERIES_VECTOR = f"vector of {LIST_ITEMS} series"
+"""The vector of series, whose items aren't padded, which only tafla-gen's
+code writes and reads, as the TypeScript comparison names it"""
+
+ALIGNED_SERIES_VECTOR = f"{SERIES_VECTOR}, aligned"
+"""The vector of series that the schema declares ``(aligned)``"""
 
 IN_PLACE = "in place"
 """The nested writes' tafla codec, which records nested tables in place, and
@@ -108,6 +120,8 @@ def groups() -> list[Group]:
             [(TAFLA_GEN.name, NARROW_LIST)],
             partial(list_input, LIST_ITEMS),
         ),
+        *_series_groups(SERIES_VECTOR, SERIES_LIST),
+        *_series_groups(ALIGNED_SERIES_VECTOR, ALIGNED_SERIES_LIST),
         *_round_trip_groups(
             f"array of {LIST_ITEMS} structs",
             [(c.name, c.structs) for c in CODECS],
@@ -233,6 +247,27 @@ def _narrow_access_groups() -> list[Group]:
     ]
 
 
+def _series_groups(name: str, workload: SeriesWorkload) -> list[Group]:
+    """A vector of series, written and read with tafla-gen's code alone:
+    every field of every series, then the array of the last series, and then
+    the arrays of them all, each summed"""
+    input = partial(series_list_input, LIST_ITEMS)
+    last = Variant(
+        TAFLA_GEN.name,
+        partial(_summing_series, workload, workload.sum_last, last=True),
+    )
+    every = Variant(
+        TAFLA_GEN.name,
+        partial(_summing_series, workload, workload.sum_every, last=False),
+    )
+
+    return [
+        *_round_trip_groups(name, [(TAFLA_GEN.name, workload)], input),
+        Group(f"{name}: read the last item's array", (last,)),
+        Group(f"{name}: sum every item's array", (every,)),
+    ]
+
+
 def _document_groups(rows: int) -> list[Group]:
     name = _document_name(rows)
     input = partial(document_input, rows)
@@ -354,6 +389,28 @@ def _accessing_narrow(read: Callable[[Buffer], float], *, last: bool) -> Call[Bu
     check_sum(read, data, _expected_sum(input, last=last))
 
     return Call(read, data)
+
+
+def _summing_series(
+    workload: SeriesWorkload, read: Callable[[Buffer], float], *, last: bool
+) -> Call[Buffer]:
+    """Sums the array of the last series if ``last``, or else of every one,
+    in bytes that the workload reads back as it wrote them"""
+    input = series_list_input(LIST_ITEMS)
+    data = serialize_checked(workload, input)
+    check_sum(read, data, expected_series_sum(input, last=last))
+
+    return Call(read, data)
+
+
+def expected_series_sum(input: SeriesListInput, *, last: bool) -> float:
+    """The sum of the last series' values, or of every series' in order"""
+    expected = 0.0
+    for series in input.series[-1:] if last else input.series:
+        for value in series.values:
+            expected += value
+
+    return expected
 
 
 def _expected_sum(input: ListInput, *, last: bool) -> float:

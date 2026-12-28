@@ -125,6 +125,10 @@ struct TableField {
 
 struct VectorField {
     std::vector<Nested> items;
+    /// The alignment of the items of an aligned vector, which
+    /// `set_vector(items, alignment)` writes, or none for a vector that
+    /// `set_vector(items)` writes, whose items aren't padded
+    std::optional<Alignment> alignment = std::nullopt;
 };
 
 /// A vector of strings, each of UTF-8
@@ -167,7 +171,7 @@ struct Field {
 
     /// The alignment that the field needs from its table's start: an array's
     /// element size, an array of structs' largest scalar's, the alignment
-    /// that a nested table is set with, or else 1
+    /// that a nested table is set with, an aligned vector's, or else 1
     [[nodiscard]] Alignment alignment() const;
 };
 

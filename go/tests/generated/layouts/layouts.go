@@ -703,7 +703,7 @@ func (f Uint32OffsetsSizedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	return writer.Bytes()
 }
 
-// Pages with offsets of their own type, between a tag and a tail
+// Pages with independently sized offsets, aligned even after a short tag
 type Batch struct {
 	bytes []byte
 }
@@ -777,6 +777,7 @@ func (f BatchFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint8()
 	sizer.AddVector(len(f.Pages))
 	for index := range f.Pages {
+		sizer.AddTable(tafla.Align8)
 		f.Pages[index].size(&sizer)
 	}
 	sizer.AddUint8()
@@ -786,10 +787,10 @@ func (f BatchFields) AppendBinary(bytes []byte) ([]byte, error) {
 		return nil, err
 	}
 	writer.SetUint8(0, f.Tag)
-	vector := writer.SetVector(1, len(f.Pages))
+	vector := writer.SetVectorAligned(1, len(f.Pages), tafla.Align8)
 	for item := range f.Pages {
 		f.Pages[item].write(&writer)
-		writer.SetItemEnd(vector, item)
+		writer.SetItemEndAligned(vector, item, len(f.Pages), tafla.Align8)
 	}
 	writer.SetUint8(2, f.Tail)
 
@@ -970,6 +971,7 @@ func (f *PageFields) size(sizer *tafla.TableSizer) {
 	if value, ok := f.Children.Get(); ok {
 		sizer.AddVector(len(value))
 		for index := range value {
+			sizer.AddTable(tafla.Align8)
 			value[index].size(sizer)
 		}
 	}
@@ -987,10 +989,10 @@ func (f *PageFields) write(writer *tafla.TableWriter) {
 		writer.SetAbsent(1)
 	}
 	if value, ok := f.Children.Get(); ok {
-		vector := writer.SetVector(2, len(value))
+		vector := writer.SetVectorAligned(2, len(value), tafla.Align8)
 		for item := range value {
 			value[item].write(writer)
-			writer.SetItemEnd(vector, item)
+			writer.SetItemEndAligned(vector, item, len(value), tafla.Align8)
 		}
 	} else {
 		writer.SetAbsent(2)

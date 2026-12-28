@@ -186,6 +186,7 @@ public static class Write
         field switch
         {
             TableField table => Alignment(table),
+            VectorField vector => vector.ItemAlignment,
             ArrayField array => array.Type.Size(),
             StructArray array => Scalars.StructAlignment(array.Types),
             _ => 1,
@@ -195,7 +196,7 @@ public static class Write
         field switch
         {
             TableField table => new TableField(InPlace(table.Nested, offsetType), table.Alignment),
-            VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType)))),
+            VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType))) },
             _ => field,
         };
 
@@ -203,7 +204,7 @@ public static class Write
         field switch
         {
             TableField table => table with { Nested = Headerless(table.Nested) },
-            VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(Headerless))),
+            VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(Headerless)) },
             _ => field,
         };
 
@@ -274,6 +275,12 @@ public static class Write
                 sizer.AddVector(vector.Items.Count);
                 foreach (var item in vector.Items)
                 {
+                    // An aligned vector's padding, before each item: the sizer has no other call for it
+                    if (vector.Alignment is { } itemAlignment)
+                    {
+                        sizer.AddTable(itemAlignment);
+                    }
+
                     AddNested(ref sizer, item.Table, offsetType);
                 }
 
@@ -361,6 +368,16 @@ public static class Write
             case TableField table:
                 writer.SetTable(index, Alignment(table));
                 SetNested(ref writer, table.Nested.Table, offsetType, indices);
+                break;
+
+            case VectorField { Alignment: { } itemAlignment } vector:
+                var aligned = writer.SetVectorAligned(index, vector.Items.Count, itemAlignment);
+                for (var item = 0; item < vector.Items.Count; item++)
+                {
+                    SetNested(ref writer, vector.Items[item].Table, offsetType, indices);
+                    writer.SetItemEndAligned(aligned, indices(item), vector.Items.Count, itemAlignment);
+                }
+
                 break;
 
             case VectorField vector:

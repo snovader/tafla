@@ -1055,7 +1055,7 @@ impl Generator<'_> {
         for (field, generic) in definition.fields.iter().zip(generic) {
             let value = format!("self.{}", identifier(&field.name));
             if !field.optional {
-                self.size(writer, field.field_type, generic.as_ref(), &value, sizer);
+                self.size(writer, field, generic.as_ref(), &value, sizer);
                 continue;
             }
 
@@ -1073,7 +1073,7 @@ impl Generator<'_> {
                     option_of(field, &value)
                 ));
             }
-            self.size(writer, field.field_type, generic.as_ref(), "value", sizer);
+            self.size(writer, field, generic.as_ref(), "value", sizer);
             writer.close("}");
         }
     }
@@ -1082,12 +1082,12 @@ impl Generator<'_> {
     fn size(
         &self,
         writer: &mut CodeWriter,
-        field_type: FieldType,
+        field: &Field,
         generic: Option<&GenericField>,
         value: &str,
         sizer: &str,
     ) {
-        let (method, arguments) = match field_type {
+        let (method, arguments) = match field.field_type {
             FieldType::Scalar(scalar) => (format!("add_{}", method_type(scalar)), vec![]),
             FieldType::Array(scalar) => (
                 format!("add_{}_array", method_name(scalar)),
@@ -1147,6 +1147,10 @@ impl Generator<'_> {
                     writer.line(format!("let fields: {} = item.into();", generic.item));
                 } else {
                     writer.open(format!("for fields in {value} {{"));
+                }
+                if let Some(alignment) = self.schema.item_alignment(field) {
+                    let variant = alignment_variant(alignment);
+                    writer.line(format!("sizer.add_table(Alignment::{variant});"));
                 }
                 let check = if self.fixed.checks_lengths(table) {
                     "?"
@@ -1268,28 +1272,8 @@ impl Generator<'_> {
                 )
             }
             FieldType::Vector(_) => {
-                let count = text(format!("{value}.len()"));
-                writer.statement(
-                    &STYLE,
-                    "let vector = ",
-                    &call("writer.set_vector", vec![position, count]),
-                    ";",
-                );
-                if let Some(generic) = generic {
-                    writer.open(format!(
-                        "for (index, item) in {value}.iter().enumerate() {{"
-                    ));
-                    writer.line(format!("let fields: {} = item.into();", generic.item));
-                    writer.line(format!("fields.write({table_writer});"));
-                    writer.line("writer.set_item_end(vector, index);");
-                } else {
-                    writer.open(format!(
-                        "for (item, fields) in {value}.iter().enumerate() {{"
-                    ));
-                    writer.line(format!("fields.write({table_writer});"));
-                    writer.line("writer.set_item_end(vector, item);");
-                }
-                writer.close("}");
+                let alignment = self.schema.item_alignment(field).map(alignment_variant);
+                write_vector(writer, position, generic, value, table_writer, alignment);
                 return;
             }
         };
@@ -1609,6 +1593,53 @@ impl Generator<'_> {
             FieldType::StringVector => "&'a [&'a str]".to_owned(),
         }
     }
+}
+
+/// Writes a vector of variable-length tables, aligning each before it is
+/// written and including the padding of the next one in this one's end.
+fn write_vector(
+    writer: &mut CodeWriter,
+    position: Expr,
+    generic: Option<&GenericField>,
+    value: &str,
+    table_writer: &str,
+    alignment: Option<&str>,
+) {
+    let count = text(format!("{value}.len()"));
+    let start = match alignment {
+        Some(align) => call(
+            "writer.set_vector_aligned",
+            vec![position, count, text(format!("Alignment::{align}"))],
+        ),
+        None => call("writer.set_vector", vec![position, count]),
+    };
+    writer.statement(&STYLE, "let vector = ", &start, ";");
+    let item = if let Some(generic) = generic {
+        writer.open(format!(
+            "for (index, item) in {value}.iter().enumerate() {{"
+        ));
+        writer.line(format!("let fields: {} = item.into();", generic.item));
+        "index"
+    } else {
+        writer.open(format!(
+            "for (item, fields) in {value}.iter().enumerate() {{"
+        ));
+        "item"
+    };
+    writer.line(format!("fields.write({table_writer});"));
+    let end = match alignment {
+        Some(align) => call(
+            "writer.set_item_end_aligned",
+            vec![
+                text("vector"),
+                text(item),
+                text(format!("Alignment::{align}")),
+            ],
+        ),
+        None => call("writer.set_item_end", vec![text("vector"), text(item)]),
+    };
+    writer.statement(&STYLE, "", &end, ";");
+    writer.close("}");
 }
 
 /// The expression of an optional field's `Option`, of the fields struct's

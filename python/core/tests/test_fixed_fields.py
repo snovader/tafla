@@ -257,6 +257,12 @@ def write_packed_field(
     if kind == "table":
         writer.set_table(index, alignment_of(field))
         write_packed_nested(writer, field["table"], offset_type)
+    elif kind == "vector" and "alignment" in field:
+        count, alignment = len(field["items"]), field["alignment"]
+        vector = writer.set_vector_aligned(index, count, alignment)
+        for item, nested in enumerate(field["items"]):
+            write_packed_nested(writer, nested["table"], offset_type)
+            writer.set_item_end_aligned(vector, item, count, alignment)
     elif kind == "vector":
         vector = writer.set_vector(index, len(field["items"]))
         for item, nested in enumerate(field["items"]):

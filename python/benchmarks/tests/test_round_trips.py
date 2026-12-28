@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast, override
 
+from tafla import TableReader
 from tafla_benchmarks.check import (
     RoundTripError,
     comparable,
@@ -18,6 +19,7 @@ from tafla_benchmarks.check import (
     serialize_like,
 )
 from tafla_benchmarks.codecs import (
+    ALIGNED_SERIES_LIST,
     CODECS,
     IMPLEMENTATION_VARIABLE,
     MSGPACK,
@@ -25,6 +27,7 @@ from tafla_benchmarks.codecs import (
     NARROW_LIST,
     PROTOBUF,
     PROTOBUF_NAMES,
+    SERIES_LIST,
     TAFLA,
     TAFLA_GEN,
     Codec,
@@ -42,9 +45,12 @@ from tafla_benchmarks.item_access import (
     write_narrow_items,
 )
 from tafla_benchmarks.suite import (
+    ALIGNED_SERIES_VECTOR,
     NARROW_VECTOR,
     NESTED_WRITERS,
+    SERIES_VECTOR,
     Call,
+    expected_series_sum,
     groups,
     selected_groups,
 )
@@ -59,6 +65,7 @@ from tafla_benchmarks.workloads import (
     document_input,
     document_lists,
     list_input,
+    series_list_input,
 )
 
 
@@ -160,6 +167,89 @@ class TestRoundTrips(unittest.TestCase):
 
                 self.assertEqual(variant.codec, TAFLA_GEN.name)
                 self.assertIsNotNone(call.operation(call.argument))
+
+    def test_reads_back_the_vectors_of_series_and_sums_their_arrays(self) -> None:
+        input = series_list_input(LIST_ITEMS)
+        # Each series is two offsets, the array's count after its padding,
+        # eight float64s and the id: 81 bytes after the vector's end of it,
+        # and 88 with the zeros that pad the next one
+        lengths = {SERIES_VECTOR: 8_508, ALIGNED_SERIES_VECTOR: 9_201}
+
+        for name, workload in (
+            (SERIES_VECTOR, SERIES_LIST),
+            (ALIGNED_SERIES_VECTOR, ALIGNED_SERIES_LIST),
+        ):
+            with self.subTest(name):
+                self.assert_reads_back(workload, input)
+
+                data = workload.serialize(input)
+                self.assertEqual(memoryview(data).nbytes, lengths[name])
+                self.assertEqual(workload.sum_last(data), 1_591.0)
+                self.assertEqual(workload.sum_every(data), 79_900.0)
+
+        self.assertEqual(expected_series_sum(input, last=True), 1_591.0)
+        self.assertEqual(expected_series_sum(input, last=False), 79_900.0)
+
+    def test_only_the_aligned_vector_starts_every_series_at_a_multiple_of_8(
+        self,
+    ) -> None:
+        input = series_list_input(LIST_ITEMS)
+
+        def misaligned(data: Buffer) -> int:
+            reader = TableReader(data)
+            offsets = reader.get_vector_offsets(reader.root_offset(0))
+            return sum(1 for offset in offsets if offset % 8)
+
+        self.assertEqual(misaligned(ALIGNED_SERIES_LIST.serialize(input)), 0)
+        # A series of 81 bytes and its end of 4 move the next by 5 of 8
+        self.assertGreater(misaligned(SERIES_LIST.serialize(input)), LIST_ITEMS // 2)
+
+    def test_times_the_vectors_of_series_with_generated_code_alone(self) -> None:
+        """After the vector with narrow offsets and before the array of
+        structs, under the TypeScript comparison's names, after the check of
+        each variant"""
+        names = [group.name for group in groups()]
+        series = selected_groups(group=r" series")
+        expected = [
+            f"{vector}: {operation}"
+            for vector in (SERIES_VECTOR, ALIGNED_SERIES_VECTOR)
+            for operation in (
+                "serialize",
+                "deserialize",
+                "read the last item's array",
+                "sum every item's array",
+            )
+        ]
+
+        self.assertEqual(SERIES_VECTOR, f"vector of {LIST_ITEMS} series")
+        self.assertEqual(ALIGNED_SERIES_VECTOR, f"{SERIES_VECTOR}, aligned")
+        self.assertEqual([group.name for group in series], expected)
+
+        first = names.index(expected[0])
+        self.assertEqual(names[first - 1], f"{NARROW_VECTOR}: deserialize")
+        self.assertEqual(names[first : first + len(expected)], expected)
+        self.assertEqual(
+            names[first + len(expected)], f"array of {LIST_ITEMS} structs: serialize"
+        )
+        for group in series:
+            with self.subTest(group.name):
+                (variant,) = group.variants
+                call = variant.prepare()
+
+                self.assertEqual(variant.codec, TAFLA_GEN.name)
+                self.assertIsNotNone(call.operation(call.argument))
+
+    def test_fails_the_check_of_a_vector_of_series_that_loses_a_value(self) -> None:
+        input = series_list_input(LIST_ITEMS)
+
+        def deserialize_without_last_id(data: Buffer) -> Any:
+            read = SERIES_LIST.deserialize(data)
+            read.series[-1].id = 0
+            return read
+
+        lossy = replace(SERIES_LIST, deserialize=deserialize_without_last_id)
+        with self.assertRaisesRegex(RoundTripError, "didn't read back series of"):
+            serialize_checked(lossy, input)
 
     def test_reads_back_the_array_of_structs(self) -> None:
         vector = list_input(LIST_ITEMS)

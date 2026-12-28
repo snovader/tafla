@@ -26,6 +26,18 @@ comparison's nested writes time how `TableBuilder` writes nested tables, which
   pair's uint8, which the schema's `NarrowItemList` declares. Only tafla-gen's
   code writes and reads it, so its rows time that code alone: serialize,
   deserialize, and the two reads of items below.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a uint8
+  after it, which makes the table 81 bytes long. In the first the items follow
+  one another, so that most of their arrays lie unaligned, and `Slice()`
+  copies them. The second is the schema's `AlignedSeriesList`, whose vector
+  is `(aligned)`: each item is padded to 8, so that `Slice()` returns every
+  array in place, in the message's bytes. Series `i` has the id `i` and the
+  values `(8 * i + j) / 4`, which are exact, as are their sums. Besides
+  writing every series and reading every one's array and id through its
+  getters, their rows read the last item's array and sum its values, and sum
+  the arrays of every item. Only tafla-gen's code writes and reads them, so
+  their rows time that code alone.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.

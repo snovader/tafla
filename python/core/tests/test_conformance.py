@@ -40,6 +40,14 @@ OTHER_OFFSET_TYPES = {
     "nested-table-widths",
 }
 
+# The valid cases with an aligned vector whose tables have no header, which
+# a TableWriter writes with its aligned calls
+ALIGNED_VECTORS = {
+    "aligned-pages",
+    "aligned-narrow-arrays",
+    "missing-fields-aligned-vector",
+}
+
 
 class TestConformance(unittest.TestCase):
     def test_reads_every_valid_table(self) -> None:
@@ -79,6 +87,7 @@ class TestConformance(unittest.TestCase):
                     )
 
         self.assertLessEqual(OTHER_OFFSET_TYPES, written)
+        self.assertLessEqual(ALIGNED_VECTORS, written)
 
     def test_reads_every_equivalent_table_as_its_valid_case(self) -> None:
         """Readers accept more than writers write, such as any byte other than

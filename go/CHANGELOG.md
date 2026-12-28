@@ -53,6 +53,34 @@ first commits, for code built from its source before the release.
     another offset type, or one nested in a table of another, field by
     field, with the same bytes. `CopyStructs()` isn't limited by the offset
     type: an array of structs is copied whole in a table of any.
+- Aligned vectors of tables, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes them: each item starts at a multiple of an alignment from the
+  start of the table that holds the vector, so that the arrays in every item
+  are read in place wherever that table's are. The first item's padding lies
+  before the vector's count, each later item's within the end of the item
+  before it, and the last item has none after it:
+  - `TableBuilder.SetVectorAligned(alignment, items...)` and
+    `Item.SetVectorAligned(alignment, items...)` write a vector as
+    `SetVector()` does, with its items aligned to 1, 2, 4 or 8 bytes, and
+    align the table that holds it in turn, where it's nested from its
+    builder. They fail with `TooLong` where the padding makes the table too
+    long for its offset type, and panic for another alignment. An alignment
+    of 1 writes what `SetVector()` writes.
+  - `TableWriter.SetVectorAligned(index, count, alignment)` writes the
+    padding before the count, and the offset and count as `SetVector()`
+    does, and `TableWriter.SetItemEndAligned(vector, item, count, alignment)`
+    writes the padding after each item but the last, and its end, as
+    `SetItemEnd()` does. The code that tafla-gen generates calls them for a
+    vector that its schema declares `(aligned)`.
+  - `TableSizer` has no new call: an aligned vector is added with
+    `AddVector(count)`, and each of its items with `AddTable(alignment)`
+    before its fields, which pads after the ends as many bytes as the writer
+    pads before the count.
+  - `SetVector()`, `SetItemEnd()` and `AddVector()` are unchanged, and write
+    every other vector in the instructions that they took before.
+    `Vector`'s reads are unchanged too: an item's end includes the padding
+    after it, which no read of the item reaches.
 - `TableWriter.ReserveFixedVector()` returns the ends and the table bytes
   of a vector of fixed-size tables for generated code to write together.
 - `TableBuilder.SetAbsent()`, `Item.SetAbsent()` and

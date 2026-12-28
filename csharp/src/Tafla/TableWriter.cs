@@ -19,7 +19,8 @@ namespace Tafla;
 /// Each field's offset is written as the writer reaches the field. A nested table follows its
 /// parent's <see cref="SetTable"/>, between <see cref="StartTable(int)"/> and <see cref="EndTable"/>; the
 /// items of a vector follow its <see cref="SetVector"/> the same way, each followed by
-/// <see cref="SetItemEnd"/>, which writes where it ends. Arrays and nested tables are padded as the
+/// <see cref="SetItemEnd"/>, which writes where it ends, or for an aligned vector, its
+/// <see cref="SetVectorAligned"/> and <see cref="SetItemEndAligned"/>. Arrays and nested tables are padded as the
 /// sizer and <see cref="TableBuilder"/> pad them, so that each field lands where they counted it, and
 /// the table's bytes are those that a builder of the same fields writes. The writer writes every
 /// byte of the table, its padding's zeros too, so the bytes that it's given needn't be zero. Values
@@ -670,6 +671,44 @@ public struct TableWriter
     }
 
     /// <summary>
+    /// Writes the offset and count of field <paramref name="index"/>, a vector of
+    /// <paramref name="count"/> tables, as <see cref="SetVector"/> does, for an aligned vector: one
+    /// whose items each start at a multiple of <paramref name="alignment"/> from the start of the table
+    /// that holds the vector, so that a reader takes the arrays of every item in place. The padding
+    /// that aligns the first item goes before the count, and an empty vector has none. The items then
+    /// follow as <see cref="SetVector"/>'s do, each ended by <see cref="SetItemEndAligned"/> in place of
+    /// <see cref="SetItemEnd"/>, with the same <paramref name="count"/> and <paramref name="alignment"/>.
+    /// An alignment of 1 writes the bytes that <see cref="SetVector"/> and <see cref="SetItemEnd"/> write.
+    /// </summary>
+    /// <remarks>
+    /// The sizer has no call of its own for an aligned vector: it adds one with
+    /// <see cref="TableSizer.AddVector"/> and then <see cref="TableSizer.AddTable"/> with
+    /// <paramref name="alignment"/> before each item, the first included. The sizer so pads after the
+    /// count and the ends, where the writer pads before the count, and the two paddings are equal, as
+    /// are those between items.
+    /// </remarks>
+    /// <returns>The vector's position, which <see cref="SetItemEndAligned"/> takes.</returns>
+    /// <exception cref="BuildException">
+    /// The padding, the vector's count and its ends end past the table, before anything is written.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="count"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// </exception>
+    public VectorPosition SetVectorAligned(int index, int count, int alignment)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        TableLayout.CheckAlignment(alignment);
+
+        var header = (count + 1L) * Width;
+        var padding = count == 0 ? 0 : TableLayout.Padding(_position - _table + header, alignment);
+        var position = _position + padding;
+        StartField(index, padding, header);
+        WriteSlot(position, (uint)count);
+
+        return new VectorPosition(position);
+    }
+
+    /// <summary>
     /// Returns the <paramref name="size"/> bytes of a nested table to write whole,
     /// as <see cref="TableSizer.AddTableBytes"/> added it, for the caller to write every one of them:
     /// its offsets, from its own start, and its fields, little-endian. It's a field's table, after
@@ -768,6 +807,29 @@ public struct TableWriter
     /// <exception cref="ArgumentOutOfRangeException">The item's end lies outside the bytes.</exception>
     public readonly void SetItemEnd(VectorPosition vector, int item) =>
         WriteSlot(vector.Position + (item + 1) * Width, (uint)(_position - vector.Position));
+
+    /// <summary>
+    /// Writes the end of item <paramref name="item"/>, which was just written, of
+    /// <paramref name="vector"/>, which <see cref="SetVectorAligned"/> started with
+    /// <paramref name="count"/> items and <paramref name="alignment"/>. The padding that aligns the next
+    /// item is written first and belongs to this item, whose end follows it. The last item has no
+    /// padding after it.
+    /// </summary>
+    /// <exception cref="BuildException">The padding ends past the table, before anything is written.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="alignment"/> isn't 1, 2, 4 or 8, or the item's end lies outside the bytes.
+    /// </exception>
+    public void SetItemEndAligned(VectorPosition vector, int item, int count, int alignment)
+    {
+        TableLayout.CheckAlignment(alignment);
+
+        if (item + 1 < count)
+        {
+            Reserve(TableLayout.Padding(_position - _table, alignment), 0);
+        }
+
+        SetItemEnd(vector, item);
+    }
 
     private void SetArray<T>(int index, ReadOnlySpan<T> values)
         where T : unmanaged
@@ -905,7 +967,10 @@ public readonly struct WriterParent
     internal bool ChangesOffsetType { get; }
 }
 
-/// <summary>The position of a vector that <see cref="TableWriter.SetVector"/> wrote, which <see cref="TableWriter.SetItemEnd"/> takes.</summary>
+/// <summary>
+/// The position of a vector that <see cref="TableWriter.SetVector"/> or <see cref="TableWriter.SetVectorAligned"/>
+/// wrote, which <see cref="TableWriter.SetItemEnd"/> and <see cref="TableWriter.SetItemEndAligned"/> take.
+/// </summary>
 public readonly struct VectorPosition
 {
     internal VectorPosition(int position)

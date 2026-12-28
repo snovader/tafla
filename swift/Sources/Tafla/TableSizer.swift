@@ -416,6 +416,11 @@ public struct TableSizer: Sendable {
     /// Adds a vector of `count` tables, which mustn't be negative, whose
     /// fields then follow, each between ``startTable(fields:)`` and
     /// ``endTable(_:)``.
+    ///
+    /// The items of an aligned vector, which
+    /// `TableWriter.setVector(_:count:alignment:)` writes, each follow an
+    /// ``addTable(alignment:)`` with the vector's alignment, the first too,
+    /// which adds the padding before it.
     @inlinable
     @inline(__always)
     public mutating func addVector(count: Int) {

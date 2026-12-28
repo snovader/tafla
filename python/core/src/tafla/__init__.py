@@ -115,8 +115,9 @@ then the fields in the order they were set:
 - A struct is its scalars, one after another without padding, and isn't
   aligned. An array of structs starts with their count, and is padded so that
   the structs are aligned to the size of their largest scalar.
-- ``set_table()`` aligns a nested table to the largest alignment of its arrays
-  when given its builder, and to 4 bytes by default when given bytes.
+- ``set_table()`` aligns a nested table to the largest alignment of its
+  arrays, of its nested tables and of its aligned vectors when given its
+  builder, and to 4 bytes by default when given bytes.
 - A vector starts with its item count, then the end of each item, counted from
   the vector's start, and then the items. An item starts where the one before
   it ends, so ``get_vector_offset()`` finds any item from two ends. An item
@@ -124,6 +125,14 @@ then the fields in the order they were set:
   ``field_offset()``. One of another layout is read by a ``TableReader`` of
   that layout, of the item's bytes, which ``get_vector_item()`` returns, so
   that no read of it passes its end.
+- A vector's items follow one another without padding, unless it's aligned:
+  ``set_vector(items, alignment=8)`` starts each item at a multiple of 8
+  from the table's start, with zeros before the vector's count and after
+  every item but the last, whose end counts them. An item's own arrays are
+  then aligned in the message's bytes wherever the table that holds the
+  vector is, which lets readers in other languages read them in place.
+  ``TableWriter`` writes one with ``set_vector_aligned()`` and
+  ``set_item_end_aligned()``, and readers read it as any other vector.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, one after another, without a count of its
   own. ``get_string_vector()`` returns a ``StringVector``, which reads each
@@ -372,6 +381,10 @@ the schema, so it doesn't check them again. Its contract:
 - Every field is set, in index order, each once, an absent one with
   ``set_absent()``, and each vector item is followed by its
   ``set_item_end()``.
+- The items of a vector that ``set_vector_aligned()`` started are each
+  followed by ``set_item_end_aligned()`` instead, with the vector's count
+  and alignment. The writer appends the padding that they write, and has
+  no sizer to count it with first.
 - A nested table or vector item of another offset type than its parent's
   lies between ``start_table_with_offset_type()`` and
   ``end_table_with_offset_type()``, which takes what the first returned, as

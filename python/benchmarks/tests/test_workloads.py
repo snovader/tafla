@@ -10,6 +10,7 @@ from tafla_benchmarks.workloads import (
     ItemInput,
     document_input,
     list_input,
+    series_list_input,
 )
 
 _FLOAT32 = struct.Struct("<f")
@@ -66,6 +67,21 @@ class TestWorkloads(unittest.TestCase):
         self.assertEqual(len(items), 100)
         self.assertEqual(item_bits(items[0]), (0x41D2ACB6, 0xBFCEDB15, 0x41E32E23))
         self.assertEqual(item_bits(items[99]), (0x4193D915, 0x3F979E05, 0x418F26E1))
+
+    def test_generates_the_typescript_vector_of_series(self) -> None:
+        series = series_list_input(LIST_ITEMS).series
+
+        self.assertEqual(len(series), 100)
+        self.assertEqual([each.id for each in series], list(range(100)))
+        self.assertEqual(
+            list(series[0].values), [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75]
+        )
+        self.assertEqual(
+            list(series[99].values),
+            [198.0, 198.25, 198.5, 198.75, 199.0, 199.25, 199.5, 199.75],
+        )
+        self.assertEqual(sum(series[99].values), 1_591.0)
+        self.assertEqual(sum(sum(each.values) for each in series), 79_900.0)
 
 
 if __name__ == "__main__":

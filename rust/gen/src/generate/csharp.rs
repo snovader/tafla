@@ -1339,7 +1339,7 @@ impl Generator<'_> {
             } else {
                 property.clone()
             };
-            let room = FieldRoom::of(self.schema, &self.fixed, field.field_type, width);
+            let room = FieldRoom::of(self.schema, &self.fixed, field, width);
             fixed = fixed.saturating_add(room.fixed);
             let term = match room.varying {
                 VaryingRoom::None => None,
@@ -1725,9 +1725,8 @@ impl Generator<'_> {
 
     /// Writes a nested table's prefix at fixed positions, then advances by
     /// the actual length of each array. The padding is counted from the
-    /// table's own start, as the runtime's writer counts it, so it's the same
-    /// for a field's table, which its parent pads, and a vector's item, which
-    /// nothing pads.
+    /// table's own start, so it's the same for a field's table and an item
+    /// of an aligned vector.
     fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
         writer.line("var bytes = writer.ReserveTableBytes((int)MaxByteLength());");
         let prefix = tail.prefix();
@@ -1818,8 +1817,8 @@ impl Generator<'_> {
                 ));
             }
         } else if changes_offsets {
-            // A sizer of its own checks the child's length against the
-            // limit of its own offset type.
+            // A sizer of its own checks the child's limit before the parent
+            // adds any padding for a following item.
             self.new_sizer(writer, definition);
             self.sizes(writer, definition, &[], cursor.as_ref());
             writer.line("parent.AddTableBytes(1, sizer.GetByteLength());");
@@ -2022,32 +2021,21 @@ impl Generator<'_> {
 
             let property = member(&field.name, &definition.name);
             if !field.optional {
-                self.size(writer, field.field_type, &property, cursor);
+                self.size(writer, field, &property, cursor);
                 continue;
             }
 
             // An absent field adds nothing: its offset is counted with the
             // table's others
             open_block(writer, format!("if ({property} is not null)"));
-            self.size(
-                writer,
-                field.field_type,
-                &present(field.field_type, &property),
-                cursor,
-            );
+            self.size(writer, field, &present(field.field_type, &property), cursor);
             writer.close("}");
         }
     }
 
     /// The calls that add a field of `field_type` to its table's sizer, whose
     /// value is `value`
-    fn size(
-        &self,
-        writer: &mut CodeWriter,
-        field_type: FieldType,
-        value: &str,
-        cursor: Option<&Cursor>,
-    ) {
+    fn size(&self, writer: &mut CodeWriter, field: &Field, value: &str, cursor: Option<&Cursor>) {
         // A table that holds vectors of strings adds them with the cursor
         let strings = |index| {
             if self.strings.table(index) {
@@ -2056,7 +2044,7 @@ impl Generator<'_> {
                 ""
             }
         };
-        let call = match field_type {
+        let call = match field.field_type {
             FieldType::StringVector => match cursor {
                 Some(cursor) if cursor.vectors => {
                     format!("strings.AddStringVector(ref sizer, {value}.Span);")
@@ -2099,6 +2087,9 @@ impl Generator<'_> {
                 writer.line(format!("foreach (ref readonly var item in {value}.Span)"));
                 writer.line("{");
                 writer.indent();
+                if let Some(alignment) = self.schema.item_alignment(field) {
+                    writer.line(format!("sizer.AddTable(alignment: {alignment});"));
+                }
                 writer.line(format!("item.AddTo(ref sizer{});", strings(index)));
                 writer.close("}");
                 return;
@@ -2266,7 +2257,15 @@ impl Generator<'_> {
             }
             FieldType::Vector(table) => {
                 let size = self.fixed.table(table);
-                Self::write_vector(writer, index, value, size, strings(table), vectors);
+                Self::write_vector(
+                    writer,
+                    index,
+                    value,
+                    size,
+                    strings(table),
+                    vectors,
+                    self.schema.item_alignment(field),
+                );
                 return;
             }
         };
@@ -2281,6 +2280,7 @@ impl Generator<'_> {
         size: Option<usize>,
         strings: &str,
         vectors: VectorWriters,
+        alignment: Option<u8>,
     ) {
         let small = size.filter(|&n| n <= MAX_FIXED_VECTOR_ITEM);
         if small.is_some() && vectors.shared {
@@ -2298,15 +2298,23 @@ impl Generator<'_> {
             Some(bytes) => format!("items{index}[item].PutTo(writer.ReserveTableBytes({bytes}));"),
             None => format!("items{index}[item].WriteTo(ref writer{strings});"),
         };
-        writer.line(format!(
-            "var vector{index} = writer.SetVector({index}, items{index}.Length);"
-        ));
+        let (start, end) = match alignment {
+            Some(align) => (
+                format!("SetVectorAligned({index}, items{index}.Length, {align})"),
+                format!("SetItemEndAligned(vector{index}, item, items{index}.Length, {align})"),
+            ),
+            None => (
+                format!("SetVector({index}, items{index}.Length)"),
+                format!("SetItemEnd(vector{index}, item)"),
+            ),
+        };
+        writer.line(format!("var vector{index} = writer.{start};"));
         open_block(
             writer,
             format!("for (var item = 0; item < items{index}.Length; item++)"),
         );
         writer.line(write);
-        writer.line(format!("writer.SetItemEnd(vector{index}, item);"));
+        writer.line(format!("writer.{end};"));
         writer.close("}");
     }
 

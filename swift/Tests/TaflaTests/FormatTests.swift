@@ -4,9 +4,9 @@ import Testing
 // Tables that TableBuilder writes follow the format's rules, as SPEC.md at the
 // root of the repository states them: the header holds the length and
 // version, offsets lie within the table, values follow each other in field
-// order with only the padding that aligns arrays and nested tables,
-// multi-byte values are little-endian, and nested tables and vector items
-// hold the bytes of their tables.
+// order with only the padding that aligns arrays, nested tables and the
+// items of aligned vectors, multi-byte values are little-endian, and nested
+// tables and vector items hold the bytes of their tables.
 
 @Suite("Format")
 struct FormatTests {
@@ -70,11 +70,17 @@ struct FormatTests {
                 switch field.field {
                 case .table:
                     continue
-                case .vector(let items):
+                case .vector(let items, let alignment):
                     var expected = littleEndianSlot(items.count, table.width)
                     var end = (items.count + 1) * table.width
-                    for item in items {
-                        end += try item.table.bytes().count
+                    for (index, item) in items.enumerated() {
+                        let size = try item.table.bytes().count
+                        end += size
+                        // The padding before the next item of an aligned
+                        // vector, which the end includes
+                        if index + 1 < items.count {
+                            end += padding(alignment ?? .one, at: size)
+                        }
                         expected += littleEndianSlot(end, table.width)
                     }
                     #expect(Array(bytes[field.position..<field.position + expected.count]) == expected)
@@ -102,6 +108,29 @@ struct FormatTests {
             }
 
             #expect(end == table.end)
+        }
+    }
+
+    // Each item of an aligned vector starts at a multiple of the vector's
+    // alignment from the start of the table that holds the vector. Its end
+    // includes the fewest zeroed bytes that align the next item, and the
+    // last item ends where its table does.
+    @Test func itemsOfAnAlignedVectorStartAtAMultipleOfItsAlignment() async {
+        await checkFormat { bytes, table in
+            for field in table.fields {
+                guard case .vector(_, let alignment?) = field.field else {
+                    continue
+                }
+
+                for (index, item) in field.items.enumerated() {
+                    let last = index + 1 == field.items.count
+                    let padded = last ? 0 : padding(alignment, at: item.length)
+
+                    #expect((item.start - table.start) % alignment.bytes == 0, "\(field.field)")
+                    #expect(item.end - item.start == item.length + padded, "\(field.field)")
+                    #expect(bytes[item.start + item.length..<item.end].allSatisfy { $0 == 0 })
+                }
+            }
         }
     }
 
@@ -150,6 +179,16 @@ struct FieldIn {
     /// The alignment that a nested table is set with, by default or
     /// explicitly
     var nestedAlignment: Alignment?
+    /// Where the items of a vector of tables lie
+    var items: [ItemIn] = []
+}
+
+/// An item of a vector: where it starts, how long its table is, and where
+/// its end in the vector says that it ends
+struct ItemIn {
+    var start: Int
+    var length: Int
+    var end: Int
 }
 
 /// Finds every table in `bytes` from the description of the one at `start`,
@@ -172,14 +211,21 @@ func tablesIn(_ bytes: [UInt8], _ table: Table, at start: Int, length: Int) thro
             found.fields.append(
                 FieldIn(field: field, position: position, length: length, nestedAlignment: nestedAlignment))
             nested += try tablesIn(bytes, table.table, at: position, length: length)
-        case .vector(let items):
+        case .vector(let items, let alignment):
             var itemStart = position + (items.count + 1) * width
+            var itemsIn: [ItemIn] = []
             for (index, item) in items.enumerated() {
                 let itemEnd = position + slot(bytes, at: position + (index + 1) * width, width)
-                nested += try tablesIn(bytes, item.table, at: itemStart, length: itemEnd - itemStart)
+                // An item's table ends where the item does, but in an
+                // aligned vector, where the padding before the next item
+                // follows it
+                let length = try alignment == nil ? itemEnd - itemStart : item.table.bytes().count
+                itemsIn.append(ItemIn(start: itemStart, length: length, end: itemEnd))
+                nested += try tablesIn(bytes, item.table, at: itemStart, length: length)
                 itemStart = itemEnd
             }
-            found.fields.append(FieldIn(field: field, position: position, length: itemStart - position))
+            found.fields.append(
+                FieldIn(field: field, position: position, length: itemStart - position, items: itemsIn))
         default:
             found.fields.append(
                 FieldIn(field: field, position: position, length: valueBytes(field, width: width).count))
@@ -190,8 +236,8 @@ func tablesIn(_ bytes: [UInt8], _ table: Table, at start: Int, length: Int) thro
 }
 
 /// The alignment that setTable pads a nested table to by default: a
-/// builder's largest alignment of its arrays and nested tables, or 1, and 4
-/// for bytes
+/// builder's largest alignment of its arrays, nested tables and aligned
+/// vectors, or 1, and 4 for bytes
 func defaultAlignment(of nested: Nested) -> Alignment {
     guard nested.from == .builder else {
         return .four
@@ -200,6 +246,9 @@ func defaultAlignment(of nested: Nested) -> Alignment {
     return nested.table.fields.compactMap { field in
         if case .table(let table, let alignment) = field {
             return alignment ?? defaultAlignment(of: table)
+        }
+        if case .vector(_, let alignment) = field {
+            return alignment
         }
         return alignmentFromStart(field, nested: nil)
     }.max() ?? .one
@@ -236,12 +285,21 @@ func isArray(_ field: Field) -> Bool {
 /// table's start, which aligns an array's elements, after its count, and a
 /// nested table's start
 func paddingBefore(_ field: Field, nested: Alignment?, at offset: Int, width: Int) -> Int {
+    // Before the count of an aligned vector, so that its first item, after
+    // the count and the ends, is aligned
+    if case .vector(let items, let alignment?) = field, !items.isEmpty {
+        return padding(alignment, at: offset + (items.count + 1) * width)
+    }
     guard let alignment = alignmentFromStart(field, nested: nested) else {
         return 0
     }
 
-    let start = offset + (isArray(field) ? width : 0)
-    return (alignment.bytes - start % alignment.bytes) % alignment.bytes
+    return padding(alignment, at: offset + (isArray(field) ? width : 0))
+}
+
+/// The fewest bytes that pad `offset` to a multiple of `alignment`
+func padding(_ alignment: Alignment, at offset: Int) -> Int {
+    (alignment.bytes - offset % alignment.bytes) % alignment.bytes
 }
 
 /// The bytes of a field that holds a value rather than tables: the

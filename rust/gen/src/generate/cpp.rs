@@ -1530,6 +1530,9 @@ impl Generator<'_> {
                     writer.line(format!("sizer_.add_vector({});", value.member("size()")));
                     writer.line(format!("for (const auto& item_ : {}) {{", value.get()));
                 }
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    writer.line(format!("{INDENT}sizer_.add_item_padding({alignment});"));
+                }
                 writer.line(format!("{INDENT}item_.size(sizer_);"));
                 writer.line("}");
             }
@@ -1626,9 +1629,14 @@ impl Generator<'_> {
                 // Named by the field's position, so that the vectors of a
                 // table don't clash
                 let vector = format!("vector{position}_");
+                let padding = self
+                    .schema
+                    .item_alignment(field)
+                    .map(alignment)
+                    .map_or_default(|name| format!(", {name}"));
                 if let Some(generic) = generic {
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}));"
+                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}){padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; const auto& element_ : {get}) {{"
@@ -1636,19 +1644,19 @@ impl Generator<'_> {
                     writer.indent();
                     writer.line(format!("const {}& item_ = element_;", generic.item));
                     writer.line("item_.write(writer_);");
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                     writer.line("++index_;");
                 } else {
                     let size = value.member("size()");
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, {size});"
+                        "const auto {vector} = writer_.set_vector({position}, {size}{padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; index_ < {size}; ++index_) {{"
                     ));
                     writer.indent();
                     writer.line(format!("{}[index_].write(writer_);", value.indexed()));
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                 }
                 writer.dedent();
                 writer.line("}");

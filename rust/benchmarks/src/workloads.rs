@@ -24,6 +24,9 @@ pub const DOCUMENT_ROWS: [usize; 2] = [100, 100_000];
 
 pub const LIST_ITEMS: usize = 100;
 
+/// The float64s of each series of the vectors of series
+pub const SERIES_VALUES: u8 = 8;
+
 pub const RECORD: Record<'static> = Record {
     x: 59.3293,
     y: 18.0686,
@@ -81,6 +84,20 @@ pub struct List {
     pub items: Vec<Item>,
 }
 
+/// A table of an array of float64s and a uint8 after it, which makes the
+/// table's length odd: 81 bytes with eight values
+#[derive(Clone, Debug)]
+pub struct Series<'a> {
+    pub values: Cow<'a, [f64]>,
+    pub id: u8,
+}
+
+/// A table holding a vector of series tables
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeriesList<'a> {
+    pub series: Vec<Series<'a>>,
+}
+
 /// A fixed-size record of a uint32 and two float32s
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize)]
 pub struct Sample {
@@ -115,6 +132,14 @@ pub struct ListShape;
 /// The shape of [`List`], whose items are nested tables of `uint8` offsets
 /// in a table of `uint16` offsets
 pub struct NarrowListShape;
+
+/// The shape of [`SeriesList`], whose items follow one another without
+/// padding, so that most of their arrays lie unaligned
+pub struct SeriesListShape;
+
+/// The shape of [`SeriesList`], whose items are each padded to start at a
+/// multiple of 8, so that every array lies aligned in an aligned message
+pub struct AlignedSeriesListShape;
 
 /// The shape of [`List`], whose items are structs
 pub struct StructsShape;
@@ -154,6 +179,24 @@ impl Shape for NarrowListShape {
     type Value<'a> = List;
 
     fn same(left: &List, right: &List) -> bool {
+        left == right
+    }
+}
+
+impl Shape for SeriesListShape {
+    const NAME: &'static str = "vector of series";
+    type Value<'a> = SeriesList<'a>;
+
+    fn same(left: &SeriesList<'_>, right: &SeriesList<'_>) -> bool {
+        left == right
+    }
+}
+
+impl Shape for AlignedSeriesListShape {
+    const NAME: &'static str = "vector of series, aligned";
+    type Value<'a> = SeriesList<'a>;
+
+    fn same(left: &SeriesList<'_>, right: &SeriesList<'_>) -> bool {
         left == right
     }
 }
@@ -214,6 +257,39 @@ pub fn list(items: usize) -> List {
         .collect();
 
     List { items }
+}
+
+/// A list of `count` series, as every language's suite makes it.
+///
+/// Series `i` has the id `i` and the values `(8 * i + j) / 4` for `j` from
+/// 0 to 7: quarters, which are exact as float64s, as are their sums, so
+/// that every language and every order of adding them gives the same
+/// numbers.
+///
+/// # Panics
+///
+/// If `count` is more than 256, the ids that a `uint8` holds.
+pub fn series_list(count: usize) -> SeriesList<'static> {
+    let series = |index: usize| {
+        let id = u8::try_from(index).expect("An id that fits a uint8");
+        let first = u32::from(id) * u32::from(SERIES_VALUES);
+        let values = (first..).take(usize::from(SERIES_VALUES));
+
+        Series {
+            values: values.map(|value| f64::from(value) / 4.0).collect(),
+            id,
+        }
+    };
+
+    SeriesList {
+        series: (0..count).map(series).collect(),
+    }
+}
+
+/// The sum of a series' values in their order, as every language's suite
+/// adds them
+pub fn sum_values(values: &[f64]) -> f64 {
+    values.iter().fold(0.0, |sum, value| sum + value)
 }
 
 /// The sum of `values` in their order, in an `f64`, as the TypeScript
@@ -295,6 +371,19 @@ impl PartialEq for Item {
 impl PartialEq for List {
     fn eq(&self, other: &Self) -> bool {
         self.items == other.items
+    }
+}
+
+impl PartialEq for Series<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        let same_values = self.values.len() == other.values.len()
+            && self
+                .values
+                .iter()
+                .zip(other.values.iter())
+                .all(|(left, right)| left.to_bits() == right.to_bits());
+
+        same_values && self.id == other.id
     }
 }
 

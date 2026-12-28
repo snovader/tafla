@@ -21,6 +21,9 @@ class Item;
 class NarrowItemList;
 class NarrowPair;
 class NarrowItem;
+class SeriesList;
+class AlignedSeriesList;
+class Series;
 class Triples;
 struct RecordFields;
 struct ColumnsFields;
@@ -31,6 +34,9 @@ struct ItemFields;
 struct NarrowItemListFields;
 struct NarrowPairFields;
 struct NarrowItemFields;
+struct SeriesListFields;
+struct AlignedSeriesListFields;
+struct SeriesFields;
 struct TriplesFields;
 
 /** An item's three float32s, 12 bytes aligned to 4 in an array */
@@ -134,6 +140,9 @@ using ItemVector = ::tafla::TableVector<Item>;
 
 /** A vector of `NarrowItem`s, which reads each item when it's asked for */
 using NarrowItemVector = ::tafla::TableVector<NarrowItem, 1>;
+
+/** A vector of `Series`s, which reads each item when it's asked for */
+using SeriesVector = ::tafla::TableVector<Series>;
 
 /** An array of `Triple`s, which reads each struct when it's asked for */
 using TripleArray = ::tafla::StructArray<Triple>;
@@ -662,6 +671,195 @@ struct NarrowItemFields {
     void to_bytes(std::uint8_t* bytes_) const noexcept;
 };
 
+/**
+ * A table holding a vector of series, whose items follow one another
+ * without padding, so that most of their arrays lie unaligned
+ */
+class SeriesList {
+public:
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout();
+
+    /** Reads a `SeriesList` from `bytes`, which it views */
+    explicit constexpr SeriesList(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes) {}
+
+    /**
+     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
+     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
+     * the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE SeriesVector series() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `SeriesList`, to write */
+struct SeriesListFields {
+    std::span<const SeriesFields> series{};
+
+    /**
+     * Writes a `SeriesList` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `SeriesList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+namespace generic {
+/**
+ * The fields of a `SeriesList`, to write, as `SeriesListFields` holds them, but whose `series` can be a view of any
+ * items that convert into its items rather than a span of them
+ */
+template <class T = std::span<const SeriesFields>>
+struct SeriesListFields {
+    /**
+     * A view of `SeriesFields`, or of any items that convert into them, such as `std::views::transform()` of the
+     * caller's own: a `std::span` of `SeriesFields` unless `T` is another
+     */
+    T series{};
+
+    /**
+     * Writes a `SeriesList` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `SeriesList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
+
+/**
+ * The same series in a vector that pads each item to its alignment, 8, so
+ * that every array lies aligned in an aligned message
+ */
+class AlignedSeriesList {
+public:
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout();
+
+    /** Reads an `AlignedSeriesList` from `bytes`, which it views */
+    explicit constexpr AlignedSeriesList(std::span<const std::uint8_t> bytes) noexcept : bytes_(bytes) {}
+
+    /**
+     * Views the items, reading each one when it's asked for, which throws a `tafla::DecodeError` if its bytes are
+     * corrupt, and `to_vector()` reads every item. Throws a `tafla::DecodeError` if the field, or the vector's count or
+     * the ends of its items, lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE SeriesVector series() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of an `AlignedSeriesList`, to write */
+struct AlignedSeriesListFields {
+    std::span<const SeriesFields> series{};
+
+    /**
+     * Writes an `AlignedSeriesList` with every field, or throws a `tafla::BuildError` if it's longer than its offset
+     * type, `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes an `AlignedSeriesList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes,
+     * and returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+namespace generic {
+/**
+ * The fields of an `AlignedSeriesList`, to write, as `AlignedSeriesListFields` holds them, but whose `series` can be a
+ * view of any items that convert into its items rather than a span of them
+ */
+template <class T = std::span<const SeriesFields>>
+struct AlignedSeriesListFields {
+    /**
+     * A view of `SeriesFields`, or of any items that convert into them, such as `std::views::transform()` of the
+     * caller's own: a `std::span` of `SeriesFields` unless `T` is another
+     */
+    T series{};
+
+    /**
+     * Writes an `AlignedSeriesList` with every field, or throws a `tafla::BuildError` if it's longer than its offset
+     * type, `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes an `AlignedSeriesList` as `serialize()` does, but into the start of `bytes_` rather than into new bytes,
+     * and returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
+
+/**
+ * An array of float64s and a uint8 after it, which makes the table's length
+ * odd: 81 bytes with eight values
+ */
+class Series {
+public:
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr Series(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr Series() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::ArrayView<double> values() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t id() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `Series`, to write */
+struct SeriesFields {
+    std::span<const double> values{};
+    std::uint8_t id{};
+
+    /** The alignment that a parent pads a `Series` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
+
+    /** Adds a `Series` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /**
+     * Writes a `Series` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+};
+
 /** A table holding the items as an array of structs */
 class Triples {
 public:
@@ -1149,6 +1347,209 @@ inline void NarrowItemFields::to_bytes(std::uint8_t* bytes_) const noexcept {
     bytes_[1] = std::uint8_t{6};
     ::tafla::store_le(bytes_ + 2, value);
     pair.to_bytes(bytes_ + 6);
+}
+
+inline SeriesVector SeriesList::series() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return SeriesVector(reader.get_vector(position));
+}
+
+inline ::tafla::Bytes SeriesListFields::serialize() const {
+    ::tafla::TableSizer sizer_(1, SeriesList::LAYOUT);
+    sizer_.add_vector(series.size());
+    for (const auto& item_ : series) {
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer();
+    const auto vector0_ = writer_.set_vector(0, series.size());
+    for (std::size_t index_ = 0; index_ < series.size(); ++index_) {
+        series[index_].write(writer_);
+        writer_.set_item_end(vector0_, index_);
+    }
+
+    return writer_.finish();
+}
+
+inline std::size_t SeriesListFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(1, SeriesList::LAYOUT);
+    sizer_.add_vector(series.size());
+    for (const auto& item_ : series) {
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    const auto vector0_ = writer_.set_vector(0, series.size());
+    for (std::size_t index_ = 0; index_ < series.size(); ++index_) {
+        series[index_].write(writer_);
+        writer_.set_item_end(vector0_, index_);
+    }
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::SeriesListFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, SeriesFields>);
+
+    ::tafla::TableSizer sizer_(1, SeriesList::LAYOUT);
+    sizer_.add_vector(std::ranges::size(series));
+    for (const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer();
+    const auto vector0_ = writer_.set_vector(0, std::ranges::size(series));
+    for (std::size_t index_ = 0; const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector0_, index_);
+        ++index_;
+    }
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::SeriesListFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, SeriesFields>);
+
+    ::tafla::TableSizer sizer_(1, SeriesList::LAYOUT);
+    sizer_.add_vector(std::ranges::size(series));
+    for (const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer(bytes_);
+    const auto vector0_ = writer_.set_vector(0, std::ranges::size(series));
+    for (std::size_t index_ = 0; const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector0_, index_);
+        ++index_;
+    }
+
+    return writer_.finish_into();
+}
+
+inline SeriesVector AlignedSeriesList::series() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return SeriesVector(reader.get_vector(position));
+}
+
+inline ::tafla::Bytes AlignedSeriesListFields::serialize() const {
+    ::tafla::TableSizer sizer_(1, AlignedSeriesList::LAYOUT);
+    sizer_.add_vector(series.size());
+    for (const auto& item_ : series) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer();
+    const auto vector0_ = writer_.set_vector(0, series.size(), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; index_ < series.size(); ++index_) {
+        series[index_].write(writer_);
+        writer_.set_item_end(vector0_, index_, ::tafla::Alignment::eight);
+    }
+
+    return writer_.finish();
+}
+
+inline std::size_t AlignedSeriesListFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(1, AlignedSeriesList::LAYOUT);
+    sizer_.add_vector(series.size());
+    for (const auto& item_ : series) {
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    const auto vector0_ = writer_.set_vector(0, series.size(), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; index_ < series.size(); ++index_) {
+        series[index_].write(writer_);
+        writer_.set_item_end(vector0_, index_, ::tafla::Alignment::eight);
+    }
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::AlignedSeriesListFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, SeriesFields>);
+
+    ::tafla::TableSizer sizer_(1, AlignedSeriesList::LAYOUT);
+    sizer_.add_vector(std::ranges::size(series));
+    for (const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer();
+    const auto vector0_ = writer_.set_vector(0, std::ranges::size(series), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector0_, index_, ::tafla::Alignment::eight);
+        ++index_;
+    }
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::AlignedSeriesListFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, SeriesFields>);
+
+    ::tafla::TableSizer sizer_(1, AlignedSeriesList::LAYOUT);
+    sizer_.add_vector(std::ranges::size(series));
+    for (const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        sizer_.add_item_padding(::tafla::Alignment::eight);
+        item_.size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer(bytes_);
+    const auto vector0_ = writer_.set_vector(0, std::ranges::size(series), ::tafla::Alignment::eight);
+    for (std::size_t index_ = 0; const auto& element_ : series) {
+        const SeriesFields& item_ = element_;
+        item_.write(writer_);
+        writer_.set_item_end(vector0_, index_, ::tafla::Alignment::eight);
+        ++index_;
+    }
+
+    return writer_.finish_into();
+}
+
+inline ::tafla::ArrayView<double> Series::values() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_float64_array(position);
+}
+
+inline std::uint8_t Series::id() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 1);
+    return reader.get_uint8(position);
+}
+
+inline void SeriesFields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(2);
+    sizer_.add_float64_array(values.size());
+    sizer_.add_uint8();
+    sizer_.end_table(parent_);
+}
+
+template <bool Checked>
+inline void SeriesFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
+    const auto parent_ = writer_.start_table(2);
+    writer_.set_float64_array(0, values);
+    writer_.set_uint8(1, id);
+    writer_.end_table(parent_);
 }
 
 inline TripleArray Triples::items() const {

@@ -369,7 +369,7 @@ impl Uint32OffsetsSizedFields<'_> {
     }
 }
 
-/// Pages with offsets of their own type, between a tag and a tail
+/// Pages with independently sized offsets, aligned even after a short tag
 #[derive(Clone, Copy, Debug)]
 pub struct Batch<'a> {
     bytes: &'a [u8],
@@ -447,17 +447,18 @@ where
         sizer.add_vector(self.pages.len());
         for item in self.pages {
             let fields: PageFields<'a> = item.into();
+            sizer.add_table(Alignment::Eight);
             fields.size(&mut sizer)?;
         }
         sizer.add_u8();
 
         let mut writer = sizer.writer()?;
         writer.set_u8(0, self.tag);
-        let vector = writer.set_vector(1, self.pages.len());
+        let vector = writer.set_vector_aligned(1, self.pages.len(), Alignment::Eight);
         for (index, item) in self.pages.iter().enumerate() {
             let fields: PageFields<'a> = item.into();
             fields.write(&mut writer);
-            writer.set_item_end(vector, index);
+            writer.set_item_end_aligned(vector, index, Alignment::Eight);
         }
         writer.set_u8(2, self.tail);
 
@@ -643,6 +644,7 @@ impl PageFields<'_> {
         if let Some(value) = self.children {
             sizer.add_vector(value.len());
             for fields in value {
+                sizer.add_table(Alignment::Eight);
                 fields.size(&mut sizer)?;
             }
         }
@@ -660,10 +662,10 @@ impl PageFields<'_> {
             writer.set_absent(1);
         }
         if let Some(value) = self.children {
-            let vector = writer.set_vector(2, value.len());
+            let vector = writer.set_vector_aligned(2, value.len(), Alignment::Eight);
             for (item, fields) in value.iter().enumerate() {
                 fields.write(writer);
-                writer.set_item_end(vector, item);
+                writer.set_item_end_aligned(vector, item, Alignment::Eight);
             }
         } else {
             writer.set_absent(2);

@@ -19,6 +19,7 @@ func TestEveryCodecReadsBackWhatItWrote(t *testing.T) {
 		documents[index] = workloads.NewDocument(rows)
 	}
 	list := workloads.NewList(workloads.ListItems)
+	series := workloads.NewSeriesList(workloads.ListItems)
 
 	for _, codec := range codecs.All() {
 		t.Run(codec.Name(), func(t *testing.T) {
@@ -54,6 +55,18 @@ func TestEveryCodecReadsBackWhatItWrote(t *testing.T) {
 			if codec, ok := codec.(codecs.NarrowListCodec); ok {
 				check(t, "vector of nested tables, narrow offsets", list,
 					codec.SerializeNarrowList, codec.DeserializeNarrowList, workloads.List.Same)
+			}
+
+			if codec, ok := codec.(codecs.SeriesCodec); ok {
+				check(t, "vector of series", series, codec.SerializeSeries, codec.DeserializeSeries, workloads.SeriesList.Same)
+				checkSeriesSums(t, "vector of series", series, codec.SerializeSeries, codec.SumLastSeries, codec.SumEverySeries)
+			}
+
+			if codec, ok := codec.(codecs.AlignedSeriesCodec); ok {
+				check(t, "vector of series, aligned", series,
+					codec.SerializeAlignedSeries, codec.DeserializeAlignedSeries, workloads.SeriesList.Same)
+				checkSeriesSums(t, "vector of series, aligned", series,
+					codec.SerializeAlignedSeries, codec.SumLastAlignedSeries, codec.SumEveryAlignedSeries)
 			}
 
 			if codec, ok := codec.(codecs.StructsCodec); ok {
@@ -139,6 +152,52 @@ func checkInto(t *testing.T, codec codecs.DocumentIntoCodec, document workloads.
 		check(t, "document written into bytes", document, func(document workloads.Document) ([]byte, error) {
 			return codec.SerializeDocumentInto(document, make([]byte, 0, len(written)))
 		}, reader.DeserializeDocument, workloads.Document.Same)
+	}
+}
+
+// The unaligned vector's 100 items of 81 bytes follow its count and ends,
+// and the aligned one's are each padded to 88 but the last, after 4 bytes
+// that bring the first to a multiple of 8
+func TestTaflaGenWritesTheVectorsOfSeriesInTheirSizes(t *testing.T) {
+	series := workloads.NewSeriesList(workloads.ListItems)
+
+	unaligned, err := codecs.TaflaGen{}.SerializeSeries(series)
+	if err != nil || len(unaligned) != 8508 {
+		t.Errorf("wrote the vector of series in %d bytes, %v", len(unaligned), err)
+	}
+	aligned, err := codecs.TaflaGen{}.SerializeAlignedSeries(series)
+	if err != nil || len(aligned) != 9201 {
+		t.Errorf("wrote the aligned vector of series in %d bytes, %v", len(aligned), err)
+	}
+}
+
+// checkSeriesSums checks that a codec sums the last series' array, and
+// every series', to the sums of the values written, which are exact
+func checkSeriesSums(
+	t *testing.T,
+	name string,
+	series workloads.SeriesList,
+	serialize func(workloads.SeriesList) ([]byte, error),
+	sumLast, sumEvery func([]byte) (float64, error),
+) {
+	t.Helper()
+
+	bytes, err := serialize(series)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+
+	last := workloads.SumValues(series.Series[len(series.Series)-1].Values)
+	every := 0.0
+	for _, item := range series.Series {
+		every += workloads.SumValues(item.Values)
+	}
+
+	if sum, err := sumLast(bytes); err != nil || math.Float64bits(sum) != math.Float64bits(last) {
+		t.Errorf("%s: summed the last item's array to %v, %v rather than %v", name, sum, err, last)
+	}
+	if sum, err := sumEvery(bytes); err != nil || math.Float64bits(sum) != math.Float64bits(every) {
+		t.Errorf("%s: summed every item's array to %v, %v rather than %v", name, sum, err, every)
 	}
 }
 

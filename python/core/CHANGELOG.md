@@ -54,6 +54,31 @@ repository's first commits, for code built from its source before the release.
     generates writes a table that ends in arrays of numbers and has
     another offset type than a parent's field by field, between
     `start_table_with_offset_type()` and `end_table_with_offset_type()`.
+- Aligned vectors of tables, whose items each start at a multiple of an
+  alignment from the start of the table that holds the vector, so that
+  readers in every language can read the items' arrays in place, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes, natively too:
+  - `TableWriter.set_vector_aligned(index, count, alignment)` starts a
+    vector in place of `set_vector()`, and
+    `TableWriter.set_item_end_aligned(vector, item, count, alignment)` ends
+    each of its items in place of `set_item_end()`. The first pads before
+    the vector's count, so that the first item is aligned, and the second
+    after every item but the last, whose end counts the zeros. An empty
+    vector isn't padded, and an alignment of 1 writes the bytes of
+    `set_vector()` and `set_item_end()`. The writer has no sizer: it appends
+    the padding, and a setter or `bytes()` raises `BuildError` where the
+    padding makes the table too long for its offset type. Both raise
+    `ValueError` for an alignment other than 1, 2, 4 or 8.
+  - `TableBuilder.set_vector(items, alignment=...)` takes the alignment of a
+    vector's items, 2, 4 or 8, counts their padding in the table's length,
+    and writes them with those calls. The builder is then aligned to it in
+    turn where `set_table()` nests it. Without `alignment`, or with 1, it
+    records and writes the vector as before. It raises `ValueError` for an
+    alignment other than 1, 2, 4 or 8.
+  - Readers read an aligned vector as any other. The code that tafla-gen
+    generates for a vector that a schema declares `(aligned)` makes the
+    writer's two calls.
 - `TableBuilder.set_absent()` and `TableWriter.set_absent()`, natively too,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as

@@ -76,7 +76,7 @@ func (t Table) HasNestedHeaders() bool {
 				return true
 			}
 		case Vector:
-			if slices.ContainsFunc(value, headed) {
+			if slices.ContainsFunc(value.Items, headed) {
 				return true
 			}
 		}
@@ -217,8 +217,13 @@ func Add(sizer *tafla.TableSizer, field Field, offsetType tafla.OffsetType) {
 		sizer.AddTable(FieldAlignment(value))
 		value.Nested.Table.addNested(sizer, offsetType)
 	case Vector:
-		sizer.AddVector(len(value))
-		for _, item := range value {
+		// An aligned vector has no adder of its own: each item's padding is
+		// added as a nested table's is
+		sizer.AddVector(len(value.Items))
+		for _, item := range value.Items {
+			if value.Alignment != 0 {
+				sizer.AddTable(value.Alignment)
+			}
 			item.Table.addNested(sizer, offsetType)
 		}
 	default:
@@ -296,8 +301,18 @@ func Write(writer *tafla.TableWriter, index int, field Field, offsetType tafla.O
 		writer.SetTable(index, FieldAlignment(value))
 		value.Nested.Table.writeNested(writer, offsetType)
 	case Vector:
-		vector := writer.SetVector(index, len(value))
-		for item, nested := range value {
+		count := len(value.Items)
+		if value.Alignment != 0 {
+			vector := writer.SetVectorAligned(index, count, value.Alignment)
+			for item, nested := range value.Items {
+				nested.Table.writeNested(writer, offsetType)
+				writer.SetItemEndAligned(vector, item, count, value.Alignment)
+			}
+			return
+		}
+
+		vector := writer.SetVector(index, count)
+		for item, nested := range value.Items {
 			nested.Table.writeNested(writer, offsetType)
 			writer.SetItemEnd(vector, item)
 		}
@@ -308,7 +323,8 @@ func Write(writer *tafla.TableWriter, index int, field Field, offsetType tafla.O
 
 // FieldAlignment returns the alignment that a field needs from its table's
 // start: an array's element size, an array of structs' largest scalar's,
-// the alignment that a nested table is set with, or else 1.
+// the alignment that a nested table is set with or a vector's items are
+// aligned to, or else 1.
 func FieldAlignment(field Field) tafla.Alignment {
 	switch value := field.(type) {
 	case Int16Array, Uint16Array, Float16Array:
@@ -327,6 +343,8 @@ func FieldAlignment(field Field) tafla.Alignment {
 			return tafla.Align4
 		}
 		return value.Nested.Table.Alignment()
+	case Vector:
+		return value.ItemAlignment()
 	default:
 		// Arrays of bytes and of bools, and the fields that aren't padded
 		return tafla.Align1
@@ -346,11 +364,11 @@ func withNested(field Field, layoutOf func(Layout) Layout) Field {
 	case TableField:
 		return TableField{Nested: nested(value.Nested), Alignment: value.Alignment}
 	case Vector:
-		items := make(Vector, len(value))
-		for index, item := range value {
+		items := make([]Nested, len(value.Items))
+		for index, item := range value.Items {
 			items[index] = nested(item)
 		}
-		return items
+		return Vector{Items: items, Alignment: value.Alignment}
 	default:
 		return field
 	}

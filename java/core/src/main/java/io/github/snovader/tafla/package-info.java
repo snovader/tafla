@@ -80,7 +80,11 @@
  *     type is the vector's table's is read in place, by the same reader. One of another offset
  *     type is read by the reader that {@code forVectorItem(offsetType, end)} returns, which reads
  *     nothing past the item's end, and a table field of another offset type by the reader that
- *     {@code withOffsetType(offsetType)} returns, which reads as far as its parent does.</li>
+ *     {@code withOffsetType(offsetType)} returns, which reads as far as its parent does. Items
+ *     follow one another without padding, unless the vector is given their alignment, as
+ *     {@code setVector(tables, 8)}: each item then starts at a multiple of it from the start of
+ *     the table that holds the vector, so that the arrays of every item are aligned in the
+ *     table's bytes.</li>
  *   <li>A vector of strings is a vector whose items are strings' UTF-8, without counts of their
  *     own. {@code getStringVector()} returns a {@link io.github.snovader.tafla.StringVector}, which
  *     reads each string from its two ends when it's asked for, so a string throws only when it's

@@ -22,7 +22,8 @@ document, which holds every call that generated code makes:
 - ``end_table()`` takes what ``start_table()`` returned,
   ``end_table_with_offset_type()`` what ``start_table_with_offset_type()``
   returned, each for the table that was started last, ``set_item_end()``
-  what ``set_vector()`` returned, and ``get_vector_item_offset()``,
+  what ``set_vector()`` returned, ``set_item_end_aligned()`` what
+  ``set_vector_aligned()`` returned, and ``get_vector_item_offset()``,
   ``get_vector_item()`` and ``get_string_vector_item()`` the count that
   ``get_vector_length()`` returned. ``set_fields()`` is a table's first
   call, after the constructor, ``start_table()`` or
@@ -629,6 +630,36 @@ class TestImplementations(unittest.TestCase):
         self.assert_same_writes(arguments, leading + 1, None, (0, [], False), calls)
 
     @given(data())
+    def test_write_the_same_aligned_vectors_after_fields_of_any_length(
+        self, draw: DataObject
+    ) -> None:
+        """A vector of items of any lengths, started and ended by the aligned
+        calls as generated code makes them, at any alignment, and at what
+        isn't one, after bytes that start it at any offset: each pads it the
+        same, or raises the same error, while a view of the bytes is held
+        too"""
+        arguments = draw.draw(layout_arguments())
+        leading = draw.draw(binary(max_size=9))
+        items = draw.draw(lists(binary(max_size=12), max_size=4))
+        alignment = draw.draw(ALIGNMENTS)
+        count = len(items)
+
+        calls: list[tuple[str, tuple[Any, ...]]] = [("set_struct", (0, leading))]
+        if draw.draw(booleans()):
+            calls.append(("hold_view", ()))
+        calls.append(("set_vector_aligned", (1, count, alignment)))
+        for index, item in enumerate(items):
+            calls += [
+                ("start_table", (1,)),
+                ("set_struct", (0, item)),
+                ("end_table", ()),
+                ("set_item_end_aligned", (index, count, alignment)),
+            ]
+        calls.append(("set_uint8", (2, 1)))
+
+        self.assert_same_writes(arguments, 3, None, (0, [], False), calls)
+
+    @given(data())
     def test_convert_the_same_arrays_for_the_builder_from_any_values(
         self, draw: DataObject
     ) -> None:
@@ -734,6 +765,9 @@ class TestImplementations(unittest.TestCase):
             lambda writer: writer.set_string(-1, "a"),
             lambda writer: writer.start_table(-1),
             lambda writer: writer.set_vector(0, -1),
+            lambda writer: writer.set_vector_aligned(0, -1, 8),
+            lambda writer: writer.set_vector_aligned(0, 1, 2.0),
+            lambda writer: writer.set_item_end_aligned(0, -1, 2, 8),
             lambda writer: writer.set_struct_array(0, b"", -1, 1),
             lambda writer: writer.set_table(0, 2.0),
         ]:
@@ -751,6 +785,11 @@ class TestImplementations(unittest.TestCase):
         writer.set_vector(1, 1)
         with self.assertRaises(ValueError):
             writer.set_item_end(2**40, 0)
+
+        writer = self.native.TableWriter(2)
+        writer.set_vector_aligned(1, 2, 8)
+        with self.assertRaises(ValueError):
+            writer.set_item_end_aligned(2**40, 0, 2, 8)
 
         # Regression: the bytes of a table whose header is shorter than a
         # slot of a nested table that hasn't ended, which panicked
@@ -1397,6 +1436,21 @@ def writes(description: Description) -> SearchStrategy[tuple[str, tuple[Any, ...
         tuples(just("set_vector"), tuples(INDICES, one_of(integers(0, 4), COUNTS))),
         # An item of the vector that the last set_vector() returned
         tuples(just("set_item_end"), tuples(one_of(integers(0, 6), POSITIONS))),
+        # An aligned vector, at any alignment and at what isn't one, which
+        # both reject, and an item of the vector that was started last, of
+        # any count, so that it's the last one or not
+        tuples(
+            just("set_vector_aligned"),
+            tuples(INDICES, one_of(integers(0, 4), COUNTS), ALIGNMENTS),
+        ),
+        tuples(
+            just("set_item_end_aligned"),
+            tuples(
+                one_of(integers(0, 6), POSITIONS),
+                one_of(integers(0, 8), COUNTS),
+                ALIGNMENTS,
+            ),
+        ),
         tuples(
             sampled_from(["set_fields", "write_table"]),
             tuples(values_of(description), FIELD_STRINGS),
@@ -1427,7 +1481,7 @@ class WriterState:
     parents that start_table() and start_table_with_offset_type() returned,
     each with the call that takes it back, the number of fields of the root
     and of each table that was started and hasn't ended, the vector that
-    set_vector() returned last, and the views of its bytes that the calls
+    set_vector() or set_vector_aligned() returned last, and the views of its bytes that the calls
     hold, until a call releases them, or the test does"""
 
     fields: list[int]
@@ -1492,13 +1546,13 @@ def write(
             return "not the call that ends the table"
         state.fields.pop()
         return getattr(writer, method)(state.parents.pop()[1])
-    if method == "set_vector":
-        state.vector = writer.set_vector(*args)
+    if method in {"set_vector", "set_vector_aligned"}:
+        state.vector = getattr(writer, method)(*args)
         return state.vector
-    if method == "set_item_end":
+    if method in {"set_item_end", "set_item_end_aligned"}:
         if state.vector is None:
             return "no vector"
-        return writer.set_item_end(state.vector, *args)
+        return getattr(writer, method)(state.vector, *args)
     if method in {"set_fields", "write_table"}:
         values, string = args
         fields = fixed_fields_of(implementation, description)

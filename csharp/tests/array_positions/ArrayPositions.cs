@@ -439,17 +439,18 @@ public readonly record struct PacketListFields
         sizer.AddVector(Packets.Length);
         foreach (ref readonly var item in Packets.Span)
         {
+            sizer.AddTable(alignment: 8);
             item.AddTo(ref sizer);
         }
 
         var writer = sizer.CreateWriter();
         PutTo(writer.ReservePrefix(11));
         var items2 = Packets.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
         for (var item = 0; item < items2.Length; item++)
         {
             items2[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector2, item);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
         }
 
         return writer.Bytes;
@@ -471,17 +472,18 @@ public readonly record struct PacketListFields
         sizer.AddVector(Packets.Length);
         foreach (ref readonly var item in Packets.Span)
         {
+            sizer.AddTable(alignment: 8);
             item.AddTo(ref sizer);
         }
 
         var writer = sizer.CreateWriter(bytes);
         PutTo(writer.ReservePrefix(11));
         var items2 = Packets.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
         for (var item = 0; item < items2.Length; item++)
         {
             items2[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector2, item);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
         }
 
         return writer.ByteLength;
@@ -508,7 +510,7 @@ public readonly record struct PacketListFields
     /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
-        var room = 13L + 2L * Packets.Length;
+        var room = 13L + 9L * Packets.Length;
         foreach (ref readonly var item in Packets.Span)
         {
             room += item.MaxByteLength();
@@ -524,11 +526,11 @@ public readonly record struct PacketListFields
         var writer = table.CreateWriter(3, PacketList.TableLayout);
         PutTo(writer.ReservePrefix(11));
         var items2 = Packets.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
         for (var item = 0; item < items2.Length; item++)
         {
             items2[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector2, item);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
         }
 
         return table.Finish(in writer, 3, PacketList.TableLayout);

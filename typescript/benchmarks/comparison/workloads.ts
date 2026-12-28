@@ -55,6 +55,17 @@ export interface ListInput {
     items: ItemInput[];
 }
 
+/** A table of an array of float64s and a uint8 after it */
+export interface SeriesInput {
+    values: Float64Array;
+    id: number;
+}
+
+/** A table holding a vector of series tables */
+export interface SeriesListInput {
+    series: SeriesInput[];
+}
+
 /** A fixed-size record of a uint32 and two float32s */
 export interface SampleInput {
     key: number;
@@ -66,6 +77,9 @@ export interface SampleInput {
 export const DOCUMENT_ROWS = [100, 100_000] as const;
 
 export const LIST_ITEMS = 100;
+
+/** The float64s of each series, which make its table 81 bytes long */
+export const SERIES_VALUES = 8;
 
 export const RECORD: RecordInput = {
     x: 59.3293,
@@ -119,6 +133,23 @@ export function listInput(items: number): ListInput {
             value: Math.fround(random() * 30),
             first: Math.fround(random() * 4 - 2),
             second: Math.fround(random() * 50)
+        }))
+    };
+}
+
+/**
+ * Series `i` has the id `i` and the values `(8 * i + j) / 4` for `j` from 0
+ * to 7: quarters, which are exact as float64s, as are their sums, so that
+ * every language and every order of adding them gives the same numbers
+ */
+export function seriesListInput(count: number): SeriesListInput {
+    return {
+        series: Array.from({ length: count }, (_, i) => ({
+            values: Float64Array.from(
+                { length: SERIES_VALUES },
+                (__, j) => (SERIES_VALUES * i + j) / 4
+            ),
+            id: i
         }))
     };
 }

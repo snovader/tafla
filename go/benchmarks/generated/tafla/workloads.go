@@ -1436,6 +1436,287 @@ func (f *NarrowPairFields) put(bytes []byte) {
 	binary.LittleEndian.PutUint32(bytes[6:], math.Float32bits(f.Second))
 }
 
+// A table holding a vector of series, whose items follow one another
+// without padding, so that most of their arrays lie unaligned
+type SeriesList struct {
+	bytes []byte
+}
+
+// NewSeriesList reads a [SeriesList] from bytes, which it keeps rather than
+// copying them.
+func NewSeriesList(bytes []byte) SeriesList {
+	return SeriesList{bytes: bytes}
+}
+
+// layout returns the layout of a [SeriesList], which its getters read it in
+func (SeriesList) layout() tafla.TableLayout {
+	return tafla.TableLayout{}
+}
+
+// Series views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t SeriesList) Series() (SeriesVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return SeriesVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return SeriesVector{vector: vector}, err
+}
+
+// SeriesListFields are the fields of a [SeriesList], to write.
+type SeriesListFields struct {
+	Series []SeriesFields
+}
+
+// MarshalBinary writes a [SeriesList] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f SeriesListFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [SeriesList] with every field to bytes, as
+// [SeriesListFields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f SeriesListFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(1, SeriesList{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddVector(len(f.Series))
+	for index := range f.Series {
+		f.Series[index].size(&sizer)
+	}
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	vector := writer.SetVector(0, len(f.Series))
+	for item := range f.Series {
+		f.Series[item].write(&writer)
+		writer.SetItemEnd(vector, item)
+	}
+
+	return writer.Bytes()
+}
+
+// The same series in a vector that pads each item to its alignment, 8, so
+// that every array lies aligned in an aligned message
+type AlignedSeriesList struct {
+	bytes []byte
+}
+
+// NewAlignedSeriesList reads an [AlignedSeriesList] from bytes, which it keeps
+// rather than copying them.
+func NewAlignedSeriesList(bytes []byte) AlignedSeriesList {
+	return AlignedSeriesList{bytes: bytes}
+}
+
+// layout returns the layout of an [AlignedSeriesList], which its getters read
+// it in
+func (AlignedSeriesList) layout() tafla.TableLayout {
+	return tafla.TableLayout{}
+}
+
+// Series views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t AlignedSeriesList) Series() (SeriesVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return SeriesVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return SeriesVector{vector: vector}, err
+}
+
+// AlignedSeriesListFields are the fields of an [AlignedSeriesList], to write.
+type AlignedSeriesListFields struct {
+	Series []SeriesFields
+}
+
+// MarshalBinary writes an [AlignedSeriesList] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f AlignedSeriesListFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends an [AlignedSeriesList] with every field to bytes, as
+// [AlignedSeriesListFields.MarshalBinary] writes it, and returns the extended
+// bytes, into their capacity when they have room. It fails as MarshalBinary
+// does.
+func (f AlignedSeriesListFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(1, AlignedSeriesList{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddVector(len(f.Series))
+	for index := range f.Series {
+		sizer.AddTable(tafla.Align8)
+		f.Series[index].size(&sizer)
+	}
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	vector := writer.SetVectorAligned(0, len(f.Series), tafla.Align8)
+	for item := range f.Series {
+		f.Series[item].write(&writer)
+		writer.SetItemEndAligned(vector, item, len(f.Series), tafla.Align8)
+	}
+
+	return writer.Bytes()
+}
+
+// An array of float64s and a uint8 after it, which makes the table's length
+// odd: 81 bytes with eight values
+type Series struct {
+	bytes    []byte
+	position int
+}
+
+// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Series) Values() (tafla.ArrayView[float64], error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return tafla.ArrayView[float64]{}, err
+	}
+	return reader.GetFloat64Array(position)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Series) Id() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// Fields reads every field of a [Series] at once, into the [SeriesFields] that
+// it's written from, as its getters read them, and its nested tables and the
+// items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Series) Fields() (SeriesFields, error) {
+	{
+		reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+		if t.position < 0 || t.position > len(t.bytes)-8 {
+			goto checked
+		}
+		table := t.bytes[t.position:]
+
+		position := int(binary.LittleEndian.Uint32(table))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value1 []float64
+		array1, err := reader.GetFloat64Array(t.position + position)
+		if err != nil {
+			goto checked
+		}
+		value1 = array1.Slice()
+
+		position = int(binary.LittleEndian.Uint32(table[4:]))
+		if position < 0 || position > len(table)-1 {
+			goto checked
+		}
+		value2 := table[position]
+
+		return SeriesFields{
+			Values: value1,
+			Id:     value2,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [Series] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t *Series) checkedFields() (SeriesFields, error) {
+	var fields SeriesFields
+	var err error
+
+	value0, err := t.Values()
+	if err != nil {
+		return SeriesFields{}, err
+	}
+	fields.Values = value0.Slice()
+
+	if fields.Id, err = t.Id(); err != nil {
+		return SeriesFields{}, err
+	}
+
+	return fields, nil
+}
+
+// SeriesFields are the fields of a [Series], to write.
+type SeriesFields struct {
+	Values []float64
+	Id     uint8
+}
+
+// size adds a [Series] to its parent's sizer, after the field or vector that
+// holds it
+func (f *SeriesFields) size(sizer *tafla.TableSizer) {
+	parent := sizer.StartTable(2)
+	sizer.AddFloat64Array(len(f.Values))
+	sizer.AddUint8()
+	sizer.EndTable(parent)
+}
+
+// write writes a [Series] where its parent's writer is, after the field or
+// vector that holds it
+func (f *SeriesFields) write(writer *tafla.TableWriter) {
+	parent := writer.StartTable(2)
+	writer.SetFloat64Array(0, f.Values)
+	writer.SetUint8(1, f.Id)
+	writer.EndTable(parent)
+}
+
+// SeriesVector is a vector of [Series]s, which reads each item when it's asked
+// for.
+type SeriesVector struct {
+	vector tafla.Vector
+}
+
+// Len returns the number of items.
+func (v SeriesVector) Len() int {
+	return v.vector.Len()
+}
+
+// Get reads item index, without reading the others. It fails with a
+// [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
+// is out of range, as indexing a slice does.
+func (v SeriesVector) Get(index int) (Series, error) {
+	bytes, err := v.vector.GetInPlace(index)
+	return Series{bytes: bytes}, err
+}
+
+// All returns an iterator over the items, which reads each item's end once. An
+// item that fails doesn't keep the others from being read.
+func (v SeriesVector) All() iter.Seq2[Series, error] {
+	return func(yield func(Series, error) bool) {
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Series{bytes: bytes}, err)
+		})
+	}
+}
+
 // A table holding the items as an array of structs
 type Triples struct {
 	bytes []byte

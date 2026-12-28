@@ -415,6 +415,41 @@ public struct TableBuilder: Sendable {
         depth = depth(nesting: deepest)
     }
 
+    /// Writes a vector of tables as ``setVector(_:)`` does, with each item
+    /// at a multiple of `alignment` from this table's start, so that the
+    /// arrays of items whose own alignment is no larger are read in place
+    /// where the table is aligned in memory. Give it the largest alignment
+    /// of the items' tables, as a schema's aligned vector has its item
+    /// table's.
+    ///
+    /// The padding that aligns the first item comes before the vector's
+    /// count, and the padding that aligns each later one after the item
+    /// before it, whose end includes it. The last item has none after it,
+    /// and neither has the count of a vector of no items. An `alignment` of
+    /// ``Alignment/one`` writes the bytes that ``setVector(_:)`` writes.
+    /// The padding counts towards this table's length, not the items', and
+    /// this table's own alignment, which a parent pads it to by default, is
+    /// then at least `alignment`, even for a vector of no items.
+    ///
+    /// Throws as ``setVector(_:)`` does.
+    public mutating func setVector(_ items: [NestedTable], alignment: Alignment) throws(BuildError) {
+        try checkRoom()
+        var items = items
+        var deepest = 0
+        for index in items.indices {
+            try items[index].checkComplete()
+            // An item too deep to fit is nested as its bytes, as
+            // setVector(_:) nests it
+            if !fits(nesting: items[index].depth) {
+                items[index] = .bytes(try items[index].written())
+            }
+            deepest = max(deepest, items[index].depth)
+        }
+
+        try add(.alignedVector(items, alignment: alignment))
+        depth = depth(nesting: deepest)
+    }
+
     /// Records a table of `fields` fields, which mustn't be negative, nested
     /// in this one, in place: `fill` sets its fields, in order, on the
     /// ``Item`` that it's given, and each is recorded straight among this

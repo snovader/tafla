@@ -134,7 +134,19 @@ sealed interface FieldDescription {
         }
     }
 
-    record VectorField(List<NestedTable> items) implements FieldDescription {
+    /**
+     * A vector of tables
+     *
+     * @param alignment the alignment passed to {@code setVector()}, which each item's start is
+     *     padded to from the start of the table that holds the vector, absent for a vector whose
+     *     items aren't padded
+     */
+    record VectorField(List<NestedTable> items, OptionalInt alignment) implements FieldDescription {
+        /** A vector whose items aren't padded */
+        VectorField(List<NestedTable> items) {
+            this(items, OptionalInt.empty());
+        }
+
         public VectorField {
             items = List.copyOf(items);
         }

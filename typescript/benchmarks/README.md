@@ -67,6 +67,17 @@ tables and typed numeric columns, on generic table shapes:
   them. Only tafla-gen's code writes and reads it, with the same calls as the
   vector before it, and with the same two reads of its items as below, so its
   rows have that one column.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a `uint8`
+  after it, which makes the table 81 bytes long. In the first the items follow
+  one another, so that most of their arrays lie unaligned and are read as
+  copies. The second is the shared schema's `AlignedSeriesList`, whose vector is
+  `(aligned)`: each item is padded to 8, so that every array is read as a view
+  of the message's bytes. Series `i` has the id `i` and the values
+  `(8 * i + j) / 4`, which are exact, as are their sums. Besides writing and
+  reading every field, their rows read the last item's array and sum its values,
+  and sum the arrays of every item. Only tafla-gen's code writes and reads them,
+  so their rows have that one column.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each, written with `StructWriter`
   and `setStructArray()` and read with `getStructArray()` and `readFloat32()`.

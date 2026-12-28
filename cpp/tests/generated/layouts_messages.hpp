@@ -94,8 +94,9 @@ inline std::vector<Field> describe_page(const layouts::PageFields& fields) {
 inline std::vector<Field> read_page(const layouts::Page& page) {
     return {{page.values().to_vector()},
             described(page.label(), string_field),
-            described(page.children(),
-                      [](const auto& children) { return vector_field(children, read_page, OffsetType::uint8); })};
+            described(page.children(), [](const auto& children) {
+                return vector_field(children, read_page, OffsetType::uint8, Alignment::eight);
+            })};
 }
 
 struct Batch : Message<layouts::Batch, layouts::BatchFields> {
@@ -113,12 +114,15 @@ struct Batch : Message<layouts::Batch, layouts::BatchFields> {
     }
 
     static std::vector<Field> describe(const Fields& fields) {
-        return {{fields.tag}, vector_field(fields.pages, describe_page, OffsetType::uint8), {fields.tail}};
+        return {{fields.tag},
+                vector_field(fields.pages, describe_page, OffsetType::uint8, Alignment::eight),
+                {fields.tail}};
     }
 
     static std::vector<Field> read(const Reader& batch, Items way) {
-        return {
-            {batch.tag()}, vector_field(items_of(batch.pages(), way), read_page, OffsetType::uint8), {batch.tail()}};
+        return {{batch.tag()},
+                vector_field(items_of(batch.pages(), way), read_page, OffsetType::uint8, Alignment::eight),
+                {batch.tail()}};
     }
 };
 
