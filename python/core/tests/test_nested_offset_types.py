@@ -145,6 +145,19 @@ def read_outcome(data: Buffer, table: Description) -> object:
 
 
 class TestRoundTrip(unittest.TestCase):
+    def test_writes_a_field_after_a_vector_of_narrow_tables(self) -> None:
+        writer = TableWriter(2, TableLayout(sized=True, version=2))
+        fields = FixedFields(1, "1s", layout=TableLayout(offset_type="uint8"))
+        writer.set_vector_tables(0, fields, [(memoryview(b"X"),)])
+        writer.set_uint8(1, 42)
+
+        # The header, field offsets, vector count and item end are uint32s.
+        # Only the item's offset to its struct is a uint8.
+        expected = bytes.fromhex(
+            "1b000000 02000000 10000000 1a000000 01000000 0a000000 01 58 2a"
+        )
+        self.assertEqual(bytes(writer.bytes()), expected)
+
     @given(mixed_offset_tables())
     def test_table_builder_and_table_writer_write_the_same_bytes_which_read_back(
         self, table: Description

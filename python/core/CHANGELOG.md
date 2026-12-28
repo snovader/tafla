@@ -266,6 +266,10 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- The native `TableWriter` keeps a sized or versioned message's field
+  offsets after its header when it writes a nested table of another offset
+  type in one call. Writing the next field could overwrite an earlier
+  offset or part of the header.
 - `set_float16_array()` finds the NaNs of a list or tuple among the float16s
   that it packed, rather than converting its items to floats again to look
   for them, so that it writes a NaN as the quiet NaN even for an object whose

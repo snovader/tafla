@@ -282,7 +282,12 @@ fn frozen() -> PyErr {
 #[pyclass(module = "tafla._native", name = "TableWriter")]
 pub struct TableWriter {
     data: Bytes,
-    shape: Shape,
+    /// Only the root has a header. A one-call write can return to it
+    /// before restoring the root's offset type.
+    header_size: usize,
+    sized: bool,
+    /// The offset type of the table being written
+    offset_type: OffsetType,
     /// The start of the table being written, which its offsets count from
     table: usize,
     /// The position of the table's first offset, after the root's header
@@ -294,11 +299,14 @@ pub struct TableWriter {
 
 impl TableWriter {
     fn create(shape: Shape, length: usize) -> PyResult<Self> {
+        let header_size = shape.header_size();
         let mut writer = Self {
             data: Bytes::zeroed(length)?,
-            shape,
+            header_size,
+            sized: shape.sized,
+            offset_type: shape.offset_type,
             table: 0,
-            slots: shape.header_size(),
+            slots: header_size,
             origin: 0,
         };
 
@@ -319,7 +327,12 @@ impl TableWriter {
 
     #[inline]
     const fn size(&self) -> usize {
-        self.shape.size()
+        self.offset_type.size()
+    }
+
+    #[inline]
+    const fn max_length(&self) -> usize {
+        self.offset_type.max_value() as usize
     }
 
     /// The offset of a field that starts at the end, from the table's start.
@@ -351,7 +364,7 @@ impl TableWriter {
     #[inline]
     fn set_slot(&mut self, position: Option<usize>, value: usize) -> PyResult<()> {
         let len = self.len();
-        if value > self.shape.max_length() {
+        if value > self.max_length() {
             return Err(self.too_long(len));
         }
         let size = self.size();
@@ -375,7 +388,7 @@ impl TableWriter {
         build_error_from(py, "too_long", |keywords| {
             keywords.set_item("index", py.None())?;
             keywords.set_item("length", length.saturating_sub(self.origin))?;
-            keywords.set_item("offset_type", self.shape.offset_type.name())
+            keywords.set_item("offset_type", self.offset_type.name())
         })
     }
 
@@ -422,7 +435,7 @@ impl TableWriter {
     #[inline]
     fn set_count(&mut self, count: usize, byte_length: usize) -> PyResult<()> {
         let size = self.size();
-        if count > self.shape.max_length() {
+        if count > self.max_length() {
             let length = self.len().saturating_add(size).saturating_add(byte_length);
             return Err(self.too_long(length));
         }
@@ -556,7 +569,7 @@ impl TableWriter {
     fn start(&mut self, fields: usize) -> PyResult<usize> {
         let slots = fields
             .checked_mul(self.size())
-            .filter(|&slots| slots <= self.shape.max_length())
+            .filter(|&slots| slots <= self.max_length())
             .ok_or_else(|| {
                 self.too_long(
                     fields
@@ -577,8 +590,8 @@ impl TableWriter {
     /// first of which starts at the end, and returns the parent's offset
     /// type and origin, which `restore_offset_type()` takes back
     const fn use_offset_type(&mut self, offset_type: OffsetType) -> (OffsetType, usize) {
-        let parent = (self.shape.offset_type, self.origin);
-        self.shape.offset_type = offset_type;
+        let parent = (self.offset_type, self.origin);
+        self.offset_type = offset_type;
         self.origin = self.len();
         parent
     }
@@ -589,18 +602,18 @@ impl TableWriter {
     /// restores its parent's
     fn restore_offset_type(&mut self, parent: (OffsetType, usize)) -> PyResult<()> {
         let len = self.len();
-        if len.saturating_sub(self.origin) > self.shape.max_length() {
+        if len.saturating_sub(self.origin) > self.max_length() {
             return Err(self.too_long(len));
         }
 
-        (self.shape.offset_type, self.origin) = parent;
+        (self.offset_type, self.origin) = parent;
         Ok(())
     }
 
     const fn end(&mut self, parent: usize) {
         // Only the root starts at 0, and only its offsets follow a header
         self.slots = if parent == 0 {
-            self.shape.header_size()
+            self.header_size
         } else {
             parent
         };
@@ -633,7 +646,7 @@ impl TableWriter {
 
         // The ends grow to the last, which is the vector's length, and the
         // count is less than the first, so the last fits if any end does
-        if count > 0 && length > self.shape.max_length() {
+        if count > 0 && length > self.max_length() {
             return Err(self.too_long(self.len().saturating_add(length)));
         }
 
@@ -710,7 +723,7 @@ impl TableWriter {
             },
             _ => &[],
         };
-        if encoded.len() > self.shape.max_length() {
+        if encoded.len() > self.max_length() {
             return Ok(false);
         }
 
@@ -856,7 +869,7 @@ impl TableWriter {
                 .saturating_add(self.size() + item_size)
                 .saturating_add(count.saturating_mul(item_size));
         }
-        if length <= self.shape.max_length() {
+        if length <= self.max_length() {
             self.data.reserve(length);
         }
 
@@ -1256,12 +1269,12 @@ impl TableWriter {
         let py = slf.py();
         let mut writer = slf.try_borrow_mut()?;
         let len = writer.len();
-        if len > writer.shape.max_length() {
+        if len > writer.max_length() {
             return Err(writer.too_long(len));
         }
         // The header holds the length's slot, unless a table of a wider
         // offset type hasn't ended, whose slot the bytes may be shorter than
-        if writer.shape.sized {
+        if writer.sized {
             writer.set_slot(Some(0), len)?;
         }
 
@@ -1652,8 +1665,8 @@ impl TableWriter {
         let has_string = fields.description().string;
         // Items of another offset type than the table's, which each is
         // checked against, as end_table_with_offset_type() checks it
-        let offset_type = fields.item_offset_type(self.shape.offset_type)?;
-        let bounded = offset_type != self.shape.offset_type;
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let bounded = offset_type != self.offset_type;
 
         let mut iterated = 0;
         for (item, values) in items.try_iter()?.enumerate() {
