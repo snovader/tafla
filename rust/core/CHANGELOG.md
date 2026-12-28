@@ -106,6 +106,12 @@ first commits, for code built from its source before the release.
 ### Changed
 
 - The minimum Rust version for `tafla` rises from 1.88 to 1.101.
+- `TableWriter`'s record of a write that differs from what was sized can
+  be inlined into another crate. Without link-time optimization, the
+  compiler had to assume that the call changed the writer, and generated
+  `serialize()` functions of tables with fixed fields had up to twice the
+  instructions. They now take 0.70 to 0.90 of the time in such a build.
+  A build with link-time optimization, as the benchmarks', is unchanged.
 - The README's Performance section names the release profile that its
   figures are of, `lto = true` with `codegen-units = 1`, and what Cargo's
   default profile costs: in one comparison, the code that tafla-gen generates
