@@ -62,11 +62,12 @@ commits, for code built from its source before the release.
     builders or bytes. The alignment is 1, 2, 4 or 8, the largest element
     size of the arrays that the items and their nested tables hold, and
     anything else throws `ArgumentOutOfRangeException`. The padding counts
-    towards the table that holds the vector, which is rejected when it's
-    too long with it, and not towards an item with an offset type of its
-    own. An alignment of 1 writes the bytes of `SetVector(items)`, which is
-    unchanged, as is `SetVector(count, fields, fill)`, whose items aren't
-    padded.
+    towards the table that holds the vector. A vector that makes the table
+    too long throws `BuildException` and leaves the builder unchanged, even
+    when an item in external memory exceeds `int.MaxValue` with its padding.
+    The item's own length excludes that padding. An alignment of 1 writes
+    the bytes of `SetVector(items)`, which is unchanged, as is
+    `SetVector(count, fields, fill)`, whose items aren't padded.
   - `TableWriter.SetVectorAligned(int index, int count, int alignment)`
     writes such a vector's offset and count in place of
     `SetVector(index, count)`, after the padding that aligns the first

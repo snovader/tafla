@@ -1,3 +1,4 @@
+using System.Buffers;
 using Tafla.Tests.Tables;
 
 namespace Tafla.Tests;
@@ -151,6 +152,26 @@ public class AlignedVectorTests
         }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(8)]
+    public void PaddingCanMakeAnItemLongerThanIntMaxValue(int alignment)
+    {
+        using var memory = new LargeItem();
+        var item = NestedTable.FromBytes(memory.Memory);
+        var builder = new TableBuilder(1);
+
+        var error = Assert.Throws<BuildException>(() => builder.SetVector([item, item], alignment));
+
+        // One offset, the count, two ends and two items, with one byte of padding between them
+        Assert.Equal(BuildErrorKind.TooLong, error.Kind);
+        Assert.Equal(4 * sizeof(uint) + 2L * int.MaxValue + 1, error.Length);
+
+        builder.SetVector([], alignment);
+        Assert.Equal([4, 0, 0, 0, 0, 0, 0, 0], builder.ToArray());
+    }
+
     /// <summary>
     /// An item whose own length is exactly what its offset type addresses, 255 or 65,535 bytes, isn't
     /// charged for the padding after it, which lies within its end in a parent of a wider offset
@@ -226,6 +247,23 @@ public class AlignedVectorTests
         // The last item isn't padded, so its end is the one that SetItemEnd() writes
         writer.SetItemEndAligned(vector, 1, 2, 8);
         Assert.Equal(expected, writer.Bytes);
+    }
+
+    /// <summary>
+    /// External memory can be longer than a .NET array. Give its length without allocating
+    /// 2 GiB of bytes that the oversized vector cannot use.
+    /// </summary>
+    private sealed class LargeItem : MemoryManager<byte>
+    {
+        public override Memory<byte> Memory => CreateMemory(int.MaxValue);
+
+        public override Span<byte> GetSpan() => throw new NotSupportedException();
+
+        public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+        public override void Unpin() { }
+
+        protected override void Dispose(bool disposing) { }
     }
 
     /// <summary>A headerless item of uint8 offsets with the fields, nested from its builder</summary>
