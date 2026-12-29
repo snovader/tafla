@@ -512,6 +512,23 @@ TEST(AlignedVectors, ACheckedWriterFailsForAnItemPastTheCountOfAnAlignedVector) 
     EXPECT_THROW(static_cast<void>(writer.finish()), BuildError);
 }
 
+/// After writing an inner vector, the outer vector resumes with its own
+/// alignment and item count. Each vector mixes builders and bytes.
+TEST(AlignedVectors, NestedVectorsKeepTheirOwnAlignmentAndCount) {
+    const auto narrow = Layout::headerless(OffsetType::uint8);
+    const Table leaf{narrow, std::nullopt, {{std::vector<std::uint16_t>{7}}, {std::uint8_t{1}}}};
+    const VectorField inner{{{Source::builder, leaf}, {Source::bytes, leaf}, {Source::builder, leaf}}, Alignment::two};
+
+    const Table item{narrow, std::nullopt, {{std::vector<double>{3.5}}, {inner}}};
+    const VectorField outer{{{Source::builder, item}, {Source::bytes, item}}, Alignment::eight};
+    const Table table{Layout::headerless(OffsetType::uint16), std::nullopt, {{outer}}};
+
+    // Each outer item holds 16 bytes through its array, 4 for the count
+    // and ends, and three 7-byte leaves with a byte between them. Only
+    // the first of the two 43-byte items is padded to 48.
+    expect_written(table, 8 + 48 + 43);
+}
+
 /// Each level holds a vector aligned to 8 of two items of another offset
 /// type, and a scalar after it, deeper than the levels that `TableBuilder`'s
 /// walk holds without allocating: both items of every level start at a

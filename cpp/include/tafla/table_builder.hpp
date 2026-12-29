@@ -1100,15 +1100,17 @@ private:
         /// What a level holds: a table's fields, or a vector's items
         enum class Holds : std::uint32_t { fields, items };
 
-        /// The alignment of a vector's items, which only the walk that
-        /// writes any table keeps: the walk of tables of one offset type
-        /// writes no vector of aligned items, and its levels hold nothing
-        /// for it
-        using ItemAlignment = std::conditional_t<std::same_as<Parent, WriterParent>, std::monostate, Alignment>;
+        /// The level already holds the count in `VectorPosition`. Keeping
+        /// just the position leaves room for the alignment alongside it
+        /// in the space of a `WriterParent`.
+        struct VectorItems {
+            Alignment alignment;
+            std::size_t position;
+        };
 
         /// The level of a table of `fields` fields, which started in the
         /// table that `parent` holds
-        static Level table(Parent parent, std::size_t fields) noexcept {
+        static Level table(Parent parent, std::uint32_t fields) noexcept {
             Level level;
             level.parent = parent;
             level.count = fields;
@@ -1117,35 +1119,28 @@ private:
             return level;
         }
 
-        /// The level of a vector of `items` tables at `vector`, whose
-        /// `alignment` the walk that keeps one sets
-        static Level vector_of(VectorPosition vector, std::size_t items) noexcept {
+        /// The level of a vector at `vector`, with its count and alignment from `head`
+        static Level vector_of(VectorPosition vector, const Head& head) noexcept {
             Level level;
-            level.vector = vector;
-            level.count = items;
+            level.vector = {head.alignment, vector.position_};
+            level.count = head.count;
             level.next = 0;
             level.holds = Holds::items;
             return level;
         }
 
-        // Without initializers, so that the stack of levels starts without
-        // writing any
+        // The factories initialize only the levels that the walk uses.
+        // Default initializers would write every slot of the inline stack.
         union {
             /// The table that a table was started in, where it ends
             Parent parent;
-            /// A vector's position, from which its items' ends count
-            VectorPosition vector;
+            VectorItems vector;
         };
-        /// The number of a table's fields or a vector's items
-        std::size_t count;
+        /// The number of fields or items, from fields_ or Head::count
+        std::uint32_t count;
         /// The field or item to write next
         std::uint32_t next;
-        /// 32 bits wide, so that a level of the walk of one offset type has
-        /// no padding, whose bytes copying a level would copy as well
         Holds holds;
-        /// The alignment of a vector's items, in the walk that keeps one,
-        /// whose levels are a word longer for it
-        TAFLA_NO_UNIQUE_ADDRESS ItemAlignment alignment;
     };
 
     /// The levels that `write_fields()` is within, outside the one that it's
@@ -1244,31 +1239,27 @@ private:
     TAFLA_ALWAYS_INLINE static Level<Parent> start_vector(Writer& writer, std::size_t index,
                                                           const Head& head) noexcept {
         if constexpr (std::same_as<Parent, WriterParent>) {
-            return Level<Parent>::vector_of(writer.set_vector(index, head.count), head.count);
+            return Level<Parent>::vector_of(writer.set_vector(index, head.count), head);
         } else {
             const auto vector = head.alignment == Alignment::one ? writer.set_vector(index, head.count)
                                                                  : writer.set_vector(index, head.count, head.alignment);
 
-            auto level = Level<Parent>::vector_of(vector, head.count);
-            level.alignment = head.alignment;
-            return level;
+            return Level<Parent>::vector_of(vector, head);
         }
     }
 
-    /// Writes the end of item `item` of `vector`, whose level keeps
-    /// `alignment`, after the padding of a vector of aligned items, which an
-    /// unaligned vector doesn't go through
+    /// Writes the end of the item just written, including any padding
+    /// that aligns the next item
     template <class Parent>
-    TAFLA_ALWAYS_INLINE static void end_item(Writer& writer, VectorPosition vector, std::size_t item,
-                                             typename Level<Parent>::ItemAlignment alignment) noexcept {
+    TAFLA_ALWAYS_INLINE static void end_item(Writer& writer, const Level<Parent>& level) noexcept {
+        const VectorPosition vector(level.vector.position, level.count);
+        const auto item = level.next - 1;
         if constexpr (std::same_as<Parent, WriterParent>) {
             writer.set_item_end(vector, item);
         } else {
-            if (alignment == Alignment::one) {
-                writer.set_item_end(vector, item);
-            } else {
-                writer.set_item_end(vector, item, alignment);
-            }
+            // An alignment of one adds no padding, so this walk needs
+            // no separate case for unaligned items.
+            writer.set_item_end(vector, item, level.vector.alignment);
         }
     }
 
@@ -1292,7 +1283,7 @@ private:
     /// register. Only a table that records tables of another offset type in
     /// place, or a vector of aligned items, takes that single walk, in
     /// `write_mixed_table()`, whose `Parent` holds the offset type that each
-    /// table's end restores, and whose levels hold a vector's alignment.
+    /// table's end restores, and which applies each vector's alignment.
     template <class Parent>
     TAFLA_ALWAYS_INLINE void write_fields(Writer& writer) const;
 
@@ -1837,7 +1828,7 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
             }
             level = outer.pop();
             if (level.holds == ParentLevel::Holds::items) {
-                end_item<Parent>(writer, level.vector, level.next - 1, level.alignment);
+                end_item(writer, level);
             }
             continue;
         }
@@ -1850,7 +1841,7 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
                 level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
             } else {
                 writer.copy_table({static_cast<const std::uint8_t*>((words++)->data), head.count});
-                end_item<Parent>(writer, level.vector, index, level.alignment);
+                end_item(writer, level);
             }
             continue;
         }
