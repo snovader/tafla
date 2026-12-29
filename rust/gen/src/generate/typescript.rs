@@ -95,12 +95,6 @@ const MAX_SHORT_STRUCTS: usize = 16;
 /// bytes, and between 4 and 8 tables of three float32s, 112 and 224 bytes.
 const MIN_VIEW_RUN: usize = 128;
 
-/// A checked getter per field saved 11 ns on a single item in
-/// `JavaScriptCore`. Beyond eight fields, share the scalar and struct
-/// getters and override only their slot read. This saves about 11 KB
-/// minified on a 128-field table with the same walk time in Node 26.
-const MAX_DIRECT_GETTERS: usize = 8;
-
 /// The read of a field's value, which `suffix` follows
 struct Read<'d> {
     field: &'d Field,
@@ -120,17 +114,11 @@ enum TableAt {
     /// A fixed table's in-place reads when it also has bounded callers.
     /// Its public constructor and static read accept an optional end.
     Shared,
-    /// The overriding getters of a shared table read within a bound
-    BoundedView,
 }
 
 impl TableAt {
-    fn bounded(self) -> bool {
-        matches!(self, Self::Bounded | Self::BoundedView)
-    }
-
     fn takes_end(self) -> bool {
-        matches!(self, Self::Bounded | Self::Shared | Self::BoundedView)
+        matches!(self, Self::Bounded | Self::Shared)
     }
 }
 
@@ -528,9 +516,6 @@ struct Reads {
     /// Bounded tables that can also read in place, without an end.
     /// A fixed table may need both reads, even several fields deep.
     shared: Vec<bool>,
-    /// Tables in a shared item read as a bounded vector element. Keep
-    /// their checked getters separate from the in-place ones.
-    vector_views: Vec<bool>,
 }
 
 impl Reads {
@@ -567,24 +552,11 @@ impl Reads {
             }
         }
 
-        // A shared item gets its checked getters on a subclass, down
-        // through its nested tables. For a table bounded only as a
-        // field, passing the end to its ordinary constructor is cheaper.
-        let vector_views = Self::with_descendants(
-            schema,
-            (0..tables).filter(|&index| {
-                shared[index]
-                    && schema.is_item(index)
-                    && schema.item_bounds(index) != ItemBounds::InPlace
-            }),
-        );
-
         Self {
             fixed: fixed.into_iter().map(|fixed| fixed == Some(true)).collect(),
             whole: whole.into_iter().map(|whole| whole == Some(true)).collect(),
             bounded,
             shared,
-            vector_views,
         }
     }
 
@@ -2005,8 +1977,7 @@ impl Generator<'_> {
             writer.line(format!("{}SIZE = {size};", self.static_readonly()));
             writer.blank();
         }
-        let vector_view = matches!(at, TableAt::Shared) && self.reads.vector_views[index];
-        self.table_constructor(writer, at, vector_view);
+        self.table_constructor(writer, at);
         writer.blank();
 
         let whole = self.reads.whole[index];
@@ -2022,7 +1993,7 @@ impl Generator<'_> {
             self.room(writer, index);
         }
         if matches!(at, TableAt::Shared) {
-            self.shared_offsets(writer, definition, vector_view);
+            self.shared_offsets(writer, definition.offset_type());
         }
         self.getters(writer, definition, at);
         if whole {
@@ -2033,9 +2004,6 @@ impl Generator<'_> {
 
         if matches!(at, TableAt::Shared) {
             self.shared_reads(writer, definition);
-            if vector_view {
-                self.bounded_view(writer, definition);
-            }
         }
         if self.shared_writers[index] {
             self.in_place_writes(writer, definition);
@@ -2044,22 +2012,15 @@ impl Generator<'_> {
 
     /// The position of a nested table in its parent's reader, with an
     /// explicit end only where a change of width can bound the table.
-    fn table_constructor(&self, writer: &mut CodeWriter, at: TableAt, vector_view: bool) {
-        if vector_view {
-            if self.typed {
-                writer.line("declare protected readonly _reader: TableReader;");
-                writer.line("declare protected readonly _position: number;");
-                writer.line("declare protected readonly _end: number | undefined;");
-            }
+    fn table_constructor(&self, writer: &mut CodeWriter, at: TableAt) {
+        let end = if matches!(at, TableAt::Shared) {
+            Some(("end", "number | undefined"))
+        } else if at.takes_end() {
+            Some(("end", "number"))
         } else {
-            self.private_field(writer, "reader", "TableReader");
-            self.private_field(writer, "position", "number");
-            if matches!(at, TableAt::Shared) {
-                self.private_field(writer, "end", "number | undefined");
-            } else if at.takes_end() {
-                self.private_field(writer, "end", "number");
-            }
-        }
+            None
+        };
+        self.reader_fields(writer, false, end);
         writer.blank();
 
         let (parameters, tags) = read_parameters(at);
@@ -2209,76 +2170,56 @@ impl Generator<'_> {
         }
     }
 
-    fn bounded_view(&self, writer: &mut CodeWriter, definition: &Definition) {
-        let name = &definition.name;
-        writer.blank();
-        writer.open(format!("class _Bounded{name} extends {name} {{"));
-        if self.typed {
-            writer.line("declare protected readonly _end: number;");
-        }
-        if shared_getters(definition) {
-            if self.typed {
-                writer.blank();
-            }
-            self.checked_offset(writer, definition.offset_type(), true);
-        }
-        self.getters(writer, definition, TableAt::BoundedView);
-        writer.close("}");
-    }
-
-    /// A field getter or a direct caller can give the public constructor
-    /// an end. Keep that case out of the hot part of a getter. Including
-    /// the whole checked read here took 50% longer to walk a vector in
-    /// Node 24. A #method added a brand check at construction that nearly
-    /// tripled the cost of the bounded walk in Node 26.
-    fn shared_offsets(&self, writer: &mut CodeWriter, definition: &Definition, vector_view: bool) {
-        writer.blank();
-        let visibility = if vector_view && shared_getters(definition) {
-            "protected"
-        } else {
-            "private"
-        };
-        self.offset_signature(writer, visibility, "_offset");
-        writer.open("if (this._end != null) {");
-        writer.line("return this._offsetWithin(index, size);");
-        writer.close("}");
-        writer.blank();
-
-        let size = definition.offset_type().size();
+    /// Keep a single shape for a table shared between vector widths.
+    /// A separate subclass for bounded items added a second allocation
+    /// per item and slowed a loop over both kinds of vector by 70% in
+    /// Node 26. The byte offset is known at generation time.
+    fn shared_offsets(&self, writer: &mut CodeWriter, width: OffsetType) {
+        let size = width.size();
         let bits = size * 8;
-        let slot = if size == 1 {
-            "position + index".to_owned()
-        } else {
-            format!("position + index * {size}")
-        };
+        let mut arguments = vec![text("slot")];
+        if size > 1 {
+            arguments.push(text("true"));
+        }
+        let get = call(format!("reader.view().getUint{bits}"), arguments);
+
+        writer.blank();
+        self.offset_signature(writer, "_offset");
+        writer.line("const reader = this._reader;");
         writer.line("const position = this._position;");
-        let get = call(format!("this._reader.getUint{bits}"), vec![text(slot)]);
-        writer.statement(&STYLE, "return position + ", &get, ";");
+        writer.line("const end = this._end;");
+        writer.line("const slot = position + offset;");
+        writer.blank();
+        writer.open("try {");
+        writer.open(format!("if (end == null || slot <= end - {size}) {{"));
+        writer.statement(&STYLE, "const field = position + ", &get, ";");
+        writer.open("if (end == null || size == null || field <= end - size) {");
+        writer.line("return field;");
+        writer.close("}");
+        writer.close("}");
+        writer.close("} catch {");
+        writer.indent();
+        writer.line("// The runtime checks the slot again to report a DecodeError.");
         writer.close("}");
         writer.blank();
-        self.checked_offset(writer, definition.offset_type(), false);
-    }
+        writer.line("return this._offsetWithin(offset, size);");
+        writer.close("}");
 
-    fn checked_offset(&self, writer: &mut CodeWriter, width: OffsetType, inherited: bool) {
-        let end = if inherited {
-            self.offset_signature(writer, "protected override", "_offset");
-            self.view_end()
+        // Keep the diagnosis outside the getter's inlining budget.
+        writer.blank();
+        self.offset_signature(writer, "_offsetWithin");
+        let index = if size == 1 {
+            "offset".to_owned()
         } else {
-            self.offset_signature(writer, "private", "_offsetWithin");
-            // Only the branch that checked _end calls this method.
-            if self.typed {
-                "this._end as number"
-            } else {
-                self.view_end()
-            }
+            format!("offset / {size}")
         };
         let read = call(
             bounded_field_reader(width),
             vec![
                 text("this._reader"),
                 text("this._position"),
-                text("index"),
-                text(end),
+                text(index),
+                text("this._end ?? this._reader.bytes().length"),
                 text("size"),
             ],
         );
@@ -2286,19 +2227,19 @@ impl Generator<'_> {
         writer.close("}");
     }
 
-    fn offset_signature(&self, writer: &mut CodeWriter, modifiers: &str, name: &str) {
-        let mut tags: Vec<_> = modifiers
-            .split_whitespace()
-            .map(|tag| format!("@{tag}"))
-            .collect();
-        tags.extend([
-            "@param {number} index".to_owned(),
-            "@param {number} [size]".to_owned(),
-            "@returns {number}".to_owned(),
-        ]);
-        self.doc(writer, &[], &tags);
+    fn offset_signature(&self, writer: &mut CodeWriter, name: &str) {
+        self.doc(
+            writer,
+            &[],
+            &[
+                "@private".to_owned(),
+                "@param {number} offset".to_owned(),
+                "@param {number} [size]".to_owned(),
+                "@returns {number}".to_owned(),
+            ],
+        );
         let method = if self.typed {
-            format!("{modifiers} {name}")
+            format!("private {name}")
         } else {
             name.to_owned()
         };
@@ -2306,22 +2247,11 @@ impl Generator<'_> {
             writer,
             &method,
             &[
-                ("index", "number".to_owned()),
+                ("offset", "number".to_owned()),
                 ("size?", "number".to_owned()),
             ],
             "number",
         );
-    }
-
-    /// Every generated caller of the internal view passes an end. The
-    /// subclass narrows the inherited field in TypeScript. JavaScript
-    /// needs the same information on the expression that reads it.
-    fn view_end(&self) -> &'static str {
-        if self.typed {
-            "this._end"
-        } else {
-            "/** @type {number} */ (this._end)"
-        }
     }
 
     /// A slot of a table read within its vector item's end. Check a scalar
@@ -2365,9 +2295,6 @@ impl Generator<'_> {
     fn nested_method(&self, index: usize, read: ReadAs, bounded: bool) -> String {
         let name = &self.schema.definition(index).name;
         match (read, self.reads.shared[index], bounded) {
-            (ReadAs::Reader, true, true) if self.reads.vector_views[index] => {
-                format!("new _Bounded{name}")
-            }
             (ReadAs::Reader, _, _) => format!("new {name}"),
             (ReadAs::Fields, true, true) => format!("read{name}Within"),
             (ReadAs::Fields, true, false) => format!("read{name}InPlace"),
@@ -2394,7 +2321,7 @@ impl Generator<'_> {
             "reader"
         };
         let same = child.offset_type() == parent.offset_type();
-        let bounded = at.bounded() || !same;
+        let bounded = matches!(at, TableAt::Bounded) || !same;
         let arguments = if !bounded {
             let mut args = vec![text(reader), offset];
             if !as_fields && matches!(at, TableAt::Shared) {
@@ -2403,9 +2330,8 @@ impl Generator<'_> {
             args
         } else if self.reads.bounded[index] {
             let end = match (at, read) {
-                (TableAt::BoundedView, ReadAs::Reader) => text(self.view_end()),
                 (TableAt::Bounded, ReadAs::Reader) => text("this._end"),
-                (TableAt::Bounded | TableAt::BoundedView, ReadAs::Fields) => text("end"),
+                (TableAt::Bounded, ReadAs::Fields) => text("end"),
                 (TableAt::Shared, ReadAs::Reader) => {
                     text("this._end ?? this._reader.bytes().length")
                 }
@@ -2428,9 +2354,7 @@ impl Generator<'_> {
     fn table_reads<'d>(&self, definition: &'d Definition, at: TableAt) -> Vec<Read<'d>> {
         let reader = match at {
             TableAt::Root => "this._reader",
-            TableAt::Position | TableAt::Bounded | TableAt::Shared | TableAt::BoundedView => {
-                "reader"
-            }
+            TableAt::Position | TableAt::Bounded | TableAt::Shared => "reader",
         };
 
         definition
@@ -2454,7 +2378,7 @@ impl Generator<'_> {
                         };
                         text(format!("position + reader.getUint{bits}({slot})"))
                     }
-                    TableAt::Bounded | TableAt::BoundedView => {
+                    TableAt::Bounded => {
                         self.bounded_offset(definition, index, reader, "position", "end")
                     }
                     TableAt::Position => call(
@@ -2488,8 +2412,9 @@ impl Generator<'_> {
                     // The view's fields(), which reads every item
                     FieldType::StructArray(_) | FieldType::Vector(_) => {
                         suffix = ".fields()";
-                        let view = self.value_type(field);
-                        call(format!("new {view}"), vec![text(reader), offset])
+                        let view =
+                            self.view_constructor(definition, field, &self.value_type(field));
+                        call(view, vec![text(reader), offset])
                     }
                 };
                 Read {
@@ -3307,6 +3232,25 @@ impl Generator<'_> {
         reads
     }
 
+    /// Only a fixed item read both in place and within its own end
+    /// needs two vector views. Variable items have their own reader.
+    fn shared_vector(&self, index: usize) -> bool {
+        self.reads.bounded[index] && self.schema.item_bounds(index) == ItemBounds::ByOffsetType
+    }
+
+    /// Keep a parent's indexed and whole-vector reads on the same view.
+    /// The public constructor still accepts either kind of parent.
+    fn view_constructor(&self, parent: &Definition, field: &Field, view: &str) -> String {
+        if let FieldType::Vector(index) = field.field_type
+            && self.shared_vector(index)
+            && parent.offset_type() != self.schema.definition(index).offset_type()
+        {
+            format!("new _Bounded{view}")
+        } else {
+            format!("new {view}")
+        }
+    }
+
     /// The view of a vector of a table, which reads each item when it's
     /// asked for, from the item's end and the end of the item before it
     fn vector_view(&self, writer: &mut CodeWriter, index: usize) {
@@ -3316,10 +3260,10 @@ impl Generator<'_> {
         writer.lines(&doc_comment(&[format!(
             "A vector of `{table}`s, which reads each item when it's asked for"
         )]));
-        writer.open(format!("export class {} {{", view_name(definition)));
-        self.private_field(writer, "reader", "TableReader");
-        self.private_field(writer, "position", "number");
-        self.private_field(writer, "length", "number");
+        let view = view_name(definition);
+        let shared = self.shared_vector(index);
+        writer.open(format!("export class {view} {{"));
+        self.reader_fields(writer, shared, Some(("length", "number")));
         writer.blank();
 
         self.doc(
@@ -3347,41 +3291,65 @@ impl Generator<'_> {
         self.view_length(writer, "The number of items");
         writer.blank();
 
-        self.vector_get(writer, index);
+        self.vector_get(writer, index, false);
         if self.reads.fixed[index] {
             writer.blank();
             self.vector_fields(writer, index);
         }
         writer.close("}");
+
+        // Keep the two parents' calls separate. With both widths in
+        // use, one loop for both took twice as long in Node 26. Sharing
+        // get() also slowed the in-place walk by more than half.
+        if shared {
+            writer.blank();
+            writer.open(format!("class _Bounded{view} extends {view} {{"));
+            self.vector_get(writer, index, true);
+            writer.blank();
+            let modifier = self.override_method(writer);
+            let fields = self.annotation(&format!("{table}Fields[]"));
+            writer.open(format!("{modifier}fields(){fields} {{"));
+            writer.line("return this._fieldsWithin();");
+            writer.close("}");
+            writer.close("}");
+        }
     }
 
     /// One item at the count checked by the vector's constructor.
-    fn vector_get(&self, writer: &mut CodeWriter, index: usize) {
+    fn vector_get(&self, writer: &mut CodeWriter, index: usize, bounded_view: bool) {
         let definition = self.schema.definition(index);
         let table = &definition.name;
-        self.doc(
-            writer,
-            &["Reads item `index`, without reading the others".to_owned()],
-            &[
-                "@param {number} index".to_owned(),
-                format!("@returns {{{table}}}"),
+        let mut tags = vec![
+            "@param {number} index".to_owned(),
+            format!("@returns {{{table}}}"),
+        ];
+        if bounded_view {
+            tags.insert(0, "@override".to_owned());
+            self.doc(writer, &[], &tags);
+        } else {
+            tags.extend([
                 "@throws {RangeError} If the vector has no item `index`.".to_owned(),
                 "@throws {DecodeError} If the item lies outside the bytes.".to_owned(),
-            ],
-        );
+            ]);
+            self.doc(
+                writer,
+                &["Reads item `index`, without reading the others".to_owned()],
+                &tags,
+            );
+        }
+        let modifier = if bounded_view && self.typed {
+            "override "
+        } else {
+            ""
+        };
         writer.open(format!(
-            "get(index{}){} {{",
+            "{modifier}get(index{}){} {{",
             self.annotation("number"),
             self.annotation(table)
         ));
         let bounds = self.schema.item_bounds(index);
         let bounded = self.reads.bounded[index];
         let shared = bounded && bounds == ItemBounds::ByOffsetType;
-        let vector_width = self.schema.bounded_vector_offset_type(index);
-        // Keep the two known widths at separate call sites. With three
-        // widths the general bounds reader already handles two of them,
-        // and a second method made the narrow walk 25% slower in Node 24.
-        let separate = shared && vector_width.is_some();
         let reader = if shared {
             writer.line("const reader = this._reader;");
             "reader"
@@ -3396,14 +3364,10 @@ impl Generator<'_> {
 
         // Choose the view once per item. Within that view each field,
         // including every nested table, knows its bounds.
-        if bounds == ItemBounds::ByOffsetType {
+        if bounds == ItemBounds::ByOffsetType && !bounded_view {
             let width = definition.offset_type().size();
             writer.open(format!("if ({reader}.offsetSize() === {width}) {{"));
-            if separate {
-                writer.line("return this._getInPlace(index);");
-            } else {
-                writer.statement(&STYLE, "return ", &in_place(), ";");
-            }
+            writer.statement(&STYLE, "return ", &in_place(), ";");
             writer.close("}");
             if shared {
                 writer.blank();
@@ -3415,7 +3379,7 @@ impl Generator<'_> {
         } else if bounded {
             let mut args = arguments();
             args.insert(0, text(reader));
-            let bounds = bounded_item_reader(vector_width);
+            let bounds = bounded_item_reader(self.schema.bounded_vector_offset_type(index));
             writer.statement(&STYLE, "const item = ", &call(bounds, args), ";");
             writer.blank();
             let args = vec![text(reader), text("item.start"), text("item.end")];
@@ -3429,31 +3393,6 @@ impl Generator<'_> {
         };
         writer.statement(&STYLE, "return ", &item, ";");
         writer.close("}");
-
-        // Separating the in-place read lets V8 inline it even after
-        // get() has seen both parents. A #method slowed the 32-bit walk
-        // by about 8% in Node 26.
-        if separate {
-            writer.blank();
-            self.doc(
-                writer,
-                &[],
-                &[
-                    "@private".to_owned(),
-                    "@param {number} index".to_owned(),
-                    format!("@returns {{{table}}}"),
-                ],
-            );
-            let method = if self.typed {
-                "private _getInPlace"
-            } else {
-                "_getInPlace"
-            };
-            self.signature(writer, method, &[("index", "number".to_owned())], table);
-            writer.line("const reader = this._reader;");
-            writer.statement(&STYLE, "return ", &in_place(), ";");
-            writer.close("}");
-        }
     }
 
     /// A vector's `fields()`, which reads every item's fields
@@ -3466,12 +3405,46 @@ impl Generator<'_> {
             &["@throws {DecodeError} If an item lies outside the bytes.".to_owned()],
         );
         let bounds = self.schema.item_bounds(index);
-        if bounds != ItemBounds::InPlace {
-            self.bounded_vector_fields(writer, index, bounds);
+        if bounds == ItemBounds::InPlace {
+            self.vector_from_offsets(writer, index);
             writer.close("}");
             return;
         }
 
+        // A caller can also construct the public view directly. Dispatch
+        // once before the loop and share the checked loop with the subclass.
+        if bounds == ItemBounds::ByOffsetType {
+            let width = definition.offset_type().size();
+            writer.open(format!("if (this._reader.offsetSize() !== {width}) {{"));
+            writer.line("return this._fieldsWithin();");
+            writer.close("}");
+            writer.blank();
+            self.vector_loop(writer, index, false);
+            writer.close("}");
+            writer.blank();
+
+            self.doc(
+                writer,
+                &[],
+                &[
+                    "@protected".to_owned(),
+                    format!("@returns {{{table}Fields[]}}"),
+                ],
+            );
+            let method = if self.typed {
+                "protected _fieldsWithin"
+            } else {
+                "_fieldsWithin"
+            };
+            self.signature(writer, method, &[], &format!("{table}Fields[]"));
+        }
+        self.vector_loop(writer, index, true);
+        writer.close("}");
+    }
+
+    /// The ordinary view when all parents read the items in place.
+    fn vector_from_offsets(&self, writer: &mut CodeWriter, index: usize) {
+        let table = &self.schema.definition(index).name;
         writer.statement(
             &STYLE,
             "const offsets = ",
@@ -3495,7 +3468,6 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
         writer.line("return items;");
-        writer.close("}");
     }
 
     /// Opens a view's `fields()`, which reads every item's fields at once
@@ -3518,44 +3490,35 @@ impl Generator<'_> {
     /// One end per item and no array of offsets. Keep the loop with its
     /// table so that V8 can inline the same read on every iteration even
     /// when a message holds vectors of several table types.
-    fn bounded_vector_fields(&self, writer: &mut CodeWriter, index: usize, bounds: ItemBounds) {
+    fn vector_loop(&self, writer: &mut CodeWriter, index: usize, bounded: bool) {
         let definition = self.schema.definition(index);
         let table = &definition.name;
         writer.line("const reader = this._reader;");
         writer.line("const position = this._position;");
         writer.line("const count = this._length;");
-        writer.line("const size = reader.offsetSize();");
-        let shared = bounds == ItemBounds::ByOffsetType;
-        if shared {
-            let width = definition.offset_type().size();
-            writer.line(format!("const inPlace = size === {width};"));
-        }
+        let size = if bounded {
+            writer.line("const size = reader.offsetSize();");
+            "size".to_owned()
+        } else {
+            definition.offset_type().size().to_string()
+        };
         writer.statement(
             &STYLE,
             "const items = ",
             &self.new_array(table, "count"),
             ";",
         );
-        writer.line("let start = position + (count + 1) * size;");
+        writer.line(format!("let start = position + (count + 1) * {size};"));
         writer.blank();
 
         writer.open("for (let i = 0; i < count; i++) {");
         writer.line("const end = getVectorItemEnd(reader, position, i, start);");
-        let method = self.nested_method(index, ReadAs::Fields, true);
-        let read = call(method, vec![text("reader"), text("start"), text("end")]);
-        if shared {
-            let in_place = call(
-                self.nested_method(index, ReadAs::Fields, false),
-                vec![text("reader"), text("start")],
-            );
-            writer.line("items[i] = inPlace");
-            writer.indent();
-            writer.statement(&STYLE, "? ", &in_place, "");
-            writer.statement(&STYLE, ": ", &read, ";");
-            writer.dedent();
-        } else {
-            writer.statement(&STYLE, "items[i] = ", &read, ";");
+        let method = self.nested_method(index, ReadAs::Fields, bounded);
+        let mut arguments = vec![text("reader"), text("start")];
+        if bounded {
+            arguments.push(text("end"));
         }
+        writer.statement(&STYLE, "items[i] = ", &call(method, arguments), ";");
         writer.line("start = end;");
         writer.close("}");
         writer.blank();
@@ -4095,54 +4058,24 @@ impl Generator<'_> {
                 vec![text("this._position"), text(index.to_string())],
             ),
             TableAt::Shared => {
-                let mut arguments = vec![text(index.to_string())];
+                let offset = index * definition.offset_type().size();
+                let mut arguments = vec![text(offset.to_string())];
                 self.append_field_size(&mut arguments, &definition.fields[index]);
                 call("this._offset", arguments)
             }
-            TableAt::Bounded | TableAt::BoundedView => self.bounded_offset(
+            TableAt::Bounded => self.bounded_offset(
                 definition,
                 index,
                 "this._reader",
                 "this._position",
-                if matches!(at, TableAt::BoundedView) {
-                    self.view_end()
-                } else {
-                    "this._end"
-                },
+                "this._end",
             ),
         }
     }
 
-    /// The public getter documents the field for both views.
-    fn getter_signature(
-        &self,
-        writer: &mut CodeWriter,
-        at: TableAt,
-        field: &Field,
-        default: Option<&str>,
-        returned: &str,
-    ) {
-        let modifier = if matches!(at, TableAt::BoundedView) {
-            self.override_method(writer)
-        } else {
-            self.getter_doc(writer, &getter_docs(field, default), returned);
-            ""
-        };
-        writer.open(format!(
-            "{modifier}{}(){} {{",
-            identifier(&field.name),
-            self.annotation(returned)
-        ));
-    }
-
     fn getters(&self, writer: &mut CodeWriter, definition: &Definition, at: TableAt) {
         let root = matches!(at, TableAt::Root);
-        let inherited = matches!(at, TableAt::BoundedView) && shared_getters(definition);
         for (index, field) in definition.fields.iter().enumerate() {
-            // A table getter also has to select its child's bounded view.
-            if inherited && !matches!(field.field_type, FieldType::Table(_)) {
-                continue;
-            }
             let offset = self.getter_offset(definition, index, at);
             let return_type = self.value_type(field);
             // A scalar that may be missing returns its default rather than
@@ -4159,7 +4092,12 @@ impl Generator<'_> {
             };
 
             writer.blank();
-            self.getter_signature(writer, at, field, default.as_deref(), &returned);
+            self.getter_doc(writer, &getter_docs(field, default.as_deref()), &returned);
+            writer.open(format!(
+                "{}(){} {{",
+                identifier(&field.name),
+                self.annotation(&returned)
+            ));
 
             // A field that may be missing is read from its offset once the
             // checks find it in the table; every other field as before
@@ -4212,10 +4150,8 @@ impl Generator<'_> {
                 }
                 FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
                     // A view, which reads each item when it's asked for
-                    let read = call(
-                        format!("new {return_type}"),
-                        vec![text("this._reader"), offset],
-                    );
+                    let view = self.view_constructor(definition, field, &return_type);
+                    let read = call(view, vec![text("this._reader"), offset]);
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
             }
@@ -4421,6 +4357,18 @@ impl Generator<'_> {
         }
         lines.extend(tags.into_iter().cloned());
         writer.lines(&doc_comment(&lines));
+    }
+
+    /// The view and its bounded subclass, if any, share one constructor.
+    fn reader_fields(&self, writer: &mut CodeWriter, inherited: bool, last: Option<(&str, &str)>) {
+        if self.typed {
+            let access = if inherited { "protected" } else { "private" };
+            writer.line(format!("declare {access} readonly _reader: TableReader;"));
+            writer.line(format!("declare {access} readonly _position: number;"));
+            if let Some((name, ty)) = last {
+                writer.line(format!("declare {access} readonly _{name}: {ty};"));
+            }
+        }
     }
 
     /// Declares a field that the constructor assigns, without defining it.
@@ -5260,11 +5208,6 @@ fn share_writer_body(definition: &Definition) -> bool {
         })
 }
 
-/// Whether a bounded view inherits getters from its in-place reader.
-fn shared_getters(definition: &Definition) -> bool {
-    definition.fields.len() > MAX_DIRECT_GETTERS
-}
-
 /// A constructor and a one-call read take the same position and end.
 fn read_parameters(at: TableAt) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut parameters = vec![
@@ -5276,7 +5219,7 @@ fn read_parameters(at: TableAt) -> (Vec<(&'static str, String)>, Vec<String>) {
         "@param {number} position".to_owned(),
     ];
     match at {
-        TableAt::Bounded | TableAt::BoundedView => {
+        TableAt::Bounded => {
             parameters.push(("end", "number".to_owned()));
             tags.push("@param {number} end The end of the bytes the table may read".to_owned());
         }

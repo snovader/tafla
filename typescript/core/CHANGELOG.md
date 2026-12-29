@@ -30,6 +30,9 @@ repository's first commits, for code built from its source before the release.
     builder of another offset type than its parent's straight into the parent,
     as they write one of the parent's, rather than finalizing and copying it.
     The bytes are the same.
+  - `TableReader.view()` exposes the raw `DataView` over the reader's bytes,
+    shared with generated getters. It keeps its original length and uses
+    `DataView`'s own errors. Checked reads still throw `DecodeError`.
   - The entry `tafla/generated` exports the reads of such tables for generated
     code, which take the parent's `TableReader`:
     `getTableReader(reader, position, layout)` reads a table field of its own

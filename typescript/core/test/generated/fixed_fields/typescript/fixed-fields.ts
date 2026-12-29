@@ -542,21 +542,32 @@ export class Range {
         }
     }
 
-    private _offset(index: number, size?: number): number {
-        if (this._end != null) {
-            return this._offsetWithin(index, size);
+    private _offset(offset: number, size?: number): number {
+        const reader = this._reader;
+        const position = this._position;
+        const end = this._end;
+        const slot = position + offset;
+
+        try {
+            if (end == null || slot <= end - 4) {
+                const field = position + reader.view().getUint32(slot, true);
+                if (end == null || size == null || field <= end - size) {
+                    return field;
+                }
+            }
+        } catch {
+            // The runtime checks the slot again to report a DecodeError.
         }
 
-        const position = this._position;
-        return position + this._reader.getUint32(position + index * 4);
+        return this._offsetWithin(offset, size);
     }
 
-    private _offsetWithin(index: number, size?: number): number {
+    private _offsetWithin(offset: number, size?: number): number {
         return fieldOffset32(
             this._reader,
             this._position,
-            index,
-            this._end as number,
+            offset / 4,
+            this._end ?? this._reader.bytes().length,
             size
         );
     }
@@ -566,7 +577,7 @@ export class Range {
     }
 
     end(): number {
-        return this._reader.getUint32(this._offset(1, 4));
+        return this._reader.getUint32(this._offset(4, 4));
     }
 
     /**

@@ -21,8 +21,13 @@ interface Item {
     fields(): unknown;
 }
 
+interface Items {
+    get(index: number): Item;
+    fields(): unknown[];
+}
+
 interface Message {
-    new (bytes: Uint8Array): { items(): { get(index: number): Item } };
+    new (bytes: Uint8Array): { items(): Items };
     serialize(fields: typeof FIELDS): Uint8Array;
     read(bytes: Uint8Array): unknown;
 }
@@ -30,33 +35,56 @@ interface Message {
 interface Generated {
     Batch: Message;
     Narrow: Message;
+    ItemVector: new (reader: unknown, position: number) => Items;
 }
 
-const { BuildError, DecodeError } = (await import(RUNTIME)) as {
+const { BuildError, DecodeError, TableLayout, TableReader } = (await import(RUNTIME)) as {
     BuildError: typeof Error;
     DecodeError: typeof Error;
+    TableLayout: { create(options: { offsetType: string }): unknown };
+    TableReader: new (bytes: Uint8Array, layout: unknown) => unknown;
 };
 
-function expectItemBounds(Root: Message, width: number): void {
-    const bytes = Root.serialize(FIELDS);
+function expectItemBounds(Root: Message, width: number, ItemVector: Generated['ItemVector']): void {
+    const bytes = Uint8Array.from(Root.serialize(FIELDS));
     expect(Root.read(bytes)).toStrictEqual(FIELDS);
+    const items = new Root(bytes).items();
+    expect(items).toBeInstanceOf(ItemVector);
+    expect(items.fields()).toStrictEqual(FIELDS.items);
+    expect(() => items.get(1)).toThrow(RangeError);
 
     // The first three slots are the vector's offset, its count and the
     // item's end. All lengths fit in one byte. Shorten only the
     // end, leaving the last byte of Details available to an in-place read.
     bytes[2 * width] -= 1;
-    const item = new Root(bytes).items().get(0);
-    expect(item.value()).toBe(7);
+    const layout = TableLayout.create({ offsetType: `uint${8 * width}` });
+    const direct = new ItemVector(new TableReader(bytes, layout), width);
+    for (const vector of [new Root(bytes).items(), direct]) {
+        const item = vector.get(0);
+        expect(item.value()).toBe(7);
+        if (width === 4) {
+            expect(item.details().last()).toBe(9);
+            expect(item.fields()).toStrictEqual(FIELDS.items[0]);
+            expect(vector.fields()).toStrictEqual(FIELDS.items);
+        } else {
+            expect(() => item.details().last()).toThrow(DecodeError);
+            expect(() => item.fields()).toThrow(DecodeError);
+            expect(() => vector.fields()).toThrow(DecodeError);
+        }
+    }
 
     if (width === 4) {
-        expect(item.details().last()).toBe(9);
-        expect(item.fields()).toStrictEqual(FIELDS.items[0]);
         expect(Root.read(bytes)).toStrictEqual(FIELDS);
     } else {
-        expect(() => item.details().last()).toThrow(DecodeError);
-        expect(() => item.fields()).toThrow(DecodeError);
         expect(() => Root.read(bytes)).toThrow(DecodeError);
     }
+
+    const item = items.get(0);
+    const details = item.details();
+    bytes.buffer.transfer();
+    expect(() => item.value()).toThrow(DecodeError);
+    expect(() => item.details()).toThrow(DecodeError);
+    expect(() => details.last()).toThrow(DecodeError);
 }
 
 it.each(TARGETS)(
@@ -67,11 +95,11 @@ it.each(TARGETS)(
             Tiny: Message;
         };
 
-        for (const { Batch, Narrow } of [two, three]) {
-            expectItemBounds(Batch, 4);
-            expectItemBounds(Narrow, 2);
+        for (const { Batch, Narrow, ItemVector } of [two, three]) {
+            expectItemBounds(Batch, 4, ItemVector);
+            expectItemBounds(Narrow, 2, ItemVector);
         }
-        expectItemBounds(three.Tiny, 1);
+        expectItemBounds(three.Tiny, 1, three.ItemVector);
     }
 );
 

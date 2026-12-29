@@ -172,6 +172,11 @@ with it:
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar
   faster but takes longer to create.
+- `TableReader.view()` returns the `DataView` the reader shares with generated
+  getters. Like `bytes()`, it shares the underlying storage. Its length is fixed
+  when the reader is constructed. Raw `DataView` operations can throw
+  `RangeError` or `TypeError`. The reader's getters and generated code report
+  invalid reads with `DecodeError`.
 
 ## Format
 

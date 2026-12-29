@@ -32,6 +32,28 @@ const LARGE_BUFFER_TESTS = process.env.TAFLA_LARGE_BUFFER_TESTS === '1';
 
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
+it('should share exactly the given slice with the raw view', () => {
+    const bytes = Uint8Array.of(1, 2, 3, 4);
+    const reader = new TableReader(bytes.subarray(1, 3));
+    const view = reader.view();
+
+    expect(view.getUint16(0, true)).toBe(0x0302);
+    bytes[1] = 5;
+    expect(view.getUint8(0)).toBe(5);
+    expect(() => view.getUint8(2)).toThrow(RangeError);
+    expect(() => reader.getUint8(2)).toThrow(DecodeError);
+});
+
+it('should keep the original range of the raw view when the buffer grows', () => {
+    const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+    const reader = new TableReader(new Uint8Array(buffer));
+
+    buffer.resize(8);
+    expect(reader.bytes()).toHaveLength(8);
+    expect(reader.view().byteLength).toBe(4);
+    expect(() => reader.view().getUint8(4)).toThrow(RangeError);
+});
+
 it('should share the storage of aligned arrays, except swapped copies on a big-endian host', () => {
     const builder = new TableBuilder(2);
     builder.setUint8Array(new Uint8Array([1, 2, 3]));

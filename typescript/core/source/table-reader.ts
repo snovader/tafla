@@ -579,7 +579,11 @@ export class TableReader {
         throw this.itemError(position, count, index);
     }
 
-    /** @internal The view shared with readers of nested fields. */
+    /**
+     * The raw view over the bytes at construction. It shares their storage
+     * and keeps its original length. DataView operations on it have their
+     * usual errors. Use the reader's getters for checked reads.
+     */
     view(): DataView {
         return this._view;
     }
