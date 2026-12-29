@@ -3,13 +3,13 @@ import { generated, RUNTIME, TARGETS } from './generated.ts';
 
 const SCHEMA = `
 message Batch { items: [Item]; }
-message Narrow (offset_type: uint16) { items: [Item]; }
 table Item { value: uint32; details: Details; }
 table Details {
     a: uint32; b: uint32; c: uint32; d: uint32; e: uint32;
     f: uint32; g: uint32; h: uint32; last: uint32;
 }
 `;
+const NARROW = 'message Narrow (offset_type: uint16) { items: [Item]; }';
 const TINY = 'message Tiny (offset_type: uint8) { items: [Item]; }';
 const FIELDS = {
     items: [{ value: 7, details: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, last: 9 } }]
@@ -90,8 +90,12 @@ function expectItemBounds(Root: Message, width: number, ItemVector: Generated['I
 it.each(TARGETS)(
     "should keep each parent's item bounds when two or three widths share a table in %s",
     async target => {
-        const two = (await generated('items.tafla', SCHEMA, target)) as Generated;
-        const three = (await generated('items.tafla', SCHEMA + TINY, target)) as Generated & {
+        const two = (await generated('items.tafla', SCHEMA + NARROW, target)) as Generated;
+        const three = (await generated(
+            'items.tafla',
+            SCHEMA + NARROW + TINY,
+            target
+        )) as Generated & {
             Tiny: Message;
         };
 
@@ -100,6 +104,29 @@ it.each(TARGETS)(
             expectItemBounds(Narrow, 2, ItemVector);
         }
         expectItemBounds(three.Tiny, 1, three.ItemVector);
+    }
+);
+
+it.each(TARGETS)(
+    'should read items in order when another parent holds the table as a field in %s',
+    async target => {
+        const schema = SCHEMA + 'message Other (offset_type: uint16) { item: Item; }';
+        const { Batch, ItemVector } = (await generated('field.tafla', schema, target)) as Pick<
+            Generated,
+            'Batch' | 'ItemVector'
+        >;
+
+        expectItemBounds(Batch, 4, ItemVector);
+
+        const item = FIELDS.items[0];
+        const bytes = Uint8Array.from(Batch.serialize({ items: [item, item] }));
+        // After the root offset, count and two ends, the first item's value
+        // points outside the bytes. The second item's end is also invalid.
+        bytes[16] = 255;
+        bytes[12] = 0;
+        expect(() => Batch.read(bytes)).toThrow(
+            expect.objectContaining({ detail: expect.objectContaining({ kind: 'out-of-range' }) })
+        );
     }
 );
 

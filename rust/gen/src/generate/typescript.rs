@@ -905,11 +905,9 @@ impl Generator<'_> {
                 field_widths |= definition.offset_type().size();
             }
 
-            if definition.is_table()
-                && self.schema.is_item(index)
-                && self.schema.item_bounds(index) != ItemBounds::InPlace
-            {
-                item_end |= bounded;
+            let vector = definition.is_table() && self.schema.is_item(index);
+            item_end |= vector && bounded;
+            if vector && self.schema.item_bounds(index) != ItemBounds::InPlace {
                 if !bounded {
                     item_reader = true;
                 } else if let Some(width) = self.schema.bounded_vector_offset_type(index) {
@@ -3404,13 +3402,17 @@ impl Generator<'_> {
             table,
             &["@throws {DecodeError} If an item lies outside the bytes.".to_owned()],
         );
-        let bounds = self.schema.item_bounds(index);
-        if bounds == ItemBounds::InPlace {
+        // A field of another width can share the table even when every
+        // vector reads in place. Keep the single pass over those vectors:
+        // collecting all the ends first would allocate an array and could
+        // report a later item's bad end before an earlier item's bad field.
+        if !self.reads.bounded[index] {
             self.vector_from_offsets(writer, index);
             writer.close("}");
             return;
         }
 
+        let bounds = self.schema.item_bounds(index);
         // A caller can also construct the public view directly. Dispatch
         // once before the loop and share the checked loop with the subclass.
         if bounds == ItemBounds::ByOffsetType {
@@ -3438,11 +3440,11 @@ impl Generator<'_> {
             };
             self.signature(writer, method, &[], &format!("{table}Fields[]"));
         }
-        self.vector_loop(writer, index, true);
+        self.vector_loop(writer, index, bounds != ItemBounds::InPlace);
         writer.close("}");
     }
 
-    /// The ordinary view when all parents read the items in place.
+    /// The ordinary view when the item never needs an explicit end.
     fn vector_from_offsets(&self, writer: &mut CodeWriter, index: usize) {
         let table = &self.schema.definition(index).name;
         writer.statement(

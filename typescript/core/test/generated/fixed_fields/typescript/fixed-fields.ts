@@ -659,11 +659,16 @@ export class RangeVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): RangeFields[] {
-        const offsets = this._reader.getVectorOffsets(this._position);
-        const items = new Array<RangeFields>(offsets.length);
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const items = new Array<RangeFields>(count);
+        let start = position + (count + 1) * 4;
 
-        for (let i = 0; i < offsets.length; i++) {
-            items[i] = readRangeInPlace(this._reader, offsets[i]);
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = readRangeInPlace(reader, start);
+            start = end;
         }
 
         return items;
