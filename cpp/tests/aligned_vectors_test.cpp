@@ -513,10 +513,11 @@ TEST(AlignedVectors, ACheckedWriterFailsForAnItemPastTheCountOfAnAlignedVector) 
 }
 
 /// After writing an inner vector, the outer vector resumes with its own
-/// alignment and item count. Each vector mixes builders and bytes.
+/// alignment and item count. Both mix builders and bytes. Each leaf
+/// ends in an empty vector, which has no items to descend into.
 TEST(AlignedVectors, NestedVectorsKeepTheirOwnAlignmentAndCount) {
     const auto narrow = Layout::headerless(OffsetType::uint8);
-    const Table leaf{narrow, std::nullopt, {{std::vector<std::uint16_t>{7}}, {std::uint8_t{1}}}};
+    const Table leaf{narrow, std::nullopt, {{std::vector<std::uint16_t>{7}}, {VectorField{}}}};
     const VectorField inner{{{Source::builder, leaf}, {Source::bytes, leaf}, {Source::builder, leaf}}, Alignment::two};
 
     const Table item{narrow, std::nullopt, {{std::vector<double>{3.5}}, {inner}}};

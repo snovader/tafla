@@ -1100,12 +1100,12 @@ private:
         /// What a level holds: a table's fields, or a vector's items
         enum class Holds : std::uint32_t { fields, items };
 
-        /// The level already holds the count in `VectorPosition`. Keeping
+        /// The level already holds `VectorPosition`'s count. Keeping
         /// just the position leaves room for the alignment alongside it
         /// in the space of a `WriterParent`.
         struct VectorItems {
-            Alignment alignment;
             std::size_t position;
+            Alignment alignment;
         };
 
         /// The level of a table of `fields` fields, which started in the
@@ -1119,11 +1119,12 @@ private:
             return level;
         }
 
-        /// The level of a vector at `vector`, with its count and alignment from `head`
-        static Level vector_of(VectorPosition vector, const Head& head) noexcept {
+        /// The level of a vector at `vector`, whose count came from the
+        /// 32-bit count in its head
+        static Level vector_of(VectorPosition vector, Alignment alignment = Alignment::one) noexcept {
             Level level;
-            level.vector = {head.alignment, vector.position_};
-            level.count = head.count;
+            level.vector = {vector.position_, alignment};
+            level.count = static_cast<std::uint32_t>(vector.count_);
             level.next = 0;
             level.holds = Holds::items;
             return level;
@@ -1136,7 +1137,7 @@ private:
             Parent parent;
             VectorItems vector;
         };
-        /// The number of fields or items, from fields_ or Head::count
+        /// The number of fields or items, from `fields_` or `Head::count`
         std::uint32_t count;
         /// The field or item to write next
         std::uint32_t next;
@@ -1231,20 +1232,18 @@ private:
         }
     }
 
-    /// Starts the vector of field `index`, whose head is `head`: unpadded in
-    /// a walk of tables of one offset type, which records no vector of
-    /// aligned items, and otherwise padded for its items' alignment, unless
-    /// that's 1
+    /// Starts a nonempty vector. The walk of tables of one offset
+    /// type only writes vectors of unaligned items.
     template <class Parent>
     TAFLA_ALWAYS_INLINE static Level<Parent> start_vector(Writer& writer, std::size_t index,
                                                           const Head& head) noexcept {
         if constexpr (std::same_as<Parent, WriterParent>) {
-            return Level<Parent>::vector_of(writer.set_vector(index, head.count), head);
+            return Level<Parent>::vector_of(writer.set_vector(index, head.count));
         } else {
             const auto vector = head.alignment == Alignment::one ? writer.set_vector(index, head.count)
                                                                  : writer.set_vector(index, head.count, head.alignment);
 
-            return Level<Parent>::vector_of(vector, head);
+            return Level<Parent>::vector_of(vector, head.alignment);
         }
     }
 
@@ -1853,6 +1852,13 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
                 level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
                 break;
             case Kind::vector:
+                // An empty vector is just its count. No padding or level
+                // is needed, even for a vector of aligned items.
+                if (head.count == 0) {
+                    static_cast<void>(writer.set_vector(index, 0));
+                    break;
+                }
+
                 outer.push(level);
                 level = start_vector<Parent>(writer, index, head);
                 break;
