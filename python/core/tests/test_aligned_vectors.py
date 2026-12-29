@@ -415,7 +415,7 @@ class TestErrors(unittest.TestCase):
                     writer.set_item_end_aligned(vector, 0, 2, cast(Any, alignment))
 
         # The builder's alignment is the caller's own, of any type
-        for alignment in [0, 3, 16, 5, -8, 2.0, "8", None]:
+        for alignment in [0, 3, 16, 5, -8, True, 1.0, 1 + 0j, 2.0, "8", None]:
             with self.subTest(alignment=alignment):
                 builder = TableBuilder(1)
                 with self.assertRaises(ValueError):

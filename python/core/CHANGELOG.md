@@ -74,8 +74,9 @@ repository's first commits, for code built from its source before the release.
     vector's items, 2, 4 or 8, counts their padding in the table's length,
     and writes them with those calls. The builder is then aligned to it in
     turn where `set_table()` nests it. Without `alignment`, or with 1, it
-    records and writes the vector as before. It raises `ValueError` for an
-    alignment other than 1, 2, 4 or 8.
+    records and writes the vector as before. The alignment must be one of
+    the `int` values 1, 2, 4 or 8. Other values, including `True` and `1.0`,
+    raise `ValueError`.
   - Readers read an aligned vector as any other. The code that tafla-gen
     generates for a vector that a schema declares `(aligned)` makes the
     writer's two calls.

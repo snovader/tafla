@@ -477,7 +477,10 @@ class TableBuilder:
             self.__depth = depth
 
     def set_vector(
-        self, vector: Sequence[TableBuilder | Buffer], *, alignment: ElementSize = 1
+        self,
+        vector: Sequence[TableBuilder | Buffer],
+        *,
+        alignment: ElementSize = _UNALIGNED,
     ) -> None:
         """Writes a vector of tables, from their builders or their bytes, after
         the end of each, which lets readers find any item without reading the
@@ -498,9 +501,13 @@ class TableBuilder:
         its builder. Readers read the vector as any other.
 
         Raises ``BuildError`` if a builder has fields left to set, and
-        ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
+        ``ValueError`` unless ``alignment`` is one of the ``int`` values 1, 2,
+        4 or 8.
         """
-        if alignment != 1:
+        # Skip validation only for the default object. True and 1.0 also
+        # compare equal to 1. A distinct int of value 1 works through
+        # __set_aligned_vector() too.
+        if alignment is not _UNALIGNED:
             self.__set_aligned_vector(vector, alignment)
             return
 
@@ -545,8 +552,7 @@ class TableBuilder:
         self, vector: Sequence[TableBuilder | Buffer], alignment: ElementSize
     ) -> None:
         """Records a vector as ``set_vector()`` does, whose items each start
-        at a multiple of ``alignment``, which isn't 1, from the table's
-        start"""
+        at a multiple of ``alignment`` from the table's start"""
         if type(alignment) is not int or alignment not in ALIGNMENTS:
             raise alignment_error(alignment)
 
