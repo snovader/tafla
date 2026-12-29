@@ -11,6 +11,13 @@ message Trace {
     flagged: Flagged;
 }
 
+/// A table that ends in arrays of numbers and has an offset type of its own,
+/// after a name that shifts it
+message Outline {
+    name: string;
+    narrow: Narrow;
+}
+
 /// No fields before the arrays, and elements of every size, whose last ones,
 /// of single bytes, end the table unaligned
 table Summary {
@@ -53,6 +60,15 @@ table Flagged {
     base: uint32;
     values: [float32];
     flags: [bool];
+}
+
+/// An offset type of its own, which the call that writes a table in one
+/// doesn't take: its fields are written one by one, between the calls that
+/// take and restore the offset type
+table Narrow (offset_type: uint8) {
+    base: uint16;
+    values: [uint16];
+    wide: [float64];
 }
 
 struct Position {

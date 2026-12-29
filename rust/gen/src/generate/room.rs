@@ -143,7 +143,7 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use crate::model::{Kind, Layout, NESTED_OFFSET_SIZE};
+    use crate::model::{Kind, Layout, OffsetType};
 
     fn index_of(schema: &Schema, name: &str) -> usize {
         let names = schema.definitions.iter().map(|definition| &definition.name);
@@ -162,7 +162,7 @@ mod tests {
     fn layout(definition: &Definition) -> Layout {
         match definition.kind {
             Kind::Message(layout) => layout,
-            Kind::Table | Kind::Struct(_) => panic!("{} isn't a message", definition.name),
+            Kind::Table(_) | Kind::Struct(_) => panic!("{} isn't a message", definition.name),
         }
     }
 
@@ -290,7 +290,7 @@ mod tests {
             assert_eq!(room, expected, "{name}");
         }
 
-        assert_eq!(offsets_room(0, 3, NESTED_OFFSET_SIZE), 12);
+        assert_eq!(offsets_room(0, 3, OffsetType::Uint32.size()), 12);
         // Widened before it's multiplied and added, so that a 32-bit
         // `usize` doesn't wrap, and saturated where a 64-bit one overflows
         #[cfg(target_pointer_width = "32")]

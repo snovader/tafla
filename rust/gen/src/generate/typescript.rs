@@ -21,14 +21,20 @@ use super::writer::{
 };
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
+    Scalar, ScalarValue, Schema, strongly_connected_components,
 };
 use crate::naming::{camel_case, pascal_case};
 use std::collections::BTreeSet;
 
 /// The runtime's module, unless [`Options::runtime`] names another
 const RUNTIME: &str = "tafla";
+
+/// The runtime's entry of the functions that only generated code calls, for
+/// nested tables of another offset type than their parent's. A module that
+/// [`Options::runtime`] names exports them itself, as the runtime's one
+/// module does, which is the file that a vendored copy is.
+const GENERATED_RUNTIME: &str = "tafla/generated";
 
 const STYLE: Style = Style {
     width: 80,
@@ -103,14 +109,25 @@ enum TableAt {
     Root,
     /// A nested table's position, as its static `read()` takes it
     Position,
+    /// Fixed fields read with the parent's reader and an explicit end
+    Bounded,
+    /// A fixed table's in-place reads when it also has bounded callers.
+    /// Its public constructor and static read accept an optional end.
+    Shared,
 }
 
-/// What a struct's fields that are structs are read into
+impl TableAt {
+    fn takes_end(self) -> bool {
+        matches!(self, Self::Bounded | Self::Shared)
+    }
+}
+
+/// How to read a table or struct nested in another definition
 #[derive(Clone, Copy)]
-enum StructRead {
-    /// Their readers, as the struct's constructor reads them
+enum ReadAs {
+    /// A reader for the nested value
     Reader,
-    /// Their fields, as the struct's static `read()` reads them
+    /// All of its fields, as a static `read()` reads them
     Fields,
 }
 
@@ -159,6 +176,7 @@ pub fn generate(
         typed,
         reads: Reads::of(schema),
         runs: Runs::of(schema, &fixed),
+        shared_writers: shared_writers(schema, &fixed),
         wholes: whole_messages(schema, &fixed),
         fixed,
         strings: NestedStrings::new(schema),
@@ -182,7 +200,7 @@ pub fn generate(
                 let definition = schema.definition(index);
                 match definition.kind {
                     Kind::Message(layout) => generator.message(&mut writer, index, layout),
-                    Kind::Table => generator.table(&mut writer, index),
+                    Kind::Table(_) => generator.table(&mut writer, index),
                     Kind::Struct(_) => generator.structure(&mut writer, index),
                 }
                 writer.blank();
@@ -366,6 +384,9 @@ struct Generator<'a> {
     /// The byte length of each nested table whose fields' sizes the schema
     /// fixes, which the generated code writes whole
     fixed: FixedSizes,
+    /// Variable-size tables written under both matching and different
+    /// offset types. Only these need a second entry for the same width.
+    shared_writers: Vec<bool>,
     runs: Runs,
     /// How the generated code writes each message whole, by each
     /// definition's index, and `None` for every other definition
@@ -377,6 +398,26 @@ struct Generator<'a> {
     /// and `TableLayout.create()` have no side effects, so that a message's
     /// layout can be marked as removable
     standard_runtime: bool,
+}
+
+/// A table that changes offset type needs its own length check. If a
+/// parent of the same width also holds it, that parent already checks the
+/// length of both. Keep the two starts only for tables sized by their
+/// values. A fixed-size table is written whole or can never fit.
+fn shared_writers(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
+    let mut shared = vec![false; schema.definitions.len()];
+    for parent in &schema.definitions {
+        for child in parent.held_tables() {
+            shared[child] |= parent.offset_type() == schema.definition(child).offset_type();
+        }
+    }
+    for (index, same_width) in shared.iter_mut().enumerate() {
+        *same_width = *same_width
+            && schema.changes_offsets(index)
+            && fixed.table(index).is_none()
+            && schema.definition(index).fields.iter().any(size_reads_value);
+    }
+    shared
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -469,6 +510,12 @@ struct Reads {
     /// Tables whose `fields()` reads them whole: those whose vectors hold
     /// only fixed tables
     whole: Vec<bool>,
+    /// Fixed tables read with an explicit end, including any fixed tables
+    /// inside them. They need no new `DataView` to change offset width.
+    bounded: Vec<bool>,
+    /// Bounded tables that can also read in place, without an end.
+    /// A fixed table may need both reads, even several fields deep.
+    shared: Vec<bool>,
 }
 
 impl Reads {
@@ -481,9 +528,58 @@ impl Reads {
             Self::whole(schema, index, &mut fixed, &mut whole);
         }
 
+        let bounded = Self::with_descendants(
+            schema,
+            (0..tables)
+                .filter(|&index| fixed[index] == Some(true) && schema.changes_offsets(index)),
+        );
+
+        // Start at readers without an end. Through a fixed table, only
+        // another field of the same width can keep reading in place.
+        // Visit each table once, even when many parents share it.
+        let mut shared = vec![false; tables];
+        let mut pending: Vec<_> = (0..tables).filter(|&index| !bounded[index]).collect();
+        while let Some(index) = pending.pop() {
+            let parent = schema.definition(index);
+            for child in parent.held_tables() {
+                if bounded[child]
+                    && !shared[child]
+                    && parent.offset_type() == schema.definition(child).offset_type()
+                {
+                    shared[child] = true;
+                    pending.push(child);
+                }
+            }
+        }
+
         Self {
             fixed: fixed.into_iter().map(|fixed| fixed == Some(true)).collect(),
             whole: whole.into_iter().map(|whole| whole == Some(true)).collect(),
+            bounded,
+            shared,
+        }
+    }
+
+    /// The fixed tables at these roots and all the tables they hold.
+    fn with_descendants(schema: &Schema, roots: impl Iterator<Item = usize>) -> Vec<bool> {
+        let mut marked = vec![false; schema.definitions.len()];
+        let mut pending: Vec<_> = roots.collect();
+        while let Some(index) = pending.pop() {
+            if !marked[index] {
+                marked[index] = true;
+                pending.extend(schema.definition(index).held_tables());
+            }
+        }
+        marked
+    }
+
+    fn at(&self, index: usize) -> TableAt {
+        if !self.bounded[index] {
+            TableAt::Position
+        } else if self.shared[index] {
+            TableAt::Shared
+        } else {
+            TableAt::Bounded
         }
     }
 
@@ -607,7 +703,7 @@ impl Generator<'_> {
                 .any(|definition| predicate(&definition.kind))
         };
         let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
-        let has_nested = kinds(|kind| matches!(kind, Kind::Table));
+        let has_nested = kinds(|kind| matches!(kind, Kind::Table(_)));
         let has_table = has_message || has_nested;
         let has_struct = kinds(|kind| matches!(kind, Kind::Struct(_)));
         let versioned = kinds(|kind| {
@@ -650,6 +746,22 @@ impl Generator<'_> {
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
         let mut values = self.function_imports();
+        let nested = self.nested_functions();
+        if !self.standard_runtime {
+            // Another runtime is one module, which exports these too. The
+            // getters follow float16Bits, and the others precede it.
+            let (reads, others): (Vec<_>, Vec<_>) = nested
+                .iter()
+                .cloned()
+                .partition(|name| name.starts_with("get"));
+            for functions in [others, reads] {
+                let Some(first) = functions.first() else {
+                    continue;
+                };
+                let position = values.partition_point(|name| name < first);
+                values.splice(position..position, functions);
+            }
+        }
 
         // (class, whether it's only a type here)
         let mut classes = Vec::new();
@@ -662,7 +774,7 @@ impl Generator<'_> {
         if has_struct {
             classes.push(("StructWriter", false));
         }
-        if has_message {
+        if has_message || (0..self.schema.definitions.len()).any(|i| self.needs_layout(i)) {
             classes.push(("TableLayout", false));
         }
         if has_table {
@@ -690,25 +802,24 @@ impl Generator<'_> {
                 types.join(", ")
             ));
         }
-        // A schema without definitions imports nothing
-        if values.is_empty() {
-            return;
+        import_statement(writer, &values, runtime);
+        if self.standard_runtime {
+            import_statement(writer, &nested, GENERATED_RUNTIME);
         }
-        let statement = format!("import {{ {} }} from '{runtime}';", values.join(", "));
-        if statement.len() <= STYLE.width {
-            writer.line(statement);
-        } else {
-            writer.open("import {");
-            let last = values.len() - 1;
-            for (index, value) in values.iter().enumerate() {
-                writer.line(if index < last {
-                    format!("{value},")
-                } else {
-                    value.clone()
-                });
-            }
-            writer.close(format!("}} from '{runtime}';"));
-        }
+    }
+
+    /// The functions of the runtime's entry for generated code that the code
+    /// imports, in natural order: the end of a table written with its own
+    /// offset type, and the reads of tables whose offset type differs from
+    /// their parent's
+    fn nested_functions(&self) -> Vec<String> {
+        let ends = (0..self.schema.definitions.len())
+            .any(|index| self.schema.changes_offsets(index) && self.fixed.table(index).is_none());
+
+        ends.then(|| "endTableWithOffsetType".to_owned())
+            .into_iter()
+            .chain(self.nested_reads())
+            .collect()
     }
 
     /// The runtime's functions of its string scratch, but for
@@ -777,6 +888,65 @@ impl Generator<'_> {
             .any(|field| field.field_type == FieldType::StringVector)
     }
 
+    /// The reads of tables whose offset type differs from their parent's,
+    /// each a function of its own, so that a bundle holds only the reads of
+    /// the offset types that its schema declares
+    fn nested_reads(&self) -> impl Iterator<Item = String> {
+        let mut field_widths = 0;
+        let mut table_reader = false;
+        let mut item_widths = 0;
+        let mut shared_bounds = false;
+        let mut item_end = false;
+        let mut item_reader = false;
+        for (index, definition) in self.schema.definitions.iter().enumerate() {
+            let bounded = self.reads.bounded[index];
+            if bounded {
+                // The three slot widths, 1, 2 and 4, are distinct bits.
+                field_widths |= definition.offset_type().size();
+            }
+
+            let vector = definition.is_table() && self.schema.is_item(index);
+            item_end |= vector && bounded;
+            if vector && self.schema.item_bounds(index) != ItemBounds::InPlace {
+                if !bounded {
+                    item_reader = true;
+                } else if let Some(width) = self.schema.bounded_vector_offset_type(index) {
+                    item_widths |= width.size();
+                } else {
+                    shared_bounds = true;
+                }
+            }
+            table_reader |= definition.fields.iter().any(|field| {
+                matches!(field.field_type, FieldType::Table(child)
+                    if !self.reads.bounded[child]
+                    && self.schema.definition(child).offset_type() != definition.offset_type()
+                )
+            });
+        }
+
+        let fields = |width: OffsetType| {
+            (field_widths & width.size() != 0).then_some(bounded_field_reader(width))
+        };
+        let bounds = |width: OffsetType| {
+            (item_widths & width.size() != 0).then_some(bounded_item_reader(Some(width)))
+        };
+        [
+            fields(OffsetType::Uint8),
+            fields(OffsetType::Uint16),
+            fields(OffsetType::Uint32),
+            table_reader.then_some("getTableReader"),
+            shared_bounds.then_some(bounded_item_reader(None)),
+            bounds(OffsetType::Uint8),
+            bounds(OffsetType::Uint16),
+            bounds(OffsetType::Uint32),
+            item_end.then_some("getVectorItemEnd"),
+            item_reader.then_some("getVectorItemReader"),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+    }
+
     /// Reads of structs and small messages straight from the bytes, in the
     /// order that the runtime exports the functions
     fn read_functions(&self) -> Vec<String> {
@@ -821,7 +991,7 @@ impl Generator<'_> {
             .enumerate()
             .filter(|&(index, definition)| match definition.kind {
                 Kind::Struct(_) => true,
-                Kind::Table => self.fixed.table(index).is_some(),
+                Kind::Table(_) => self.fixed.table(index).is_some(),
                 Kind::Message(_) => wholes[index].is_some(),
             })
             .flat_map(|(_, definition)| &definition.fields)
@@ -834,7 +1004,7 @@ impl Generator<'_> {
         scalar_functions("write", &stored)
     }
 
-    /// The private static `#LAYOUT` of message `name`, which the class
+    /// The static layout of a message or nested table, which the class
     /// creates as it's defined.
     ///
     /// A bundler keeps a class whose static fields may have side effects,
@@ -850,8 +1020,8 @@ impl Generator<'_> {
     ///
     /// Only tafla's runtime promises that its layouts have no side effects,
     /// so another runtime's layout is created as it's written.
-    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str) {
-        let initializer = format!("{}#LAYOUT = ", self.static_readonly());
+    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str, member: &str) {
+        let initializer = format!("{}{member} = ", self.static_readonly());
         let expression = layout_expression(layout, name);
         if !self.standard_runtime {
             writer.statement(&STYLE, &initializer, &expression, ";");
@@ -901,7 +1071,7 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        self.layout(writer, layout, name);
+        self.layout(writer, layout, name, "#LAYOUT");
         writer.blank();
         self.private_field(writer, "reader", "TableReader");
         let holds_version = definition.holds_version();
@@ -938,10 +1108,10 @@ impl Generator<'_> {
             writer.blank();
             self.message_read(writer, definition);
         }
-        self.getters(writer, definition, true);
+        self.getters(writer, definition, TableAt::Root);
         if self.reads.whole[index] {
             writer.blank();
-            self.fields_reader(writer, definition);
+            self.fields_reader(writer, definition, TableAt::Root);
         }
         writer.close("}");
     }
@@ -1436,9 +1606,11 @@ impl Generator<'_> {
     /// A nested table's static `room()`, the most bytes that it takes after
     /// the field or vector that holds it, which a message's `serializeInto()`
     /// adds to its own
-    fn room(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn room(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
-        let (fixed, mut terms) = self.rooms(definition, 0, NESTED_OFFSET_SIZE);
+        let width = definition.offset_type().size();
+        let (fixed, mut terms) = self.rooms(definition, 0, width);
         let loops = has_varying_items(&self.fixed, definition);
         // A room that the fields' lengths don't change, as of a table of
         // optional scalars, doesn't read them, and noUnusedParameters
@@ -1470,11 +1642,28 @@ impl Generator<'_> {
         );
 
         terms.insert(0, fixed.to_string());
-        if loops {
-            sum_statement(writer, "let room = ", &terms);
+        // When the bound exceeds the child's limit the actual length
+        // might still fit. Force the message through its checked sizer.
+        let check = self.schema.changes_offsets(index) && width < 4;
+        if loops || check {
+            let declaration = if loops {
+                "let room = "
+            } else {
+                "const room = "
+            };
+            sum_statement(writer, declaration, &terms);
             self.room_loops(writer, definition);
             writer.blank();
-            writer.line("return room;");
+            if check {
+                // A schema can declare Infinity. Use the same numeric
+                // expression that bundlers emit for the unshadowed global.
+                writer.line(format!(
+                    "return room <= {} ? room : 1 / 0;",
+                    max_length(width)
+                ));
+            } else {
+                writer.line("return room;");
+            }
         } else {
             return_sum(writer, &terms);
         }
@@ -1728,12 +1917,30 @@ impl Generator<'_> {
         }
     }
 
+    /// Whether a nested table holds a static `LAYOUT`, with which its
+    /// parents read it through a `TableReader` of its own: a table whose
+    /// offset type differs from a parent's, unless it's read within a bound
+    /// through its parent's reader. Writes take its offset type alone.
+    fn needs_layout(&self, index: usize) -> bool {
+        self.schema.changes_offsets(index) && !self.reads.bounded[index]
+    }
+
     fn table(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
 
         writer.lines(&doc_comment(&schema_docs(&definition.docs)));
         writer.open(format!("export class {name} {{"));
+        let at = self.reads.at(index);
+        if self.needs_layout(index) {
+            self.layout(
+                writer,
+                Layout::nested(definition.offset_type()),
+                name,
+                "LAYOUT",
+            );
+            writer.blank();
+        }
         // A static of JavaScript is a number, rather than the literal that
         // addTable() and setTable() take, without its type
         let alignment = self.schema.table_alignment(index);
@@ -1768,44 +1975,63 @@ impl Generator<'_> {
             writer.line(format!("{}SIZE = {size};", self.static_readonly()));
             writer.blank();
         }
-        self.private_field(writer, "reader", "TableReader");
-        self.private_field(writer, "position", "number");
-        writer.blank();
-
-        self.doc(
-            writer,
-            &["Reads the table at `position`, as its parent's getter finds it".to_owned()],
-            &[
-                "@param {TableReader} reader".to_owned(),
-                "@param {number} position".to_owned(),
-            ],
-        );
-        writer.open(format!(
-            "constructor(reader{}, position{}) {{",
-            self.annotation("TableReader"),
-            self.annotation("number")
-        ));
-        writer.line("this._reader = reader;");
-        writer.line("this._position = position;");
-        writer.close("}");
+        self.table_constructor(writer, at);
         writer.blank();
 
         let whole = self.reads.whole[index];
         if whole {
-            self.static_read(writer, definition);
+            self.static_read(writer, definition, at);
             writer.blank();
         }
         if self.fixed.table(index).is_some() {
             self.whole_table(writer, index);
         } else {
-            self.nested_size_and_write(writer, definition);
+            self.nested_size_and_write(writer, index);
             writer.blank();
-            self.room(writer, definition);
+            self.room(writer, index);
         }
-        self.getters(writer, definition, false);
+        if matches!(at, TableAt::Shared) {
+            self.shared_offsets(writer, definition.offset_type());
+        }
+        self.getters(writer, definition, at);
         if whole {
             writer.blank();
-            self.fields_reader(writer, definition);
+            self.fields_reader(writer, definition, at);
+        }
+        writer.close("}");
+
+        if matches!(at, TableAt::Shared) {
+            self.shared_reads(writer, definition);
+        }
+        if self.shared_writers[index] {
+            self.in_place_writes(writer, definition);
+        }
+    }
+
+    /// The position of a nested table in its parent's reader, with an
+    /// explicit end only where a change of width can bound the table.
+    fn table_constructor(&self, writer: &mut CodeWriter, at: TableAt) {
+        let end = if matches!(at, TableAt::Shared) {
+            Some(("end", "number | undefined"))
+        } else if at.takes_end() {
+            Some(("end", "number"))
+        } else {
+            None
+        };
+        self.reader_fields(writer, false, end);
+        writer.blank();
+
+        let (parameters, tags) = read_parameters(at);
+        self.doc(
+            writer,
+            &["Reads the table at `position`, as its parent's getter finds it".to_owned()],
+            &tags,
+        );
+        self.signature(writer, "constructor", &parameters, "");
+        writer.line("this._reader = reader;");
+        writer.line("this._position = position;");
+        if at.takes_end() {
+            writer.line("this._end = end;");
         }
         writer.close("}");
     }
@@ -1847,7 +2073,7 @@ impl Generator<'_> {
 
     /// A table's `fields()`, which reads every field at once: a message's
     /// from its root, and a nested table's with its static `read()`
-    fn fields_reader(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn fields_reader(&self, writer: &mut CodeWriter, definition: &Definition, at: TableAt) {
         let name = &definition.name;
 
         self.doc(
@@ -1862,10 +2088,13 @@ impl Generator<'_> {
             "fields(){} {{",
             self.annotation(&format!("{name}Fields"))
         ));
-        if matches!(definition.kind, Kind::Message(_)) {
-            return_object(writer, &self.table_reads(definition, TableAt::Root));
+        if matches!(at, TableAt::Root) {
+            return_object(writer, &self.table_reads(definition, at));
         } else {
-            writer.line(format!("return {name}.read(this._reader, this._position);"));
+            let end = if at.takes_end() { ", this._end" } else { "" };
+            writer.line(format!(
+                "return {name}.read(this._reader, this._position{end});"
+            ));
         }
         writer.close("}");
     }
@@ -1873,8 +2102,10 @@ impl Generator<'_> {
     /// A nested table's static `read()`, which reads every field at once
     /// without creating an instance of it, for its parent's `fields()` and a
     /// view's
-    fn static_read(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn static_read(&self, writer: &mut CodeWriter, definition: &Definition, at: TableAt) {
         let name = &definition.name;
+        let (parameters, mut tags) = read_parameters(at);
+        tags.push(format!("@returns {{{name}Fields}}"));
 
         self.doc(
             writer,
@@ -1882,23 +2113,238 @@ impl Generator<'_> {
                 "Reads every field of the table at `position`, as `fields()` does,".to_owned(),
                 format!("without creating {}", article(name)),
             ],
-            &[
-                "@param {TableReader} reader".to_owned(),
-                "@param {number} position".to_owned(),
-                format!("@returns {{{name}Fields}}"),
+            &tags,
+        );
+        self.signature(writer, "static read", &parameters, &format!("{name}Fields"));
+        if matches!(at, TableAt::Shared) {
+            writer.open("if (end == null) {");
+            writer.statement(
+                &STYLE,
+                "return ",
+                &call(
+                    format!("read{name}InPlace"),
+                    vec![text("reader"), text("position")],
+                ),
+                ";",
+            );
+            writer.close("}");
+            writer.blank();
+            writer.statement(
+                &STYLE,
+                "return ",
+                &call(
+                    format!("read{name}Within"),
+                    vec![text("reader"), text("position"), text("end")],
+                ),
+                ";",
+            );
+        } else {
+            return_object(writer, &self.table_reads(definition, at));
+        }
+        writer.close("}");
+    }
+
+    /// Keep a single public type and its writers. A reader per kind of
+    /// parent lets V8 inline both walks even when both parents are used
+    /// together. A callback per slot more than doubled the time in Node 26.
+    fn shared_reads(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        for (at, parameters, suffix) in [
+            (TableAt::Shared, TableAt::Position, "InPlace"),
+            (TableAt::Bounded, TableAt::Bounded, "Within"),
+        ] {
+            let (parameters, mut tags) = read_parameters(parameters);
+            tags.push(format!("@returns {{{name}Fields}}"));
+            writer.blank();
+            self.doc(writer, &[], &tags);
+            self.signature(
+                writer,
+                &format!("function read{name}{suffix}"),
+                &parameters,
+                &format!("{name}Fields"),
+            );
+            return_object(writer, &self.table_reads(definition, at));
+            writer.close("}");
+        }
+    }
+
+    /// Keep a single shape for a table shared between vector widths.
+    /// A separate subclass for bounded items added a second allocation
+    /// per item and slowed a loop over both kinds of vector by 70% in
+    /// Node 26. The byte offset is known at generation time.
+    fn shared_offsets(&self, writer: &mut CodeWriter, width: OffsetType) {
+        let size = width.size();
+        let bits = size * 8;
+        let mut arguments = vec![text("slot")];
+        if size > 1 {
+            arguments.push(text("true"));
+        }
+        let get = call(format!("reader.view().getUint{bits}"), arguments);
+
+        writer.blank();
+        self.offset_signature(writer, "_offset");
+        writer.line("const reader = this._reader;");
+        writer.line("const position = this._position;");
+        writer.line("const end = this._end;");
+        writer.line("const slot = position + offset;");
+        writer.blank();
+        writer.open("try {");
+        writer.open(format!("if (end == null || slot <= end - {size}) {{"));
+        writer.statement(&STYLE, "const field = position + ", &get, ";");
+        writer.open("if (end == null || size == null || field <= end - size) {");
+        writer.line("return field;");
+        writer.close("}");
+        writer.close("}");
+        writer.close("} catch {");
+        writer.indent();
+        writer.line("// The runtime checks the slot again to report a DecodeError.");
+        writer.close("}");
+        writer.blank();
+        writer.line("return this._offsetWithin(offset, size);");
+        writer.close("}");
+
+        // Keep the diagnosis outside the getter's inlining budget.
+        writer.blank();
+        self.offset_signature(writer, "_offsetWithin");
+        let index = if size == 1 {
+            "offset".to_owned()
+        } else {
+            format!("offset / {size}")
+        };
+        let read = call(
+            bounded_field_reader(width),
+            vec![
+                text("this._reader"),
+                text("this._position"),
+                text(index),
+                text("this._end ?? this._reader.bytes().length"),
+                text("size"),
             ],
         );
+        writer.statement(&STYLE, "return ", &read, ";");
+        writer.close("}");
+    }
+
+    fn offset_signature(&self, writer: &mut CodeWriter, name: &str) {
+        self.doc(
+            writer,
+            &[],
+            &[
+                "@private".to_owned(),
+                "@param {number} offset".to_owned(),
+                "@param {number} [size]".to_owned(),
+                "@returns {number}".to_owned(),
+            ],
+        );
+        let method = if self.typed {
+            format!("private {name}")
+        } else {
+            name.to_owned()
+        };
         self.signature(
             writer,
-            "static read",
+            &method,
             &[
-                ("reader", "TableReader".to_owned()),
-                ("position", "number".to_owned()),
+                ("offset", "number".to_owned()),
+                ("size?", "number".to_owned()),
             ],
-            &format!("{name}Fields"),
+            "number",
         );
-        return_object(writer, &self.table_reads(definition, TableAt::Position));
-        writer.close("}");
+    }
+
+    /// A slot of a table read within its vector item's end. Check a scalar
+    /// or struct's bytes here, but leave a table's to its own getters.
+    fn bounded_offset(
+        &self,
+        definition: &Definition,
+        index: usize,
+        reader: &str,
+        position: &str,
+        end: &str,
+    ) -> Expr {
+        let mut arguments = vec![
+            text(reader),
+            text(position),
+            text(index.to_string()),
+            text(end),
+        ];
+        self.append_field_size(&mut arguments, &definition.fields[index]);
+        call(bounded_field_reader(definition.offset_type()), arguments)
+    }
+
+    fn append_field_size(&self, arguments: &mut Vec<Expr>, field: &Field) {
+        match field.field_type {
+            FieldType::Scalar(scalar) => arguments.push(text(scalar.size().to_string())),
+            FieldType::Struct(item) => arguments.push(text(
+                self.schema
+                    .definition(item)
+                    .struct_layout()
+                    .size
+                    .to_string(),
+            )),
+            FieldType::Table(_) => {}
+            _ => unreachable!("a bounded read holds fixed fields"),
+        }
+    }
+
+    /// The same table can be read from a field or a vector. Choose its
+    /// entry by the bounds at the call site, including an enclosing item's
+    /// end even where the parent's and child's widths match.
+    fn nested_method(&self, index: usize, read: ReadAs, bounded: bool) -> String {
+        let name = &self.schema.definition(index).name;
+        match (read, self.reads.shared[index], bounded) {
+            (ReadAs::Reader, _, _) => format!("new {name}"),
+            (ReadAs::Fields, true, true) => format!("read{name}Within"),
+            (ReadAs::Fields, true, false) => format!("read{name}InPlace"),
+            (ReadAs::Fields, false, _) => format!("{name}.read"),
+        }
+    }
+
+    /// A table of fixed fields can keep reading from its parent's view
+    /// even across changes of width, up to the same end.
+    fn nested_read(
+        &self,
+        parent: &Definition,
+        index: usize,
+        at: TableAt,
+        read: ReadAs,
+        offset: Expr,
+    ) -> Expr {
+        let child = self.schema.definition(index);
+        let name = &child.name;
+        let as_fields = matches!(read, ReadAs::Fields);
+        let reader = if !as_fields || matches!(at, TableAt::Root) {
+            "this._reader"
+        } else {
+            "reader"
+        };
+        let same = child.offset_type() == parent.offset_type();
+        let bounded = matches!(at, TableAt::Bounded) || !same;
+        let arguments = if !bounded {
+            let mut args = vec![text(reader), offset];
+            if !as_fields && matches!(at, TableAt::Shared) {
+                args.push(text("this._end"));
+            }
+            args
+        } else if self.reads.bounded[index] {
+            let end = match (at, read) {
+                (TableAt::Bounded, ReadAs::Reader) => text("this._end"),
+                (TableAt::Bounded, ReadAs::Fields) => text("end"),
+                (TableAt::Shared, ReadAs::Reader) => {
+                    text("this._end ?? this._reader.bytes().length")
+                }
+                _ => text(format!("{reader}.bytes().length")),
+            };
+            vec![text(reader), offset, end]
+        } else {
+            let layout = text(format!("{name}.LAYOUT"));
+            vec![
+                call("getTableReader", vec![text(reader), offset, layout]),
+                text("0"),
+            ]
+        };
+
+        call(self.nested_method(index, read, bounded), arguments)
     }
 
     /// The reads of every field of a table, in order, each of which reads a
@@ -1906,7 +2352,7 @@ impl Generator<'_> {
     fn table_reads<'d>(&self, definition: &'d Definition, at: TableAt) -> Vec<Read<'d>> {
         let reader = match at {
             TableAt::Root => "this._reader",
-            TableAt::Position => "reader",
+            TableAt::Position | TableAt::Bounded | TableAt::Shared => "reader",
         };
 
         definition
@@ -1919,6 +2365,20 @@ impl Generator<'_> {
                         format!("{reader}.rootOffset"),
                         vec![text(index.to_string())],
                     ),
+                    TableAt::Shared => {
+                        let width = definition.offset_type().size();
+                        let bits = 8 * width;
+                        let slot = index * width;
+                        let slot = if slot == 0 {
+                            "position".to_owned()
+                        } else {
+                            format!("position + {slot}")
+                        };
+                        text(format!("position + reader.getUint{bits}({slot})"))
+                    }
+                    TableAt::Bounded => {
+                        self.bounded_offset(definition, index, reader, "position", "end")
+                    }
                     TableAt::Position => call(
                         format!("{reader}.fieldOffset"),
                         vec![text("position"), text(index.to_string())],
@@ -1944,15 +2404,15 @@ impl Generator<'_> {
                         format!("{}.read", self.schema.definition(index).name),
                         vec![text(format!("{reader}.bytes()")), offset],
                     ),
-                    FieldType::Table(index) => call(
-                        format!("{}.read", self.schema.definition(index).name),
-                        vec![text(reader), offset],
-                    ),
+                    FieldType::Table(index) => {
+                        self.nested_read(definition, index, at, ReadAs::Fields, offset)
+                    }
                     // The view's fields(), which reads every item
                     FieldType::StructArray(_) | FieldType::Vector(_) => {
                         suffix = ".fields()";
-                        let view = self.value_type(field);
-                        call(format!("new {view}"), vec![text(reader), offset])
+                        let view =
+                            self.view_constructor(definition, field, &self.value_type(field));
+                        call(view, vec![text(reader), offset])
                     }
                 };
                 Read {
@@ -1964,20 +2424,47 @@ impl Generator<'_> {
             .collect()
     }
 
+    /// The parent knows which start and end to use, even for an item
+    /// of a vector. Keep that choice out of the loop.
+    fn nested_writer(&self, parent: OffsetType, index: usize, method: &str) -> String {
+        let table = self.schema.definition(index);
+        if self.shared_writers[index] && parent == table.offset_type() {
+            format!("{method}{}InPlace", table.name)
+        } else {
+            format!("{}.{method}", table.name)
+        }
+    }
+
     /// The static functions with which a parent sizes and writes a nested
     /// table
-    fn nested_size_and_write(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn nested_size_and_write(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let fields = definition.fields.len();
+        // A shared table keeps the checked start and end for callers
+        // without a known parent. Its other entry takes the same fields.
+        let changes = self.schema.changes_offsets(index);
+        let start = |writer: &mut CodeWriter, target: &str| {
+            let offset_type = if changes {
+                format!(", '{}'", definition.offset_type().name())
+            } else {
+                String::new()
+            };
+            writer.line(format!(
+                "const parent = {target}.startTable({fields}{offset_type});"
+            ));
+        };
+        let end = |writer: &mut CodeWriter, target: &str| {
+            if changes {
+                writer.line(format!("endTableWithOffsetType({target}, parent);"));
+            } else {
+                writer.line(format!("{target}.endTable(parent);"));
+            }
+        };
         // The length of a table of scalars and structs doesn't depend on
         // their values
-        let sized_by_values = definition.fields.iter().any(|field| {
-            field.optional
-                || !matches!(
-                    field.field_type,
-                    FieldType::Scalar(_) | FieldType::Struct(_)
-                )
-        });
+        let sized_by_values = definition.fields.iter().any(size_reads_value);
+        let share_body = self.shared_writers[index] && share_writer_body(definition);
         let values = if sized_by_values { "fields" } else { "_fields" };
         self.doc(
             writer,
@@ -2000,9 +2487,13 @@ impl Generator<'_> {
             self.annotation(&format!("{name}Fields")),
             self.annotation("void")
         ));
-        writer.line(format!("const parent = sizer.startTable({fields});"));
-        self.sizes(writer, definition);
-        writer.line("sizer.endTable(parent);");
+        start(writer, "sizer");
+        if share_body {
+            writer.line(format!("size{name}Fields(sizer, fields);"));
+        } else {
+            self.sizes(writer, definition);
+        }
+        end(writer, "sizer");
         writer.close("}");
         writer.blank();
 
@@ -2027,10 +2518,69 @@ impl Generator<'_> {
             self.annotation(&format!("{name}Fields")),
             self.annotation("void")
         ));
-        writer.line(format!("const parent = writer.startTable({fields});"));
-        self.writes(writer, definition);
-        writer.line("writer.endTable(parent);");
+        start(writer, "writer");
+        if share_body {
+            writer.line(format!("write{name}Fields(writer, fields);"));
+        } else {
+            self.writes(writer, definition);
+        }
+        end(writer, "writer");
         writer.close("}");
+    }
+
+    /// An in-place start needs a parent of the same offset type. Keep
+    /// these functions local to the module since only the generated
+    /// callers can assume that.
+    fn in_place_writes(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        let fields = definition.fields.len();
+        let share_body = share_writer_body(definition);
+        for (method, target, class) in [
+            ("size", "sizer", "TableSizer"),
+            ("write", "writer", "TableWriter"),
+        ] {
+            let parameters = [
+                (target, class.to_owned()),
+                ("fields", format!("{name}Fields")),
+            ];
+            let tags = [
+                format!("@param {{{class}}} {target}"),
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {void}".to_owned(),
+            ];
+            let body = format!("{method}{name}Fields");
+            let emit_fields = |writer: &mut CodeWriter| {
+                if method == "size" {
+                    self.sizes(writer, definition);
+                } else {
+                    self.writes(writer, definition);
+                }
+            };
+            if share_body {
+                writer.blank();
+                self.doc(writer, &[], &tags);
+                self.signature(writer, &format!("function {body}"), &parameters, "void");
+                emit_fields(writer);
+                writer.close("}");
+            }
+
+            writer.blank();
+            self.doc(writer, &[], &tags);
+            self.signature(
+                writer,
+                &format!("function {method}{name}InPlace"),
+                &parameters,
+                "void",
+            );
+            writer.line(format!("const parent = {target}.startTable({fields});"));
+            if share_body {
+                writer.line(format!("{body}({target}, fields);"));
+            } else {
+                emit_fields(writer);
+            }
+            writer.line(format!("{target}.endTable(parent);"));
+            writer.close("}");
+        }
     }
 
     /// The static functions with which a parent sizes and writes a nested
@@ -2152,7 +2702,7 @@ impl Generator<'_> {
                 "bytes",
                 Some("offset"),
                 slot,
-                NESTED_OFFSET_SIZE,
+                definition.offset_type().size(),
                 &Slot::Constant(position),
                 Output::Into,
             );
@@ -2230,15 +2780,14 @@ impl Generator<'_> {
             }
         } else {
             let offsets = self.whole_table_offsets(definition);
+            let width = definition.offset_type().size();
             for &(slot, position) in &offsets {
-                statements.push(call(
-                    "view.setUint32",
-                    vec![
-                        struct_position("offset", slot),
-                        text(position.to_string()),
-                        text("true"),
-                    ],
-                ));
+                let mut arguments =
+                    vec![struct_position("offset", slot), text(position.to_string())];
+                if width > 1 {
+                    arguments.push(text("true"));
+                }
+                statements.push(call(format!("view.setUint{}", width * 8), arguments));
             }
             for (field, (_, position)) in definition.fields.iter().zip(offsets) {
                 statements.push(self.fixed_view_write(field, struct_position("offset", position)));
@@ -2459,7 +3008,7 @@ impl Generator<'_> {
             field,
             expression: read,
             ..
-        } in self.struct_reads(definition, StructRead::Reader, "bytes", "offset")
+        } in self.struct_reads(definition, ReadAs::Reader, "bytes", "offset")
         {
             let target = format!("this._{} = ", identifier(&field.name));
             match field.field_type {
@@ -2501,7 +3050,7 @@ impl Generator<'_> {
         writer.indent();
         return_object(
             writer,
-            &self.struct_reads(definition, StructRead::Fields, "bytes", "offset"),
+            &self.struct_reads(definition, ReadAs::Fields, "bytes", "offset"),
         );
         writer.close("}");
         writer.blank();
@@ -2641,7 +3190,7 @@ impl Generator<'_> {
     fn struct_reads<'d>(
         &self,
         definition: &'d Definition,
-        read: StructRead,
+        read: ReadAs,
         bytes: &str,
         base: &str,
     ) -> Vec<Read<'d>> {
@@ -2660,8 +3209,8 @@ impl Generator<'_> {
                 FieldType::Struct(index) => {
                     let inner = self.schema.definition(index);
                     let callee = match read {
-                        StructRead::Reader => format!("new {}", inner.name),
-                        StructRead::Fields => format!("{}.read", inner.name),
+                        ReadAs::Reader => format!("new {}", inner.name),
+                        ReadAs::Fields => format!("{}.read", inner.name),
                     };
                     (
                         call(callee, vec![text(bytes), position]),
@@ -2681,6 +3230,25 @@ impl Generator<'_> {
         reads
     }
 
+    /// Only a fixed item read both in place and within its own end
+    /// needs two vector views. Variable items have their own reader.
+    fn shared_vector(&self, index: usize) -> bool {
+        self.reads.bounded[index] && self.schema.item_bounds(index) == ItemBounds::ByOffsetType
+    }
+
+    /// Keep a parent's indexed and whole-vector reads on the same view.
+    /// The public constructor still accepts either kind of parent.
+    fn view_constructor(&self, parent: &Definition, field: &Field, view: &str) -> String {
+        if let FieldType::Vector(index) = field.field_type
+            && self.shared_vector(index)
+            && parent.offset_type() != self.schema.definition(index).offset_type()
+        {
+            format!("new _Bounded{view}")
+        } else {
+            format!("new {view}")
+        }
+    }
+
     /// The view of a vector of a table, which reads each item when it's
     /// asked for, from the item's end and the end of the item before it
     fn vector_view(&self, writer: &mut CodeWriter, index: usize) {
@@ -2690,10 +3258,10 @@ impl Generator<'_> {
         writer.lines(&doc_comment(&[format!(
             "A vector of `{table}`s, which reads each item when it's asked for"
         )]));
-        writer.open(format!("export class {} {{", view_name(definition)));
-        self.private_field(writer, "reader", "TableReader");
-        self.private_field(writer, "position", "number");
-        self.private_field(writer, "length", "number");
+        let view = view_name(definition);
+        let shared = self.shared_vector(index);
+        writer.open(format!("export class {view} {{"));
+        self.reader_fields(writer, shared, Some(("length", "number")));
         writer.blank();
 
         self.doc(
@@ -2721,48 +3289,164 @@ impl Generator<'_> {
         self.view_length(writer, "The number of items");
         writer.blank();
 
-        self.doc(
-            writer,
-            &["Reads item `index`, without reading the others".to_owned()],
-            &[
-                "@param {number} index".to_owned(),
-                format!("@returns {{{table}}}"),
+        self.vector_get(writer, index, false);
+        if self.reads.fixed[index] {
+            writer.blank();
+            self.vector_fields(writer, index);
+        }
+        writer.close("}");
+
+        // Keep the two parents' calls separate. With both widths in
+        // use, one loop for both took twice as long in Node 26. Sharing
+        // get() also slowed the in-place walk by more than half.
+        if shared {
+            writer.blank();
+            writer.open(format!("class _Bounded{view} extends {view} {{"));
+            self.vector_get(writer, index, true);
+            writer.blank();
+            let modifier = self.override_method(writer);
+            let fields = self.annotation(&format!("{table}Fields[]"));
+            writer.open(format!("{modifier}fields(){fields} {{"));
+            writer.line("return this._fieldsWithin();");
+            writer.close("}");
+            writer.close("}");
+        }
+    }
+
+    /// One item at the count checked by the vector's constructor.
+    fn vector_get(&self, writer: &mut CodeWriter, index: usize, bounded_view: bool) {
+        let definition = self.schema.definition(index);
+        let table = &definition.name;
+        let mut tags = vec![
+            "@param {number} index".to_owned(),
+            format!("@returns {{{table}}}"),
+        ];
+        if bounded_view {
+            tags.insert(0, "@override".to_owned());
+            self.doc(writer, &[], &tags);
+        } else {
+            tags.extend([
                 "@throws {RangeError} If the vector has no item `index`.".to_owned(),
                 "@throws {DecodeError} If the item lies outside the bytes.".to_owned(),
-            ],
-        );
+            ]);
+            self.doc(
+                writer,
+                &["Reads item `index`, without reading the others".to_owned()],
+                &tags,
+            );
+        }
+        let modifier = if bounded_view && self.typed {
+            "override "
+        } else {
+            ""
+        };
         writer.open(format!(
-            "get(index{}){} {{",
+            "{modifier}get(index{}){} {{",
             self.annotation("number"),
             self.annotation(table)
         ));
-        // The count that the constructor checked, rather than reading and
-        // checking it for each item, as getVectorOffset() would
-        let offset = call(
-            "this._reader.getVectorItemOffset",
-            vec![text("this._position"), text("this._length"), text("index")],
-        );
-        writer.statement(
-            &STYLE,
-            "return ",
-            &call(format!("new {table}"), vec![text("this._reader"), offset]),
-            ";",
-        );
-        writer.close("}");
-        if self.reads.fixed[index] {
-            writer.blank();
-            self.vector_fields(writer, table);
+        let bounds = self.schema.item_bounds(index);
+        let bounded = self.reads.bounded[index];
+        let shared = bounded && bounds == ItemBounds::ByOffsetType;
+        let reader = if shared {
+            writer.line("const reader = this._reader;");
+            "reader"
+        } else {
+            "this._reader"
+        };
+        let arguments = || vec![text("this._position"), text("this._length"), text("index")];
+        let in_place = || {
+            let offset = call(format!("{reader}.getVectorItemOffset"), arguments());
+            call(format!("new {table}"), vec![text(reader), offset])
+        };
+
+        // Choose the view once per item. Within that view each field,
+        // including every nested table, knows its bounds.
+        if bounds == ItemBounds::ByOffsetType && !bounded_view {
+            let width = definition.offset_type().size();
+            writer.open(format!("if ({reader}.offsetSize() === {width}) {{"));
+            writer.statement(&STYLE, "return ", &in_place(), ";");
+            writer.close("}");
+            if shared {
+                writer.blank();
+            }
         }
+
+        let item = if bounds == ItemBounds::InPlace {
+            in_place()
+        } else if bounded {
+            let mut args = arguments();
+            args.insert(0, text(reader));
+            let bounds = bounded_item_reader(self.schema.bounded_vector_offset_type(index));
+            writer.statement(&STYLE, "const item = ", &call(bounds, args), ";");
+            writer.blank();
+            let args = vec![text(reader), text("item.start"), text("item.end")];
+            call(self.nested_method(index, ReadAs::Reader, true), args)
+        } else {
+            let mut args = arguments();
+            args.insert(0, text(reader));
+            args.push(text(format!("{table}.LAYOUT")));
+            let reader = call("getVectorItemReader", args);
+            call(format!("new {table}"), vec![reader, text("0")])
+        };
+        writer.statement(&STYLE, "return ", &item, ";");
         writer.close("}");
     }
 
     /// A vector's `fields()`, which reads every item's fields
-    fn vector_fields(&self, writer: &mut CodeWriter, table: &str) {
+    fn vector_fields(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
+        let table = &definition.name;
         self.view_fields(
             writer,
             table,
             &["@throws {DecodeError} If an item lies outside the bytes.".to_owned()],
         );
+        // A field of another width can share the table even when every
+        // vector reads in place. Keep the single pass over those vectors:
+        // collecting all the ends first would allocate an array and could
+        // report a later item's bad end before an earlier item's bad field.
+        if !self.reads.bounded[index] {
+            self.vector_from_offsets(writer, index);
+            writer.close("}");
+            return;
+        }
+
+        let bounds = self.schema.item_bounds(index);
+        // A caller can also construct the public view directly. Dispatch
+        // once before the loop and share the checked loop with the subclass.
+        if bounds == ItemBounds::ByOffsetType {
+            let width = definition.offset_type().size();
+            writer.open(format!("if (this._reader.offsetSize() !== {width}) {{"));
+            writer.line("return this._fieldsWithin();");
+            writer.close("}");
+            writer.blank();
+            self.vector_loop(writer, index, false);
+            writer.close("}");
+            writer.blank();
+
+            self.doc(
+                writer,
+                &[],
+                &[
+                    "@protected".to_owned(),
+                    format!("@returns {{{table}Fields[]}}"),
+                ],
+            );
+            let method = if self.typed {
+                "protected _fieldsWithin"
+            } else {
+                "_fieldsWithin"
+            };
+            self.signature(writer, method, &[], &format!("{table}Fields[]"));
+        }
+        self.vector_loop(writer, index, bounds != ItemBounds::InPlace);
+        writer.close("}");
+    }
+
+    /// The ordinary view when the item never needs an explicit end.
+    fn vector_from_offsets(&self, writer: &mut CodeWriter, index: usize) {
+        let table = &self.schema.definition(index).name;
         writer.statement(
             &STYLE,
             "const offsets = ",
@@ -2780,19 +3464,12 @@ impl Generator<'_> {
         );
         writer.blank();
         writer.open("for (let i = 0; i < offsets.length; i++) {");
-        writer.statement(
-            &STYLE,
-            "items[i] = ",
-            &call(
-                format!("{table}.read"),
-                vec![text("this._reader"), text("offsets[i]")],
-            ),
-            ";",
-        );
+        let arguments = vec![text("this._reader"), text("offsets[i]")];
+        let method = self.nested_method(index, ReadAs::Fields, false);
+        writer.statement(&STYLE, "items[i] = ", &call(method, arguments), ";");
         writer.close("}");
         writer.blank();
         writer.line("return items;");
-        writer.close("}");
     }
 
     /// Opens a view's `fields()`, which reads every item's fields at once
@@ -2810,6 +3487,44 @@ impl Generator<'_> {
             "fields(){} {{",
             self.annotation(&format!("{item}Fields[]"))
         ));
+    }
+
+    /// One end per item and no array of offsets. Keep the loop with its
+    /// table so that V8 can inline the same read on every iteration even
+    /// when a message holds vectors of several table types.
+    fn vector_loop(&self, writer: &mut CodeWriter, index: usize, bounded: bool) {
+        let definition = self.schema.definition(index);
+        let table = &definition.name;
+        writer.line("const reader = this._reader;");
+        writer.line("const position = this._position;");
+        writer.line("const count = this._length;");
+        let size = if bounded {
+            writer.line("const size = reader.offsetSize();");
+            "size".to_owned()
+        } else {
+            definition.offset_type().size().to_string()
+        };
+        writer.statement(
+            &STYLE,
+            "const items = ",
+            &self.new_array(table, "count"),
+            ";",
+        );
+        writer.line(format!("let start = position + (count + 1) * {size};"));
+        writer.blank();
+
+        writer.open("for (let i = 0; i < count; i++) {");
+        writer.line("const end = getVectorItemEnd(reader, position, i, start);");
+        let method = self.nested_method(index, ReadAs::Fields, bounded);
+        let mut arguments = vec![text("reader"), text("start")];
+        if bounded {
+            arguments.push(text("end"));
+        }
+        writer.statement(&STYLE, "items[i] = ", &call(method, arguments), ";");
+        writer.line("start = end;");
+        writer.close("}");
+        writer.blank();
+        writer.line("return items;");
     }
 
     /// A new array of `length` items of a type, whose type TypeScript gives
@@ -2904,7 +3619,7 @@ impl Generator<'_> {
         );
         writer.close("}");
 
-        let reads = self.struct_reads(definition, StructRead::Reader, "this._bytes", &offset);
+        let reads = self.struct_reads(definition, ReadAs::Reader, "this._bytes", &offset);
         for Read {
             field,
             expression: read,
@@ -2953,7 +3668,7 @@ impl Generator<'_> {
             "const offset = i * {};",
             definition.struct_layout().size
         ));
-        let reads = self.struct_reads(definition, StructRead::Fields, "bytes", "offset");
+        let reads = self.struct_reads(definition, ReadAs::Fields, "bytes", "offset");
         write_object(writer, "items[i] = ", &reads);
         writer.close("}");
         writer.blank();
@@ -3069,7 +3784,7 @@ impl Generator<'_> {
     /// The calls that add a table's fields to its sizer, in order
     fn sizes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for field in &definition.fields {
-            self.present_size(writer, field);
+            self.present_size(writer, definition.offset_type(), field);
         }
     }
 
@@ -3084,7 +3799,7 @@ impl Generator<'_> {
     ) {
         for (index, field) in definition.fields.iter().enumerate() {
             if field.field_type != FieldType::String {
-                self.present_size(writer, field);
+                self.present_size(writer, definition.offset_type(), field);
             } else if let Some(run) = strings.run_from(index) {
                 writer.line(format!(
                     "const run{index} = sizer.addStringRun({});",
@@ -3095,9 +3810,9 @@ impl Generator<'_> {
     }
 
     /// The calls that add a field to its table's sizer, if it's present
-    fn present_size(&self, writer: &mut CodeWriter, field: &Field) {
+    fn present_size(&self, writer: &mut CodeWriter, parent: OffsetType, field: &Field) {
         if !field.optional {
-            self.size(writer, field);
+            self.size(writer, parent, field);
             return;
         }
 
@@ -3107,12 +3822,12 @@ impl Generator<'_> {
             "if (fields.{} != null) {{",
             identifier(&field.name)
         ));
-        self.size(writer, field);
+        self.size(writer, parent, field);
         writer.close("}");
     }
 
     /// The calls that add a field to its table's sizer
-    fn size(&self, writer: &mut CodeWriter, field: &Field) {
+    fn size(&self, writer: &mut CodeWriter, parent: OffsetType, field: &Field) {
         {
             let value = format!("fields.{}", identifier(&field.name));
             let (method, arguments) = match field.field_type {
@@ -3151,7 +3866,10 @@ impl Generator<'_> {
                     writer.statement(
                         &STYLE,
                         "",
-                        &call(format!("{table}.size"), vec![text("sizer"), text(value)]),
+                        &call(
+                            self.nested_writer(parent, index, "size"),
+                            vec![text("sizer"), text(value)],
+                        ),
                         ";",
                     );
                     return;
@@ -3169,7 +3887,8 @@ impl Generator<'_> {
                         return;
                     }
                     writer.open(format!("for (const item of {value}) {{"));
-                    writer.line(format!("{table}.size(sizer, item);"));
+                    let size = self.nested_writer(parent, index, "size");
+                    writer.line(format!("{size}(sizer, item);"));
                     writer.close("}");
                     return;
                 }
@@ -3181,7 +3900,7 @@ impl Generator<'_> {
     /// The calls that write a table's fields, in order
     fn writes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for (index, field) in definition.fields.iter().enumerate() {
-            self.present_write(writer, index, field);
+            self.present_write(writer, definition.offset_type(), index, field);
         }
     }
 
@@ -3196,7 +3915,7 @@ impl Generator<'_> {
     ) {
         for (index, field) in definition.fields.iter().enumerate() {
             if field.field_type != FieldType::String {
-                self.present_write(writer, index, field);
+                self.present_write(writer, definition.offset_type(), index, field);
             } else if let Some(run) = strings.run_from(index) {
                 writer.line(format!("writer.reserveStringRun({});", run.byte_length()));
             }
@@ -3205,9 +3924,15 @@ impl Generator<'_> {
 
     /// The calls that write field `index` of a table, or leave it out if
     /// it's absent
-    fn present_write(&self, writer: &mut CodeWriter, index: usize, field: &Field) {
+    fn present_write(
+        &self,
+        writer: &mut CodeWriter,
+        parent: OffsetType,
+        index: usize,
+        field: &Field,
+    ) {
         if !field.optional {
-            self.write(writer, index, field);
+            self.write(writer, parent, index, field);
             return;
         }
 
@@ -3218,12 +3943,12 @@ impl Generator<'_> {
         writer.line(format!("writer.setAbsent({index});"));
         writer.close("} else {");
         writer.indent();
-        self.write(writer, index, field);
+        self.write(writer, parent, index, field);
         writer.close("}");
     }
 
     /// The calls that write field `index` of a table
-    fn write(&self, writer: &mut CodeWriter, index: usize, field: &Field) {
+    fn write(&self, writer: &mut CodeWriter, parent: OffsetType, index: usize, field: &Field) {
         {
             let value = format!("fields.{}", identifier(&field.name));
             let position = text(index.to_string());
@@ -3275,7 +4000,10 @@ impl Generator<'_> {
                     writer.statement(
                         &STYLE,
                         "",
-                        &call(format!("{table}.write"), vec![text("writer"), text(value)]),
+                        &call(
+                            self.nested_writer(parent, table_index, "write"),
+                            vec![text("writer"), text(value)],
+                        ),
                         ";",
                     );
                     return;
@@ -3296,7 +4024,7 @@ impl Generator<'_> {
                 FieldType::Vector(table_index) => {
                     // The vector's local is named after the field's index,
                     // since its name may be a reserved word
-                    let table = &self.schema.definition(table_index).name;
+                    let write = self.nested_writer(parent, table_index, "write");
                     let vector = format!("vector{index}");
                     writer.statement(
                         &STYLE,
@@ -3308,7 +4036,7 @@ impl Generator<'_> {
                         ";",
                     );
                     writer.open(format!("for (let i = 0; i < {value}.length; i++) {{"));
-                    writer.line(format!("{table}.write(writer, {value}[i]);"));
+                    writer.line(format!("{write}(writer, {value}[i]);"));
                     writer.line(format!("writer.setItemEnd({vector}, i);"));
                     writer.close("}");
                     return;
@@ -3323,16 +4051,34 @@ impl Generator<'_> {
         }
     }
 
-    fn getters(&self, writer: &mut CodeWriter, definition: &Definition, root: bool) {
+    /// The position of a field in an instance getter
+    fn getter_offset(&self, definition: &Definition, index: usize, at: TableAt) -> Expr {
+        match at {
+            TableAt::Root => call("this._reader.rootOffset", vec![text(index.to_string())]),
+            TableAt::Position => call(
+                "this._reader.fieldOffset",
+                vec![text("this._position"), text(index.to_string())],
+            ),
+            TableAt::Shared => {
+                let offset = index * definition.offset_type().size();
+                let mut arguments = vec![text(offset.to_string())];
+                self.append_field_size(&mut arguments, &definition.fields[index]);
+                call("this._offset", arguments)
+            }
+            TableAt::Bounded => self.bounded_offset(
+                definition,
+                index,
+                "this._reader",
+                "this._position",
+                "this._end",
+            ),
+        }
+    }
+
+    fn getters(&self, writer: &mut CodeWriter, definition: &Definition, at: TableAt) {
+        let root = matches!(at, TableAt::Root);
         for (index, field) in definition.fields.iter().enumerate() {
-            let offset = if root {
-                call("this._reader.rootOffset", vec![text(index.to_string())])
-            } else {
-                call(
-                    "this._reader.fieldOffset",
-                    vec![text("this._position"), text(index.to_string())],
-                )
-            };
+            let offset = self.getter_offset(definition, index, at);
             let return_type = self.value_type(field);
             // A scalar that may be missing returns its default rather than
             // undefined, since V8 boxes a number that it merges with
@@ -3401,16 +4147,13 @@ impl Generator<'_> {
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
                 FieldType::Table(table) => {
-                    let table = &self.schema.definition(table).name;
-                    let read = call(format!("new {table}"), vec![text("this._reader"), offset]);
+                    let read = self.nested_read(definition, table, at, ReadAs::Reader, offset);
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
                 FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
                     // A view, which reads each item when it's asked for
-                    let read = call(
-                        format!("new {return_type}"),
-                        vec![text("this._reader"), offset],
-                    );
+                    let view = self.view_constructor(definition, field, &return_type);
+                    let read = call(view, vec![text("this._reader"), offset]);
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
             }
@@ -3533,6 +4276,16 @@ impl Generator<'_> {
         self.doc(writer, &docs, &tags);
     }
 
+    /// An override inherits the documentation of the public getter.
+    fn override_method(&self, writer: &mut CodeWriter) -> &'static str {
+        if self.typed {
+            "override "
+        } else {
+            writer.line("/** @override */");
+            ""
+        }
+    }
+
     /// A getter's documentation, with its return type in JavaScript
     fn getter_doc(&self, writer: &mut CodeWriter, docs: &[String], return_type: &str) {
         if self.typed {
@@ -3608,6 +4361,18 @@ impl Generator<'_> {
         writer.lines(&doc_comment(&lines));
     }
 
+    /// The view and its bounded subclass, if any, share one constructor.
+    fn reader_fields(&self, writer: &mut CodeWriter, inherited: bool, last: Option<(&str, &str)>) {
+        if self.typed {
+            let access = if inherited { "protected" } else { "private" };
+            writer.line(format!("declare {access} readonly _reader: TableReader;"));
+            writer.line(format!("declare {access} readonly _position: number;"));
+            if let Some((name, ty)) = last {
+                writer.line(format!("declare {access} readonly _{name}: {ty};"));
+            }
+        }
+    }
+
     /// Declares a field that the constructor assigns, without defining it.
     /// A `#name` field, or any field that the class defines, is first
     /// `undefined` and then assigned, so V8 holds it as mutable and of any
@@ -3661,7 +4426,7 @@ impl Generator<'_> {
     }
 
     fn annotation(&self, type_name: &str) -> String {
-        if self.typed {
+        if self.typed && !type_name.is_empty() {
             format!(": {type_name}")
         } else {
             String::new()
@@ -3810,6 +4575,15 @@ fn has_strings(definition: &Definition) -> bool {
         .any(|field| field.field_type == FieldType::String)
 }
 
+/// A required scalar or struct takes the same space for every value.
+fn size_reads_value(field: &Field) -> bool {
+    field.optional
+        || !matches!(
+            field.field_type,
+            FieldType::Scalar(_) | FieldType::Struct(_)
+        )
+}
+
 /// Whether sizing a message's fields other than its strings reads the
 /// fields that its `serialize()` was given: whether one may be left out, or
 /// is anything but a scalar or a struct. Reading them can run a getter of
@@ -3817,14 +4591,10 @@ fn has_strings(definition: &Definition) -> bool {
 /// scratch, so the `serialize()` then asks whether the scratch still holds
 /// its strings.
 fn sizes_by_values(definition: &Definition) -> bool {
-    definition.fields.iter().any(|field| {
-        field.field_type != FieldType::String
-            && (field.optional
-                || !matches!(
-                    field.field_type,
-                    FieldType::Scalar(_) | FieldType::Struct(_)
-                ))
-    })
+    definition
+        .fields
+        .iter()
+        .any(|field| field.field_type != FieldType::String && size_reads_value(field))
 }
 
 /// A message's own string fields, as the `serialize()` of a message that
@@ -4400,6 +5170,91 @@ fn struct_position(base: &str, offset: usize) -> Expr {
         text(base)
     } else {
         text(format!("{base} + {offset}"))
+    }
+}
+
+/// Imports `values` from `module`, on one line if it fits. No values import
+/// nothing, as for a schema without definitions.
+fn import_statement(writer: &mut CodeWriter, values: &[String], module: &str) {
+    if values.is_empty() {
+        return;
+    }
+
+    let statement = format!("import {{ {} }} from '{module}';", values.join(", "));
+    if statement.len() <= STYLE.width {
+        writer.line(statement);
+    } else {
+        writer.open("import {");
+        let last = values.len() - 1;
+        for (index, value) in values.iter().enumerate() {
+            writer.line(if index < last {
+                format!("{value},")
+            } else {
+                value.clone()
+            });
+        }
+        writer.close(format!("}} from '{module}';"));
+    }
+}
+
+/// Keep loops and longer field lists in one place. For a float32 and a
+/// nested table, a call between the start and end took 14% longer on
+/// `JavaScriptCore`, and cost more compressed bytes than the fields.
+fn share_writer_body(definition: &Definition) -> bool {
+    definition.fields.len() > 2
+        || definition.fields.iter().any(|field| {
+            matches!(
+                field.field_type,
+                FieldType::Vector(_) | FieldType::StructArray(_) | FieldType::StringVector
+            )
+        })
+}
+
+/// A constructor and a one-call read take the same position and end.
+fn read_parameters(at: TableAt) -> (Vec<(&'static str, String)>, Vec<String>) {
+    let mut parameters = vec![
+        ("reader", "TableReader".to_owned()),
+        ("position", "number".to_owned()),
+    ];
+    let mut tags = vec![
+        "@param {TableReader} reader".to_owned(),
+        "@param {number} position".to_owned(),
+    ];
+    match at {
+        TableAt::Bounded => {
+            parameters.push(("end", "number".to_owned()));
+            tags.push("@param {number} end The end of the bytes the table may read".to_owned());
+        }
+        TableAt::Shared => {
+            parameters.push(("end?", "number".to_owned()));
+            tags.push(
+                "@param {number} [end] The end of a bounded read. Omit to read in place."
+                    .to_owned(),
+            );
+        }
+        TableAt::Position | TableAt::Root => {}
+    }
+    (parameters, tags)
+}
+
+/// A bounded table shares its parent's reader, but the schema determines
+/// the width of its own slots, including in a table nested in another item.
+const fn bounded_field_reader(offset_type: OffsetType) -> &'static str {
+    match offset_type {
+        OffsetType::Uint8 => "fieldOffset8",
+        OffsetType::Uint16 => "fieldOffset16",
+        OffsetType::Uint32 => "fieldOffset32",
+    }
+}
+
+/// The count and ends use the vector's offset type, independently of
+/// the fields in each item. Only a shared item can need a run-time choice.
+const fn bounded_item_reader(offset_type: Option<OffsetType>) -> &'static str {
+    match offset_type {
+        Some(OffsetType::Uint8) => "getVectorItemBounds8",
+        Some(OffsetType::Uint16) => "getVectorItemBounds16",
+        Some(OffsetType::Uint32) => "getVectorItemBounds32",
+        None => "getVectorItemBounds",
     }
 }
 

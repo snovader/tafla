@@ -1,5 +1,10 @@
 import { readFloat32, SIZEOF_32, TableReader } from 'tafla';
-import { ItemList, Triples } from './generated/tafla/workloads.ts';
+import {
+    ItemList,
+    NarrowItemList,
+    Triples,
+    type ItemFields
+} from './generated/tafla/workloads.ts';
 import type { ItemInput, ListInput } from './workloads.ts';
 
 /**
@@ -15,23 +20,35 @@ export interface ItemAccess {
     everyTable(bytes: Uint8Array): number;
     lastStruct(bytes: Uint8Array): number;
     everyStruct(bytes: Uint8Array): number;
+    /**
+     * The same reads of the vector whose tables have narrow offsets, which
+     * only tafla-gen's getters read
+     */
+    lastNarrowTable?: (bytes: Uint8Array) => number;
+    everyNarrowTable?: (bytes: Uint8Array) => number;
 }
 
-/** The bytes of the list as a vector of nested tables and as an array of structs */
+/**
+ * The bytes of the list as a vector of nested tables, as the same vector
+ * with narrow offsets, and as an array of structs
+ */
 export interface ItemBytes {
     tables: Uint8Array;
+    narrowTables: Uint8Array;
     structs: Uint8Array;
 }
 
 export function writeItems({ items }: ListInput): ItemBytes {
-    const tables = ItemList.serialize({
-        items: items.map(({ value, first, second }) => ({
-            value,
-            pair: { first, second }
-        }))
-    });
+    const fields = items.map(({ value, first, second }): ItemFields => ({
+        value,
+        pair: { first, second }
+    }));
 
-    return { tables, structs: Triples.serialize({ items }) };
+    return {
+        tables: ItemList.serialize({ items: fields }),
+        narrowTables: NarrowItemList.serialize({ items: fields }),
+        structs: Triples.serialize({ items })
+    };
 }
 
 /** The sum of an item's three float32s, in the order that every access adds them */
@@ -125,6 +142,25 @@ export const getterAccess: ItemAccess = {
     },
     everyTable(bytes) {
         const items = new ItemList(bytes).items();
+
+        let sum = 0;
+        for (let i = 0; i < items.length(); i++) {
+            const item = items.get(i);
+            const pair = item.pair();
+            sum += item.value() + pair.first() + pair.second();
+        }
+
+        return sum;
+    },
+    lastNarrowTable(bytes) {
+        const items = new NarrowItemList(bytes).items();
+        const item = items.get(items.length() - 1);
+        const pair = item.pair();
+
+        return item.value() + pair.first() + pair.second();
+    },
+    everyNarrowTable(bytes) {
+        const items = new NarrowItemList(bytes).items();
 
         let sum = 0;
         for (let i = 0; i < items.length(); i++) {

@@ -84,6 +84,15 @@ fn rebuilds_every_valid_table_byte_for_byte(directory: &str) {
     }
 }
 
+/// Writes every valid table with a `TableSizer` and its `TableWriter`,
+/// which start each headerless table nested from a builder in place, with
+/// its own offset type, and copy the others whole
+fn writes_every_valid_table_byte_for_byte(directory: &str) {
+    for case in valid_cases(directory, &suite(directory)) {
+        assert_eq!(case.table.write(), Ok(case.bytes), "{}", case.name);
+    }
+}
+
 /// Reads the root fields before each invalid case's `field`, which must hold
 /// their described values, and then `field`, which must fail with a decode
 /// error, and with its `error` when the case describes one
@@ -128,6 +137,12 @@ fn test_rebuilds_every_valid_table_byte_for_byte() {
     rebuilds_every_valid_table_byte_for_byte(CONFORMANCE);
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "reads files, which Miri isolates")]
+fn test_writes_every_valid_table_byte_for_byte() {
+    writes_every_valid_table_byte_for_byte(CONFORMANCE);
+}
+
 /// Reads every equivalent table, whose bytes differ from its valid case's,
 /// as the valid case's description, header included
 #[test]
@@ -166,6 +181,12 @@ fn test_reads_every_valid_table_of_presence() {
 #[cfg_attr(miri, ignore = "reads files, which Miri isolates")]
 fn test_rebuilds_every_valid_table_of_presence_byte_for_byte() {
     rebuilds_every_valid_table_byte_for_byte(PRESENCE);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "reads files, which Miri isolates")]
+fn test_writes_every_valid_table_of_presence_byte_for_byte() {
+    writes_every_valid_table_byte_for_byte(PRESENCE);
 }
 
 #[test]

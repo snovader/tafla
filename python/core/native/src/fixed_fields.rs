@@ -3,6 +3,7 @@ use std::sync::Arc;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
+use tafla::OffsetType;
 
 use crate::layout::{Layout, Shape};
 use crate::python::objects;
@@ -131,8 +132,9 @@ impl Plan {
 /// ``array`` type code of each array of numbers that follows them instead, up
 /// to the table's last field, which ``TableWriter.write_array_table()``
 /// writes with them. ``layout`` is a message's layout, whose header its
-/// offsets follow. A nested table's fields omit it, and are prepared for each
-/// offset type, since the root's sets theirs.
+/// offsets follow, or a nested table's headerless layout when it has its own
+/// offset type. Without it, the table is prepared for each offset type and
+/// uses its parent's.
 ///
 /// Like ``TableWriter``, it's the target of generated code, which describes
 /// a table's fields as the schema declares them, so it checks only that it
@@ -167,8 +169,18 @@ impl FixedFields {
         &self.description
     }
 
-    /// A message's layout, or `TypeError` for a nested table's fields,
-    /// which have none
+    /// The offset type of a vector item. The count and ends use the parent's.
+    pub fn item_offset_type(&self, parent: OffsetType) -> PyResult<OffsetType> {
+        match self.shape {
+            None => Ok(parent),
+            Some(shape) if shape.header_size() == 0 => Ok(shape.offset_type),
+            Some(_) => Err(PyTypeError::new_err(
+                "Fixed vector items must have a headerless layout",
+            )),
+        }
+    }
+
+    /// The declared layout, or `TypeError` for fields without one
     pub fn shape(&self) -> PyResult<Shape> {
         self.shape
             .ok_or_else(|| PyTypeError::new_err("A nested table's fields have no layout"))

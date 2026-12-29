@@ -57,6 +57,89 @@ fn imports_the_runtime_that_the_options_name() {
     }
 }
 
+/// Items of `uint8` offsets in a table of `uint16` offsets, which hold a
+/// string, so that they're sized, written and read through the runtime
+const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items: [Item]; first: Item; }\n\
+    table Item (offset_type: uint8) { name: string; }\n";
+
+/// TypeScript and JavaScript import what only tables of another offset type
+/// than their parent's call from the runtime's entry for generated code,
+/// and another runtime's from its one module, among its other functions
+#[test]
+fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
+    let entry = "import {\n    endTableWithOffsetType,\n    getTableReader,\n    \
+        getVectorItemReader\n} from 'tafla/generated';\n";
+
+    for target in ["typescript", "javascript"] {
+        let [file] = &generate(
+            "list.tafla",
+            NESTED_OFFSET_TYPES,
+            target,
+            &Options::default(),
+        )[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(file.contents.contains(entry), "{target}: {}", file.contents);
+        assert!(
+            file.contents.contains("startTable(1, 'uint8');\n")
+                && file
+                    .contents
+                    .contains("endTableWithOffsetType(writer, parent);\n"),
+            "{target}: {}",
+            file.contents
+        );
+
+        let options = Options {
+            runtime: Some("./tafla.js".to_owned()),
+            package: None,
+        };
+        let [file] = &generate("list.tafla", NESTED_OFFSET_TYPES, target, &options)[..] else {
+            panic!("{target} generates one module");
+        };
+        let names = ["    endTableWithOffsetType,\n", "    getTableReader,\n"];
+        let positions = names.map(|name| file.contents.find(name));
+        assert!(
+            !file.contents.contains("tafla/generated")
+                && positions[0].is_some()
+                && positions[0] < positions[1],
+            "{target}: {}",
+            file.contents
+        );
+
+        // A schema that declares no offset type calls none of them
+        let [file] = &generate("point.tafla", SCHEMA, target, &Options::default())[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(
+            !file.contents.contains("tafla/generated") && !file.contents.contains("OffsetType"),
+            "{target}: {}",
+            file.contents
+        );
+    }
+}
+
+/// A vector's view chooses how it reads an item as it runs only where the
+/// item's table is also held by a table of its own offset type
+#[test]
+fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
+    let choice = "if (this._reader.offsetSize() === 1) {";
+    let shared =
+        format!("{NESTED_OFFSET_TYPES}message Brief (offset_type: uint8) {{ items: [Item]; }}\n");
+
+    for target in ["typescript", "javascript"] {
+        for (schema, chooses) in [(NESTED_OFFSET_TYPES, false), (shared.as_str(), true)] {
+            for file in generate("list.tafla", schema, target, &Options::default()) {
+                assert_eq!(
+                    file.contents.contains(choice),
+                    chooses,
+                    "{target}: {}",
+                    file.contents
+                );
+            }
+        }
+    }
+}
+
 /// A bundler may drop a layout marked as removable, with its class, so the
 /// generated code marks only tafla's, which has no side effects
 #[test]

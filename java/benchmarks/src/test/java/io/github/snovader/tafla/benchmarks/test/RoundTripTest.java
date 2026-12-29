@@ -1,6 +1,8 @@
 package io.github.snovader.tafla.benchmarks.test;
 
+import io.github.snovader.tafla.OffsetType;
 import io.github.snovader.tafla.TableBuilder;
+import io.github.snovader.tafla.TableLayout;
 import io.github.snovader.tafla.benchmarks.*;
 import io.github.snovader.tafla.benchmarks.codecs.*;
 import net.jqwik.api.*;
@@ -200,6 +202,54 @@ public class RoundTripTest {
         assertEquals(every, access.everyTable(tables));
         assertEquals(last, access.lastStruct(structs));
         assertEquals(every, access.everyStruct(structs));
+    }
+
+    @Example
+    void should_read_back_the_vector_of_nested_tables_with_narrow_offsets() {
+        var workload = new NarrowListWorkload();
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+
+        assertReadBack(workload, input);
+    }
+
+    @Example
+    void should_sum_the_last_item_and_every_item_of_the_narrow_vector_in_order() {
+        var workload = new NarrowListWorkload();
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var bytes = workload.serialize(input);
+
+        double every = 0;
+        for (var item : input.items()) {
+            every += ItemAccesses.sum(item);
+        }
+
+        assertEquals(ItemAccesses.sum(input.items().getLast()), workload.sumLastItem(bytes));
+        assertEquals(every, workload.sumEveryItem(bytes));
+    }
+
+    @Example
+    void should_write_the_narrow_vector_as_builders_of_its_offset_types_write_it() {
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var narrow = TableLayout.builder().offsetType(OffsetType.UINT8).build();
+
+        var items = new ArrayList<TableBuilder>();
+        for (var item : input.items()) {
+            var pair = new TableBuilder(2, narrow);
+            pair.setFloat32(item.first());
+            pair.setFloat32(item.second());
+
+            var table = new TableBuilder(2, narrow);
+            table.setFloat32(item.value());
+            table.setTable(pair);
+            items.add(table);
+        }
+        var list = new TableBuilder(1, TableLayout.builder().offsetType(OffsetType.UINT16).build());
+        list.setVector(items);
+
+        var generated = new NarrowListWorkload().serialize(input);
+        assertArrayEquals(list.bytes(), generated);
+        // Narrower than the same items with the default offsets
+        assertTrue(generated.length < TaflaGenCodec.create().list().serialize(input).length);
     }
 
     @Example

@@ -13,9 +13,8 @@ pub struct Schema {
     /// In declaration order, apart from the definitions, none of which they
     /// depend on, so the generators declare them first
     pub enums: Vec<Enum>,
-    /// Whether a vector or an array of structs holds each definition, by its
-    /// index, found once rather than by a search of every field per definition
-    items: Vec<bool>,
+    /// How each table or struct is nested, by its index
+    nesting: Vec<Nesting>,
     /// The alignment of each message and table, by its index, and 1 for each
     /// struct, whose layout has its alignment
     table_alignments: Vec<u8>,
@@ -58,8 +57,9 @@ pub struct EnumValue {
 pub enum Kind {
     /// A table that's sent on its own: it's read from bytes, with its layout
     Message(Layout),
-    /// A table nested in a message or another table
-    Table,
+    /// A table nested in a message or another table. It has no header and
+    /// declares its own offset type, whichever parent holds it.
+    Table(OffsetType),
     /// Scalars at fixed offsets, without a header or padding, read and
     /// written on their own, as a field of a table or in an array
     Struct(StructLayout),
@@ -85,6 +85,16 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// A table has offsets of its own type, without header slots.
+    pub const fn nested(offset_type: OffsetType) -> Self {
+        Self {
+            sized: false,
+            version: None,
+            since: None,
+            offset_type,
+        }
+    }
+
     /// Whether a reader can use the default layout, with no header and
     /// 32-bit offsets
     pub fn is_default(&self) -> bool {
@@ -112,11 +122,7 @@ impl Layout {
     }
 }
 
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type
-pub const NESTED_OFFSET_SIZE: usize = OffsetType::Uint32.size();
-
-/// The offset type of a message, which its `offset_type` attribute names
+/// The offset type of a message or table, which its `offset_type` attribute names
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OffsetType {
     Uint8,
@@ -354,16 +360,60 @@ impl Scalar {
     }
 }
 
+/// A table can be an item of vectors with the same offset type, a
+/// different one, or both. Only in the last case does the generated view
+/// need to choose the bounds at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemBounds {
+    InPlace,
+    Bounded,
+    ByOffsetType,
+}
+
+#[derive(Clone, Default, Debug)]
+struct Nesting {
+    /// A struct held by an array needs a view of its items.
+    in_array: bool,
+    /// Counts both table fields and vectors.
+    different_offsets: bool,
+    /// The slot sizes of every vector holding this table. The three
+    /// widths, 1, 2 and 4, are distinct bits.
+    vector_widths: usize,
+}
+
+/// The one width in a set of slot sizes, if there is just one.
+fn single_offset_type(widths: usize) -> Option<OffsetType> {
+    match widths {
+        1 => Some(OffsetType::Uint8),
+        2 => Some(OffsetType::Uint16),
+        4 => Some(OffsetType::Uint32),
+        _ => None,
+    }
+}
+
 impl Schema {
     /// The schema of checked definitions, whose fields' indices are their
     /// positions in `definitions`. It finds what the generators ask of each
     /// definition once, so that generating code takes time in proportion to
     /// the schema.
     pub fn new(definitions: Vec<Definition>, enums: Vec<Enum>) -> Self {
-        let mut items = vec![false; definitions.len()];
-        for field in definitions.iter().flat_map(|definition| &definition.fields) {
-            if let FieldType::Vector(item) | FieldType::StructArray(item) = field.field_type {
-                items[item] = true;
+        let mut nesting = vec![Nesting::default(); definitions.len()];
+
+        for parent in &definitions {
+            for field in &parent.fields {
+                match field.field_type {
+                    FieldType::StructArray(index) => nesting[index].in_array = true,
+                    FieldType::Table(index) | FieldType::Vector(index) => {
+                        let different = parent.offset_type() != definitions[index].offset_type();
+                        let usage = &mut nesting[index];
+                        usage.different_offsets |= different;
+
+                        if matches!(field.field_type, FieldType::Vector(_)) {
+                            usage.vector_widths |= parent.offset_type().size();
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
 
@@ -381,8 +431,45 @@ impl Schema {
         Self {
             definitions,
             enums,
-            items,
+            nesting,
             table_alignments,
+        }
+    }
+
+    /// Whether a table has a parent whose offset type differs from its own
+    pub fn changes_offsets(&self, index: usize) -> bool {
+        self.nesting[index].different_offsets
+    }
+
+    /// The offset type for the count and ends, if every vector of this
+    /// table has the same one
+    pub(crate) fn vector_offset_type(&self, index: usize) -> Option<OffsetType> {
+        single_offset_type(self.nesting[index].vector_widths)
+    }
+
+    /// The slot width left after the reader has handled vectors of the
+    /// item's own offset type in place. Two other widths need a general
+    /// reader even though both bound each item by its end.
+    pub(crate) fn bounded_vector_offset_type(&self, index: usize) -> Option<OffsetType> {
+        let item = self.definition(index).offset_type().size();
+        single_offset_type(self.nesting[index].vector_widths & !item)
+    }
+
+    /// How far a reader of a vector's item may read
+    ///
+    /// # Panics
+    ///
+    /// If the table isn't an item of a vector.
+    pub fn item_bounds(&self, index: usize) -> ItemBounds {
+        let widths = self.nesting[index].vector_widths;
+        assert_ne!(widths, 0, "an item of a vector");
+        let item = self.definition(index).offset_type().size();
+        if widths == item {
+            ItemBounds::InPlace
+        } else if widths & item == 0 {
+            ItemBounds::Bounded
+        } else {
+            ItemBounds::ByOffsetType
         }
     }
 
@@ -397,7 +484,38 @@ impl Schema {
     /// Whether a vector or an array of structs holds the definition at
     /// `index`, so that the generators write a view of its items
     pub fn is_item(&self, index: usize) -> bool {
-        self.items[index]
+        let nested = &self.nesting[index];
+        nested.in_array || nested.vector_widths != 0
+    }
+
+    /// The definitions selected by `matches` and every definition that
+    /// contains one, directly or through nested tables or vectors. Traverse
+    /// each edge once, even for recursive vectors.
+    pub(crate) fn containing(&self, matches: impl Fn(usize, &Definition) -> bool) -> Vec<bool> {
+        let mut found = vec![false; self.definitions.len()];
+        let mut pending = Vec::new();
+        for (index, definition) in self.definitions.iter().enumerate() {
+            if matches(index, definition) {
+                pending.push(index);
+            }
+        }
+        if pending.is_empty() {
+            return found;
+        }
+
+        let mut parents = vec![Vec::new(); self.definitions.len()];
+        for (index, definition) in self.definitions.iter().enumerate() {
+            for table in definition.held_tables() {
+                parents[table].push(index);
+            }
+        }
+        while let Some(index) = pending.pop() {
+            if !found[index] {
+                found[index] = true;
+                pending.extend(&parents[index]);
+            }
+        }
+        found
     }
 
     /// The scalars of a struct in order, those of the structs in it in their
@@ -531,8 +649,8 @@ impl Definition {
             Kind::Message(layout) => Added::Revision {
                 end: layout.header_size() + (index + 1) * layout.offset_type.size(),
             },
-            Kind::Table => Added::Revision {
-                end: (index + 1) * NESTED_OFFSET_SIZE,
+            Kind::Table(offset_type) => Added::Revision {
+                end: (index + 1) * offset_type.size(),
             },
             Kind::Struct(_) => unreachable!("the checker gives a struct's fields no `since`"),
         }
@@ -541,8 +659,25 @@ impl Definition {
     pub const fn layout(&self) -> Option<Layout> {
         match self.kind {
             Kind::Message(layout) => Some(layout),
-            Kind::Table | Kind::Struct(_) => None,
+            Kind::Table(_) | Kind::Struct(_) => None,
         }
+    }
+
+    /// The offset type of a message or table
+    ///
+    /// # Panics
+    ///
+    /// If this is a struct.
+    pub const fn offset_type(&self) -> OffsetType {
+        match self.kind {
+            Kind::Message(layout) => layout.offset_type,
+            Kind::Table(offset_type) => offset_type,
+            Kind::Struct(_) => panic!("a struct has no offsets"),
+        }
+    }
+
+    pub const fn is_table(&self) -> bool {
+        matches!(self.kind, Kind::Table(_))
     }
 
     pub const fn is_struct(&self) -> bool {
@@ -557,7 +692,7 @@ impl Definition {
     pub fn struct_layout(&self) -> StructLayout {
         match self.kind {
             Kind::Struct(layout) => layout,
-            Kind::Message(_) | Kind::Table => unreachable!("only structs have a struct layout"),
+            Kind::Message(_) | Kind::Table(_) => unreachable!("only structs have a struct layout"),
         }
     }
 }
@@ -697,7 +832,7 @@ mod tests {
         );
         assert_eq!(definition.presence(3), Presence::default());
 
-        let definition = with_fourth(Kind::Table, field(false, None));
+        let definition = with_fourth(Kind::Table(OffsetType::Uint32), field(false, None));
         assert_eq!(definition.presence(0), Presence::default());
     }
 
@@ -710,7 +845,7 @@ mod tests {
         for kind in [
             message(false, None, OffsetType::Uint8),
             message(true, Some(2), OffsetType::Uint16),
-            Kind::Table,
+            Kind::Table(OffsetType::Uint32),
         ] {
             assert_eq!(
                 with_fourth(kind, field(true, None)).presence(3),
@@ -778,26 +913,68 @@ mod tests {
         }
     }
 
-    /// A nested table has no header, and `uint32` offsets from its start
+    /// A nested table's offsets start at its first byte, each of its own
+    /// offset type, whichever parent holds it.
     #[test]
     fn a_nested_table_finds_a_later_field_by_its_offsets_end() {
-        for optional in [false, true] {
-            let presence = with_fourth(Kind::Table, field(optional, Some(2))).presence(3);
-            assert_eq!(
-                presence,
-                Presence {
-                    added: Some(Added::Revision { end: 16 }),
-                    checks_offset: true,
-                },
-                "optional: {optional}"
-            );
+        for (offsets, end) in [
+            (OffsetType::Uint8, 4),
+            (OffsetType::Uint16, 8),
+            (OffsetType::Uint32, 16),
+        ] {
+            for optional in [false, true] {
+                let table = with_fourth(Kind::Table(offsets), field(optional, Some(2)));
+                assert_eq!(
+                    table.presence(3),
+                    Presence {
+                        added: Some(Added::Revision { end }),
+                        checks_offset: true,
+                    },
+                    "{offsets:?}, optional: {optional}"
+                );
+            }
         }
+    }
 
-        let second = Definition {
-            fields: vec![field(false, None), field(false, Some(2))],
-            ..with_fourth(Kind::Table, field(false, None))
-        };
-        assert_eq!(second.presence(1).added, Some(Added::Revision { end: 8 }));
+    #[test]
+    fn bounded_items_can_have_one_or_several_vector_offset_types() {
+        let schema = crate::parse(
+            "table Shared (offset_type: uint8) { id: uint32; }
+             table Single (offset_type: uint8) { id: uint32; }
+             message Narrow (offset_type: uint16) { left: [Shared]; right: [Single]; }
+             message Wide { items: [Shared]; first: Single; }
+             message Another (offset_type: uint16) { left: [Shared]; right: [Single]; }",
+        )
+        .unwrap();
+
+        // Both readers stop at each item's end. Only Single's vectors all
+        // use the same type for their ends. The field in Wide has no ends.
+        assert_eq!(schema.item_bounds(0), ItemBounds::Bounded);
+        assert_eq!(schema.item_bounds(1), ItemBounds::Bounded);
+        assert_eq!(schema.vector_offset_type(0), None);
+        assert_eq!(schema.vector_offset_type(1), Some(OffsetType::Uint16));
+    }
+
+    #[test]
+    fn vectors_read_in_place_do_not_determine_the_width_of_a_bounded_read() {
+        let schema = crate::parse(
+            "table Two { id: uint32; }
+             table Three { id: uint32; }
+             message Wide { left: [Two]; right: [Three]; }
+             message Narrow (offset_type: uint16) { left: [Two]; right: [Three]; }
+             message Tiny (offset_type: uint8) { right: [Three]; }",
+        )
+        .unwrap();
+
+        for index in 0..2 {
+            assert_eq!(schema.item_bounds(index), ItemBounds::ByOffsetType);
+            assert_eq!(schema.vector_offset_type(index), None);
+        }
+        assert_eq!(
+            schema.bounded_vector_offset_type(0),
+            Some(OffsetType::Uint16)
+        );
+        assert_eq!(schema.bounded_vector_offset_type(1), None);
     }
 
     #[test]
@@ -813,7 +990,9 @@ mod tests {
         // A revision is found from the offsets, without a version
         let unversioned = message(true, None, OffsetType::Uint16);
         assert!(!with_fourth(unversioned, field(false, Some(2))).holds_version());
-        assert!(!with_fourth(Kind::Table, field(false, Some(2))).holds_version());
+        assert!(
+            !with_fourth(Kind::Table(OffsetType::Uint32), field(false, Some(2))).holds_version()
+        );
     }
 
     #[test]
@@ -837,6 +1016,5 @@ mod tests {
             assert_eq!(layout.header_slots(), slots, "{layout:?}");
             assert_eq!(layout.header_size(), size, "{layout:?}");
         }
-        assert_eq!(NESTED_OFFSET_SIZE, 4);
     }
 }

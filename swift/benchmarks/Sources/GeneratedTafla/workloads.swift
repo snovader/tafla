@@ -581,6 +581,283 @@ public struct PairFields: Hashable, Sendable {
     }
 }
 
+/// The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+/// offsets
+@frozen
+public struct NarrowItemList: ~Escapable {
+    /// The layout that a `NarrowItemList` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(offsetType: .uint16) }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `NarrowItemList` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// A view of the items, which reads each `NarrowItem` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var items: NarrowItemVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return try NarrowItemVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `NarrowItemList`, to write
+public struct NarrowItemListFields: Hashable, Sendable {
+    public var items: [NarrowItemFields]
+
+    public init(items: [NarrowItemFields]) {
+        self.items = items
+    }
+
+    /// Writes a `NarrowItemList` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint16`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 1, layout: NarrowItemList.layout)
+        sizer.addVector(count: self.items.count, tableSize: 16)
+
+        return try sizer.bytes { writer in
+            let vector0 = writer.setVector(0, count: self.items.count)
+            for (index, item) in self.items.enumerated() {
+                item.write(to: writer.writeStruct(size: 16), at: 0)
+                writer.setItemEnd(vector0, item: index)
+            }
+        }
+    }
+}
+
+/// A float32 and a nested table of two float32s, with uint8 offsets
+@frozen
+public struct NarrowItem: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the table's bytes, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: TableLayout(offsetType: .uint8)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var value: Float {
+        get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var pair: NarrowPair {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.fieldOffset(1, inTableAt: _position)
+            return NarrowPair(bytes: _bytes, position: field)
+        }
+    }
+}
+
+/// The fields of a `NarrowItem`, to write
+public struct NarrowItemFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `NarrowItem` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var value: Float
+    public var pair: NarrowPairFields
+
+    public init(value: Float, pair: NarrowPairFields) {
+        self.value = value
+        self.pair = pair
+    }
+
+    /// Adds a `NarrowItem` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+        sizer.addFloat32()
+        sizer.addTable(alignment: NarrowPairFields.alignment)
+        self.pair.add(to: &sizer)
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `NarrowItem` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 2, offsetType: .uint8)
+        writer.setFloat32(0, self.value)
+        writer.setTable(1, alignment: NarrowPairFields.alignment)
+        self.pair.write(to: &writer)
+        writer.endTable(parent)
+    }
+
+    /// Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt8(2), at: offset)
+        bytes.store(UInt8(6), at: offset + 1)
+        bytes.store(self.value, at: offset + 2)
+        self.pair.write(to: bytes, at: offset + 6)
+    }
+}
+
+/// A vector of `NarrowItem`s, which reads each item when it's asked for
+@frozen
+public struct NarrowItemVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public subscript(index: Int) -> NarrowItem {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try NarrowItem(bytes: vector.item(at: index), position: 0)
+        }
+    }
+}
+
+@frozen
+public struct NarrowPair: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the table's bytes, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: TableLayout(offsetType: .uint8)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var first: Float {
+        get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var second: Float {
+        get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(1, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `NarrowPair`, to write
+public struct NarrowPairFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `NarrowPair` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var first: Float
+    public var second: Float
+
+    public init(first: Float, second: Float) {
+        self.first = first
+        self.second = second
+    }
+
+    /// Adds a `NarrowPair` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 2)
+        sizer.addFloat32()
+        sizer.addFloat32()
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `NarrowPair` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 2)
+        writer.setFloat32(0, self.first)
+        writer.setFloat32(1, self.second)
+        writer.endTable(parent)
+    }
+
+    /// Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian
+    @usableFromInline
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(UInt8(2), at: offset)
+        bytes.store(UInt8(6), at: offset + 1)
+        bytes.store(self.first, at: offset + 2)
+        bytes.store(self.second, at: offset + 6)
+    }
+}
+
 /// A table holding the items as an array of structs
 @frozen
 public struct Triples: ~Escapable {

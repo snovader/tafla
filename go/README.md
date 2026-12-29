@@ -84,7 +84,9 @@ and then the fields in the order they were set:
   4 GiB. The zero `TableLayout` has no header and `uint32` offsets, the
   default.
 - Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+  no header, and its offsets count from its own start. It can have an offset
+  type of its own, which limits its own length: its parent writes the
+  field's offset, or a vector's count and ends, in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -107,6 +109,10 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  An item of another offset type is bounded by its own end, as the bytes
+  that `Get()` returns are. `Vector.GetTable(i, offsetType)` and
+  `Vector.Tables(offsetType)` choose between the two by the item's offset
+  type. The count and the ends are of the parent's offset type.
 - A vector of strings is laid out as a vector is, with its strings' UTF-8 as
   its items, one after another without padding.
   `TableReader.GetStringVector()` returns a `StringVector`, whose `Get()`
@@ -267,7 +273,9 @@ the table once, and writes each array's elements with `PutElements()`, which
 copies them in bulk on a little-endian host, at any alignment. For a vector
 of fixed-size tables, `ReserveFixedVector()` returns the bytes of all the
 ends and all the tables, so the generated code can write them without
-updating the writer for each item. An array of structs is written into the
+updating the writer for each item. The generated code reserves a table
+that ends in arrays whole only where its offsets and its parent's are
+`uint32`, and writes one of another offset type field by field. An array of structs is written into the
 bytes that `ReserveStructArray()` returns: with `CopyStructs()`, as one copy
 of the structs' memory, on a little-endian host where the generator knows
 that they lie in memory as their bytes do, without padding, a bool or a
@@ -288,6 +296,14 @@ can be present and empty. The generated code writes an absent field with
 `SetAbsent()`, and adds nothing for it to the sizer, and its getter returns
 a scalar's default where the table doesn't hold it, and `Has<Field>()` tells
 whether it does, or false after the zero value of any other field.
+
+A nested table whose offset type isn't its parent's is started with
+`StartTableWithOffsetType()` rather than `StartTable()`, in the sizer and in
+the writer, and ended with the same `EndTable()`, which returns to the
+parent's offset type. Its length is limited by its own offset type, which
+the writer doesn't check: the sizer does when the table ends, and fails with
+`TooLong` for the first table too long, naming its last field, the length of
+all its fields and its own offset type.
 
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
@@ -355,9 +371,10 @@ go test -tags tafla_portable ./...
 `check-inlining.sh` fails unless the compiler can still inline the functions
 that it lists, the adders of `TableSizer`, the setters of `TableBuilder`
 and the getters of `TableReader` and `Uint32Offsets` that inline into their
-callers, and the functions that those and the loops over a vector's items
-inline, whose inlining the runtime's speed relies on, and prints each one's
-cost of the budget of 80.
+callers, the calls of `TableWriter` that start and end each nested table
+and vector item, and the functions that those and the loops over a vector's
+items inline, whose inlining the runtime's speed relies on, and prints each
+one's cost of the budget of 80.
 The tests in `tests/` are:
 
 - `conformance_test.go`: reads and rebuilds the conformance suite, and its

@@ -20,8 +20,8 @@ use crate::{
 /// [`TableBuilder::into_bytes()`] or [`TableBuilder::to_bytes()`] then
 /// writes every field through a `TableWriter`, into bytes of the table's
 /// exact length. Tables nested from their builders are written by the same
-/// writer, straight into this one, when they have its offset type and no
-/// header. A nested table, or each item of a vector of them, can also be
+/// writer, straight into this one, when they have no header. A nested
+/// table, or each item of a vector of them, can also be
 /// recorded in place, among this builder's own fields, with
 /// [`TableBuilder::set_table_with()`] and
 /// [`TableBuilder::set_vector_with()`], without a builder of its own.
@@ -159,7 +159,7 @@ impl<'a> TableBuilder<'a> {
 
     /// Starts a table of `fields` fields in `layout`, which its readers must
     /// use too, with the layout's version in its header when it has one.
-    /// Nested tables use [`TableLayout::DEFAULT`].
+    /// A nested table can have its own offset type.
     ///
     /// # Errors
     ///
@@ -450,16 +450,13 @@ impl<'a> TableBuilder<'a> {
     }
 
     /// Embeds a table, from its builder or its bytes, without a length prefix.
-    /// Readers find its fields with `TableReader::field_offset()` from the
-    /// field's position, which reads offsets of the parent's offset type, so
-    /// the table should have no header and the parent's offset type: that's
-    /// [`TableLayout::DEFAULT`] in a parent of `uint32` offsets.
+    /// Read a headerless table of the same offset type in place with
+    /// `TableReader::field_offset()`. For a different layout, give a new
+    /// reader the bytes from the field's position to the end of its parent.
     ///
-    /// A builder, borrowed or owned, must have all its fields set. Without a
-    /// header and with this table's offset type, it's written straight into
-    /// this table when this table is written, without bytes of its own.
-    /// Otherwise it's written into bytes of its own, in its own layout, and
-    /// copied.
+    /// A builder, borrowed or owned, must have all its fields set. A
+    /// headerless builder writes straight into its parent. A builder with
+    /// a header writes into bytes of its own, which are copied.
     ///
     /// The nested table's arrays are aligned from its own start, so it's
     /// padded to start at a multiple of an alignment, which they need to be
@@ -903,7 +900,7 @@ impl<'a> TableBuilder<'a> {
             values = rest;
 
             match value {
-                Recorded::Field(field) => field.write(writer, index, self.offset_type),
+                Recorded::Field(field) => field.write(writer, index),
                 Recorded::Table { fields, alignment } => {
                     writer.set_table(index, *alignment);
                     values = self.write_in_place(writer, values, *fields as usize);
@@ -937,13 +934,12 @@ impl<'a> TableBuilder<'a> {
         values
     }
 
-    /// Writes the table as a field or vector item of a table of
-    /// `offset_type` offsets. It's written in place when the writer's
-    /// `start_table()` writes it as it is, with that offset type and without
-    /// a header. Otherwise it's written into bytes of its own and copied.
-    fn write_nested(&self, writer: &mut TableWriter, offset_type: OffsetType) {
-        if self.offset_type == offset_type && !self.sized && !self.versioned {
-            let parent = writer.start_table(self.fields as usize);
+    /// Write a headerless table straight into its parent, even when it
+    /// has a different offset type. This builder has already checked its size.
+    fn write_nested(&self, writer: &mut TableWriter) {
+        if !self.sized && !self.versioned {
+            let parent =
+                writer.start_table_with_offset_type(self.fields as usize, self.offset_type);
             self.write_fields(writer);
             writer.end_table(parent);
         } else if let Ok(table) = self.to_bytes() {
@@ -1198,8 +1194,8 @@ impl<'a> InPlaceTable<'_, 'a> {
 /// A table to nest with [`TableBuilder::set_table()`] or in
 /// [`TableBuilder::set_vector()`]: a builder, borrowed or owned, or bytes.
 ///
-/// A builder with its parent's offset type and no header is written straight
-/// into its parent. Bytes, and other builders, are copied.
+/// A headerless builder writes straight into its parent. Bytes and
+/// builders with a header are copied.
 #[derive(Debug)]
 pub struct NestedTable<'a>(Nested<'a>);
 
@@ -1323,13 +1319,11 @@ impl<'a> NestedTable<'a> {
         )
     }
 
-    /// Writes the table as a field or vector item of a table of
-    /// `offset_type` offsets, after the field's offset or before the item's
-    /// end
-    fn write(&self, writer: &mut TableWriter, offset_type: OffsetType) {
+    /// Writes the table after its field's offset or before its item's end.
+    fn write(&self, writer: &mut TableWriter) {
         match &self.0 {
-            Nested::Builder(builder, _) => builder.write_nested(writer, offset_type),
-            Nested::OwnedBuilder(builder) => builder.write_nested(writer, offset_type),
+            Nested::Builder(builder, _) => builder.write_nested(writer),
+            Nested::OwnedBuilder(builder) => builder.write_nested(writer),
             Nested::Bytes(table, _) => writer.copy_table(table),
         }
     }
@@ -1539,8 +1533,7 @@ impl Field<'_> {
         }
     }
 
-    /// Writes the field as field `index` of the table that `writer` is
-    /// writing, of `offset_type` offsets
+    /// Writes the field as field `index` of the current table
     // Inlined into `TableBuilder::write_table()`, which makes the replay one
     // recursive function. Called out of line for each field, saving and
     // restoring 12 registers, it wrote a document of 100 rows in 92 ns
@@ -1548,7 +1541,7 @@ impl Field<'_> {
     // rather than 1.95 µs.
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    fn write(&self, writer: &mut TableWriter, index: usize, offset_type: OffsetType) {
+    fn write(&self, writer: &mut TableWriter, index: usize) {
         match self {
             Self::Scalar(scalar) => scalar.write(writer, index),
             Self::Array(array) => array.write(writer, index),
@@ -1561,12 +1554,12 @@ impl Field<'_> {
             } => writer.set_struct_array(index, bytes, *size, *alignment),
             Self::Table(table) => {
                 writer.set_table(index, table.alignment());
-                table.write(writer, offset_type);
+                table.write(writer);
             }
             Self::Vector(items) => {
                 let vector = writer.set_vector(index, items.len());
                 for (item, table) in items.iter().enumerate() {
-                    table.write(writer, offset_type);
+                    table.write(writer);
                     writer.set_item_end(vector, item);
                 }
             }

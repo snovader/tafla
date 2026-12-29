@@ -91,6 +91,7 @@ func benchmarks() ([]benchmark, error) {
 		all = append(all, documentBenchmarks(document)...)
 	}
 	all = append(all, listBenchmarks(list)...)
+	all = append(all, narrowListBenchmarks(list)...)
 	all = append(all, structsBenchmarks(list)...)
 	all = append(all, sampleBenchmarks(sample)...)
 
@@ -226,6 +227,35 @@ func listBenchmarks(list workloads.List) []benchmark {
 	return []benchmark{serialize, deserialize}
 }
 
+// narrowListBenchmarks are the vector of nested tables in tables of narrow
+// offsets, which only tafla-gen's code writes
+func narrowListBenchmarks(list workloads.List) []benchmark {
+	name := fmt.Sprintf("vector of %d nested tables, narrow offsets", len(list.Items))
+	serialize := benchmark{name: name + ": serialize"}
+	deserialize := benchmark{name: name + ": deserialize"}
+
+	for _, codec := range codecs.All() {
+		codec, ok := codec.(codecs.NarrowListCodec)
+		if !ok {
+			continue
+		}
+		bytes, _ := codec.SerializeNarrowList(list)
+
+		serialize.variants = append(serialize.variants, harness.Variant{Name: codec.Name(), Loop: func(n int) {
+			for range n {
+				sinkBytes, sinkErr = codec.SerializeNarrowList(list)
+			}
+		}})
+		deserialize.variants = append(deserialize.variants, harness.Variant{Name: codec.Name(), Loop: func(n int) {
+			for range n {
+				sinkList, sinkErr = codec.DeserializeNarrowList(bytes)
+			}
+		}})
+	}
+
+	return []benchmark{serialize, deserialize}
+}
+
 func structsBenchmarks(list workloads.List) []benchmark {
 	name := fmt.Sprintf("array of %d structs", len(list.Items))
 	serialize := benchmark{name: name + ": serialize"}
@@ -317,7 +347,37 @@ func itemBenchmarks(list workloads.List) ([]benchmark, error) {
 		benchmarks = append(benchmarks, benchmark)
 	}
 
-	return benchmarks, nil
+	narrow, err := narrowItemBenchmarks(list)
+
+	return append(benchmarks, narrow...), err
+}
+
+// narrowItemBenchmarks are the groups that read the items of the vector of
+// nested tables in narrow offsets, in the ways that read them: tafla-gen's
+func narrowItemBenchmarks(list workloads.List) ([]benchmark, error) {
+	bytes, err := codecs.TaflaGen{}.SerializeNarrowList(list)
+	if err != nil {
+		return nil, err
+	}
+
+	name := fmt.Sprintf("vector of %d nested tables, narrow offsets", len(list.Items))
+	last := benchmark{name: name + ": read the last item"}
+	every := benchmark{name: name + ": sum every item"}
+
+	for _, way := range itemaccess.NarrowWays() {
+		last.variants = append(last.variants, harness.Variant{Name: way.Name(), Loop: func(n int) {
+			for range n {
+				sinkFloat, sinkErr = way.LastNarrowTable(bytes)
+			}
+		}})
+		every.variants = append(every.variants, harness.Variant{Name: way.Name(), Loop: func(n int) {
+			for range n {
+				sinkFloat, sinkErr = way.EveryNarrowTable(bytes)
+			}
+		}})
+	}
+
+	return []benchmark{last, every}, nil
 }
 
 // nestedWriteBenchmarks are the groups that time tafla's writes of nested
@@ -388,6 +448,11 @@ func check(record workloads.Record, list workloads.List, sample workloads.Sample
 		}
 		if codec, ok := codec.(codecs.ListCodec); ok {
 			if err := roundTrip(codec, "the vector", list, codec.SerializeList, codec.DeserializeList, workloads.List.Same); err != nil {
+				return err
+			}
+		}
+		if codec, ok := codec.(codecs.NarrowListCodec); ok {
+			if err := roundTrip(codec, "the vector in narrow offsets", list, codec.SerializeNarrowList, codec.DeserializeNarrowList, workloads.List.Same); err != nil {
 				return err
 			}
 		}

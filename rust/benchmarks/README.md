@@ -20,6 +20,14 @@ document's columns and the vector's items, and replace the suite of
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items in tables
+  of `uint8` offsets, in a table of `uint16` offsets, `NarrowItemList` of the
+  shared schema. Only tafla-gen's code writes and reads it, as in the other
+  languages' suites: it's serialized and deserialized, and its last item
+  and every item are read, as the four groups below read the vector of
+  nested tables; `narrow_items.rs` holds it. An item's offset type isn't
+  its vector's table's, so the generated views read each item within its
+  own bytes, to its end.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -51,8 +59,8 @@ the same items written as sized tables, whose headers hold their lengths.
 `Vector::get()` returns such an item as a table of its own, from its start
 to its end, rather than in place, and tafla reads it with `TableReader`'s
 getters by hand; `sized_items.rs` holds it. The workloads' schema has no such
-vector, and tafla-gen's views read only items in place, so tafla-gen and the
-other languages' suites don't time it.
+vector, and tafla-gen's nested tables have no headers, so tafla-gen and
+the other languages' suites don't time it.
 
 `cargo run -p tafla-benchmarks --bin encoding` prints each crate's encoded
 sizes and what it does with a truncated document, as the TypeScript comparison

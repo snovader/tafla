@@ -9,7 +9,12 @@ from dataclasses import dataclass, replace
 from struct import Struct
 
 from tafla import TableReader
-from tafla_benchmarks.generated.tafla.workloads import ItemList, Triple, Triples
+from tafla_benchmarks.generated.tafla.workloads import (
+    ItemList,
+    NarrowItemList,
+    Triple,
+    Triples,
+)
 from tafla_benchmarks.workloads import ItemInput, ListInput
 
 
@@ -42,6 +47,16 @@ def write_items(input: ListInput) -> ItemBytes:
     )
 
     return ItemBytes(tables, structs)
+
+
+def write_narrow_items(input: ListInput) -> Buffer:
+    """The list as a vector of nested tables with narrow offsets"""
+    return NarrowItemList.serialize(
+        items=[
+            {"value": item.value, "pair": {"first": item.first, "second": item.second}}
+            for item in input.items
+        ]
+    )
 
 
 def sum_item(item: ItemInput) -> float:
@@ -153,6 +168,23 @@ GETTERS = ItemAccess(
     _last_struct_of_getter,
     _every_struct_of_getter,
 )
+
+# The same getters of the vector whose tables have narrow offsets
+
+
+def last_narrow_table_of_getter(data: Buffer) -> float:
+    value, first, second = NarrowItemList(data).items().item_field_values(-1)
+
+    return value + first + second
+
+
+def every_narrow_table_of_getter(data: Buffer) -> float:
+    total = 0.0
+    for value, first, second in NarrowItemList(data).items().iter_field_values():
+        total += value + first + second
+
+    return total
+
 
 ACCESSES: tuple[ItemAccess, ...] = (
     TABLE_READER,

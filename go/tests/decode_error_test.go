@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -263,8 +264,12 @@ func checkReadError(t *rapid.T, err error) {
 		t.Fatalf("%v", err)
 	}
 
-	if errors.Is(err, tables.ErrMismatch) && bytes.Contains([]byte(err.Error()), []byte("Get finds")) {
-		t.Fatalf("%v", err)
+	// A vector's reads that disagree with each other, rather than with the
+	// description
+	for _, disagreement := range []string{"Get finds", "GetTable finds", "Tables finds", "Tables iterates"} {
+		if errors.Is(err, tables.ErrMismatch) && strings.Contains(err.Error(), disagreement) {
+			t.Fatalf("%v", err)
+		}
 	}
 }
 

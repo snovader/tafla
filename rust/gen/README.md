@@ -39,10 +39,11 @@ A schema declares messages, tables, structs and enums, in any order:
   it: `sized` puts the table's length in its header, `version: <n>` puts a
   version there, which readers check, and `offset_type: uint8`, `uint16` or
   `uint32`, the default, sets the offset type, the unsigned integer type of
-  its offsets and lengths, which limits the table to 255 bytes, 64 KiB or
-  4 GiB.
+  its offsets and lengths, which limits the table to 255, 65,535 or
+  4,294,967,295 bytes.
 - A **table** is nested in a message or another table, as a field of its type
-  or in a vector of them. It has no header, and the offset type `uint32`.
+  or in a vector of them. It has no header. Its `offset_type` defaults to
+  `uint32`, independently of the table or message that holds it.
 - A **struct** holds scalars and other structs at fixed offsets, without a
   header, offsets or padding. It's read and written on its own, such as the
   frames of a stream, and tables hold it in place, like a scalar, and in
@@ -225,6 +226,38 @@ enum        = doc* "enum" NAME ":" NAME "{" value* "}"
 value       = doc* NAME "=" "-"? INTEGER ";"
 ```
 
+### Choosing offsets
+
+```text
+message Batch (sized, offset_type: uint16) {
+    tag: uint8;
+    pages: [Page];
+    tail: uint8;
+}
+
+table Page (offset_type: uint8) {
+    values: [float64];
+    label: string? (since: 2);
+    children: [Page]? (since: 2);
+}
+```
+
+In this example from `schemas/layouts.tafla`, the batch has two-byte
+offsets, including its length, the number of pages and the ends of the
+pages. Every page has one-byte offsets, including the lengths of its array
+and string and the count and ends of its children. The same page nested
+in a message of another offset type has the same bytes. Each page must
+fit in 255 bytes, including all its children. The batch with all its pages
+must fit in 65,535 bytes. Leave room for fields added in later revisions.
+Changing an offset type requires readers and writers to agree on a new
+layout.
+
+Choose a struct array for fixed rows that don't need their own revisions,
+optional fields or variable-length values. A struct has neither field
+offsets nor an end per item. For rows that do need them, choosing the
+offset type of the row separately lets a large message hold many small
+tables. No reader has to discover their width from the bytes.
+
 ### Rules
 
 The checker rejects a schema that breaks a rule, since tafla couldn't write
@@ -275,7 +308,9 @@ or read its tables, or a target couldn't generate its code:
   beside the enum, `<Enum><Value>` in `PascalCase`, such as `PriorityHigh`
   for `high` of `Priority`, where a declaration, a function or constant of
   the generated Go, or a value of another enum takes it.
-- Only messages have attributes, each at most once.
+- Each attribute can occur at most once on a declaration or field.
+  A table takes only `offset_type`, with the same choices as a message.
+  Structs have no attributes.
 - A message's attributes are `sized`, `version: INTEGER`, `since: INTEGER`
   and `offset_type: NAME`, where the name is `uint8`, `uint16` or `uint32`.
   `since` is the first version that the reader reads, and needs a `version`
@@ -298,9 +333,6 @@ or read its tables, or a target couldn't generate its code:
   `uint16` and 4,294,967,295 for `uint32`.
 - Messages can't be nested; declare a table to nest it.
 - A table can't contain itself, except in a vector, which can be empty.
-- A message of the offset type `uint8` or `uint16` can't nest tables, since
-  readers read a nested table's offsets as of its message's offset type, and
-  tables have `uint32` offsets.
 - Structs hold scalars and structs only, and a struct can't contain itself,
   even within another struct.
 - A definition's fields fit in a Java constructor, which takes at most 254
@@ -376,7 +408,11 @@ such tables in one call. A nested table whose fields of fixed size, if any,
 are followed only by required numeric arrays is written in one call too,
 `TableWriter.write_array_table()`, from a `FixedFields` that also names the
 type of each array's elements. The runtime pads the arrays as it writes them,
-so their elements can be of any sizes in any order. Every table has `field_values()`, which reads its
+so their elements can be of any sizes in any order. A table whose offset type
+differs from a parent's is written between
+`TableWriter.start_table_with_offset_type()` and
+`end_table_with_offset_type()` instead, its fields one by one, under every
+parent. Every table has `field_values()`, which reads its
 fields' values into a tuple, `<Name>FieldValues`, each as its getter returns
 it, but a nested table's: its values, in place of it when they're all of
 fixed size, and in a tuple of their own otherwise. It reads the leading fields of fixed size in
@@ -424,7 +460,8 @@ followed only by required numeric arrays of non-increasing element size has
 constant padding, so its writer reserves it once too, for a length that it
 adds up from the arrays', and writes each array's elements with the runtime's
 `PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
-those are, and their padding, for Go, C# and Swift. In the default layout, 2
+those are, and their padding, for Go, C# and Swift, which reserve a table
+this way only if it and all its parents use 32-bit offsets. In the default layout, 2
 to 32 required strings can follow zero or more fixed fields. The writer counts
 their bytes together and writes their offsets, counts and bytes in a loop. The
 limit bounds the string headers on the stack to 512 bytes on 64-bit hosts.
@@ -506,17 +543,20 @@ item of a vector of them at once. For items of up to 128 bytes,
 writer asks the JIT to inline the item's `PutTo()` so it can see which
 stores fit. For a table with many such vectors, the serializers share one
 loop per item type to limit the size of the compiled methods. The generator
-counts one item and its four-byte end per eligible vector and shares the
-loops at 256 bytes in all. Larger items keep their per-item reservations.
+counts one item and its end in the parent's offset type per eligible
+vector and shares the loops at 256 bytes in all. Larger items keep their
+per-item reservations.
 Where a message isn't written whole, as `SerializeInto()` never writes one,
 its first fixed fields, when there are two or more, are written with a
 private `PutTo()` into the bytes that `TableWriter.ReservePrefix()` returns,
-at constant positions, which the JIT inlines to drop the bounds checks. A nested table whose fixed fields are
-followed only by required numeric arrays of non-increasing element size
-has constant padding, so its `WriteTo()` reserves it whole and calls
-`TableWriter.WriteArray()` for each array, at the position that the one
-before returned. A table with an optional field, an array of bools or an
-array of larger elements after smaller ones keeps the field-by-field writer.
+at constant positions, which the JIT inlines to drop the bounds checks.
+A nested table whose fixed fields are followed only by required numeric
+arrays of non-increasing element size has constant padding. If the table
+and all its parents use 32-bit offsets, its `WriteTo()` reserves it whole
+and calls `TableWriter.WriteArray()` for each array at the position that
+the previous one returned. A table with an optional field, an array of
+bools, increasing element alignment or a change of offset type keeps the
+field-by-field array writes.
 Java writes a vector of tables of only fixed fields in one call, the
 runtime's `TableWriter.setFixedVector()`, to which it passes the table's
 `writeItems()`. That loops over the items once, and writes each at the
@@ -528,6 +568,9 @@ compiles it for one type of item: a shared loop was slower than writing the
 items field by field once a program wrote vectors of several types.
 Items longer than 1,024 bytes are written field by field, since `HotSpot`
 never compiles a method as long as the `write()` of the widest tables.
+`writeItems()` writes uint32 ends and offsets, so a vector is written this
+way only if its parents, its items and the tables nested in them all have
+32-bit offsets. Other vectors are written field by field.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -557,12 +600,11 @@ a field that may be missing isn't read whole, as
 A table's getter of a vector or an array of structs returns a view of its
 items, which reads an item only when it's asked for, as [Views](#views)
 describes, and a caller that wants every item at once collects the view, as
-with `iter().collect()` in Rust or `to_vector()` in C++. Every target reads a
-vector's tables in place, within the message's bytes, as `SPEC.md` describes,
-so that it reads the same fields from the same bytes as the others, even
-where a corrupted item's offsets lead past its end. Each struct writes an
-array of them with `serializeArray()`, `serialize_array()` or
-`array_to_bytes()`.
+with `iter().collect()` in Rust or `to_vector()` in C++. Every target uses the
+[same bounds](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+for a vector's items, even where a corrupted item's offsets lead past its
+end. Each struct writes an array of them with `serializeArray()`,
+`serialize_array()` or `array_to_bytes()`.
 
 In TypeScript and JavaScript, use `Message.read(bytes)` to read every field
 once. Keep a reader for repeated access or to read only some fields. Each
@@ -572,8 +614,12 @@ static `read` returns the fields of its type from the given starting point.
   For one to eight required scalars and strings in the default layout it
   reads the offsets and values directly. Other messages with `fields()`
   delegate to `new Message(bytes).fields()`.
-- `Table.read(reader, position)` reads a nested table at its position in
-  a reader, without constructing a reader for the table.
+- `Table.read(reader, position)` reads a nested table without constructing a
+  reader for it. For fixed tables whose offsets can differ from their
+  parent's, `Table.read(reader, position, end)` checks the fields against
+  the end of the item. If the table is also read in place, the reader's
+  constructor and `read` accept both forms. Omit `end` only when the
+  table can read up to the end of the reader's bytes.
 - `Struct.read(bytes, offset)` reads a struct at a byte offset, zero by
   default, without constructing the struct.
 
@@ -673,11 +719,13 @@ A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code
 declares for each table that a vector holds and each struct that an array
 holds. The field's getter returns it. A view finds item `i` without reading the
-others: a vector's from the ends of that item and the one before it, with the
-runtime's `getVectorOffset()`, `getVectorItemOffset()` and the count that the
-view read in Java, TypeScript and JavaScript, `Vector::get_in_place()` in
-Rust or `Vector.GetInPlace()` in Go, and an array's at `i` times its struct's
-size. When it's made, it checks that the bytes hold the vector's count and an
+others. In an array the item starts at `i` times its struct's size. In a
+vector the count and the ends give the item's start and end. A table with
+its parent's offset type reads in place within its parent's bytes. With a
+different offset type, its reads, including those of any nested tables, stop
+at the item's end. The same view can serve both kinds of parent.
+
+When it's made, it checks that the bytes hold the vector's count and an
 end for each item, or the array's structs, so that its length is never more
 than the bytes can hold. It reads each item when it's asked for, which fails
 with the decode error if the item's bytes are corrupt. So a getter that
@@ -957,7 +1005,9 @@ works out, is reserved whole with the runtime's `writeArrayTable()`, for a
 length that its `write(to:)` adds up from the arrays', in a statement for
 each: Swift's type checker took some 6 s for one expression of 8 arrays. The
 fields before the arrays are stored at the offsets known from the schema too,
-and each array where the one before it ends. A nested table's `write(to:)` is
+and each array where the one before it ends. `writeArrayTable()` stores
+uint32 offsets and counts, so a table with another offset type, or one that
+differs from a parent's, goes through the writer. A nested table's `write(to:)` is
 forced inline into its parent's, with `@inline(always)` from Swift 6.3, which
 makes it `@inlinable` too, and `@inline(__always)` in Swift 6.2, so that the
 message's layout is a constant in the writes of the tables nested in it,
@@ -1502,6 +1552,12 @@ they share.
   | C#                                   | `Tafla`, a namespace            |
 
   Go imports it as `tafla`, whatever its path's last element.
+
+  TypeScript and JavaScript import `tafla`, and `tafla/generated` for the
+  functions of nested tables whose offset type differs from their
+  parent's. With `--runtime` they import every name from that one module,
+  so a vendored runtime is a copy of the package's `dist/runtime.js`,
+  which exports both entries' names.
 
   C++ includes `tafla/generated.hpp`, the runtime but `TableBuilder`, which
   the generated code doesn't call, so that a translation unit compiles

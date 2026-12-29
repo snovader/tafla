@@ -30,16 +30,19 @@ import {
     isArrayField,
     type ArrayField,
     type FieldDescription,
+    type NestedTable,
     type OffsetType,
     type TableDescription
 } from './conformance/description.ts';
 import { OFFSET_SIZES } from './conformance/format.ts';
 import {
     buildTable,
+    nestedAsBytes,
     nestedInPlace,
     readTable,
     structAlignment,
     writeTable,
+    writeTableForward,
     writeTableFromScratch,
     writeTableInto,
     writeTableReserving,
@@ -53,6 +56,16 @@ import { LONG_STRINGS, SHORTFALL_STRINGS } from './long-strings.ts';
 /** Tables whose nested tables a TableWriter writes in place */
 function inPlaceTables(offsetTypes?: OffsetType[]): fc.Arbitrary<TableDescription> {
     return tables({ offsetTypes }).map(nestedInPlace).filter(fitsItsLayout);
+}
+
+function changesOffsets({ layout, fields }: TableDescription): boolean {
+    const changes = (child: NestedTable): boolean =>
+        child.table.layout.offsetType !== layout.offsetType;
+    return fields.some(
+        field =>
+            (field.type === 'table' && changes(field)) ||
+            (field.type === 'vector' && field.items.some(changes))
+    );
 }
 
 /** The bytes that `write` returns, or the class of the error that it throws */
@@ -73,6 +86,17 @@ it.prop([inPlaceTables()])(
     'should count each table as long as TableBuilder does, and write the same bytes',
     table => {
         expect(writeTable(table)).toStrictEqual(buildTable(table).bytes());
+    }
+);
+
+it.prop([tables({ minFields: 1 }).filter(changesOffsets).map(nestedAsBytes).filter(fitsItsLayout)])(
+    'should match separately built children across changes of offset type',
+    table => {
+        const expected = buildTable(table).bytes();
+        const bytes = new Uint8Array(expected.length);
+
+        expect(writeTable(table)).toStrictEqual(expected);
+        expect(writeTableForward(table, bytes)).toStrictEqual(expected);
     }
 );
 
@@ -346,12 +370,14 @@ describe('counts and sizes', () => {
             expect(() => sizer.addStructArray(count, 2, 2)).toThrow(RangeError);
             expect(() => sizer.addVector(count)).toThrow(RangeError);
             expect(() => sizer.startTable(count)).toThrow(RangeError);
+            expect(() => sizer.startTable(count, 'uint8')).toThrow(RangeError);
             sizer.addUint16Array(1);
             sizer.addVector(0);
 
             const writer = sizer.writer();
             expect(() => writer.setVector(1, count)).toThrow(RangeError);
             expect(() => writer.startTable(count)).toThrow(RangeError);
+            expect(() => writer.startTable(count, 'uint8')).toThrow(RangeError);
             writer.setUint16Array(0, [7]);
             writer.setVector(1, 0);
 

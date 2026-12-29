@@ -9,7 +9,9 @@
 ///
 /// Each field's offset is written as the writer reaches the field. A nested
 /// table follows its parent's ``setTable(_:alignment:)``, between
-/// ``startTable(fields:)`` and ``endTable(_:)``; the items of a vector follow
+/// ``startTable(fields:)`` and ``endTable(_:)``, or
+/// ``startTable(fields:offsetType:)`` where it has an offset type of its own,
+/// as its sizer started it; the items of a vector follow
 /// its ``setVector(_:count:)`` the same way, each followed by
 /// ``setItemEnd(_:item:)``, which writes where it ends. An item of fixed
 /// size can also be written whole with ``writeStruct(size:)``, and a table that
@@ -50,8 +52,10 @@ public struct TableWriter: ~Copyable {
     /// The byte length of the root's header slots, which its offsets follow
     @usableFromInline
     let headerSize: Int
+    /// The offset type of the table being written: the root's layout's,
+    /// until ``startTable(fields:offsetType:)`` starts a table of its own
     @usableFromInline
-    let offsetType: OffsetType
+    var offsetType: OffsetType
     /// The first error of an array of structs given bytes that aren't whole
     /// structs
     @usableFromInline
@@ -114,6 +118,26 @@ public struct TableWriter: ~Copyable {
         return parent
     }
 
+    /// Starts the fields of a nested table or vector item with an offset
+    /// type of its own, `offsetType`, as ``startTable(fields:)`` starts one
+    /// with its parent's. Its offsets, and the counts and item ends of its
+    /// arrays, strings and vectors, are of that type, until the
+    /// ``endTable(_:)-(WriterOffsetTypeParent)`` that takes what this returns.
+    /// The offset of the table's field in its parent, or the end of the
+    /// vector item, stays of the parent's type.
+    ///
+    /// The sizer must have started the table with
+    /// `TableSizer.startTable(fields:offsetType:)` and the same offset type,
+    /// which checks that the table is no longer than the type addresses.
+    @inlinable
+    @inline(__always)
+    public mutating func startTable(fields: Int, offsetType: OffsetType) -> WriterOffsetTypeParent {
+        let parentOffsetType = self.offsetType
+        self.offsetType = offsetType
+
+        return WriterOffsetTypeParent(parent: startTable(fields: fields), offsetType: parentOffsetType)
+    }
+
     /// Ends the fields of the table that ``startTable(fields:)`` started.
     @inlinable
     @inline(__always)
@@ -121,6 +145,16 @@ public struct TableWriter: ~Copyable {
         table = parent.table
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent.table == 0 ? headerSize : parent.table
+    }
+
+    /// Ends the fields of the table that
+    /// ``startTable(fields:offsetType:)`` started, and goes back to its
+    /// parent's offset type.
+    @inlinable
+    @inline(__always)
+    public mutating func endTable(_ parent: WriterOffsetTypeParent) {
+        offsetType = parent.offsetType
+        endTable(parent.parent)
     }
 
     /// Writes `int8` field `index`.
@@ -381,6 +415,10 @@ public struct TableWriter: ~Copyable {
     /// table's length is checked once, rather than for each field, and the
     /// caller stores every array with
     /// ``ArrayTableWriter/storeArray(_:padding:offsetAt:)``, in order.
+    ///
+    /// The table's offsets and its arrays' counts are the `uint32`s that the
+    /// caller and `ArrayTableWriter` store, whatever the writer's offset
+    /// type, so it's for a table of `uint32` offsets.
     ///
     /// It's for generated code, which knows the padding from the schema: an
     /// array's elements end at a multiple of their size from the table's
@@ -668,6 +706,22 @@ public struct WriterParent: Sendable {
     @inlinable
     init(table: Int) {
         self.table = table
+    }
+}
+
+/// The table and the offset type that a nested table or vector item with an
+/// offset type of its own was started in, which `TableWriter.endTable(_:)`
+/// takes back.
+public struct WriterOffsetTypeParent: Sendable {
+    @usableFromInline
+    let parent: WriterParent
+    @usableFromInline
+    let offsetType: OffsetType
+
+    @inlinable
+    init(parent: WriterParent, offsetType: OffsetType) {
+        self.parent = parent
+        self.offsetType = offsetType
     }
 }
 

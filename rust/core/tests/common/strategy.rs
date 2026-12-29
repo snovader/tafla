@@ -33,6 +33,13 @@ pub fn tables(layouts: impl Strategy<Value = Layout> + 'static) -> BoxedStrategy
     tables_of(layouts.boxed(), DEPTH, false, &Values::new())
 }
 
+/// Tables of the layouts that `layouts` generates that hold few values, and
+/// tables nested in them that hold fewer, so that several fit in a table of
+/// `uint8` offsets
+pub fn small_tables(layouts: impl Strategy<Value = Layout> + 'static) -> BoxedStrategy<Table> {
+    tables_of(layouts.boxed(), DEPTH, true, &Values::new())
+}
+
 /// Tables of any layout with fields left out, at every depth, as a format
 /// that lets them be absent writes them: each field in turn is absent when
 /// the next of a cycle of choices says so. A vector holds every item, whose

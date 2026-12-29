@@ -22,7 +22,7 @@ public class AbsentFieldsTests
     );
 
     /// <summary>Tables with absent fields whose nested tables a writer writes in place</summary>
-    private static readonly Gen<Table> WrittenTables = TablesWithAbsentFields.Select(Write.NestedInPlace);
+    private static readonly Gen<Table> WrittenTables = TablesWithAbsentFields.Select(Write.NestedHeaderless);
 
     /// <summary>Tables whose first field is present, as a table with later revisions needs</summary>
     private static readonly Gen<Table> RevisedTables = TablesWithAbsentFields.Where(table => table.Fields[0] is not Absent);

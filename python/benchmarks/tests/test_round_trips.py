@@ -22,6 +22,7 @@ from tafla_benchmarks.codecs import (
     IMPLEMENTATION_VARIABLE,
     MSGPACK,
     MSGPACK_PURE,
+    NARROW_LIST,
     PROTOBUF,
     PROTOBUF_NAMES,
     TAFLA,
@@ -31,8 +32,22 @@ from tafla_benchmarks.codecs import (
     samples,
 )
 from tafla_benchmarks.codecs.tafla import DOCUMENT_FROM_BUILDERS, LIST_FROM_BUILDERS
-from tafla_benchmarks.item_access import ACCESSES, ItemBytes, sum_item, write_items
-from tafla_benchmarks.suite import NESTED_WRITERS, Call, groups, selected_groups
+from tafla_benchmarks.item_access import (
+    ACCESSES,
+    ItemBytes,
+    every_narrow_table_of_getter,
+    last_narrow_table_of_getter,
+    sum_item,
+    write_items,
+    write_narrow_items,
+)
+from tafla_benchmarks.suite import (
+    NARROW_VECTOR,
+    NESTED_WRITERS,
+    Call,
+    groups,
+    selected_groups,
+)
 from tafla_benchmarks.workloads import (
     DOCUMENT_ROWS,
     LIST_ITEMS,
@@ -91,6 +106,60 @@ class TestRoundTrips(unittest.TestCase):
         for codec in CODECS:
             with self.subTest(codec.name):
                 self.assert_reads_back(codec.list, vector)
+
+    def test_reads_back_the_vector_of_nested_tables_with_narrow_offsets(self) -> None:
+        vector = list_input(LIST_ITEMS)
+
+        self.assert_reads_back(NARROW_LIST, vector)
+        # A uint16 and 4 uint8s for each item's end and offsets, rather than
+        # 5 uint32s, and 2 uint16s rather than uint32s for the vector
+        default = bytes(TAFLA_GEN.list.serialize(vector))
+        narrow = bytes(NARROW_LIST.serialize(vector))
+        self.assertEqual(
+            len(default) - len(narrow), LIST_ITEMS * (5 * 4 - 2 - 4) + 2 * (4 - 2)
+        )
+        self.assertEqual(bytes(write_narrow_items(vector)), narrow)
+
+    def test_reads_the_items_of_the_vector_with_narrow_offsets(self) -> None:
+        input = list_input(LIST_ITEMS)
+        data = write_narrow_items(input)
+        every = 0.0
+        for item in input.items:
+            every += sum_item(item)
+
+        self.assertEqual(last_narrow_table_of_getter(data), sum_item(input.items[-1]))
+        self.assertEqual(every_narrow_table_of_getter(data), every)
+
+    def test_times_the_vector_with_narrow_offsets_with_generated_code_alone(
+        self,
+    ) -> None:
+        """Beside the groups of the vector of the default offsets, under the
+        TypeScript comparison's name, after the check of each variant"""
+        names = [group.name for group in groups()]
+        narrow = selected_groups(group=", narrow offsets")
+        vector = f"vector of {LIST_ITEMS} nested tables"
+
+        self.assertEqual(NARROW_VECTOR, f"{vector}, narrow offsets")
+        self.assertEqual(
+            [group.name for group in narrow],
+            [
+                f"{NARROW_VECTOR}: serialize",
+                f"{NARROW_VECTOR}: deserialize",
+                f"{NARROW_VECTOR}: read the last item",
+                f"{NARROW_VECTOR}: sum every item",
+            ],
+        )
+        self.assertEqual(
+            names.index(f"{NARROW_VECTOR}: serialize"),
+            names.index(f"{vector}: deserialize") + 1,
+        )
+        for group in narrow:
+            with self.subTest(group.name):
+                (variant,) = group.variants
+                call = variant.prepare()
+
+                self.assertEqual(variant.codec, TAFLA_GEN.name)
+                self.assertIsNotNone(call.operation(call.argument))
 
     def test_reads_back_the_array_of_structs(self) -> None:
         vector = list_input(LIST_ITEMS)

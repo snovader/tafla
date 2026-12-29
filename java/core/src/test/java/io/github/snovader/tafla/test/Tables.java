@@ -98,8 +98,9 @@ final class Tables {
 
     /**
      * {@return the bytes of the table, sized with {@link TableSizer} and written with
-     * {@link TableWriter}}. They write tables nested in it in place, so those must have no header
-     * and its offset type, as {@link #nestedInPlace} makes them.
+     * {@link TableWriter}}. They write the tables nested in it straight into it, each in its own
+     * offset type, so those must have no header, as {@link #nestedHeaderless} and
+     * {@link #nestedInPlace} make them.
      */
     static byte[] write(TableDescription table) {
         return write(size(table).writer(), table);
@@ -113,9 +114,7 @@ final class Tables {
     /** {@return a sizer of {@code fields} fields, the table's added and those after them not yet} */
     static TableSizer size(TableDescription table, int fields) {
         var sizer = new TableSizer(fields, table.writtenLayout());
-        for (var field : table.fields()) {
-            addField(sizer, field);
-        }
+        addFields(sizer, table.fields(), table.layout().offsetType());
 
         return sizer;
     }
@@ -130,18 +129,63 @@ final class Tables {
      * and each item end's item passed through {@code indices}, which can change them
      */
     static byte[] write(TableWriter writer, TableDescription table, IntUnaryOperator indices) {
-        writeFields(writer, table.fields(), indices);
+        writeFields(writer, table.fields(), table.layout().offsetType(), indices);
         return writer.bytes();
     }
 
     /** Writes the table's fields with the writer, each with its index, which may be followed by more */
     static void writeFields(TableWriter writer, TableDescription table) {
-        writeFields(writer, table.fields(), IntUnaryOperator.identity());
+        writeFields(writer, table.fields(), table.layout().offsetType(), IntUnaryOperator.identity());
     }
 
     /**
-     * {@return the description with every table nested in it made one that a {@link TableWriter}
-     * writes in place}: from its builder, without a header, and with the root's offset type
+     * {@return the description with every table nested in it made one that a {@link TableSizer}
+     * and a {@link TableWriter} write}: from its builder and without a header, with the offset type
+     * that it has, which may differ from that of the table that holds it
+     */
+    static TableDescription nestedHeaderless(TableDescription table) {
+        var fields = table.fields().stream().map(Tables::fieldHeaderless).toList();
+        return new TableDescription(table.layout(), table.version(), fields, table.missing());
+    }
+
+    private static FieldDescription fieldHeaderless(FieldDescription field) {
+        return switch (field) {
+            case TableField table -> new TableField(Source.BUILDER, tableHeaderless(table.table()), table.alignment());
+            case VectorField vector -> new VectorField(
+                vector.items().stream()
+                    .map(item -> new NestedTable(Source.BUILDER, tableHeaderless(item.table())))
+                    .toList()
+            );
+            default -> field;
+        };
+    }
+
+    private static TableDescription tableHeaderless(TableDescription nested) {
+        var layout = LayoutDescription.headerless(nested.layout().offsetType());
+        var fields = nested.fields().stream().map(Tables::fieldHeaderless).toList();
+
+        return new TableDescription(layout, OptionalLong.empty(), fields, nested.missing());
+    }
+
+    /**
+     * {@return whether a {@link TableSizer} and a {@link TableWriter} write the table as it's
+     * described}, with every table nested in it straight into it: none of them has a header
+     */
+    static boolean nestsHeaderless(TableDescription table) {
+        return table.fields().stream().allMatch(field -> switch (field) {
+            case TableField nested -> isHeaderless(nested.table());
+            case VectorField vector -> vector.items().stream().allMatch(item -> isHeaderless(item.table()));
+            default -> true;
+        });
+    }
+
+    private static boolean isHeaderless(TableDescription nested) {
+        return nested.layout().headerSize() == 0 && nestsHeaderless(nested);
+    }
+
+    /**
+     * {@return the description with every table nested in it made one that a {@link TableBuilder}
+     * records in place}: from its builder, without a header, and with the root's offset type
      */
     static TableDescription nestedInPlace(TableDescription table) {
         var fields = fieldsInPlace(table.fields(), table.layout().offsetType());
@@ -177,8 +221,11 @@ final class Tables {
         return new TableDescription(layout, OptionalLong.empty(), fields, nested.missing());
     }
 
-    /** Adds the field to the sizer with the method of its type, and then a nested table's fields */
-    private static void addField(TableSizer sizer, FieldDescription field) {
+    /**
+     * Adds the field of a table of {@code offsetType} to the sizer with the method of its type, and
+     * then a nested table's fields
+     */
+    private static void addField(TableSizer sizer, FieldDescription field, OffsetType offsetType) {
         switch (field) {
             // An absent field takes no bytes but its offset, which the table's count of fields adds
             case AbsentField ignored -> {}
@@ -195,34 +242,65 @@ final class Tables {
             );
             case TableField table -> {
                 sizer.addTable(alignmentOf(table));
-                addNested(sizer, table.table());
+                addNested(sizer, table.table(), offsetType);
             }
             case VectorField vector -> {
                 sizer.addVector(vector.items().size());
                 for (var item : vector.items()) {
-                    addNested(sizer, item.table());
+                    addNested(sizer, item.table(), offsetType);
                 }
             }
             case StringVectorField vector -> sizer.addStringVector(vector.values());
         }
     }
 
-    private static void addNested(TableSizer sizer, TableDescription table) {
-        var parent = sizer.startTable(table.fields().size());
-        for (var field : table.fields()) {
-            addField(sizer, field);
+    /**
+     * Adds a nested table's fields, in its own offset type when it isn't {@code parentType}, that
+     * of the table that holds it
+     */
+    private static void addNested(TableSizer sizer, TableDescription table, OffsetType parentType) {
+        var offsetType = table.layout().offsetType();
+        var fields = table.fields();
+
+        if (offsetType == parentType) {
+            var parent = sizer.startTable(fields.size());
+            addFields(sizer, fields, offsetType);
+            sizer.endTable(parent);
+        } else {
+            var parent = sizer.startTable(fields.size(), offsetType);
+            addFields(sizer, fields, offsetType);
+            sizer.endTableWithOffsetType(parent);
         }
-        sizer.endTable(parent);
     }
 
-    private static void writeFields(TableWriter writer, List<FieldDescription> fields, IntUnaryOperator indices) {
+    private static void addFields(TableSizer sizer, List<FieldDescription> fields, OffsetType offsetType) {
+        for (var field : fields) {
+            addField(sizer, field, offsetType);
+        }
+    }
+
+    private static void writeFields(
+        TableWriter writer,
+        List<FieldDescription> fields,
+        OffsetType offsetType,
+        IntUnaryOperator indices
+    ) {
         for (int index = 0; index < fields.size(); index++) {
-            writeField(writer, index, fields.get(index), indices);
+            writeField(writer, index, fields.get(index), offsetType, indices);
         }
     }
 
-    /** Writes field {@code index} with the setter of its type, and then a nested table's fields */
-    private static void writeField(TableWriter writer, int fieldIndex, FieldDescription field, IntUnaryOperator indices) {
+    /**
+     * Writes field {@code index} of a table of {@code offsetType} with the setter of its type, and
+     * then a nested table's fields
+     */
+    private static void writeField(
+        TableWriter writer,
+        int fieldIndex,
+        FieldDescription field,
+        OffsetType offsetType,
+        IntUnaryOperator indices
+    ) {
         var index = indices.applyAsInt(fieldIndex);
         switch (field) {
             case AbsentField ignored -> writer.setAbsent(index);
@@ -240,9 +318,9 @@ final class Tables {
             );
             case TableField table -> {
                 writer.setTable(index, alignmentOf(table));
-                writeNested(writer, table.table(), indices);
+                writeNested(writer, table.table(), offsetType, indices);
             }
-            case VectorField vector -> writeVector(writer, index, vector.items(), indices);
+            case VectorField vector -> writeVector(writer, index, vector.items(), offsetType, indices);
             case StringVectorField vector -> writer.setStringVector(index, vector.values());
         }
     }
@@ -251,19 +329,38 @@ final class Tables {
         TableWriter writer,
         int index,
         List<NestedTable> items,
+        OffsetType offsetType,
         IntUnaryOperator indices
     ) {
         var vector = writer.setVector(index, items.size());
         for (int item = 0; item < items.size(); item++) {
-            writeNested(writer, items.get(item).table(), indices);
+            writeNested(writer, items.get(item).table(), offsetType, indices);
             writer.setItemEnd(vector, indices.applyAsInt(item));
         }
     }
 
-    private static void writeNested(TableWriter writer, TableDescription table, IntUnaryOperator indices) {
-        var parent = writer.startTable(table.fields().size());
-        writeFields(writer, table.fields(), indices);
-        writer.endTable(parent);
+    /**
+     * Writes a nested table's fields, in its own offset type when it isn't {@code parentType}, that
+     * of the table that holds it
+     */
+    private static void writeNested(
+        TableWriter writer,
+        TableDescription table,
+        OffsetType parentType,
+        IntUnaryOperator indices
+    ) {
+        var offsetType = table.layout().offsetType();
+        var fields = table.fields();
+
+        if (offsetType == parentType) {
+            var parent = writer.startTable(fields.size());
+            writeFields(writer, fields, offsetType, indices);
+            writer.endTable(parent);
+        } else {
+            var parent = writer.startTable(fields.size(), offsetType);
+            writeFields(writer, fields, offsetType, indices);
+            writer.endTableWithOffsetType(parent);
+        }
     }
 
     /**

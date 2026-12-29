@@ -112,6 +112,10 @@ pub struct DocumentShape;
 /// The shape of [`List`], whose items are nested tables
 pub struct ListShape;
 
+/// The shape of [`List`], whose items are nested tables of `uint8` offsets
+/// in a table of `uint16` offsets
+pub struct NarrowListShape;
+
 /// The shape of [`List`], whose items are structs
 pub struct StructsShape;
 
@@ -138,6 +142,15 @@ impl Shape for DocumentShape {
 
 impl Shape for ListShape {
     const NAME: &'static str = "vector of nested tables";
+    type Value<'a> = List;
+
+    fn same(left: &List, right: &List) -> bool {
+        left == right
+    }
+}
+
+impl Shape for NarrowListShape {
+    const NAME: &'static str = "vector of nested tables, narrow offsets";
     type Value<'a> = List;
 
     fn same(left: &List, right: &List) -> bool {

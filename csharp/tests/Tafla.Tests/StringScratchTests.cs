@@ -31,7 +31,7 @@ public class StringScratchTests
     /// some absent
     /// </summary>
     private static readonly Gen<Table> Tables = Gen.Select(
-        Strategy.Tables.Select(Write.NestedInPlace),
+        Strategy.Tables.Select(Write.NestedHeaderless),
         Gen.Select(Gen.Int[0, 5], CodeUnits).Array[1, 8],
         WithStrings
     );

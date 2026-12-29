@@ -20,6 +20,9 @@ below from this directory.
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items and values
+  in a table of uint16 offsets, whose items and their nested tables have
+  uint8 offsets. Only tafla-gen's code writes and reads it.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -45,6 +48,13 @@ them:
   of the vector and of the array, whose subscripts read one item.
 - **tafla-gen A/A** reads with the generated getters again, an A/A pair that
   shows the harness's noise.
+
+Four groups after them time the **vector of 100 nested tables, narrow
+offsets**, which tafla-gen's code alone writes and reads: **serialize**,
+**deserialize**, **read the last item** and **sum every item**, as of the
+vector of nested tables. An item of another offset type than its vector's
+table is read within its own bytes, up to its end, rather than in place.
+`Sources/Codecs/NarrowListCodec.swift` holds them.
 
 Three groups after them, **nested writes**, time only tafla's writes of the
 tables nested in the workloads, with the documents' and the vector's values,
@@ -229,6 +239,8 @@ used fastest rounds from the previous alternating harness.
 - Before timing, every codec is checked to read back exactly what it wrote,
   with floats compared by their bits, and to sum column `a` to the same bits,
   and each way of reading tafla's items to sum them to the same bits.
+  tafla-gen must read back the vector with narrow offsets too, and sum its
+  items to the same bits.
   tafla's separate builders must write the complete bytes that it writes in
   place, which must read back as the workload's values.
   `swift test` runs the same checks, in `Tests/CodecsTests`, with the

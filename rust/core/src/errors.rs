@@ -124,11 +124,12 @@ pub enum BuildError {
     /// A field was set on a table that already holds its `fields` fields, or
     /// written to a `TableWriter` at an index past them
     TooManyFields { fields: usize },
-    /// The table's length at the field at `index` is `length` bytes, longer
-    /// than the layout's offsets address. `TableBuilder` names the field that
-    /// makes the table too long, with the length after it, and `TableSizer`,
-    /// which checks the length once, the root's last field, with the length
-    /// of all its fields.
+    /// The length of a table at its field at `index` is `length` bytes,
+    /// longer than its offset type, `offset_type`, addresses: the root's, or
+    /// a nested table's with an offset type of its own. `TableBuilder` names
+    /// the field that makes the table too long, with the length after it,
+    /// and `TableSizer`, which checks a table's length once, the table's
+    /// last field, with the length of all its fields.
     TooLong {
         index: usize,
         length: u64,

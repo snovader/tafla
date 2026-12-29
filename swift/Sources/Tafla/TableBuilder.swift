@@ -355,11 +355,10 @@ public struct TableBuilder: Sendable {
     }
 
     /// Embeds a table, from its builder or its bytes, without a length
-    /// prefix. Readers find its fields with
-    /// `TableReader.fieldOffset(_:inTableAt:)` from the field's position,
-    /// which reads offsets of the parent's offset type, so the table should
-    /// have no header and the parent's offset type: that's
-    /// ``TableLayout/default`` in a parent of `uint32` offsets.
+    /// prefix. A table without a header is read from the field's position
+    /// with `TableReader.fieldOffset(_:inTableAt:)`, by a reader of the
+    /// parent's bytes in the table's own offset type, which may differ from
+    /// the parent's: the table then ends where its parent does.
     ///
     /// A builder must have all its fields set, and is written straight into
     /// this table, in its own layout. The table's arrays are aligned from its

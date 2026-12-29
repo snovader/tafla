@@ -32,7 +32,7 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
  * The header and offset type of a table. A format creates its layout once
  * and passes it to both the `TableBuilder` that writes the table and the
  * `TableReader` that reads it, so that the two can't disagree. Nested tables
- * use {@link TableLayout.DEFAULT}.
+ * have their own offset type and usually no header.
  *
  * A layout with a version is the layout of that version of the format: its
  * writers write the version, and its readers read tables of any version,
@@ -235,8 +235,29 @@ function headerLengthError(fields: number, layout: TableLayout): BuildError {
  * works it out once, when it's created, and holds it, and the check of its
  * version uses it.
  */
-function maxLength(size: OffsetSize): number {
+export function maxLength(size: OffsetSize): number {
     return 0xffff_ffff >>> (32 - 8 * size);
+}
+
+/**
+ * The offset size of an offset type, for a nested table that starts with an
+ * offset type of its own rather than a layout
+ *
+ * @throws {RangeError} If `offsetType` isn't `'uint8'`, `'uint16'` or
+ * `'uint32'`.
+ */
+export function offsetSizeOf(offsetType: OffsetType): OffsetSize {
+    assertOffsetType(offsetType);
+    return OFFSET_SIZES[offsetType];
+}
+
+/** The offset type of an offset size, as errors name it */
+export function offsetTypeOf(size: OffsetSize): OffsetType {
+    return size === SIZEOF_8
+        ? 'uint8'
+        : size === SIZEOF_16
+          ? 'uint16'
+          : 'uint32';
 }
 
 /**

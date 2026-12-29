@@ -36,7 +36,10 @@ a file that can't be read or written is Node's rather than Rust's.
 
 The generated TypeScript and JavaScript import tafla's runtime from
 [`tafla`](https://www.npmjs.com/package/tafla), which the project that runs them
-depends on.
+depends on, and, for nested tables whose offset type differs from their
+parent's, from its entry `tafla/generated`. With the `runtime` option, they
+import both entries' names from that one module, such as a copy of the package's
+`dist/runtime.js`.
 
 ## API
 

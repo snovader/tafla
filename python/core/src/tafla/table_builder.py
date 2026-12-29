@@ -417,14 +417,17 @@ class TableBuilder:
         self, table: TableBuilder | Buffer, alignment: ElementSize | None = None
     ) -> None:
         """Embeds a table, from its builder or its bytes, without a length
-        prefix. Readers find its fields with ``TableReader.field_offset()`` from
-        the field's offset, so its layout must be ``TableLayout.DEFAULT``.
+        prefix. Readers read a table without a header and of this table's
+        offset type in place, with ``TableReader.field_offset()`` from the
+        field's offset. One of another layout is read by a ``TableReader`` of
+        its own, of the bytes from the field's position to its parent's end.
 
         A builder must have all its fields set. ``finalize()`` writes it
-        straight into this table, without bytes of its own. It can still be
-        finalized or nested elsewhere too, since a complete builder doesn't
-        change. A builder that was finalized already, or whose layout has a
-        header or another ``offset_type``, is finalized and copied instead.
+        straight into this table, without bytes of its own, with its own
+        offset type. It can still be finalized or nested elsewhere too, since
+        a complete builder doesn't change. A builder that was finalized
+        already, or whose layout has a header, is finalized and copied
+        instead.
 
         The nested table's arrays are aligned from its own start, so it's
         padded to start at a multiple of ``alignment``. For a builder, the
@@ -478,8 +481,8 @@ class TableBuilder:
         the end of each, which lets readers find any item without reading the
         others. Builders must have all their fields set, and are written
         straight into this table as ``set_table()`` writes them, except for
-        those finalized already and those whose layout has a header or another
-        ``offset_type``, which are finalized and copied. Items aren't padded.
+        those finalized already and those whose layout has a header, which
+        are finalized and copied. Items aren't padded.
         A builder that would make the tables nest too deep is written into
         its bytes here, as ``set_table()`` writes one, once every item is
         checked and the vector is known to fit.
@@ -933,10 +936,11 @@ class TableBuilder:
 
     def __write_table(self, writer: TableWriter, table: TableBuilder | Buffer) -> None:
         """Writes a builder straight into the writer, between ``start_table()``
-        and ``end_table()``, unless it was finalized already or its layout has
-        a header or another offset type, which a table nested in the writer's
-        doesn't. Those tables, and bytes, are copied, and a builder that
-        wasn't written is written first, by a writer of its own.
+        and ``end_table()``, or between the calls that take and restore an
+        offset type when its own is another than its parent's, unless it was
+        finalized already or its layout has a header, which a table nested in
+        the writer's doesn't. Those tables, and bytes, are copied, and a
+        builder that wasn't written is written first, by a writer of its own.
         """
         if not isinstance(table, TableBuilder):
             writer._copy_table(table)
@@ -948,12 +952,18 @@ class TableBuilder:
             parent = writer.start_table(table.__fields)
             table.__write_fields(writer, table.__records)
             writer.end_table(parent)
-        elif table.__written is None:
+        elif table.__written is not None:
+            writer._copy_table(table.bytes())
+        elif table.__layout.header_size():
             own = _checked_writer(table.__fields, table.__layout)
             table.__write_fields(own, table.__records)
             writer._copy_table(table.__finish(own))
         else:
-            writer._copy_table(table.bytes())
+            parent = writer.start_table_with_offset_type(
+                table.__fields, table.__layout.offset_type()
+            )
+            table.__write_fields(writer, table.__records)
+            writer.end_table_with_offset_type(parent)
 
 
 def _set_absent(writer: TableWriter, index: int, _value: None) -> None:

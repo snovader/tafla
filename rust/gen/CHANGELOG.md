@@ -19,6 +19,24 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- A nested table takes `offset_type: uint8`, `uint16` or `uint32`, with
+  `uint32` still the default. Messages and tables of any offset type can
+  nest it. The parent writes a vector's count and ends, and each table
+  must fit its own offset type. Generated code that changes offset types
+  needs the matching runtime changes in this release: each target starts
+  such a table with its runtime's call that takes the offset type, as
+  `API.md` lists, and reads a vector's item of another offset type within
+  the item's end. TypeScript and JavaScript keep reading fixed fields
+  and writing variable-size tables in place when the parent's offset
+  type matches, even if another parent uses a different type. A read
+  inside a bounded item keeps its end through every nested table.
+  The one-call writers of array tables and of vectors of fixed-size
+  tables stay as they were for tables whose own and whose parents'
+  offsets are `uint32`, or in Python, for tables of their parents'
+  offset type. Rust's whole-table writes take
+  every offset type. Generated C++ keeps `TableVector<T>` for items that
+  always have the vector's offset type, so regenerating an existing
+  schema still works with the earlier runtime.
 - TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
   scalars. The view reads the count once and individual elements without
   copying an unaligned array. A missing field has no view. These getters
@@ -321,9 +339,9 @@ first commits, for code built from its source before the release.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays
-  follow its fixed fields and the schema determines their padding. Each
-  array keeps its own count. Regenerated code uses the new `Tafla` runtime
-  helpers.
+  follow its fixed fields, the schema determines their padding and the
+  table and all its parents use 32-bit offsets. Each array keeps its
+  own count. Regenerated code uses the new `Tafla` runtime helpers.
 - The TypeScript and JavaScript that tafla-gen generates mark the call that
   freezes an enum's object as removable, with a `/* @__PURE__ */`
   annotation, so that a consumer's bundle leaves out the enums that it
@@ -344,6 +362,18 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- TypeScript and JavaScript import the runtime's functions for changes of
+  offset type only where needed, from `tafla/generated`, or with
+  `--runtime`, from that one module. The generated code
+  saves the parent's start and offset size without an object per child.
+  A vector of fixed tables with explicit bounds reads its fields in one pass.
+  Each table reads its offsets with the getter for its declared type.
+  When the vectors of a fixed table all use one offset type different
+  from the table's, indexed access reads the item's ends with the getter
+  for that vector type.
+  A variable-size vector item reuses its parent's reader when their offset
+  types match, even if another parent uses a different offset type.
+  Use the matching TypeScript runtime when regenerating these schemas.
 - Generated Java writes a vector of tables of up to 1,024 bytes whose fields'
   sizes the schema fixes in one call, with the runtime's
   `TableWriter.setFixedVector()`, rather than field by field: the table's
@@ -995,6 +1025,10 @@ first commits, for code built from its source before the release.
   that doesn't fit on a line of its own takes a block too. The vectors of
   `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
   `required_items`, check it.
+- A declaration named `Infinity` no longer hides the numeric infinity that
+  generated TypeScript and JavaScript return when a nested table's size
+  estimate exceeds its offset limit. The generated code now type-checks
+  and `room()` returns a number for these schemas.
 - tafla-gen keeps declarations from taking the names of the constants of the
   generated Java classes, `ALIGNMENT`, `LAYOUT`, `SIZE` and those of the
   `VarHandle`s, such as `INT32`. A constant hid a table or struct of its name

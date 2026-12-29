@@ -418,7 +418,7 @@ RC_GTEST_PROP(TableWriter, WritesAVectorOfFixedTablesAsItsTablesFieldByField, ()
 TableSizer sized(const Table& table) {
     auto sizer = sizer_of(table);
     for (const auto& field : table.fields) {
-        add_field(field, sizer);
+        add_field(field, sizer, table.layout.offset_type);
     }
     return sizer;
 }

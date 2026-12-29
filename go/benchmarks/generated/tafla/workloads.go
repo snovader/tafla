@@ -1024,6 +1024,418 @@ func (f *PairFields) put(bytes []byte) {
 	binary.LittleEndian.PutUint32(bytes[12:], math.Float32bits(f.Second))
 }
 
+// The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+// offsets
+type NarrowItemList struct {
+	bytes []byte
+}
+
+// NewNarrowItemList reads a [NarrowItemList] from bytes, which it keeps rather
+// than copying them.
+func NewNarrowItemList(bytes []byte) NarrowItemList {
+	return NarrowItemList{bytes: bytes}
+}
+
+// layout returns the layout of a [NarrowItemList], which its getters read it in
+func (NarrowItemList) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+}
+
+// Items views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t NarrowItemList) Items() (NarrowItemVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return NarrowItemVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return NarrowItemVector{vector: vector}, err
+}
+
+// Fields reads every field of a [NarrowItemList] at once, into the
+// [NarrowItemListFields] that it's written from, as its getters read them, and
+// its nested tables and the items of its vectors as their Fields() reads them.
+// Its strings, and its arrays and arrays of structs as their Slice() returns
+// them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
+// outside the bytes.
+func (t NarrowItemList) Fields() (NarrowItemListFields, error) {
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
+
+		table := t.bytes
+		if len(table) < 2 {
+			goto checked
+		}
+
+		position := int(binary.LittleEndian.Uint16(table))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value1 []NarrowItemFields
+		vector1, err := reader.GetVector(position)
+		if err != nil {
+			goto checked
+		}
+		items1 := table[position:]
+		value1 = make([]NarrowItemFields, vector1.Len())
+		start1 := 2 * (len(value1) + 1)
+		for index1 := range value1 {
+			end := int(binary.LittleEndian.Uint16(items1[2*index1+2:]))
+			if end < start1 || end > len(items1) {
+				goto checked
+			}
+			table1 := items1[start1:end:end]
+			start1 = end
+			item1 := &value1[index1]
+			if len(table1) < 2 {
+				goto checked
+			}
+
+			position = int(table1[0])
+			if position < 0 || position > len(table1)-4 {
+				goto checked
+			}
+			item1.Value = math.Float32frombits(binary.LittleEndian.Uint32(table1[position:]))
+
+			position = int(table1[1])
+			if position < 0 || position > len(table1)-2 {
+				goto checked
+			}
+			table2 := table1[position:]
+
+			position = int(table2[0])
+			if position < 0 || position > len(table2)-4 {
+				goto checked
+			}
+			item1.Pair.First = math.Float32frombits(binary.LittleEndian.Uint32(table2[position:]))
+
+			position = int(table2[1])
+			if position < 0 || position > len(table2)-4 {
+				goto checked
+			}
+			item1.Pair.Second = math.Float32frombits(binary.LittleEndian.Uint32(table2[position:]))
+		}
+
+		return NarrowItemListFields{
+			Items: value1,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [NarrowItemList] as its getters read
+// them, for the error of the first field that fails, where Fields' own reads
+// fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t *NarrowItemList) checkedFields() (NarrowItemListFields, error) {
+	var fields NarrowItemListFields
+	var err error
+
+	value0, err := t.Items()
+	if err != nil {
+		return NarrowItemListFields{}, err
+	}
+	fields.Items = make([]NarrowItemFields, 0, value0.Len())
+	for table, err := range value0.All() {
+		if err != nil {
+			return NarrowItemListFields{}, err
+		}
+		item, err := table.Fields()
+		if err != nil {
+			return NarrowItemListFields{}, err
+		}
+		fields.Items = append(fields.Items, item)
+	}
+
+	return fields, nil
+}
+
+// NarrowItemListFields are the fields of a [NarrowItemList], to write.
+type NarrowItemListFields struct {
+	Items []NarrowItemFields
+}
+
+// MarshalBinary writes a [NarrowItemList] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint16, addresses.
+func (f NarrowItemListFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [NarrowItemList] with every field to bytes, as
+// [NarrowItemListFields.MarshalBinary] writes it, and returns the extended
+// bytes, into their capacity when they have room. It fails as MarshalBinary
+// does.
+func (f NarrowItemListFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(1, NarrowItemList{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddVector(len(f.Items))
+	sizer.AddTableBytes(len(f.Items), 16)
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	ends0, tables0 := writer.ReserveFixedVector(0, len(f.Items), 16)
+	first0 := len(ends0) + 2
+	for item := range f.Items {
+		start := item * 16
+		end := start + 16
+		f.Items[item].put(tables0[start:end:end])
+		slot := item * 2
+		binary.LittleEndian.PutUint16(ends0[slot:slot+2:slot+2], uint16(first0+end))
+	}
+
+	return writer.Bytes()
+}
+
+// A float32 and a nested table of two float32s, with uint8 offsets
+type NarrowItem struct {
+	bytes    []byte
+	position int
+}
+
+// Value fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t NarrowItem) Value() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetFloat32(position)
+}
+
+// Pair fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t NarrowItem) Pair() (NarrowPair, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 1)
+	if err != nil {
+		return NarrowPair{}, err
+	}
+	return NarrowPair{bytes: t.bytes, position: position}, nil
+}
+
+// Fields reads every field of a [NarrowItem] at once, into the
+// [NarrowItemFields] that it's written from, as its getters read them, and its
+// nested tables and the items of its vectors as their Fields() reads them. Its
+// strings, and its arrays and arrays of structs as their Slice() returns them,
+// share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
+// the bytes.
+func (t NarrowItem) Fields() (NarrowItemFields, error) {
+	{
+		if t.position < 0 || t.position > len(t.bytes)-2 {
+			goto checked
+		}
+		table := t.bytes[t.position:]
+
+		position := int(table[0])
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := math.Float32frombits(binary.LittleEndian.Uint32(table[position:]))
+
+		position = int(table[1])
+		if position < 0 || position > len(table)-2 {
+			goto checked
+		}
+		table1 := table[position:]
+
+		position = int(table1[0])
+		if position < 0 || position > len(table1)-4 {
+			goto checked
+		}
+		value2 := math.Float32frombits(binary.LittleEndian.Uint32(table1[position:]))
+
+		position = int(table1[1])
+		if position < 0 || position > len(table1)-4 {
+			goto checked
+		}
+		value3 := math.Float32frombits(binary.LittleEndian.Uint32(table1[position:]))
+
+		return NarrowItemFields{
+			Value: value1,
+			Pair: NarrowPairFields{
+				First:  value2,
+				Second: value3,
+			},
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [NarrowItem] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t NarrowItem) checkedFields() (NarrowItemFields, error) {
+	var fields NarrowItemFields
+	var err error
+
+	if fields.Value, err = t.Value(); err != nil {
+		return NarrowItemFields{}, err
+	}
+
+	value1, err := t.Pair()
+	if err != nil {
+		return NarrowItemFields{}, err
+	}
+	if fields.Pair, err = value1.checkedFields(); err != nil {
+		return NarrowItemFields{}, err
+	}
+
+	return fields, nil
+}
+
+// NarrowItemFields are the fields of a [NarrowItem], to write.
+type NarrowItemFields struct {
+	Value float32
+	Pair  NarrowPairFields
+}
+
+// put writes a [NarrowItem] whole, its offsets and its fields, into the start
+// of bytes, which hold at least its 16 bytes, where its parent's writer
+// reserved them
+func (f *NarrowItemFields) put(bytes []byte) {
+	_ = bytes[15]
+	bytes[0] = 2
+	bytes[1] = 6
+	binary.LittleEndian.PutUint32(bytes[2:], math.Float32bits(f.Value))
+	f.Pair.put(bytes[6:])
+}
+
+// NarrowItemVector is a vector of [NarrowItem]s, which reads each item when
+// it's asked for.
+type NarrowItemVector struct {
+	vector tafla.Vector
+}
+
+// Len returns the number of items.
+func (v NarrowItemVector) Len() int {
+	return v.vector.Len()
+}
+
+// Get reads item index, without reading the others. It fails with a
+// [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
+// is out of range, as indexing a slice does.
+func (v NarrowItemVector) Get(index int) (NarrowItem, error) {
+	bytes, err := v.vector.Get(index)
+	return NarrowItem{bytes: bytes}, err
+}
+
+// All returns an iterator over the items, which reads each item's end once. An
+// item that fails doesn't keep the others from being read.
+func (v NarrowItemVector) All() iter.Seq2[NarrowItem, error] {
+	return func(yield func(NarrowItem, error) bool) {
+		v.vector.Items()(func(bytes []byte, err error) bool {
+			return yield(NarrowItem{bytes: bytes}, err)
+		})
+	}
+}
+
+type NarrowPair struct {
+	bytes    []byte
+	position int
+}
+
+// First fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t NarrowPair) First() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 0)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetFloat32(position)
+}
+
+// Second fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t NarrowPair) Second() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
+	position, err := reader.FieldOffset(t.position, 1)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetFloat32(position)
+}
+
+// Fields reads every field of a [NarrowPair] at once, into the
+// [NarrowPairFields] that it's written from, as its getters read them, and its
+// nested tables and the items of its vectors as their Fields() reads them. Its
+// strings, and its arrays and arrays of structs as their Slice() returns them,
+// share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
+// the bytes.
+func (t NarrowPair) Fields() (NarrowPairFields, error) {
+	{
+		if t.position < 0 || t.position > len(t.bytes)-2 {
+			goto checked
+		}
+		table := t.bytes[t.position:]
+
+		position := int(table[0])
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value1 := math.Float32frombits(binary.LittleEndian.Uint32(table[position:]))
+
+		position = int(table[1])
+		if position < 0 || position > len(table)-4 {
+			goto checked
+		}
+		value2 := math.Float32frombits(binary.LittleEndian.Uint32(table[position:]))
+
+		return NarrowPairFields{
+			First:  value1,
+			Second: value2,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [NarrowPair] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t NarrowPair) checkedFields() (NarrowPairFields, error) {
+	var fields NarrowPairFields
+	var err error
+
+	if fields.First, err = t.First(); err != nil {
+		return NarrowPairFields{}, err
+	}
+
+	if fields.Second, err = t.Second(); err != nil {
+		return NarrowPairFields{}, err
+	}
+
+	return fields, nil
+}
+
+// NarrowPairFields are the fields of a [NarrowPair], to write.
+type NarrowPairFields struct {
+	First  float32
+	Second float32
+}
+
+// put writes a [NarrowPair] whole, its offsets and its fields, into the start
+// of bytes, which hold at least its 10 bytes, where its parent's writer
+// reserved them
+func (f *NarrowPairFields) put(bytes []byte) {
+	_ = bytes[9]
+	bytes[0] = 2
+	bytes[1] = 6
+	binary.LittleEndian.PutUint32(bytes[2:], math.Float32bits(f.First))
+	binary.LittleEndian.PutUint32(bytes[6:], math.Float32bits(f.Second))
+}
+
 // A table holding the items as an array of structs
 type Triples struct {
 	bytes []byte

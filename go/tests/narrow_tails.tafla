@@ -1,0 +1,50 @@
+/// Tables of narrow offsets that end in arrays of numbers or hold arrays of
+/// structs. The generated code reserves a nested table whole only where its
+/// offsets and its parent's are uint32, as Inner's are in Wide, so it writes
+/// Totals and Entry with the writer's calls, in their own offset types, and
+/// Wide after starting it with its own.
+message Ledger (offset_type: uint16) {
+    name: string;
+    totals: Totals;
+    entries: [Entry];
+    corners: [Corner];
+    wide: Wide;
+}
+
+/// The offset type of the message that holds it, which isn't uint32
+table Totals (offset_type: uint16) {
+    count: uint8;
+    sums: [int64];
+    codes: [uint16];
+}
+
+/// Narrower than the message that holds it. Its last array, of single bytes,
+/// ends it unaligned.
+table Entry (offset_type: uint8) {
+    id: uint8;
+    amounts: [int32];
+    corners: [Corner];
+    marks: [uint8];
+}
+
+/// Wider than the message that holds it
+table Wide {
+    base: uint32;
+    samples: [float64];
+    keys: [uint32];
+    inner: Inner;
+    items: [Inner];
+}
+
+/// uint32 offsets in a table of uint32 offsets, itself in a narrower one
+table Inner {
+    level: uint8;
+    samples: [float64];
+    marks: [int16];
+}
+
+/// A struct that lies in memory as its bytes
+struct Corner {
+    x: float32;
+    y: float32;
+}

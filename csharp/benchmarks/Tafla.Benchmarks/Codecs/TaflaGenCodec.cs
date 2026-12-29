@@ -225,3 +225,49 @@ internal readonly struct TaflaGenCodec
             },
         };
 }
+
+/// <summary>
+/// The vector of nested tables in narrow offset types, <c>workloads.tafla</c>'s <c>NarrowItemList</c>:
+/// a table of uint16 offsets whose items and their pairs have uint8 offsets, with the items and
+/// values of <see cref="TaflaGenCodec.SerializeList"/>'s, written and read by the code that tafla-gen
+/// generates. The items have another offset type than their vector's table, so each is read within
+/// its end. No other codec has offset types, so the workload's rows time tafla-gen's code alone.
+/// </summary>
+internal readonly struct TaflaGenNarrowCodec : IListCodec
+{
+    public string Name => "tafla-gen";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeList(ItemList list)
+    {
+        var items = new Gen.NarrowItemFields[list.Items.Length];
+        for (var index = 0; index < items.Length; index++)
+        {
+            var item = list.Items[index];
+            items[index] = new Gen.NarrowItemFields
+            {
+                Value = item.Value,
+                Pair = new Gen.NarrowPairFields { First = item.First, Second = item.Second },
+            };
+        }
+
+        return new Gen.NarrowItemListFields { Items = items }.Serialize();
+    }
+
+    /// <summary>Reads every item through the vector's view, each within its end.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public ItemList DeserializeList(byte[] bytes)
+    {
+        var view = new Gen.NarrowItemList(bytes).Items;
+
+        var items = new Item[view.Count];
+        var index = 0;
+        foreach (var item in view)
+        {
+            var pair = item.Pair;
+            items[index++] = new Item(item.Value, pair.First, pair.Second);
+        }
+
+        return new ItemList(items);
+    }
+}

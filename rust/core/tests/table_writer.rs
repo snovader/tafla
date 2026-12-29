@@ -36,9 +36,12 @@ use tafla::{
 proptest! {
     #![proptest_config(common::config())]
 
+    /// The tables nested in it have any offset type, their parent's or
+    /// another, narrower or wider, two tables deep. Those without a header
+    /// are started in place with it, and the others are copied whole.
     #[test]
     fn test_sizes_any_table_as_table_builder_counts_it_and_writes_the_same_bytes(
-        table in in_place_tables(strategy::layout()),
+        table in strategy::table(),
     ) {
         let built = table.to_bytes();
         prop_assume!(built.is_ok());
@@ -52,7 +55,7 @@ proptest! {
     /// it names the root's last field.
     #[test]
     fn test_fails_as_table_builder_fails_for_any_table_too_long_for_its_offsets(
-        table in in_place_tables(strategy::layouts(select(SHORT_OFFSET_TYPES.to_vec()))),
+        table in strategy::tables(strategy::layouts(select(SHORT_OFFSET_TYPES.to_vec()))),
         length in 0..=300_usize,
     ) {
         let mut longer = table;
@@ -177,7 +180,7 @@ proptest! {
     /// does, since the bytes come from the fields written
     #[test]
     fn test_a_writer_of_other_fields_than_those_sized_fails_or_writes_them_as_table_builder_does(
-        table in in_place_tables(strategy::layout()),
+        table in strategy::table(),
         replacements in strategy::table(),
         at in any::<Index>(),
         with in any::<Index>(),
@@ -188,7 +191,6 @@ proptest! {
         let mut written = table.clone();
         let replacement = with.get(&replacements.fields).clone();
         written.fields[at.index(table.fields.len())] = replacement;
-        let written = written.nested_in_place();
 
         match table.write_as(&written) {
             Ok(bytes) => prop_assert_eq!(Ok(bytes), written.to_bytes()),
@@ -317,9 +319,10 @@ fn unpadded_field() -> impl Strategy<Value = Field> {
 /// Sizes and writes the table as [`Table::write()`] does, but for its nested
 /// tables and vector items, which it adds as their bytes and copies whole
 fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
+    let offset_type = table.layout.offset_type;
     let mut sizer = table.sizer()?;
     let mut nested = Vec::new();
-    for field in &table.fields {
+    for (index, field) in table.fields.iter().enumerate() {
         match field {
             Field::Table { nested: item, .. } => {
                 let bytes = item.table.write()?;
@@ -338,7 +341,7 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
                 }
                 nested.push(items);
             }
-            _ => field.add(&mut sizer),
+            _ => field.add(&mut sizer, index, offset_type)?,
         }
     }
 
@@ -350,7 +353,7 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
                 let items = nested.next().expect("the bytes of each nested table");
                 write_items_whole(&mut writer, index, field, items);
             }
-            _ => field.write(&mut writer, index),
+            _ => field.write(&mut writer, index, offset_type)?,
         }
     }
 
@@ -391,9 +394,7 @@ fn table_bytes(table: &Table, length: u64) -> Result<Vec<u8>, BuildError> {
 /// A sizer of the table with every field added
 fn sized(table: &Table) -> Result<TableSizer, BuildError> {
     let mut sizer = table.sizer()?;
-    for field in &table.fields {
-        field.add(&mut sizer);
-    }
+    table.add_fields(&mut sizer)?;
 
     Ok(sizer)
 }

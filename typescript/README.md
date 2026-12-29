@@ -113,24 +113,28 @@ hook hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs
 every test of the source, each file in a process of its own, as nothing bundles
 the package again when it changes.
 
-`yarn workspace tafla build` bundles the package into `dist/index.js` with
-rolldown, and compiles its declarations to `dist` with tsc. In one module, the
-package's functions and classes are local, and rolldown writes the value of each
-constant, such as `SIZEOF_64`, where it's used: V8 loads an imported binding
-from its module at every use, even in optimized code. The bundle keeps the
-`@__PURE__` annotations so a consumer's bundler can drop unused initializers.
-The declarations keep the JSDoc. `stripInternal` in `core/tsconfig.dist.json`
-leaves out members marked `@internal`, which only the package's modules call.
-`yarn package:check` checks that the bundle has no character outside Latin-1. V8
-keeps a module's source on its heap, at two bytes per character if one is
-outside Latin-1. `core/rolldown.config.ts` configures the bundle. Packing the
-package builds it first. The package holds only `dist`, so its `publishConfig`
-replaces `exports` and `imports` with copies without the condition, which Yarn
-writes into the packed manifest. Pack and publish it with Yarn, since npm
-doesn't apply them. `yarn package:check` builds it and imports the build to read
-back a table. It also checks that `TableBuilder`'s `writeField()` and
-`#writeFields()` take more bytecode than V8's limit for inlining, 460 bytes, so
-that V8 compiles each on its own, as `core/source/table-builder.ts` describes.
+`yarn workspace tafla build` bundles the package into `dist/runtime.js` with
+rolldown, writes its entries, `dist/index.js` for `tafla` and
+`dist/generated.js` for `tafla/generated`, as files that only re-export their
+names from that module, and compiles its declarations to `dist` with tsc. A
+bundle of each entry on its own would split the code that both reach into a
+module that they import. In one module, the package's functions and classes are
+local, and rolldown writes the value of each constant, such as `SIZEOF_64`,
+where it's used: V8 loads an imported binding from its module at every use, even
+in optimized code. The bundle keeps the `@__PURE__` annotations so a consumer's
+bundler can drop unused initializers. The declarations keep the JSDoc.
+`stripInternal` in `core/tsconfig.dist.json` leaves out members marked
+`@internal`, which only the package's modules call. `yarn package:check` checks
+that the bundle has no character outside Latin-1. V8 keeps a module's source on
+its heap, at two bytes per character if one is outside Latin-1.
+`core/rolldown.config.ts` configures the bundle. Packing the package builds it
+first. The package holds only `dist`, so its `publishConfig` replaces `exports`
+and `imports` with copies without the condition, which Yarn writes into the
+packed manifest. Pack and publish it with Yarn, since npm doesn't apply them.
+`yarn package:check` builds it and imports the build to read back a table. It
+also checks that `TableBuilder`'s `writeField()` and `#writeFields()` take more
+bytecode than V8's limit for inlining, 460 bytes, so that V8 compiles each on
+its own, as `core/source/table-builder.ts` describes.
 
 `yarn package:check` then bundles the TypeScript and JavaScript that tafla-gen
 generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
@@ -161,7 +165,10 @@ initializer that Rolldown keeps exceeds. The script also checks that
 `readUint32`'s bundle takes at most 4% of every export's and `TableReader`'s at
 most 50%. Keeping layout and string setup took the first to 10%. A static block
 of `TableWriter` that kept the writes in both bundles took them to 41% and 64%.
-It bundles every export again with the properties whose names start with `_`
+It bundles the reader, sizer and writer with and without the exports of
+`tafla/generated`, and checks that the classes alone leave those functions out,
+and that the functions write and read a nested table of another offset type. It
+bundles every export again with the properties whose names start with `_`
 renamed, as a consumer's minifier may rename them, and runs the same checks.
 Every read and write of those fields must use the same property access, as
 `writer._bytes`, so that it's renamed alike: a name in brackets, as

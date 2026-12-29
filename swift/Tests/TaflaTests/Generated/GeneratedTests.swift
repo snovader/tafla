@@ -34,7 +34,7 @@ struct GeneratedTests {
             case (.success(let written), .success(let built)):
                 #expect(written == built)
             case (.failure(let written), .failure(let built)):
-                #expect(written == built)
+                #expect(message.failsAlike(written, built), "\(written) rather than \(built)")
             default:
                 Issue.record("\(written) rather than \(built)")
             }

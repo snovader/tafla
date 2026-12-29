@@ -95,6 +95,27 @@ struct TaflaGen {
         return list;
     }
 
+    /// Writes the items as `NarrowItemList`'s, with the calls that write
+    /// `ItemList`'s
+    [[nodiscard]] Bytes serialize(NarrowListShape, const List& input) const {
+        const auto items = input.items | std::views::transform(narrow_item_fields_of);
+        return ::workloads::generic::NarrowItemListFields{.items = items}.serialize();
+    }
+
+    /// Reads the items as the vector of `ItemList` is read, each within its
+    /// own bytes, since its offset type isn't that of the table that holds it
+    [[nodiscard]] List deserialize(NarrowListShape, std::span<const std::uint8_t> bytes) const {
+        const auto items = ::workloads::NarrowItemList(bytes).items();
+
+        List list{std::vector<Item>(items.size())};
+        auto into = list.items.begin();
+        for (const auto item : items) {
+            const auto pair = item.pair();
+            *into++ = {item.value(), pair.first(), pair.second()};
+        }
+        return list;
+    }
+
     [[nodiscard]] Bytes serialize(StructsShape, const List& input) const {
         const auto items = input.items | std::views::transform(triple_of);
         return ::workloads::generic::TriplesFields{.items = items}.serialize();
@@ -159,6 +180,11 @@ struct TaflaGen {
 private:
     /// The generated fields of an item of the vector
     static constexpr auto item_fields_of = [](const Item& item) noexcept -> ::workloads::ItemFields {
+        return {.value = item.value, .pair = {.first = item.first, .second = item.second}};
+    };
+
+    /// The generated fields of an item of the vector with narrow offsets
+    static constexpr auto narrow_item_fields_of = [](const Item& item) noexcept -> ::workloads::NarrowItemFields {
         return {.value = item.value, .pair = {.first = item.first, .second = item.second}};
     };
 

@@ -8,7 +8,6 @@ from collections.abc import Buffer, Iterable
 from struct import pack
 
 from tests.tables import (
-    DEFAULT_LAYOUT,
     FORMATS,
     Description,
     OffsetType,
@@ -67,22 +66,26 @@ def struct_array(types: list[str], items: Iterable[list[Description]]) -> Descri
     }
 
 
-def table(fields: list[Description]) -> Description:
+def table(fields: list[Description], offset_type: OffsetType = "uint32") -> Description:
     """A table nested from its builder at its default alignment, as the
-    generated code nests it"""
+    generated code nests it, with the offset type that its schema declares"""
     return {
         "type": "table",
         "from": "builder",
-        "table": {"layout": DEFAULT_LAYOUT, "fields": fields},
+        "table": {"layout": layout(offset_type=offset_type), "fields": fields},
     }
 
 
-def vector(items: Iterable[list[Description]]) -> Description:
-    """A vector of tables from their builders, as the generated code writes it"""
+def vector(
+    items: Iterable[list[Description]], offset_type: OffsetType = "uint32"
+) -> Description:
+    """A vector of tables from their builders, as the generated code writes
+    it, with the offset type that the items' schema declares"""
+    item_layout = layout(offset_type=offset_type)
     return {
         "type": "vector",
         "items": [
-            {"from": "builder", "table": {"layout": DEFAULT_LAYOUT, "fields": fields}}
+            {"from": "builder", "table": {"layout": item_layout, "fields": fields}}
             for fields in items
         ],
     }

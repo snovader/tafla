@@ -15,6 +15,44 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables with an offset type of their own, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes them, written in place and read within their bounds:
+  - `TableWriter.StartTableWithOffsetType(fields, offsetType)` starts a
+    nested table or vector item whose offsets, counts and item ends are of
+    `offsetType`, which may differ from its parent's. The parent's own slots,
+    the field's offset or the vector's count and ends, keep the parent's
+    offset type. `StartTable()` still starts a table of its parent's offset
+    type, in the instructions that it took before.
+  - `TableWriter.EndTable()` ends a table that either call started, and
+    returns to the parent's offset type after one of its own. It restores
+    that only for a parent that `StartTableWithOffsetType()` returned, so
+    that the code generated for a schema of `uint32` offsets alone compiles
+    to the instructions that it did.
+  - `TableSizer.StartTableWithOffsetType(fields, offsetType)` mirrors the
+    writer's call, and `TableSizer.EndTable()` then checks the table's length
+    against its own offset type, which the writer doesn't check, and returns
+    to the parent's. `ByteLength()`, `Writer()` and `AppendWriter()` fail
+    with `TooLong` for the first such table that's too long, naming its last
+    field, the length of all its fields and its own offset type, whether or
+    not its parent has room for it. `TableSizer.StartTable()` is unchanged.
+    `EndTable()` costs the inliner 70 of its budget of 80 rather than 5: its
+    check folds away where it's inlined after `StartTable()`, but a function
+    that calls it and was within the budget, as the code that sizes a nested
+    table of one string, no longer inlines into its caller.
+  - `Vector.GetTable(index, offsetType)` and `Vector.Tables(offsetType)`
+    return a headerless item of `offsetType`: in place, running on to the end
+    of the table's bytes, as `GetInPlace()` and `ItemsInPlace()` return it,
+    where that's the offset type of the vector's table, and bounded by the
+    item's own end, as `Get()` and `Items()` return it, where it's another.
+    `TableBuilder` already wrote a nested builder of another offset type,
+    from its bytes.
+  - The code that tafla-gen generates reserves a nested table that ends in
+    numeric arrays whole, with one `ReserveTableBytes()`, only where the
+    table's offsets and its parent's are `uint32`. It writes a table of
+    another offset type, or one nested in a table of another, field by
+    field, with the same bytes. `CopyStructs()` isn't limited by the offset
+    type: an array of structs is copied whole in a table of any.
 - `TableWriter.ReserveFixedVector()` returns the ends and the table bytes
   of a vector of fixed-size tables for generated code to write together.
 - `TableBuilder.SetAbsent()`, `Item.SetAbsent()` and

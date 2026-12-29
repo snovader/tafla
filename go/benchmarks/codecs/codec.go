@@ -49,6 +49,14 @@ type ListCodec interface {
 	DeserializeList(bytes []byte) (workloads.List, error)
 }
 
+// NarrowListCodec encodes the vector of nested tables in tables of narrow
+// offsets: the list in uint16 offsets, and each item and its pair in uint8.
+type NarrowListCodec interface {
+	Codec
+	SerializeNarrowList(list workloads.List) ([]byte, error)
+	DeserializeNarrowList(bytes []byte) (workloads.List, error)
+}
+
 // StructsCodec encodes the same items as an array of structs.
 type StructsCodec interface {
 	Codec

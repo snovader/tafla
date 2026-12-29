@@ -35,6 +35,12 @@
       "tafla-source": "./source/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./generated": {
+      "tafla-bundle": "./.bundle/generated.js",
+      "tafla-source": "./source/generated.ts",
+      "types": "./dist/generated.d.ts",
+      "default": "./dist/generated.js"
     }
   },
   "imports": {
@@ -49,6 +55,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./generated": {
+        "types": "./dist/generated.d.ts",
+        "default": "./dist/generated.js"
       }
     },
     "imports": {

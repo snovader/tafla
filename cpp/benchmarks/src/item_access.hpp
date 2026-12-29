@@ -82,6 +82,11 @@ inline double sum_of(::workloads::Item item) {
     return sum_item(item.value(), pair.first(), pair.second());
 }
 
+inline double sum_of(::workloads::NarrowItem item) {
+    const auto pair = item.pair();
+    return sum_item(item.value(), pair.first(), pair.second());
+}
+
 inline double sum_of(::workloads::Triple triple) {
     return sum_item(triple.value, triple.first, triple.second);
 }
@@ -105,6 +110,21 @@ struct TaflaGenItems {
         return sum;
     }
 
+    /// The same two reads of the vector with narrow offsets, whose items are
+    /// each read within their own bytes
+    [[nodiscard]] double last_narrow_table(std::span<const std::uint8_t> bytes) const {
+        const auto items = ::workloads::NarrowItemList(bytes).items();
+        return sum_of(items.get(items.size() - 1));
+    }
+
+    [[nodiscard]] double every_narrow_table(std::span<const std::uint8_t> bytes) const {
+        double sum = 0;
+        for (const auto item : ::workloads::NarrowItemList(bytes).items()) {
+            sum += sum_of(item);
+        }
+        return sum;
+    }
+
     [[nodiscard]] double last_struct(std::span<const std::uint8_t> bytes) const {
         const auto items = ::workloads::Triples(bytes).items();
         return sum_of(items[items.size() - 1]);
@@ -119,30 +139,47 @@ struct TaflaGenItems {
     }
 };
 
+/// The sums of the last item and of every item of `list`, as each way of
+/// reading them must return them
+struct ItemSums {
+    double last = 0;
+    double every = 0;
+
+    explicit ItemSums(const List& list) {
+        const auto& item = list.items.back();
+        last = sum_item(item.value, item.first, item.second);
+        for (const auto& each : list.items) {
+            every += sum_item(each.value, each.first, each.second);
+        }
+    }
+
+    /// Throws unless `sum`, which `name` read, has the bits of `expected`
+    static void check(std::string_view name, double sum, double expected) {
+        if (!same_bits(sum, expected)) {
+            throw std::logic_error(std::string(name) + " summed the items as " + std::to_string(sum) + " rather than " +
+                                   std::to_string(expected));
+        }
+    }
+};
+
 /// Checks that `access` sums the last item and every item of the list's
 /// bytes to the sums of `list`'s items, with the same bits
 template <class Access>
 void check_items(const Access& access, const List& list, std::span<const std::uint8_t> tables,
                  std::span<const std::uint8_t> structs) {
-    const auto& last = list.items.back();
-    const auto last_sum = sum_item(last.value, last.first, last.second);
-    double every_sum = 0;
-    for (const auto& item : list.items) {
-        every_sum += sum_item(item.value, item.first, item.second);
-    }
+    const ItemSums sums(list);
+    ItemSums::check(Access::name, access.last_table(tables), sums.last);
+    ItemSums::check(Access::name, access.every_table(tables), sums.every);
+    ItemSums::check(Access::name, access.last_struct(structs), sums.last);
+    ItemSums::check(Access::name, access.every_struct(structs), sums.every);
+}
 
-    const std::pair<double, double> sums[] = {
-        {access.last_table(tables), last_sum},
-        {access.every_table(tables), every_sum},
-        {access.last_struct(structs), last_sum},
-        {access.every_struct(structs), every_sum},
-    };
-    for (const auto& [sum, expected] : sums) {
-        if (!same_bits(sum, expected)) {
-            throw std::logic_error(std::string(Access::name) + " summed the items as " + std::to_string(sum) +
-                                   " rather than " + std::to_string(expected));
-        }
-    }
+/// Checks the same of `access`'s reads of the vector with narrow offsets
+template <class Access>
+void check_narrow_items(const Access& access, const List& list, std::span<const std::uint8_t> tables) {
+    const ItemSums sums(list);
+    ItemSums::check(Access::name, access.last_narrow_table(tables), sums.last);
+    ItemSums::check(Access::name, access.every_narrow_table(tables), sums.every);
 }
 
 }  // namespace tafla::benchmarks

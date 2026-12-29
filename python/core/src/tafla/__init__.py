@@ -93,7 +93,9 @@ then the fields in the order they were set:
   offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB.
 - Offsets count from the table's start. A table nested with ``set_table()`` has
-  no header, and its offsets count from its own start.
+  no header, and its offsets count from its own start. It can have an offset
+  type of its own, which limits its own length: its offset in its parent, or
+  the vector's count and ends, are of its parent's.
 - A field that the format lets be absent is left out with ``set_absent()``:
   its offset is 0, and it takes no bytes, nor padding. A reader of such a
   field compares its offset from ``root_offset()`` with 0, or one from
@@ -117,7 +119,11 @@ then the fields in the order they were set:
   when given its builder, and to 4 bytes by default when given bytes.
 - A vector starts with its item count, then the end of each item, counted from
   the vector's start, and then the items. An item starts where the one before
-  it ends, so ``get_vector_offset()`` finds any item from two ends.
+  it ends, so ``get_vector_offset()`` finds any item from two ends. An item
+  without a header and of its parent's offset type is read in place, with
+  ``field_offset()``. One of another layout is read by a ``TableReader`` of
+  that layout, of the item's bytes, which ``get_vector_item()`` returns, so
+  that no read of it passes its end.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, one after another, without a count of its
   own. ``get_string_vector()`` returns a ``StringVector``, which reads each
@@ -216,8 +222,8 @@ and the pure-Python classes:
   write a ``TableBuilder`` straight into its parent when the parent is
   finalized, so the outermost table allocates and writes all the bytes once.
   A table nested as bytes was built into a buffer of its own and is copied, as
-  is a builder that was finalized already or whose layout has a header or
-  another offset type. A vector of 100 tables that each nest another took
+  is a builder that was finalized already or whose layout has a header. A
+  vector of 100 tables that each nest another took
   0.25 ms to build from builders and 0.36 ms from bytes, and a table nesting
   27,028 rows of three columns took 15 µs and 23 µs.
 - **Record vectors of small tables in place.** ``set_vector_in_place()`` and
@@ -366,6 +372,10 @@ the schema, so it doesn't check them again. Its contract:
 - Every field is set, in index order, each once, an absent one with
   ``set_absent()``, and each vector item is followed by its
   ``set_item_end()``.
+- A nested table or vector item of another offset type than its parent's
+  lies between ``start_table_with_offset_type()`` and
+  ``end_table_with_offset_type()``, which takes what the first returned, as
+  ``end_table()`` takes what ``start_table()`` returned.
 - ``set_fields()`` and ``write_table()`` take the ``FixedFields`` of the
   table's leading fields, and those fields' values in order, with a nested
   table's in place of it. ``write_array_table()`` takes the ``FixedFields``

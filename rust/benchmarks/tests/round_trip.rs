@@ -1,17 +1,19 @@
 //! Checks that every codec reads back exactly what it wrote of every workload,
 //! so that the benchmarks can't time a broken codec
 
+use tafla::{BuildError, OffsetType, TableBuilder, TableLayout};
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Error, Workload};
 use tafla_benchmarks::codecs::{InPlace, LeBytes, Tafla, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemBytes};
-use tafla_benchmarks::sized_items;
 use tafla_benchmarks::string_workloads::{StringsShape, string_workloads};
 use tafla_benchmarks::workloads::{
-    self, DOCUMENT_ROWS, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape, SAMPLE,
-    SampleShape, Shape, StructsShape,
+    self, DOCUMENT_ROWS, DocumentShape, Item, LIST_ITEMS, ListShape, NarrowListShape, RECORD,
+    RecordShape, SAMPLE, SampleShape, Shape, StructsShape,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
+use tafla_benchmarks::{
+    for_each_codec, for_each_item_access, for_each_nested_write, narrow_items, sized_items,
+};
 
 #[test]
 fn every_codec_reads_back_the_record() -> Result<(), Error> {
@@ -45,6 +47,49 @@ fn every_codec_reads_back_the_vector_of_nested_tables() -> Result<(), Error> {
     for_each_codec!(|codec| check::round_trip::<ListShape, _>(codec, &list)?);
 
     Ok(())
+}
+
+#[test]
+fn generated_code_reads_back_the_vector_of_nested_tables_with_narrow_offsets() -> Result<(), Error>
+{
+    let list = workloads::list(LIST_ITEMS);
+    check::round_trip::<NarrowListShape, _>(TaflaGen, &list)?;
+
+    let bytes = narrow_items::write(&list)?;
+    narrow_items::check(&list, &bytes)
+}
+
+/// The generated code writes the items whole, at lengths that the schema
+/// fixes: the bytes are those of builders of the tables' offset types, a
+/// count and 100 ends of two bytes each, and 100 items of 16 bytes
+#[test]
+fn generated_code_writes_the_builders_table_of_narrow_offsets() -> Result<(), Error> {
+    let list = workloads::list(LIST_ITEMS);
+    let generated = narrow_items::write(&list)?;
+
+    let items = list.items.iter().map(narrow_item);
+    let items = items.collect::<Result<Vec<_>, _>>()?;
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    let mut builder = TableBuilder::new(1, layout)?;
+    builder.set_vector(items)?;
+
+    assert_eq!(generated.len(), 2 + 2 + 2 * LIST_ITEMS + 16 * LIST_ITEMS);
+    assert_eq!(generated, builder.to_bytes()?);
+    Ok(())
+}
+
+fn narrow_item(item: &Item) -> Result<TableBuilder<'static>, BuildError> {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+
+    let mut pair = TableBuilder::new(2, layout)?;
+    pair.set_f32(item.first)?;
+    pair.set_f32(item.second)?;
+
+    let mut table = TableBuilder::new(2, layout)?;
+    table.set_f32(item.value)?;
+    table.set_table(pair)?;
+
+    Ok(table)
 }
 
 #[test]

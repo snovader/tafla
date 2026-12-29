@@ -1,6 +1,7 @@
 // Package itemaccess reads the items of tafla's vector of nested tables and
 // of its array of structs, which tafla and tafla-gen write alike, in several
-// ways.
+// ways, and those of the vector in narrow offsets, which tafla-gen writes,
+// with its generated code.
 //
 // Each way reads the last item alone, which a reader can find without
 // reading the others, and every item. It sums the three float32s of the items
@@ -29,6 +30,22 @@ type Way interface {
 	LastStruct(bytes []byte) (float64, error)
 	// EveryStruct sums every struct of the array, in order.
 	EveryStruct(bytes []byte) (float64, error)
+}
+
+// NarrowWay is a way that also reads the items of the vector of nested tables
+// in narrow offsets, which only tafla-gen writes.
+type NarrowWay interface {
+	Way
+	// LastNarrowTable sums the last item of the vector.
+	LastNarrowTable(bytes []byte) (float64, error)
+	// EveryNarrowTable sums every item of the vector, in order.
+	EveryNarrowTable(bytes []byte) (float64, error)
+}
+
+// NarrowWays are the ways that read the narrow tables: the generated code
+// once, since the harness adds an A/A copy of a group's first variant.
+func NarrowWays() []NarrowWay {
+	return []NarrowWay{Generated{name: "tafla-gen"}}
 }
 
 // Ways are every way, in the order that reports list them, the generated
@@ -232,6 +249,50 @@ func (Generated) EveryTable(bytes []byte) (float64, error) {
 	return sum, nil
 }
 
+// LastNarrowTable reads as LastTable does, an item of uint8 offsets, which
+// its view bounds by its end, in a list of uint16 offsets.
+func (Generated) LastNarrowTable(bytes []byte) (float64, error) {
+	view, err := gen.NewNarrowItemList(bytes).Items()
+	if err != nil {
+		return 0, err
+	}
+	if view.Len() == 0 {
+		return 0, errEmpty
+	}
+
+	item, err := view.Get(view.Len() - 1)
+	if err != nil {
+		return 0, err
+	}
+	fields, err := item.Fields()
+	if err != nil {
+		return 0, err
+	}
+
+	return sumNarrowItem(fields), nil
+}
+
+func (Generated) EveryNarrowTable(bytes []byte) (float64, error) {
+	view, err := gen.NewNarrowItemList(bytes).Items()
+	if err != nil {
+		return 0, err
+	}
+
+	sum := 0.0
+	for item, err := range view.All() {
+		if err != nil {
+			return 0, err
+		}
+		fields, err := item.Fields()
+		if err != nil {
+			return 0, err
+		}
+		sum += sumNarrowItem(fields)
+	}
+
+	return sum, nil
+}
+
 func (Generated) LastStruct(bytes []byte) (float64, error) {
 	view, err := gen.NewTriples(bytes).Items()
 	if err != nil {
@@ -261,6 +322,10 @@ func (Generated) EveryStruct(bytes []byte) (float64, error) {
 // sumItem sums the generated fields of an item: its value and its pair's two
 // floats
 func sumItem(fields gen.ItemFields) float64 {
+	return float64(fields.Value) + float64(fields.Pair.First) + float64(fields.Pair.Second)
+}
+
+func sumNarrowItem(fields gen.NarrowItemFields) float64 {
 	return float64(fields.Value) + float64(fields.Pair.First) + float64(fields.Pair.Second)
 }
 

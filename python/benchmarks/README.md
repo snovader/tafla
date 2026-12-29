@@ -18,6 +18,11 @@ as [Nested builders](#nested-builders) describes. Run the commands below from
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same vector and
+  values in tables of narrow offsets, `uint16` for the table that holds the
+  vector and `uint8` for the items and their nested tables, as
+  `offset_type` declares them in the schema. Only tafla-gen's code writes
+  and reads it.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -50,6 +55,9 @@ of its own, and `item_access.py` holds them:
   it, and the array's as `Struct("<fff")` iterates over them.
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
+
+Two groups read the vector with narrow offsets in the same two ways, with
+tafla-gen's getters alone.
 
 Three more groups, last, time only tafla's writes of the documents and of
 the vector of nested tables, in two ways that write the same bytes, so that

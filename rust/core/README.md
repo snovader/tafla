@@ -75,6 +75,13 @@ the schema, so it doesn't check them again. Its contract:
 - Fields that differ from those the sizer counted, in their lengths or
   number, write nothing past the bytes, and `into_bytes()` returns
   `BuildError::NotAsSized`.
+- A nested table or vector item with an offset type of its own is written
+  between `start_table_with_offset_type(fields, offset_type)` and
+  `end_table()`, which returns to its parent's offset type. The writer
+  doesn't check such a table's length against its offset type: it's sized
+  by a `TableSizer` of its own, of a headerless layout of that offset type,
+  whose `byte_length()` returns `BuildError::TooLong` for a table too long
+  for it, and whose length the parent's sizer adds with `add_table_bytes()`.
 
 Rust's writer also reports an index past its table's fields, as
 `BuildError::TooManyFields`, and an item past its vector's count, as
@@ -106,8 +113,12 @@ and then the fields in the order they were set:
   layout's offset type, `OffsetType::Uint8`, `Uint16` or `Uint32`, whose
   offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB.
-- Offsets count from the table's start. A table nested with `set_table()` has
-  no header, and its offsets count from its own start.
+- Offsets count from the table's start. A table nested with `set_table()`
+  or in a vector has no header, unless its layout gives it one, and its
+  offsets count from its own start. It can have an offset type of its own:
+  its parent writes the offset of the field, or the vector's count and
+  ends, in the parent's offset type, and a table field of another offset
+  type than its parent's is read from its offset to the end of its parent.
 - A field that a format lets be absent has the offset 0 and no bytes, so
   that the values of the others follow one another as usual.
   `TableBuilder::set_absent()`, and `InPlaceTable`'s and `TableWriter`'s,
@@ -139,7 +150,10 @@ and then the fields in the order they were set:
   and with its parent's offset type is read in place, from the bytes that
   `Vector::get_in_place()` returns, which run on to the end of its parent's,
   since its offsets may lead past its end. Any other item is read from its
-  own bytes, which `Vector::get()` returns.
+  own bytes, which `Vector::get()` returns. `Vector::get_table()` and
+  `Vector::tables()` take the item's offset type and choose between the
+  two, for a headerless table that is an item of vectors in parents of
+  several offset types.
 - A vector of strings is laid out as a vector is, with each string's UTF-8
   as an item, without a count of its own, and the strings one after another
   without padding. `TableBuilder::set_str_vector()` and
@@ -166,8 +180,8 @@ repository's conformance suite, which covers the whole format.
   a `TableBuilder`, owned or borrowed, and write it straight into its parent,
   so the outermost table allocates and writes all the bytes once. A table
   nested as bytes was written into an allocation of its own and is copied,
-  and so is a builder with a header or another offset type than its
-  parent's.
+  and so is a builder with a header. A headerless builder writes directly
+  even with an offset type of its own.
 - **Record nested tables in place.** `set_table_with()` and
   `set_vector_with()` record a nested table, or each item of a vector of
   them, straight among the builder's own fields, rather than from a builder

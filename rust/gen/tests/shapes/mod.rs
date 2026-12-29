@@ -94,7 +94,7 @@ pub fn describe_document(fields: &DocumentFields) -> Vec<Value> {
         Value::f64(fields.x),
         Value::f64(fields.y),
         Value::string(fields.name),
-        Value::Table(describe_columns(&fields.columns)),
+        Value::table(describe_columns(&fields.columns)),
     ]
 }
 
@@ -108,7 +108,7 @@ fn describe_columns(fields: &ColumnsFields) -> Vec<Value> {
 }
 
 pub fn describe_item_list(fields: &ItemListFields) -> Vec<Value> {
-    vec![Value::Vector(
+    vec![Value::vector(
         fields.items.iter().map(describe_item).collect(),
     )]
 }
@@ -116,7 +116,7 @@ pub fn describe_item_list(fields: &ItemListFields) -> Vec<Value> {
 pub fn describe_item(fields: &ItemFields) -> Vec<Value> {
     vec![
         Value::f32(fields.value),
-        Value::Table(describe_pair(&fields.pair)),
+        Value::table(describe_pair(&fields.pair)),
     ]
 }
 

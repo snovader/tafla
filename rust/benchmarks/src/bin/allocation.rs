@@ -12,15 +12,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Codec, DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::{InPlace, LeBytes};
+use tafla_benchmarks::codecs::{InPlace, LeBytes, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
-use tafla_benchmarks::sized_items;
 use tafla_benchmarks::string_workloads::{self, StringsShape};
 use tafla_benchmarks::workloads::{
-    self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
-    SAMPLE, SampleShape, Shape, StructsShape, thousands,
+    self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, NarrowListShape, RECORD,
+    RecordShape, SAMPLE, SampleShape, Shape, StructsShape, thousands,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
+use tafla_benchmarks::{
+    for_each_codec, for_each_item_access, for_each_nested_write, narrow_items, sized_items,
+};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -117,6 +118,24 @@ fn count_workloads() -> Result<(), Error> {
     })?;
     group(&format!("{name}: deserialize"), || {
         for_each_codec!(|codec| deserialize::<ListShape, _>(codec, &list)?);
+        Ok(())
+    })?;
+
+    let narrow = narrow_items::write(&list)?;
+    narrow_items::check(&list, &narrow)?;
+    let name = format!("vector of {LIST_ITEMS} nested tables, narrow offsets");
+    group(&format!("{name}: serialize"), || {
+        serialize::<NarrowListShape, _>(TaflaGen, &list)
+    })?;
+    group(&format!("{name}: deserialize"), || {
+        deserialize::<NarrowListShape, _>(TaflaGen, &list)
+    })?;
+    group(&format!("{name}: read the last item"), || {
+        read("tafla-gen", || narrow_items::last_item(&narrow));
+        Ok(())
+    })?;
+    group(&format!("{name}: sum every item"), || {
+        read("tafla-gen", || narrow_items::every_item(&narrow));
         Ok(())
     })?;
 

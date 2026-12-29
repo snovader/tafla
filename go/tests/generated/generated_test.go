@@ -15,6 +15,7 @@ import (
 	"flag"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"github.com/snovader/tafla/go/tests/generated/presence"
 	"github.com/snovader/tafla/go/tests/generated/shapes"
 	"github.com/snovader/tafla/go/tests/internal/tables"
+	"github.com/snovader/tafla/go/tests/narrowtails"
 	"github.com/snovader/tafla/go/tests/stringfields"
 	"pgregory.net/rapid"
 )
@@ -143,16 +145,21 @@ var messages = []message{
 	unversioned[fixedfields.Track, fixedfields.TrackFields]("fixed_fields.Track", tafla.Uint32, false, fixedfields.NewTrack),
 	unversioned[fixedfields.Label, fixedfields.LabelFields]("fixed_fields.Label", tafla.Uint32, false, fixedfields.NewLabel),
 	unversioned[fixedfields.Span, fixedfields.SpanFields]("fixed_fields.Span", tafla.Uint32, false, fixedfields.NewSpan),
+	unversioned[fixedfields.Series, fixedfields.SeriesFields]("fixed_fields.Series", tafla.Uint16, false, fixedfields.NewSeries),
 
 	// Two required strings after a fixed prefix, from tests/string_fields.tafla
 	unversioned[stringfields.Label, stringfields.LabelFields]("string_fields.Label", tafla.Uint32, false, stringfields.NewLabel),
 
 	// Nested tables that end in arrays of numbers, from tests/array_tails.tafla
 	unversioned[arraytails.Trace, arraytails.TraceFields]("array_tails.Trace", tafla.Uint32, false, arraytails.NewTrace),
+
+	// Tables of narrow offsets that end in arrays, and a wider one nested in
+	// them, from tests/narrow_tails.tafla
+	unversioned[narrowtails.Ledger, narrowtails.LedgerFields]("narrow_tails.Ledger", tafla.Uint16, false, narrowtails.NewLedger),
 }
 
-// structs are every struct of the example schemas, with their sizes and
-// their Read<Struct> functions
+// structs are every struct of the example schemas and of the Go tests' own,
+// with their sizes and their Read<Struct> functions
 var structs = []struct {
 	name string
 	t    reflect.Type
@@ -170,6 +177,7 @@ var structs = []struct {
 	{"fixed_fields.Vec2", reflect.TypeFor[fixedfields.Vec2](), 8, reflect.ValueOf(fixedfields.ReadVec2)},
 	{"fixed_fields.Quad", reflect.TypeFor[fixedfields.Quad](), 64, reflect.ValueOf(fixedfields.ReadQuad)},
 	{"fixed_fields.Block", reflect.TypeFor[fixedfields.Block](), 256, reflect.ValueOf(fixedfields.ReadBlock)},
+	{"narrow_tails.Corner", reflect.TypeFor[narrowtails.Corner](), 8, reflect.ValueOf(narrowtails.ReadCorner)},
 }
 
 // write writes a message's fields with the generated code
@@ -792,6 +800,7 @@ func TestCopyStructsWritesEveryStructThatLiesAsItsBytesAsItsMarshalBinary(t *tes
 	copiesAsMarshaled[fixedfields.Block](t)
 	copiesAsMarshaled[presence.Extent](t)
 	copiesAsMarshaled[shapes.Sample](t)
+	copiesAsMarshaled[narrowtails.Corner](t)
 }
 
 // within says whether the first of structs lies within bytes
@@ -819,4 +828,31 @@ func must[T any](value T, err error) T {
 	}
 
 	return value
+}
+
+func TestNestedRangeWithinReading(t *testing.T) {
+	fields := fixedfields.SeriesFields{Readings: []fixedfields.ReadingFields{
+		{Origin: fixedfields.Vec2{X: 1.5, Y: math.Float32frombits(1 << 31)}, Range: fixedfields.RangeFields{Start: 7, End: 42}},
+		{Origin: fixedfields.Vec2{X: -2, Y: 3}, Range: fixedfields.RangeFields{Start: 42, End: math.MaxUint32}},
+	}}
+	want := must(os.ReadFile(filepath.Join(tables.Conformance(), "valid", "mixed-width-readings.bin")))
+	if got := must(fields.MarshalBinary()); !bytes.Equal(got, want) {
+		t.Fatalf("wrote % x, want % x", got, want)
+	}
+
+	cut := must(os.ReadFile(filepath.Join(tables.Conformance(), "invalid", "nested-range-cut-short.bin")))
+	series := fixedfields.NewSeries(cut)
+	readings := must(series.Readings())
+	first := must(readings.Get(0))
+	interval := must(first.Range())
+	if got := must(interval.Start()); got != 7 {
+		t.Fatalf("start: %d", got)
+	}
+	var decodeError *tafla.DecodeError
+	if _, err := interval.End(); !errors.As(err, &decodeError) {
+		t.Fatalf("range past end of reading: %v", err)
+	}
+	if _, err := series.Fields(); !errors.As(err, &decodeError) {
+		t.Fatalf("fields past end of reading: %v", err)
+	}
 }

@@ -1,6 +1,7 @@
 package tables
 
 import (
+	"bytes"
 	"math"
 
 	tafla "github.com/snovader/tafla/go"
@@ -369,12 +370,19 @@ func drawNestedTable(t *rapid.T, parent tafla.OffsetType, depth int, small bool)
 }
 
 // drawVector draws a vector of tables of any layout, from their builders or
-// bytes
+// bytes. Its items have no header as often as not, as the items that a
+// schema declares, which are read in place where their offset type is the
+// vector's table's, and within their ends where it's narrower or wider.
 func drawVector(t *rapid.T, depth int, small bool) Field {
 	count := rapid.IntRange(0, limitsOf(small).items).Draw(t, "items")
+	layouts := Layouts()
+	if rapid.Bool().Draw(t, "headerless") {
+		layouts = rapid.Map(rapid.SampledFrom(OffsetTypes), Headerless)
+	}
+
 	vector := make(Vector, count)
 	for index := range vector {
-		vector[index] = drawNested(t, Layouts(), depth, small)
+		vector[index] = drawNested(t, layouts, depth, small)
 	}
 
 	return vector
@@ -553,5 +561,39 @@ func longest(field Field, width uint64) uint64 {
 		return length
 	default:
 		panic("unknown field")
+	}
+}
+
+// CorruptWithin overwrites some of bytes, a table's, with values that an
+// offset, a count or an end near the table's own length reads as, and with
+// any others.
+func CorruptWithin(t *rapid.T, bytes []byte) {
+	if len(bytes) == 0 {
+		return
+	}
+
+	// A byte holds the lengths of the tables of uint8 offsets, and the low
+	// byte of the others'
+	near := rapid.IntRange(min(max(len(bytes)-8, 0), math.MaxUint8), min(len(bytes)+24, math.MaxUint8))
+	for range rapid.IntRange(1, 4).Draw(t, "overwrites") {
+		at := rapid.IntRange(0, len(bytes)-1).Draw(t, "at")
+		if rapid.Bool().Draw(t, "near the end") {
+			bytes[at] = byte(near.Draw(t, "value"))
+		} else {
+			bytes[at] = rapid.Byte().Draw(t, "byte")
+		}
+	}
+}
+
+// BytesAfter returns what may lie after a table's end in place of the length
+// bytes that lay there: nothing, zeros, ones, and any bytes, of that length
+// and of others.
+func BytesAfter(t *rapid.T, length int) [][]byte {
+	return [][]byte{
+		nil,
+		make([]byte, length),
+		bytes.Repeat([]byte{0xff}, length+8),
+		rapid.SliceOfN(rapid.Byte(), 0, 32).Draw(t, "after"),
+		rapid.SliceOfN(rapid.SampledFrom([]byte{0, 1, 2, 3, 8}), length, length).Draw(t, "small after"),
 	}
 }

@@ -69,13 +69,16 @@ def byte_swapped_arrays(data: memoryview[int], table: Description) -> bytes:
         if not is_typed_array(kind):
             return
 
+        # The view that the field was found in, which is of the copy's bytes
+        # from where a table of another offset type than its parent's starts
+        view = placement.data
         size = ELEMENT_SIZES[kind.removesuffix("[]")]
         start = placement.position + placement.offset_size
         for element in range(len(placement.field["value"])):
             at = start + element * size
-            swapped[at : at + size] = swapped[at : at + size][::-1]
+            view[at : at + size] = bytes(view[at : at + size])[::-1]
 
-    read_table(data, table, swap)
+    read_table(swapped, table, swap)
     return bytes(swapped)
 
 

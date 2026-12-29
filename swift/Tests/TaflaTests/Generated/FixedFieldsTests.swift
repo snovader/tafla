@@ -127,6 +127,23 @@ let fixedFieldsMessages = [
             )
         }
     ),
+    Message(
+        "fixed_fields.Series",
+        layout: TableLayout(offsetType: .uint16),
+        draw: { draw in
+            SeriesFields(readings: draw.array(most: 8) { ReadingFields(origin: $0.vec2(), range: $0.range()) })
+        },
+        read: { bytes throws(DecodeError) in
+            let view = try Series(bytes).readings
+            var readings: [ReadingFields] = []
+            for index in view.indices {
+                let item = try view[index]
+                readings.append(try ReadingFields(origin: item.origin, range: RangeFields(reading: item.range)))
+            }
+
+            return SeriesFields(readings: readings)
+        }
+    ),
 ]
 
 let fixedFieldsStructs = [
@@ -144,6 +161,11 @@ extension BoxFields: GeneratedFields {}
 extension TrackFields: GeneratedFields {}
 extension LabelFields: GeneratedFields {}
 extension SpanFields: GeneratedFields {}
+extension SeriesFields: GeneratedFields {}
+
+extension ReadingFields: OffsetTypeFields {
+    static let offsetType = OffsetType.uint8
+}
 extension Vec2: GeneratedStruct {}
 extension Quad: GeneratedStruct {}
 extension Block: GeneratedStruct {}
@@ -184,6 +206,49 @@ extension FrameFields {
 
 @Suite("Generated fixed fields")
 struct FixedFieldsTests {
+    @Test func boundsANestedRangeByTheEndOfItsReading() throws {
+        let readings = [
+            ReadingFields(origin: Vec2(x: 1.5, y: -0.0), range: RangeFields(start: 7, end: 42)),
+            ReadingFields(origin: Vec2(x: -2, y: 3), range: RangeFields(start: 42, end: .max)),
+        ]
+        let expected = try #require(Suite.shared.valid.first { $0.name == "mixed-width-readings" })
+        let bytes = try SeriesFields(readings: readings).serialize()
+        #expect(bytes == expected.bytes)
+
+        let cut = try #require(Suite.shared.invalid.first { $0.name == "nested-range-cut-short" })
+        try withSpan(of: cut.bytes) { span in
+            let start = try Series(span).readings[0].range.start
+            #expect(start == 7)
+        }
+        #expect(throws: DecodeError.self) {
+            try withSpan(of: cut.bytes) { span in
+                _ = try Series(span).readings[0].range.end
+            }
+        }
+    }
+
+    // A reading of uint8 offsets in a series of uint16 offsets, with its
+    // bytes overwritten, reads as the same values or decode error whatever
+    // follows it: its struct, and its range, of uint32 offsets, which ends
+    // where the reading does
+    @Test func aReadingOfAnotherOffsetTypeReadsTheSameWhateverFollowsIt() async {
+        await checkDrawn { draw in
+            (
+                fields: SeriesFields(
+                    readings: draw.array(most: 4) { ReadingFields(origin: $0.vec2(), range: $0.range()) }),
+                corruption: draw.itemCorruption()
+            )
+        } _: { drawn in
+            let bytes = try drawn.fields.serialize()
+
+            try checkItemReadsTheSameWhateverFollowsIt(in: bytes, layout: Series.layout, field: 0, drawn.corruption) {
+                span, index throws(DecodeError) in
+                let item = try Series(span).readings[index]
+                return try ReadingFields(origin: item.origin, range: RangeFields(reading: item.range))
+            }
+        }
+    }
+
     // A message whose fixed fields alone are too long for its offset type,
     // which can never be written, fails as TableBuilder fails, naming the
     // field that makes it too long: its offsets, its id and the 256 bytes of

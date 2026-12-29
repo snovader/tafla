@@ -30,6 +30,9 @@ internal static class Comparison
     /// <summary>The report's table of tafla's ways of writing nested tables</summary>
     public const string Writes = "nested writes";
 
+    /// <summary>The workload of the vector's items in narrow offset types, as every language's comparison names it</summary>
+    private const string NarrowList = "vector of 100 nested tables, narrow offsets";
+
     /// <summary>The rows of the document that's also written into reused bytes: the large one.</summary>
     private const int ReusedRows = 100_000;
 
@@ -48,6 +51,7 @@ internal static class Comparison
         }
 
         all.AddRange(Lists(list));
+        all.AddRange(NarrowLists(list));
         all.AddRange(Structs(list));
         all.AddRange(Samples(sample));
 
@@ -58,6 +62,7 @@ internal static class Comparison
         }
 
         all.AddRange(ListItems(list));
+        all.AddRange(NarrowListItems(list));
         all.AddRange(StructItems(list));
 
         foreach (var document in documents)
@@ -218,6 +223,21 @@ internal static class Comparison
         ];
     }
 
+    /// <summary>
+    /// The vector's items in a table of uint16 offsets, with uint8 offsets of their own and their
+    /// pairs', which only tafla has, so tafla-gen's code is the reference and its own A/A copy.
+    /// </summary>
+    private static Benchmark[] NarrowLists(ItemList list)
+    {
+        var bytes = default(TaflaGenNarrowCodec).SerializeList(list);
+
+        return
+        [
+            new(Codecs, $"{NarrowList}: serialize", Loops.WithCopy(new SerializeList<TaflaGenNarrowCodec>(list))),
+            new(Codecs, $"{NarrowList}: deserialize", Loops.WithCopy(new DeserializeList<TaflaGenNarrowCodec>(bytes, list))),
+        ];
+    }
+
     private static Benchmark[] Structs(ItemList list)
     {
         var tafla = default(TaflaCodec).SerializeStructs(list);
@@ -326,6 +346,19 @@ internal static class Comparison
                     Loops.Of<Read<TaflaGenReads.EveryTable>, Original>(new(bytes, every)),
                 ]
             ),
+        ];
+    }
+
+    private static Benchmark[] NarrowListItems(ItemList list)
+    {
+        var bytes = default(TaflaGenNarrowCodec).SerializeList(list);
+        var last = TaflaReads.LastTable.Expected(list);
+        var every = TaflaReads.EveryTable.Expected(list);
+
+        return
+        [
+            new(Reads, $"{NarrowList}: read the last item", Loops.WithCopy(new Read<TaflaGenReads.NarrowLastTable>(bytes, last))),
+            new(Reads, $"{NarrowList}: sum every item", Loops.WithCopy(new Read<TaflaGenReads.NarrowEveryTable>(bytes, every))),
         ];
     }
 

@@ -32,6 +32,12 @@ export interface Codec {
     record: Workload<RecordInput, RecordInput>;
     document: DocumentWorkload;
     list: Workload<ListInput, ListInput>;
+    /**
+     * The list in tables of narrower offsets than tafla's default, uint8
+     * offsets in items of a table of uint16 offsets, which only the code
+     * that tafla-gen generates from a schema writes
+     */
+    narrowList?: Workload<ListInput, ListInput>;
     /** The list's items as an array of structs, in the library's encoding */
     structs: Workload<ListInput, ListInput>;
     sample: Workload<SampleInput, SampleInput>;

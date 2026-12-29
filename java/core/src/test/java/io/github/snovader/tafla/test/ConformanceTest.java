@@ -182,7 +182,14 @@ public class ConformanceTest {
 
     @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
     void should_rebuild_every_valid_table_byte_for_byte(@ForAll("validCases") Case validCase) {
-        assertArrayEquals(validCase.bytes(), Tables.build(tableOf(validCase)).bytes());
+        var table = tableOf(validCase);
+        assertArrayEquals(validCase.bytes(), Tables.build(table).bytes());
+
+        // The sizer and the writer write nested tables straight into their parent, each in its own
+        // offset type, so they write every case but those that nest a table with a header
+        if (Tables.nestsHeaderless(table)) {
+            assertArrayEquals(validCase.bytes(), Tables.write(table));
+        }
     }
 
     /**
@@ -213,7 +220,7 @@ public class ConformanceTest {
 
         var exception = assertThrows(DecodeException.class, () -> reader.readRootField(field, fields.get(field)));
         if (invalidCase.description().get("error") instanceof JsonObject error) {
-            assertEquals(error, Rejections.describe(exception));
+            assertEquals(error, reader.describe(exception));
         }
     }
 

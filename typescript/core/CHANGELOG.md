@@ -14,6 +14,49 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested offset types: a nested table without a header can have another offset
+  type than its parent, as `SPEC.md` describes under "Reading nested tables".
+  - `TableSizer.startTable(fields, offsetType)` and
+    `TableWriter.startTable(fields, offsetType)` start a nested table with its
+    own offset type, `'uint8'`, `'uint16'` or `'uint32'`. Without the second
+    argument they start a table of its parent's offset type, as before. They
+    throw `RangeError` for any other value.
+  - `endTableWithOffsetType(writer, parent)`, of the new entry
+    `tafla/generated`, ends such a table on a sizer or a writer in place of
+    `endTable(parent)`, with what that `startTable()` returned. It throws a
+    `BuildError` of kind `'too-long'` if the table is longer than its offset
+    type addresses, and gives the parent its offset type back.
+  - `TableBuilder.setTable()`, `setVector()` and `finalize()` write a headerless
+    builder of another offset type than its parent's straight into the parent,
+    as they write one of the parent's, rather than finalizing and copying it.
+    The bytes are the same.
+  - `TableReader.view()` exposes the raw `DataView` over the reader's bytes,
+    shared with generated getters. It keeps its original length and uses
+    `DataView`'s own errors. Checked reads still throw `DecodeError`.
+  - The entry `tafla/generated` exports the reads of such tables for generated
+    code, which take the parent's `TableReader`:
+    `getTableReader(reader, position, layout)` reads a table field of its own
+    layout up to its parent's end, and
+    `getVectorItemReader(reader, position, count, index, layout)` an item up to
+    its own end.
+    `getVectorItemBounds(reader, position, count, index, offsetSize?)` returns
+    an item's start and end, and `getVectorItemBounds8()`,
+    `getVectorItemBounds16()` and `getVectorItemBounds32()` the same for a
+    vector whose own offset type is known.
+    `getVectorItemEnd(reader, position, index, start)` reads one end in a
+    forward scan. `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()`,
+    each `(reader, table, index, end, size?)`, find a field of a table of that
+    offset type. They check the slot and the `size` bytes of a scalar or struct
+    against the supplied end, even when a nested table shares its parent's
+    reader and uses a different offset type. An index outside the vector throws
+    `RangeError`, and bytes that leave the item or the table throw
+    `DecodeError`.
+  - The package has a second entry, `tafla/generated`, for those functions.
+    `tafla` and `tafla/generated` are built as `dist/index.js` and
+    `dist/generated.js`, which only re-export their names from the package's one
+    module, now `dist/runtime.js`. Code that imports `tafla` is unchanged. Code
+    generated with `--runtime` imports both entries' names from the one module
+    that it names, so a vendored runtime is a copy of `dist/runtime.js`.
 - Typed views such as `Float32View` read individual elements of multibyte scalar
   arrays without copying unaligned bytes. `length()` returns the checked count
   and `get(index)` reads an element. `TableReader.offsetSize()` and

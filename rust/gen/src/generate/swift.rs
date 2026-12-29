@@ -50,8 +50,7 @@
 //! type's layout: a function that takes a view as a parameter, as a caller's
 //! helper that reads an item does, would otherwise load the stored reader's
 //! layout and switch on it at each read, and then grow too large to inline
-//! into its loop. Only messages of `uint32` offsets nest tables, so a table
-//! is read in the default layout.
+//! into its loop. Each nested table has its own constant offset type.
 //!
 //! An enum is a `RawRepresentable` struct of its integer, whose values are
 //! inlinable computed static properties, for the same reason, so that a value
@@ -75,12 +74,12 @@
 
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::inlining::{in_vector_items, inlined_tables, with_nested_tables};
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -204,7 +203,7 @@ pub fn generate(
         writer.blank();
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
             Kind::Struct(_) => generator.structure(&mut writer, index),
         }
         if !definition.is_struct() {
@@ -217,7 +216,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, definition);
             } else {
-                vector_view(&mut writer, definition);
+                vector_view(&mut writer, definition, schema.item_bounds(index));
             }
         }
     }
@@ -388,13 +387,21 @@ impl Generator<'_> {
         writer.close("}");
 
         writer.blank();
-        // Only messages of `uint32` offsets nest tables, as the checker
-        // requires, so a nested table is read in the default layout
-        reader_property(
-            writer,
-            "TableReader(_bytes)",
-            "The reader of the bytes in the default layout, made where a getter is inlined",
-        );
+        let offsets = definition.offset_type();
+        if offsets == OffsetType::Uint32 {
+            reader_property(
+                writer,
+                "TableReader(_bytes)",
+                "The reader of the bytes in the default layout, made where a getter is inlined",
+            );
+        } else {
+            let layout = layout_expression(Layout::nested(offsets));
+            reader_property(
+                writer,
+                &format!("TableReader(_bytes, layout: {layout})"),
+                "The reader of the table's bytes, made where a getter is inlined",
+            );
+        }
         self.getters(writer, definition, false);
         writer.close("}");
     }
@@ -670,7 +677,7 @@ impl Generator<'_> {
             &[format!("The fields of {}, to write", article(name))],
         );
         writer.open(format!("public struct {name}Fields: Hashable, Sendable {{"));
-        if definition.kind == Kind::Table {
+        if definition.is_table() {
             swift_doc(
                 writer,
                 &[
@@ -694,7 +701,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => self.size_and_write(writer, index),
+            Kind::Table(_) => self.size_and_write(writer, index),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -745,8 +752,12 @@ impl Generator<'_> {
                 format!("Writes {} with every field.", article(name)),
                 String::new(),
                 format!(
-                    "Throws a `BuildError` if it's longer than its offset type, `{}`, addresses.",
-                    layout.offset_type.name()
+                    "Throws a `BuildError` if it's {}.",
+                    length_error(
+                        definition,
+                        &self.fixed,
+                        &format!("`{}`", layout.offset_type.name())
+                    )
                 ),
             ],
         );
@@ -775,6 +786,11 @@ impl Generator<'_> {
         let definition = self.schema.definition(index);
         let name = &definition.name;
         let count = definition.fields.len();
+        let offsets = if self.schema.changes_offsets(index) {
+            format!(", offsetType: .{}", definition.offset_type().name())
+        } else {
+            String::new()
+        };
         // Inlined into their parent's, so that the root's layout stays a
         // constant, but for a table that holds itself, which they'd inline
         // without end, and a table whose code inlined would be long. Sizing
@@ -793,11 +809,13 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
+        let tail = array_tail(self.schema, &self.fixed, index);
         if let Some(tail) = &tail {
             add_array_table(writer, definition, tail);
         } else {
-            writer.line(format!("let parent = sizer.startTable(fields: {count})"));
+            writer.line(format!(
+                "let parent = sizer.startTable(fields: {count}{offsets})"
+            ));
             self.adds(writer, definition);
             writer.line("sizer.endTable(parent)");
         }
@@ -818,7 +836,9 @@ impl Generator<'_> {
         if let Some(tail) = &tail {
             write_array_table(writer, definition, tail);
         } else {
-            writer.line(format!("let parent = writer.startTable(fields: {count})"));
+            writer.line(format!(
+                "let parent = writer.startTable(fields: {count}{offsets})"
+            ));
             self.writes(writer, definition);
             writer.line("writer.endTable(parent)");
         }
@@ -1240,10 +1260,10 @@ fn store_prefix(
     bytes: &str,
     at: impl Fn(usize) -> String,
 ) {
-    // Only messages with uint32 offsets hold nested tables
+    let bits = prefix.width() * 8;
     for (index, position) in prefix.positions().iter().enumerate() {
         let slot = at(prefix.slot(index));
-        writer.line(format!("{bytes}.store(UInt32({position}), at: {slot})"));
+        writer.line(format!("{bytes}.store(UInt{bits}({position}), at: {slot})"));
     }
     for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
         store_fixed(writer, field, bytes, &at(position));
@@ -1269,6 +1289,21 @@ fn store_fixed(writer: &mut CodeWriter, field: &Field, bytes: &str, at: &str) {
         }
         _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
     });
+}
+
+/// The fields of the nested table at `index` that its writer reserves whole:
+/// any fields of fixed size, and then only arrays of numbers. The runtime's
+/// `ArrayTableWriter` stores uint32 offsets and counts in its parent's bytes,
+/// so a table of another offset type, or one that changes its parent's, goes
+/// through the sizer and the writer.
+fn array_tail(schema: &Schema, fixed: &FixedSizes, index: usize) -> Option<ArrayTail> {
+    if schema.changes_offsets(index) {
+        return None;
+    }
+
+    fixed
+        .array_tail(schema, schema.definition(index), MAX_LAID_OUT)
+        .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
 }
 
 /// The calls that add a nested table of fixed fields and then arrays to its
@@ -1349,17 +1384,21 @@ fn elements_size(definition: &Definition, array: &TailArray) -> String {
 fn written_at_offsets(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
     let items = (0..schema.definitions.len())
         .filter(|&index| schema.is_item(index) && fixed.table(index).is_some());
-    let before_arrays = schema.definitions.iter().flat_map(|definition| {
-        let tail = fixed.array_tail(schema, definition, MAX_LAID_OUT);
-        let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
+    let before_arrays = schema
+        .definitions
+        .iter()
+        .enumerate()
+        .flat_map(|(index, definition)| {
+            let tail = array_tail(schema, fixed, index);
+            let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
 
-        definition.fields[..fields]
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(index) | FieldType::Struct(index) => Some(index),
-                _ => None,
-            })
-    });
+            definition.fields[..fields]
+                .iter()
+                .filter_map(|field| match field.field_type {
+                    FieldType::Table(index) | FieldType::Struct(index) => Some(index),
+                    _ => None,
+                })
+        });
 
     with_nested_tables(schema, items.chain(before_arrays))
 }
@@ -1500,7 +1539,7 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
 
 /// The view of a vector of a table, which reads each item in place when it's
 /// asked for
-fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
+fn vector_view(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
     let name = &definition.name;
 
     swift_doc(
@@ -1545,10 +1584,19 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.open(format!("public subscript(index: Int) -> {name} {{"));
     writer.line("@_lifetime(copy self)");
     writer.open("get throws(DecodeError) {");
-    // In place, from the item's bytes and those after it in its parent's
-    writer.line(format!(
-        "try {name}(bytes: vector.itemInPlace(at: index), position: 0)"
-    ));
+    let item = match bounds {
+        ItemBounds::InPlace => "vector.itemInPlace(at: index)".to_owned(),
+        ItemBounds::Bounded => "vector.item(at: index)".to_owned(),
+        ItemBounds::ByOffsetType => format!(
+            "vector.item(at: index, offsetType: .{})",
+            definition.offset_type().name()
+        ),
+    };
+    let read = call(
+        name.clone(),
+        vec![text(format!("bytes: {item}")), text("position: 0")],
+    );
+    writer.statement(&STYLE, "try ", &read, "");
     writer.close("}");
     writer.close("}");
     writer.close("}");

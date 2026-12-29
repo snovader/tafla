@@ -81,6 +81,7 @@ public class GeneratedMessageTests
     [
         .. ShapesTests.Messages,
         ArrayPositionTests.TraceMessage,
+        ArrayPositionTests.PacketListMessage,
         .. AllTypesTests.Messages,
         .. EnumsTests.Messages,
         .. StringVectorsTests.Messages,

@@ -90,8 +90,7 @@ public sealed partial class TableBuilder
     /// <summary>
     /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, which its
     /// readers must use too, with the layout's version in its header when it has one, which readers
-    /// can check with <see cref="TableReader.GetVersion"/> before reading any field. Nested tables use
-    /// the default layout.
+    /// can check with <see cref="TableReader.GetVersion"/> before reading any field.
     /// </summary>
     /// <exception cref="BuildException">
     /// The layout's version doesn't fit in its offset type, or the header alone is too long for it.
@@ -466,9 +465,8 @@ public sealed partial class TableBuilder
     /// builder may be nested again, or elsewhere.
     /// </summary>
     /// <remarks>
-    /// Readers find its fields with <see cref="TableReader.FieldOffset"/> from the field's position,
-    /// which reads offsets of the parent's offset type, so the table should have no header and its
-    /// parent's offset type: that's the default layout in a parent of the default layout.
+    /// Read a headerless table of the same offset type with <see cref="TableReader.FieldOffset"/>.
+    /// For another layout, give a new reader the bytes from the field's position to the parent's end.
     /// </remarks>
     /// <exception cref="BuildException">
     /// The table has fields left to set, or as <see cref="SetInt8"/> throws it.

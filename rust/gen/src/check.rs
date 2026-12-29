@@ -11,8 +11,8 @@ use crate::model::{
 };
 use crate::naming::{camel_case, pascal_case};
 use crate::parser::{
-    Attribute, AttributeValue, Declaration, Declarations, EnumDeclaration, FieldDeclaration,
-    Keyword, Literal, LiteralKind, Name,
+    AttributeValue, Declaration, Declarations, EnumDeclaration, FieldDeclaration, Keyword, Literal,
+    LiteralKind, Name,
 };
 
 /// What a schema declares by each name: a message, table or struct, by its
@@ -57,7 +57,6 @@ pub fn check(schema: &Declarations) -> Result<Schema, Vec<Diagnostic>> {
 
     if errors.is_empty() {
         check_cycles(&definitions, declarations, &mut errors);
-        check_nested_offsets(&definitions, declarations, &mut errors);
     }
 
     // Every struct has a size, and every table and struct a depth, once
@@ -339,23 +338,20 @@ fn check_declaration(
     errors: &mut Vec<Diagnostic>,
 ) -> Definition {
     let kind = match declaration.keyword {
-        Keyword::Message => Kind::Message(check_layout(&declaration.attributes, errors)),
-        Keyword::Table | Keyword::Struct => {
+        Keyword::Message => Kind::Message(check_layout(declaration, errors)),
+        Keyword::Table => Kind::Table(check_layout(declaration, errors).offset_type),
+        Keyword::Struct => {
             if let Some(attribute) = declaration.attributes.first() {
                 errors.push(Diagnostic::new(
-                    "only messages have attributes",
+                    "structs have no attributes",
                     attribute.name.span,
                 ));
             }
-            if declaration.keyword == Keyword::Table {
-                Kind::Table
-            } else {
-                // Measured by measure_structs() once every struct is resolved
-                Kind::Struct(StructLayout {
-                    size: 0,
-                    alignment: 1,
-                })
-            }
+            // Measured by measure_structs() once every struct is resolved
+            Kind::Struct(StructLayout {
+                size: 0,
+                alignment: 1,
+            })
         }
     };
 
@@ -734,7 +730,7 @@ fn go_functions(definition: &Definition) -> Vec<(String, &'static str)> {
             functions
         }
         Kind::Struct(_) => vec![(format!("Read{name}"), "read")],
-        Kind::Table => Vec::new(),
+        Kind::Table(_) => Vec::new(),
     }
 }
 
@@ -832,7 +828,7 @@ fn check_go_constants(
     }
 }
 
-fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layout {
+fn check_layout(declaration: &Declaration, errors: &mut Vec<Diagnostic>) -> Layout {
     let mut layout = Layout {
         sized: false,
         version: None,
@@ -843,7 +839,7 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
     let mut since = None;
     let mut given = HashSet::new();
 
-    for attribute in attributes {
+    for attribute in &declaration.attributes {
         let name = attribute.name.text.as_str();
         if !given.insert(name) {
             errors.push(Diagnostic::new(
@@ -854,6 +850,17 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
         }
 
         match (name, &attribute.value) {
+            _ if declaration.keyword == Keyword::Table
+                && !matches!(name, "offset_type" | "offset_size") =>
+            {
+                errors.push(
+                    Diagnostic::new(
+                        format!("a table can't have the attribute `{name}`"),
+                        attribute.name.span,
+                    )
+                    .with_help("a table has no header and takes only `offset_type`"),
+                );
+            }
             ("sized", None) => layout.sized = true,
             ("version", Some(AttributeValue::Integer(value, span))) => {
                 version = Some((*value, *span));
@@ -1154,7 +1161,7 @@ impl<'a> Presence<'a> {
     const fn layout(&self) -> Option<Layout> {
         match self.kind {
             Kind::Message(layout) => Some(layout),
-            Kind::Table | Kind::Struct(_) => None,
+            Kind::Table(_) | Kind::Struct(_) => None,
         }
     }
 }
@@ -1768,40 +1775,6 @@ fn measure_struct(definition: &Definition, layouts: &[Option<StructLayout>]) -> 
     }
 
     layout
-}
-
-/// Rejects tables nested in messages of a narrower offset type, since readers
-/// read a nested table's offsets as of its message's offset type, while
-/// tables are written with `uint32` offsets
-fn check_nested_offsets(
-    definitions: &[Definition],
-    declarations: &[Declaration],
-    errors: &mut Vec<Diagnostic>,
-) {
-    for (definition, declaration) in definitions.iter().zip(declarations) {
-        let Kind::Message(layout) = definition.kind else {
-            continue;
-        };
-        if layout.offset_type == OffsetType::Uint32 {
-            continue;
-        }
-
-        for (field, field_declaration) in definition.fields.iter().zip(&declaration.fields) {
-            if matches!(field.field_type, FieldType::Table(_) | FieldType::Vector(_)) {
-                errors.push(
-                    Diagnostic::new(
-                        format!(
-                            "`{}` can't nest tables, since its offset type is `{}`",
-                            definition.name,
-                            layout.offset_type.name()
-                        ),
-                        field_declaration.type_name.span,
-                    )
-                    .with_help("nested tables need the offset type `uint32`"),
-                );
-            }
-        }
-    }
 }
 
 /// The tables and structs that a definition holds in place, rather than in a

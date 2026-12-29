@@ -4,6 +4,7 @@ from tafla_benchmarks.codecs.codec import Codec, DocumentWorkload, Workload
 from tafla_benchmarks.generated.tafla.workloads import (
     Document,
     ItemList,
+    NarrowItemList,
     Record,
     Sample,
     Triples,
@@ -74,6 +75,21 @@ def deserialize_list(data: Buffer) -> ListInput:
     return ListInput([ItemInput(*item) for item in values])
 
 
+def serialize_narrow_list(input: ListInput) -> memoryview:
+    """Writes the items' values as ``serialize_list()`` does, into the vector
+    whose tables have narrow offsets"""
+    items = [(item.value, item.first, item.second) for item in input.items]
+
+    return NarrowItemList.serialize_values(items)
+
+
+def deserialize_narrow_list(data: Buffer) -> ListInput:
+    """Reads every item's values at once, as ``deserialize_list()`` does"""
+    values = NarrowItemList(data).items().field_values()
+
+    return ListInput([ItemInput(*item) for item in values])
+
+
 def serialize_structs(input: ListInput) -> memoryview:
     """Writes the items themselves, whose attributes are a ``Triple``'s
     fields, as ``TripleFields`` types them"""
@@ -124,3 +140,9 @@ with its view's ``iter_field_values()``, into a tuple of each struct's values
 rather than a struct.
 Reading creates the workloads' dataclasses from the values that the generated
 readers return."""
+
+NARROW_LIST = Workload(serialize_narrow_list, deserialize_narrow_list)
+"""The vector of nested tables with narrow offsets, which only the generated
+code has: ``NarrowItemList``, whose offsets are uint16s, and whose items and
+their pairs have uint8 offsets. It's written and read with the calls that
+write and read ``TAFLA_GEN``'s vector."""

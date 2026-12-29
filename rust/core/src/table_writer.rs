@@ -85,7 +85,7 @@ macro_rules! array_adders {
 impl TableSizer {
     /// Starts sizing a table of `fields` fields in `layout`, which its
     /// readers must use too, and whose version its writer writes in the
-    /// header when it has one. Nested tables use [`TableLayout::DEFAULT`].
+    /// header when it has one.
     ///
     /// # Errors
     ///
@@ -526,10 +526,39 @@ impl TableWriter {
     /// [`TableWriter::set_vector()`]
     #[inline]
     pub fn start_table(&mut self, fields: usize) -> WriterParent {
+        self.start_table_with_offset_type(fields, self.offset_type)
+    }
+
+    /// Starts the fields of a nested table or vector item that has an
+    /// offset type of its own, as [`TableWriter::start_table()`] starts one
+    /// of its parent's. The table's offsets, and the counts, lengths and
+    /// ends within it, are of `offset_type`, until
+    /// [`TableWriter::end_table()`] returns to the parent's.
+    ///
+    /// The writer doesn't check the table's length against `offset_type`:
+    /// the sizer does. Size the table with a [`TableSizer`] of its own, of a
+    /// headerless layout of `offset_type`, whose
+    /// [`TableSizer::byte_length()`] fails when the table is too long for
+    /// it, and add that length to the parent's sizer with
+    /// [`TableSizer::add_table_bytes()`]. A table written longer than its
+    /// offset type addresses, without that check, has offsets that readers
+    /// misread.
+    // Each field has a slot in a table of at most u32::MAX bytes. Keeping
+    // its count in a u32 leaves room for the offset type in two words on
+    // 64-bit hosts.
+    #[allow(clippy::cast_possible_truncation)]
+    #[inline]
+    pub fn start_table_with_offset_type(
+        &mut self,
+        fields: usize,
+        offset_type: OffsetType,
+    ) -> WriterParent {
         let parent = WriterParent {
             table: self.table,
-            fields: self.fields,
+            fields: self.fields as u32,
+            offset_type: self.offset_type,
         };
+        self.offset_type = offset_type;
 
         let start = self.bytes.len();
         self.table = start;
@@ -555,7 +584,8 @@ impl TableWriter {
     #[inline]
     pub const fn end_table(&mut self, parent: WriterParent) {
         self.table = parent.table;
-        self.fields = parent.fields;
+        self.fields = parent.fields as usize;
+        self.offset_type = parent.offset_type;
         // Only the root starts at 0, and only its offsets follow a header
         self.slots = if parent.table == 0 {
             self.header_size
@@ -812,7 +842,7 @@ impl TableWriter {
     }
 
     /// Writes field `index`, a vector of tables of `N` bytes each.
-    /// `to_bytes` returns one whole table using this writer's offset type.
+    /// `to_bytes` returns one whole table, including its own offsets.
     /// If the vector fits, it runs for each item in order, even if `N` is 0.
     ///
     /// For generated code, which has called [`TableSizer::add_vector()`]
@@ -893,7 +923,7 @@ impl TableWriter {
     /// It's for the tables that tafla-gen's code writes whole, those of
     /// fields whose sizes the schema fixes, as C++'s `copy_table()` writes
     /// them, and for those that `TableBuilder` can't write in place: tables
-    /// nested as bytes, and builders with a header or another offset type.
+    /// nested as bytes, and builders with a header.
     /// Like [`TableSizer::add_table_bytes()`], it's outside the compatibility
     /// promise of the rest of the API.
     #[inline]
@@ -1161,7 +1191,8 @@ impl TableWriter {
 #[must_use = "end_table() takes it back"]
 pub struct WriterParent {
     table: usize,
-    fields: usize,
+    fields: u32,
+    offset_type: OffsetType,
 }
 
 /// The position of a vector that [`TableWriter::set_vector()`] wrote, and

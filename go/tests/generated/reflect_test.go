@@ -29,7 +29,9 @@ import (
 	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/arraytails"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
+	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/internal/tables"
+	"github.com/snovader/tafla/go/tests/narrowtails"
 	"pgregory.net/rapid"
 )
 
@@ -301,12 +303,32 @@ func describe(fields reflect.Value, layout tables.Layout, version uint32) tables
 	return table
 }
 
+// nestedOffsetTypes are the offset types of the nested tables of the
+// schemas whose messages the tests write from any fields, by the struct of
+// their fields, where the schema declares one. Every other nested table has
+// uint32 offsets, the default.
+var nestedOffsetTypes = map[reflect.Type]tafla.OffsetType{
+	reflect.TypeFor[fixedfields.ReadingFields](): tafla.Uint8,
+	reflect.TypeFor[narrowtails.TotalsFields]():  tafla.Uint16,
+	reflect.TypeFor[narrowtails.EntryFields]():   tafla.Uint8,
+}
+
+// nestedOffsetType returns the offset type of the nested table that the
+// struct fields writes
+func nestedOffsetType(fields reflect.Type) tafla.OffsetType {
+	if offsetType, ok := nestedOffsetTypes[fields]; ok {
+		return offsetType
+	}
+
+	return tafla.Uint32
+}
+
 // describeField describes a field by its Go type, as the generated code
-// writes it: nested tables from their builders, with no header and the
-// default offset type, at their default alignment
+// writes it, with the offset type of each table in the schemas
 func describeField(value reflect.Value) tables.Field {
 	nested := func(fields reflect.Value) tables.Nested {
-		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, tables.Headerless(tafla.Uint32), 0)}
+		layout := tables.Headerless(nestedOffsetType(fields.Type()))
+		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, layout, 0)}
 	}
 
 	switch value.Kind() {

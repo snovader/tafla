@@ -15,9 +15,11 @@ import { bundleOptions } from './core/rolldown.config.ts';
 /** The directory of the bundle that the `tafla-bundle` condition resolves */
 const BUNDLE_DIRECTORY = join(import.meta.dirname, 'core/.bundle');
 
-/** Writes the bundle, over the one that's there */
+/** Writes the bundle's module and entries, over those that are there */
 async function bundle(): Promise<void> {
-    await build(bundleOptions(join(BUNDLE_DIRECTORY, 'index.js')));
+    await Promise.all(
+        bundleOptions(BUNDLE_DIRECTORY).map(options => build(options))
+    );
 }
 
 async function removeBundle(): Promise<void> {

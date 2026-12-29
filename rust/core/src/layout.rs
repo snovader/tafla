@@ -102,7 +102,7 @@ impl Alignment {
 ///
 /// A format creates its layout once and passes it to both the `TableBuilder`
 /// that writes the table and the `TableReader` that reads it, so that the two
-/// can't disagree. Nested tables use [`TableLayout::DEFAULT`].
+/// can't disagree. A nested table can have its own offset type.
 ///
 /// `VERSIONED` says whether the header holds a version, so that the compiler
 /// offers the layout's `version()` and `TableReader::version()` only where

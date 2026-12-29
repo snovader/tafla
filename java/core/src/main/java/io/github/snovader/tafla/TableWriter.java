@@ -17,6 +17,10 @@ import java.util.*;
  * count their padding, so that each field lands where they counted it. The writer writes every
  * byte of the table, its padding's zeros too, so the bytes it's given needn't be zero.</p>
  *
+ * <p>A nested table or vector item has its parent's offset type, unless it's started with
+ * {@link #startTable(int, OffsetType)} and ended with {@link #endTableWithOffsetType}, which give
+ * it an offset type of its own.</p>
+ *
  * <p>Arrays of the elements' own Java type are copied in bulk, and values convert to their
  * field's type as the package documentation's Conversions table describes, as for
  * {@code TableBuilder}.</p>
@@ -40,7 +44,7 @@ public final class TableWriter {
     /** The table's length, from the start of the bytes */
     private final int length;
     /** The offset size, the width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     private final int headerSize;
     /** Where the next field goes */
     private int position;
@@ -121,7 +125,8 @@ public final class TableWriter {
      * Starts the fields of a nested table or vector item of {@code fields} fields, after its
      * parent's {@link #setTable} or {@link #setVector}.
      *
-     * @return the parent's start, which {@link #endTable} takes back
+     * @return the parent's start, which {@link #endTable} takes back, and
+     *     {@link #endTableWithOffsetType} doesn't
      * @throws IllegalArgumentException if {@code fields} is negative
      * @throws IndexOutOfBoundsException if the table's offsets end past the bytes
      */
@@ -136,11 +141,68 @@ public final class TableWriter {
         return parent;
     }
 
-    /** Ends the fields of the table that {@link #startTable} started */
+    /**
+     * Ends the fields of the table that {@link #startTable(int)} started.
+     *
+     * @param parent what {@code startTable(fields)} returned for the table. What
+     *     {@link #startTable(int, OffsetType)} returned is a {@code long}, which doesn't compile
+     *     here, and which {@link #endTableWithOffsetType} takes.
+     */
     public void endTable(int parent) {
         table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent == 0 ? headerSize : parent;
+    }
+
+    /**
+     * Starts the fields of a nested table or vector item whose offset type is its own, which may
+     * differ from its parent's: its field offsets, and the counts and ends within it, are written
+     * in {@code offsetType} until {@link #endTableWithOffsetType} ends it. The parent writes the
+     * offset of the field, or the count and ends of the vector, that holds the table in its own
+     * offset type, before this call and after the table ends.
+     *
+     * <p>The sizer's {@link TableSizer#startTable(int, OffsetType)} counts the same table, and
+     * checks that it's no longer than its offset type addresses, which the writer doesn't check
+     * again.</p>
+     *
+     * <p>Each start has its own end: {@code startTable(fields)} returns an {@code int}, which
+     * {@link #endTable} takes, and this one a {@code long}, which holds the parent's offset size
+     * too, and which only {@link #endTableWithOffsetType} takes. The {@code long} doesn't compile
+     * as {@code endTable()}'s argument. The {@code int} does compile as
+     * {@code endTableWithOffsetType()}'s, widened, and isn't checked there, as the code that
+     * tafla-gen generates pairs the calls in one method: it holds no offset size, so what the
+     * writer writes after it is unspecified, within its bytes.</p>
+     *
+     * @param fields the number of fields that the nested table holds
+     * @param offsetType the nested table's offset type
+     * @return the parent's start and offset type, which {@link #endTableWithOffsetType} takes
+     *     back, and {@link #endTable} doesn't
+     * @throws IllegalArgumentException if {@code fields} is negative
+     * @throws IndexOutOfBoundsException if the table's offsets end past the bytes
+     */
+    public long startTable(int fields, OffsetType offsetType) {
+        // Packed rather than a record, so that no table allocates for its parent
+        var parent = (long) this.offsetSize << Integer.SIZE | table;
+        var start = position;
+        skip((long) TableSizer.checkCount(fields) * offsetType.size());
+
+        this.offsetSize = offsetType.size();
+        table = start;
+        slots = start;
+
+        return parent;
+    }
+
+    /**
+     * Ends the fields of the table that {@link #startTable(int, OffsetType)} started, and writes
+     * in its parent's offset type again
+     *
+     * @param parent what {@code startTable(fields, offsetType)} returned for the table, and not
+     *     the {@code int} that {@link #startTable(int)} returned, which {@link #endTable} takes
+     */
+    public void endTableWithOffsetType(long parent) {
+        offsetSize = (int) (parent >>> Integer.SIZE);
+        endTable((int) parent);
     }
 
     public void setInt8(int index, byte value) {

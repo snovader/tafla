@@ -14,6 +14,9 @@ commands below from `java/`.
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items in tables
+  of uint8 offsets, in a table of uint16 offsets, which only tafla-gen's code
+  encodes.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -59,6 +62,15 @@ of its own, and `ItemAccesses` holds them:
   every item of the array of structs in a loop of `get(i)`.
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows
   JMH's noise.
+
+`NarrowListBenchmark` times the vector of nested tables with narrow offsets,
+`NarrowItemList` of the shared schema, which `NarrowListWorkload` writes and
+reads with tafla-gen's code alone, as its codec writes and reads the vector
+with the default offsets: `serialize` and `deserialize` as `ListBenchmark`
+times them, and `lastItem` and `everyItem`, the sums of `ItemAccessBenchmark`.
+An item's offset type differs from its table's, so its reader reads nothing
+past the item's end, where the items with the default offsets are read in
+place.
 
 `StringsBenchmark` writes and reads tables of 16 strings of one shape and
 nothing else, as [Strings](#strings) describes.

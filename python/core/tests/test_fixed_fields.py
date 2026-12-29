@@ -19,7 +19,14 @@ from hypothesis.strategies import (
     tuples,
 )
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    BuildError,
+    DecodeError,
+    FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 from tests.descriptions import (
     MAX_FIELDS,
     SCALAR_FIELDS,
@@ -236,26 +243,32 @@ def write_packed(table: Description) -> memoryview[int]:
     if count > 0:
         set_fields(writer, table, count, writer.set_fields, layout)
     for index in range(count, len(fields)):
-        write_packed_field(writer, index, fields[index])
+        write_packed_field(writer, index, fields[index], offset_type)
 
     return writer.bytes()
 
 
-def write_packed_field(writer: TableWriter, index: int, field: Description) -> None:
+def write_packed_field(
+    writer: TableWriter, index: int, field: Description, offset_type: OffsetType
+) -> None:
+    """Writes a field of a table of ``offset_type``, which the tables nested
+    in it share"""
     kind = field["type"]
     if kind == "table":
         writer.set_table(index, alignment_of(field))
-        write_packed_nested(writer, field["table"])
+        write_packed_nested(writer, field["table"], offset_type)
     elif kind == "vector":
         vector = writer.set_vector(index, len(field["items"]))
         for item, nested in enumerate(field["items"]):
-            write_packed_nested(writer, nested["table"])
+            write_packed_nested(writer, nested["table"], offset_type)
             writer.set_item_end(vector, item)
     else:
-        write_field(writer, index, field)
+        write_field(writer, index, field, offset_type)
 
 
-def write_packed_nested(writer: TableWriter, table: Description) -> None:
+def write_packed_nested(
+    writer: TableWriter, table: Description, offset_type: OffsetType
+) -> None:
     fields = table["fields"]
     count = packed_count(table)
     if 0 < count == len(fields):
@@ -266,7 +279,7 @@ def write_packed_nested(writer: TableWriter, table: Description) -> None:
     if count > 0:
         set_fields(writer, table, count, writer.set_fields)
     for index in range(count, len(fields)):
-        write_packed_field(writer, index, fields[index])
+        write_packed_field(writer, index, fields[index], offset_type)
     writer.end_table(parent)
 
 
@@ -321,16 +334,19 @@ def message(
     return {"layout": layout, "fields": fields}
 
 
-def nested(fields: list[Description]) -> Description:
-    """A field of a table nested in place, from its builder"""
-    table = {"layout": message([])["layout"], "fields": fields}
+def nested(
+    fields: list[Description], offset_type: OffsetType = "uint32"
+) -> Description:
+    """A field of a table nested in place, from its builder, in a table of
+    ``offset_type``, which a table that ``FixedFields`` describes shares"""
+    table = {"layout": message([], offset_type)["layout"], "fields": fields}
     return {"type": "table", "from": "builder", "table": table}
 
 
 class TestFixedFields(unittest.TestCase):
     @given(tables())
     def test_writes_the_bytes_that_the_setters_write(self, table: Description) -> None:
-        table = nested_in_place(table)
+        table = nested_in_place(table, root_offset_type=True)
 
         self.assertEqual(
             outcome(lambda: write_packed(table)), outcome(lambda: write_table(table))
@@ -357,7 +373,7 @@ class TestGetFields(unittest.TestCase):
     def test_reads_what_the_getters_read_or_none_whatever_the_bytes(
         self, table: Description, corruption: Truncation | Overwrite
     ) -> None:
-        fixed = nested_in_place(table)
+        fixed = nested_in_place(table, root_offset_type=True)
         layout = layout_of(fixed["layout"])
         fields = fixed_fields(fixed, len(fixed["fields"]), layout)
         data = bytes(write_table(fixed))
@@ -403,7 +419,7 @@ class TestMessages(unittest.TestCase):
         invalid: tuple[str, Any] | None,
         corruption: Truncation | Overwrite,
     ) -> None:
-        fixed = nested_in_place(table)
+        fixed = nested_in_place(table, root_offset_type=True)
         if invalid is not None:
             # A value that the field can't hold, before the message's fields
             invalid_first: Description = {
@@ -545,7 +561,7 @@ class TestVectorTables(unittest.TestCase):
         invalid: tuple[str, Any] | None,
         corruption: Truncation | Overwrite,
     ) -> None:
-        item = nested_in_place(table)
+        item = nested_in_place(table, root_offset_type=True)
         if invalid is not None:
             # A value that the item's field can't hold, which the setters raise
             # for, and the item's other fields
@@ -573,6 +589,98 @@ class TestVectorTables(unittest.TestCase):
                     iterated(partial(iterate_vector_fields, reader, fields)),
                     iterated(partial(iterate_each_item, reader, fields)),
                 )
+
+    @given(
+        fixed_tables(),
+        integers(0, 4),
+        sampled_from(OFFSET_TYPES),
+        sampled_from(OFFSET_TYPES),
+        corruptions,
+    )
+    def test_bulk_calls_respect_the_items_own_offsets_and_ends(
+        self,
+        table: Description,
+        count: int,
+        parent_type: OffsetType,
+        item_type: OffsetType,
+        corruption: Truncation | Overwrite,
+    ) -> None:
+        layout = TableLayout(offset_type=parent_type)
+        item_layout = TableLayout(offset_type=item_type)
+        item = nested_in_place(table, root_offset_type=True)
+        length = len(item["fields"])
+        fields = fixed_fields(item, length, item_layout)
+        values = item_values(item)
+        items = [values] * count
+        has_string = item["fields"][-1]["type"] == "string"
+
+        def individual() -> memoryview[int]:
+            writer = TableWriter(1, layout)
+            vector = writer.set_vector(0, count)
+            for index in range(count):
+                parent = writer.start_table_with_offset_type(length, item_type)
+                if has_string:
+                    writer.set_fields(fields, values[:-1], values[-1])
+                else:
+                    writer.set_fields(fields, values)
+                writer.end_table_with_offset_type(parent)
+                writer.set_item_end(vector, index)
+
+            return writer.bytes()
+
+        written = outcome(partial(write_vector_tables, layout, fields, items))
+        self.assertEqual(written, outcome(individual))
+        if not isinstance(written, bytes):
+            return
+
+        def each(reader: TableReader) -> object:
+            position = reader.root_offset(0)
+            if parent_type == item_type:
+                return read_each_item(reader, fields, position)
+
+            results = []
+            for part in reader.get_vector_item_bytes(position):
+                values = TableReader(part, item_layout).get_fields(0, fields)
+                if values is None:
+                    return None
+                results.append(values)
+            return results
+
+        for data in [written, corruption.apply(written)]:
+            reader = TableReader(data, layout)
+            self.assertEqual(
+                read_outcome(partial(read_vector_fields, reader, fields)),
+                read_outcome(partial(each, reader)),
+            )
+
+    def test_a_string_or_its_length_cut_short_falls_back_by_item_index(self) -> None:
+        fields = FixedFields(
+            2, "h", string=True, layout=TableLayout(offset_type="uint8")
+        )
+        data = bytearray(
+            write_vector_tables(TableLayout.DEFAULT, fields, [(1, "a"), (2, "bc")])
+        )
+        # The second item starts at 22, after a first item of six bytes.
+        # Its two offsets, scalar and string length take five bytes.
+        for remaining in (0, 4, 5, 6):
+            data[12:16] = (18 + remaining).to_bytes(4, "little")
+            reader = TableReader(data)
+            self.assertIsNone(reader.get_vector_fields(4, fields))
+            items = reader.iter_vector_fields(4, fields, _read_by_hand, by_index=True)
+            self.assertEqual(list(items), [(1, "a"), ("read", 1)])
+
+    def test_a_fixed_item_must_fit_even_when_its_vector_has_wider_offsets(self) -> None:
+        fields = FixedFields(
+            2, "h", string=True, layout=TableLayout(offset_type="uint8")
+        )
+        for length in (250, 251, 256):
+            values = [(1, "x" * length)]
+            if length == 250:
+                data = write_vector_tables(TableLayout.DEFAULT, fields, values)
+                self.assertEqual(read_vector_fields(TableReader(data), fields), values)
+            else:
+                with self.assertRaises(BuildError):
+                    write_vector_tables(TableLayout.DEFAULT, fields, values)
 
     @given(binary(max_size=64), integers(-4, 70), sampled_from(OFFSET_TYPES))
     def test_reads_a_vector_of_arbitrary_bytes_as_each_item_alone(
@@ -817,7 +925,7 @@ class TestErrors(unittest.TestCase):
         fields = [scalar("float64", 0.5), scalar(kind, value), scalar("string", "a")]
         for table in [
             message(fields, offset_type),
-            message([nested(fields[:2])], offset_type),
+            message([nested(fields[:2], offset_type)], offset_type),
         ]:
             with self.subTest(table=table):
                 written = outcome(partial(write_packed, table))

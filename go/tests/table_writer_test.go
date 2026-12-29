@@ -91,7 +91,7 @@ func TestWritesATableAsLongAsItsOffsetsAddressAndFailsForOneAByteLonger(t *testi
 		maxLength := int(offsetType.MaxValue())
 		withBytes := func(length int) tables.Table {
 			fields := append(slices.Clone(table.Fields), tables.Uint8Array(make([]byte, length)), last)
-			return tables.Table{Layout: table.Layout, Version: table.Version, Fields: fields}.NestedInPlace()
+			return tables.Table{Layout: table.Layout, Version: table.Version, Fields: fields}.WithoutNestedHeaders()
 		}
 
 		shortest, err := withBytes(0).Bytes()
@@ -137,7 +137,7 @@ func TestAWriterOfOtherFieldsThanThoseSizedFailsOrWritesThemAsTableBuilderDoes(t
 		with := rapid.IntRange(0, len(replacements.Fields)-1).Draw(t, "with")
 		written := tables.Table{Layout: table.Layout, Version: table.Version, Fields: slices.Clone(table.Fields)}
 		written.Fields[at] = replacements.Fields[with]
-		written = written.NestedInPlace()
+		written = written.WithoutNestedHeaders()
 
 		writtenBytes, err, panicked := writeWithin(table, written, len(built))
 		var buildError *tafla.BuildError
@@ -302,9 +302,10 @@ func drawCall(t *rapid.T) call {
 }
 
 // inPlaceTables generates tables of the layouts that layouts generates,
-// whose nested tables a TableWriter writes in place
+// whose nested tables a TableWriter writes in place: without a header, each
+// in its own offset type, which is its parent's more often than not
 func inPlaceTables(layouts *rapid.Generator[tables.Layout]) *rapid.Generator[tables.Table] {
-	return rapid.Map(tables.TablesOf(layouts), tables.Table.NestedInPlace)
+	return rapid.Map(tables.TablesOf(layouts), tables.Table.WithoutNestedHeaders)
 }
 
 // shortLayouts generates layouts of uint8 and uint16 offsets, whose limits a
@@ -337,7 +338,7 @@ func sized(table tables.Table) (tafla.TableSizer, error) {
 	}
 
 	for _, field := range table.Fields {
-		tables.Add(&sizer, field)
+		tables.Add(&sizer, field, table.Layout.OffsetType)
 	}
 
 	return sizer, nil

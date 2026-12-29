@@ -1,6 +1,7 @@
 import {
     Document,
     ItemList,
+    NarrowItemList,
     Record,
     Sample,
     Triples,
@@ -78,6 +79,30 @@ export const taflaGen: Codec = {
         },
         deserialize(bytes) {
             const tables = new ItemList(bytes).items();
+
+            const items = new Array<ItemInput>(tables.length());
+            for (let i = 0; i < items.length; i++) {
+                const item = tables.get(i);
+                const pair = item.pair();
+
+                items[i] = {
+                    value: item.value(),
+                    first: pair.first(),
+                    second: pair.second()
+                };
+            }
+
+            return { items };
+        }
+    },
+    // The list's items and their pairs with uint8 offsets, in a table of
+    // uint16 offsets, written and read as the list is
+    narrowList: {
+        serialize({ items }) {
+            return NarrowItemList.serialize({ items: items.map(toItemFields) });
+        },
+        deserialize(bytes) {
+            const tables = new NarrowItemList(bytes).items();
 
             const items = new Array<ItemInput>(tables.length());
             for (let i = 0; i < items.length; i++) {

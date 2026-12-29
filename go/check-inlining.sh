@@ -19,7 +19,15 @@
 # the reads of offsets and the version; endAt, itemsStart and itemInPlace
 # into the loops over a vector's items, so that each item is read without a
 # call; longRest into the readers of strings, so that a short rest after
-# their ASCII takes one call. itemInPlace costs exactly the budget. A
+# their ASCII takes one call. itemInPlace costs exactly the budget.
+# TableWriter's StartTable, EndTable and SetItemEnd inline into the code that
+# writes each nested table and vector item, where EndTable's test of whether
+# the table had an offset type of its own folds away after an inlined
+# StartTable, as it does in TableSizer's; each one's StartTableWithOffsetType
+# inlines beside them, and Vector.Tables into the loops over items of another
+# offset type than their vector's. TableSizer's EndTable costs 70, of which
+# 57 are its call of endOffsetType for a table of an offset type of its own,
+# so a function that starts and ends a table is past the budget itself. A
 # function that doesn't inline today, such as AddStringVector, SetBool,
 # SetFloat16, GetFloat16 or GetString, isn't listed.
 set -eu
@@ -31,6 +39,7 @@ functions='
 (*TableSizer).addArray
 (*TableSizer).width
 (*TableSizer).StartTable
+(*TableSizer).StartTableWithOffsetType
 (*TableSizer).EndTable
 (*TableSizer).AddInt8
 (*TableSizer).AddUint8
@@ -49,6 +58,10 @@ functions='
 (*TableSizer).AddVector
 (*TableSizer).AddFields
 (*TableSizer).AddTableBytes
+(*TableWriter).StartTable
+(*TableWriter).StartTableWithOffsetType
+(*TableWriter).EndTable
+(*TableWriter).SetItemEnd
 (*tableFields).SetInt8
 (*tableFields).SetUint8
 (*tableFields).SetInt16
@@ -109,6 +122,7 @@ TableReader.GetStringVector
 Vector.itemsStart
 Vector.endAt
 Vector.itemInPlace
+Vector.Tables
 '
 
 # The compiler's report of each function that it can or can't inline, which

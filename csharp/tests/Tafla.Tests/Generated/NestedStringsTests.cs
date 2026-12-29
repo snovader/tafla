@@ -268,6 +268,197 @@ public class NestedStringsTests
         Assert.All(rejected, count => Assert.InRange(count, 1, 100));
     }
 
+    private static readonly Gen<Cursor.NoteFields> Notes = Gen.Select(
+        CodeUnits,
+        ArraysOf(CodeUnits, 3),
+        (text, words) => new Cursor.NoteFields { Text = text, Words = words }
+    );
+
+    private static readonly Gen<Cursor.SectionFields> Sections = Gen.Select(
+        CodeUnits,
+        Notes,
+        CodeUnitLists,
+        ArraysOf(Notes, 3),
+        Optional(CodeUnits),
+        (heading, note, lines, notes, footer) => new Cursor.SectionFields
+        {
+            Heading = heading,
+            Note = note,
+            Lines = lines,
+            Notes = notes,
+            Footer = footer,
+        }
+    );
+
+    /// <summary>
+    /// A report of uint32 offsets, whose sections have uint16 offsets and their notes uint8 offsets,
+    /// as a field's table and as vectors' items, each with a string and a vector of strings of its own
+    /// </summary>
+    private static readonly Gen<Cursor.ReportFields> Reports = Gen.Select(
+        CodeUnits,
+        Sections,
+        ArraysOf(Sections, 3),
+        CodeUnitLists,
+        (title, section, sections, tags) => new Cursor.ReportFields
+        {
+            Title = title,
+            Section = section,
+            Sections = sections,
+            Tags = tags,
+        }
+    );
+
+    private static readonly Layout Uint16 = Layout.Headerless(OffsetType.UInt16);
+    private static readonly Layout Uint8 = Layout.Headerless(OffsetType.UInt8);
+
+    private static Table Describe(Cursor.ReportFields report) =>
+        new(
+            GeneratedDescriptions.DefaultLayout,
+            GeneratedDescriptions.Of(report.Title),
+            new TableField(Describe(report.Section), null),
+            new VectorField(new Seq<Nested>(report.Sections.ToArray().Select(Describe))),
+            GeneratedDescriptions.Of(report.Tags.Span)
+        );
+
+    private static Nested Describe(Cursor.SectionFields section) =>
+        new(
+            Source.Builder,
+            new Table(
+                Uint16,
+                GeneratedDescriptions.Of(section.Heading),
+                new TableField(Describe(section.Note), null),
+                GeneratedDescriptions.Of(section.Lines.Span),
+                new VectorField(new Seq<Nested>(section.Notes.ToArray().Select(Describe))),
+                section.Footer is null ? new Absent() : GeneratedDescriptions.Of(section.Footer)
+            )
+        );
+
+    private static Nested Describe(Cursor.NoteFields note) =>
+        new(Source.Builder, new Table(Uint8, GeneratedDescriptions.Of(note.Text), GeneratedDescriptions.Of(note.Words.Span)));
+
+    /// <summary>The report that the generated reader reads, the items of its vectors through their enumerators</summary>
+    private static Table ReadReport(ReadOnlySpan<byte> bytes)
+    {
+        var report = new Cursor.Report(bytes);
+        var sections = new List<Nested>();
+        foreach (var section in report.Sections)
+        {
+            sections.Add(Read(section));
+        }
+
+        return new Table(
+            GeneratedDescriptions.DefaultLayout,
+            GeneratedDescriptions.Of(report.Title),
+            new TableField(Read(report.Section), null),
+            new VectorField(sections),
+            GeneratedDescriptions.Of(report.Tags)
+        );
+    }
+
+    private static Nested Read(Cursor.Section section)
+    {
+        var notes = new List<Nested>();
+        foreach (var note in section.Notes)
+        {
+            notes.Add(Read(note));
+        }
+
+        return new Nested(
+            Source.Builder,
+            new Table(
+                Uint16,
+                GeneratedDescriptions.Of(section.Heading),
+                new TableField(Read(section.Note), null),
+                GeneratedDescriptions.Of(section.Lines),
+                new VectorField(notes),
+                section.Footer is { } footer ? GeneratedDescriptions.Of(footer) : new Absent()
+            )
+        );
+    }
+
+    private static Nested Read(Cursor.Note note) =>
+        new(Source.Builder, new Table(Uint8, GeneratedDescriptions.Of(note.Text), GeneratedDescriptions.Of(note.Words)));
+
+    /// <summary>
+    /// Tables of narrower offset types than their parents, three levels deep, hold their strings and
+    /// their vectors of strings with counts and ends of their own offset type, whether the vectors
+    /// are encoded into the scratch as the message is sized, counted, or written straight into a
+    /// buffer writer's memory. The bytes are <see cref="TableBuilder"/>'s, and what the generated reader
+    /// reads of them builds them again. A note
+    /// that's too long for its uint8 offsets is rejected by each as by the builder.
+    /// </summary>
+    [Fact]
+    public void TablesOfNarrowerOffsetTypesWriteTheirStringsAndVectorsOfStringsAsTableBuilderWritesThem() =>
+        Reports.Check(fields =>
+        {
+            var described = Describe(fields);
+            byte[] expected;
+            try
+            {
+                expected = described.Bytes();
+            }
+            catch (BuildException error)
+            {
+                var rejected = AssertThrowsAlike<BuildException>(() => SerializedInto(fields.SerializeInto), () => fields.Serialize());
+                Assert.Equal((error.Kind, error.OffsetType, error.Length), (rejected.Kind, rejected.OffsetType, rejected.Length));
+                AssertThrowsAlike<BuildException>(() => fields.Serialize(), () => SerializedTo(fields.SerializeTo));
+                return;
+            }
+
+            Assert.Equal(expected, fields.Serialize());
+            Assert.Equal(expected, SerializedInto(fields.SerializeInto));
+            Assert.Equal(expected, SerializedTo(fields.SerializeTo));
+
+            // A lone surrogate reads back as U+FFFD, which is what it was written as
+            Assert.Equal(expected, ReadReport(expected).Bytes());
+        });
+
+    /// <summary>
+    /// A note's two offsets, its text's count, and its words' count and one end take 5 bytes, so
+    /// words of 250 bytes make it 255 bytes, the most that its uint8 offsets address, in a section
+    /// and a report that are longer. A byte more is rejected for the note's offset type, however
+    /// the report is written: with its vectors of strings encoded on a thread whose scratch is new,
+    /// counted, and into a buffer writer.
+    /// </summary>
+    [Theory]
+    [InlineData('a', 250, 255)]
+    [InlineData('a', 251, 256)]
+    [InlineData('\u00e9', 125, 255)]
+    [InlineData('\u20ac', 84, 257)]
+    public void ANoteOfStringsIsLimitedByItsOwnOffsetTypeInWiderTables(char unit, int units, int length)
+    {
+        var note = new Cursor.NoteFields { Text = "", Words = new[] { new string(unit, units) } };
+        var small = new Cursor.NoteFields { Text = "text", Words = new[] { "word" } };
+        var section = new Cursor.SectionFields { Heading = "heading", Note = note, Lines = new[] { "line" }, Notes = new[] { small, note } };
+        var fields = new Cursor.ReportFields { Title = "title", Section = section, Sections = new[] { section }, Tags = new[] { "tag" } };
+        var described = Describe(fields);
+
+        if (length <= byte.MaxValue)
+        {
+            var expected = described.Bytes();
+            Assert.Equal(expected, OnAThreadOfItsOwn(() => fields.Serialize()));
+            Assert.Equal(expected, fields.Serialize());
+            Assert.Equal(expected, SerializedInto(fields.SerializeInto));
+            Assert.Equal(expected, SerializedTo(fields.SerializeTo));
+            Assert.Equal(described, ReadReport(expected));
+            return;
+        }
+
+        var error = Assert.Throws<BuildException>(() => described.Bytes());
+        Assert.Equal((BuildErrorKind.TooLong, OffsetType.UInt8, (long)length), (error.Kind, error.OffsetType, error.Length));
+        foreach (var write in new Action[]
+        {
+            () => OnAThreadOfItsOwn(() => fields.Serialize()),
+            () => fields.Serialize(),
+            () => SerializedInto(fields.SerializeInto),
+            () => SerializedTo(fields.SerializeTo),
+        })
+        {
+            var rejected = Assert.Throws<BuildException>(write);
+            Assert.Equal((error.Kind, error.OffsetType, error.Length), (rejected.Kind, rejected.OffsetType, rejected.Length));
+        }
+    }
+
     /// <summary>
     /// A message that's too long for its offset type, which throws once its cursor has rented the
     /// thread's scratch and encoded a vector there, and doesn't return it, leaves the next messages

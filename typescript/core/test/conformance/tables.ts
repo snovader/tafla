@@ -22,6 +22,7 @@ import {
     TableWriter,
     type TableItem
 } from 'tafla';
+import { endTableWithOffsetType } from 'tafla/generated';
 import {
     elementTypeOf,
     fromJsonNumber,
@@ -307,8 +308,8 @@ const BUILDER_ARRAYS: Record<
 /**
  * Sizes and writes a table with `TableSizer` and `TableWriter`, as its
  * description sets it out, into new bytes or the start of `bytes`. They
- * write tables nested in it in place, so those must have no header and its
- * offset type, as {@link nestedInPlace} makes them.
+ * write the nested tables directly, so those must have no header. Each
+ * can have its own offset type.
  */
 export function writeTable(
     table: TableDescription,
@@ -316,7 +317,7 @@ export function writeTable(
 ): Uint8Array {
     const sizer = createSizer(table);
     for (const field of table.fields) {
-        addField(sizer, field);
+        addField(sizer, field, table.layout.offsetType);
     }
 
     return writeFields(sizer.writer(bytes), table);
@@ -326,8 +327,7 @@ export function writeTable(
  * Writes a table forward into `bytes`, which have room for it, with the
  * `TableWriter` of `TableWriter.forward()`, as the `serializeInto()` that
  * tafla-gen generates writes a message, without a sizer, and returns the
- * view of them that `finish()` returns. Its nested tables must be in place,
- * as {@link nestedInPlace} makes them.
+ * view of them that `finish()` returns. Its nested tables must have no header.
  */
 export function writeTableForward(
     table: TableDescription,
@@ -336,7 +336,7 @@ export function writeTableForward(
     const layout = writtenLayoutOf(table);
     const writer = TableWriter.forward(bytes, table.fields.length, layout);
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field);
+        writeField(writer, index, field, table.layout.offsetType);
     }
 
     return writer.finish(layout);
@@ -361,7 +361,7 @@ export function writeTableWithStringScratch(
         position
     );
     for (const field of table.fields) {
-        addField(sizer, field);
+        addField(sizer, field, table.layout.offsetType);
     }
 
     const writer =
@@ -404,19 +404,23 @@ export function writeTableThrough(
 export function writeTableReserving(table: TableDescription): Uint8Array {
     const sizer = createSizer(table);
     for (const field of table.fields) {
-        addReserved(sizer, field);
+        addReserved(sizer, field, table.layout.offsetType);
     }
 
     const writer = sizer.writer();
     for (const [index, field] of table.fields.entries()) {
-        writeReserved(writer, index, field);
+        writeReserved(writer, index, field, table.layout.offsetType);
     }
 
     return writer.bytes();
 }
 
 /** Adds a field as {@link writeTableReserving} writes it */
-function addReserved(sizer: TableSizer, field: FieldDescription): void {
+function addReserved(
+    sizer: TableSizer,
+    field: FieldDescription,
+    offsetType: OffsetType
+): void {
     switch (field.type) {
         case 'table':
             sizer.addTable(alignmentOf(field));
@@ -426,7 +430,7 @@ function addReserved(sizer: TableSizer, field: FieldDescription): void {
         case 'vector': {
             const length = itemLength(field.items);
             if (length == null) {
-                addField(sizer, field);
+                addField(sizer, field, offsetType);
                 break;
             }
 
@@ -436,7 +440,7 @@ function addReserved(sizer: TableSizer, field: FieldDescription): void {
         }
 
         default:
-            addField(sizer, field);
+            addField(sizer, field, offsetType);
     }
 }
 
@@ -444,7 +448,8 @@ function addReserved(sizer: TableSizer, field: FieldDescription): void {
 function writeReserved(
     writer: TableWriter,
     index: number,
-    field: FieldDescription
+    field: FieldDescription,
+    offsetType: OffsetType
 ): void {
     switch (field.type) {
         case 'struct[]': {
@@ -471,7 +476,7 @@ function writeReserved(
         case 'vector': {
             const length = itemLength(field.items);
             if (length == null) {
-                writeField(writer, index, field);
+                writeField(writer, index, field, offsetType);
                 break;
             }
 
@@ -488,7 +493,7 @@ function writeReserved(
         }
 
         default:
-            writeField(writer, index, field);
+            writeField(writer, index, field, offsetType);
     }
 }
 
@@ -544,7 +549,7 @@ export function writeTableFromScratch(table: TableDescription): Uint8Array {
         if (first != null) {
             first.position = sizer.addStringRun(first.end - first.start);
         } else if (field.type !== 'string') {
-            addField(sizer, field);
+            addField(sizer, field, table.layout.offsetType);
         }
     }
 
@@ -573,7 +578,7 @@ export function writeTableFromScratch(table: TableDescription): Uint8Array {
         if (first != null) {
             writer.reserveStringRun(first.end - first.start);
         } else if (field.type !== 'string') {
-            writeField(writer, index, field);
+            writeField(writer, index, field, table.layout.offsetType);
         }
     }
 
@@ -601,13 +606,42 @@ function itemLength(items: NestedTable[]): number | undefined {
 
 /**
  * Returns the description with every table nested in it made one that a
- * `TableWriter` writes in place: from its builder, without a header, and
- * with the root's offset type
+ * `TableWriter` writes in place as a table of its parent's: from its
+ * builder, without a header, and with the root's offset type
  */
 export function nestedInPlace(table: TableDescription): TableDescription {
-    const { offsetType } = table.layout;
-    const inPlace = (nested: TableDescription): TableDescription => {
-        const layout = { sized: false, versioned: false, offsetType };
+    return headerlessChildren(table, 'builder', table.layout.offsetType);
+}
+
+/**
+ * Returns the description with every table nested in it built on its own
+ * and nested from its bytes, without a header and with its own offset type
+ */
+export function nestedAsBytes(table: TableDescription): TableDescription {
+    return headerlessChildren(table, 'bytes');
+}
+
+/**
+ * Returns the description with every table nested in it made one that a
+ * `TableWriter` writes between `startTable()` and its end: from its
+ * builder, without a header, and with its own offset type, which may differ
+ * from its parent's
+ */
+export function nestedHeaderless(table: TableDescription): TableDescription {
+    return headerlessChildren(table, 'builder');
+}
+
+function headerlessChildren(
+    table: TableDescription,
+    from: NestedTable['from'],
+    offsetType?: OffsetType
+): TableDescription {
+    const child = (nested: TableDescription): TableDescription => {
+        const layout = {
+            sized: false,
+            versioned: false,
+            offsetType: offsetType ?? nested.layout.offsetType
+        };
         const fields = nested.fields.map(field);
 
         return nested.missing == null
@@ -619,16 +653,16 @@ export function nestedInPlace(table: TableDescription): TableDescription {
             case 'table':
                 return {
                     ...description,
-                    from: 'builder' as const,
-                    table: inPlace(description.table)
+                    from,
+                    table: child(description.table)
                 };
 
             case 'vector':
                 return {
                     ...description,
                     items: description.items.map((item): NestedTable => ({
-                        from: 'builder',
-                        table: inPlace(item.table)
+                        from,
+                        table: child(item.table)
                     }))
                 };
 
@@ -651,14 +685,18 @@ function createWriter(table: TableDescription, bytes: Uint8Array): TableWriter {
 /** Writes the table's fields, and returns its bytes */
 function writeFields(writer: TableWriter, table: TableDescription): Uint8Array {
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field);
+        writeField(writer, index, field, table.layout.offsetType);
     }
 
     return writer.bytes();
 }
 
 /** Adds a field to the sizer as its description sets it out */
-function addField(sizer: TableSizer, field: FieldDescription): void {
+function addField(
+    sizer: TableSizer,
+    field: FieldDescription,
+    offsetType: OffsetType
+): void {
     if (isScalarField(field)) {
         SIZER_SCALARS[field.type](sizer);
         return;
@@ -704,13 +742,13 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'table':
             sizer.addTable(alignmentOf(field));
-            addTable(sizer, field.table);
+            addTable(sizer, field.table, offsetType);
             break;
 
         case 'vector':
             sizer.addVector(field.items.length);
             for (const item of field.items) {
-                addTable(sizer, item.table);
+                addTable(sizer, item.table, offsetType);
             }
             break;
     }
@@ -749,19 +787,22 @@ const SIZER_ARRAYS: Record<
     'float64[]': (sizer, count) => sizer.addFloat64Array(count)
 };
 
-function addTable(sizer: TableSizer, table: TableDescription): void {
-    const parent = sizer.startTable(table.fields.length);
-    for (const field of table.fields) {
-        addField(sizer, field);
-    }
-    sizer.endTable(parent);
+function addTable(
+    sizer: TableSizer,
+    table: TableDescription,
+    parentType: OffsetType
+): void {
+    writeChild(sizer, table, parentType, field =>
+        addField(sizer, field, table.layout.offsetType)
+    );
 }
 
 /** Writes field `index` as its description sets it out */
 function writeField(
     writer: TableWriter,
     index: number,
-    field: FieldDescription
+    field: FieldDescription,
+    offsetType: OffsetType
 ): void {
     if (isScalarField(field)) {
         WRITER_SCALARS[field.type](writer, index, field.value);
@@ -815,13 +856,13 @@ function writeField(
 
         case 'table':
             writer.setTable(index, alignmentOf(field));
-            writeNested(writer, field.table);
+            writeNested(writer, field.table, offsetType);
             break;
 
         case 'vector': {
             const vector = writer.setVector(index, field.items.length);
             for (const [item, { table }] of field.items.entries()) {
-                writeNested(writer, table);
+                writeNested(writer, table, offsetType);
                 writer.setItemEnd(vector, item);
             }
             break;
@@ -885,12 +926,42 @@ const WRITER_ARRAYS: Record<
         writer.setFloat64Array(index, values.map(fromJsonNumber))
 };
 
-function writeNested(writer: TableWriter, table: TableDescription): void {
-    const parent = writer.startTable(table.fields.length);
+function writeNested(
+    writer: TableWriter,
+    table: TableDescription,
+    parentType: OffsetType
+): void {
+    writeChild(writer, table, parentType, (field, index) =>
+        writeField(writer, index, field, table.layout.offsetType)
+    );
+}
+
+/**
+ * Starts a nested table on a sizer or a writer, visits its fields, and ends
+ * it: as a table of its parent's when it has the offset type of the table
+ * that holds it, `parentType`, and otherwise with its own offset type
+ */
+function writeChild(
+    target: TableSizer | TableWriter,
+    table: TableDescription,
+    parentType: OffsetType,
+    visit: (field: FieldDescription, index: number) => void
+): void {
+    const { offsetType } = table.layout;
+    const changes = offsetType !== parentType;
+    const parent = changes
+        ? target.startTable(table.fields.length, offsetType)
+        : target.startTable(table.fields.length);
+
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field);
+        visit(field, index);
     }
-    writer.endTable(parent);
+
+    if (changes) {
+        endTableWithOffsetType(target, parent);
+    } else {
+        target.endTable(parent);
+    }
 }
 
 /** The byte length of a struct of scalars of these types */

@@ -274,8 +274,8 @@ describe('tables nested from their builders', () => {
         }
     );
 
-    // A builder that was finalized, or whose layout has a header or another
-    // offset type than its parent's, is copied as a table nested as bytes is
+    // A finalized builder or one with a header is copied. A headerless
+    // builder can write in place even when its offset type differs.
     it.prop([tables(), fc.nat({ max: 7 })])(
         'should write a builder that was finalized, or of any layout, as the bytes that it writes',
         (table, length) => {
@@ -983,7 +983,7 @@ function fieldNestedTheOtherWay(field: FieldDescription): FieldDescription {
 
         case 'vector':
             return {
-                type: 'vector',
+                ...field,
                 items: field.items.map(({ from, table }) => ({
                     from: from === 'builder' ? 'bytes' : 'builder',
                     table: nestedTheOtherWay(table)

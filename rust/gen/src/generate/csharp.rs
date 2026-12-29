@@ -40,7 +40,7 @@
 use std::collections::BTreeMap;
 
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes};
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::room::{
     FieldRoom, VaryingRoom, has_varying_items, offsets_room, room_bytes, varying_items,
 };
@@ -48,8 +48,8 @@ use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Scalar, ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::pascal_case;
 
@@ -277,8 +277,8 @@ pub fn generate(
                 writer.blank();
                 generator.fields(&mut writer, index);
             }
-            Kind::Table => {
-                generator.table(&mut writer, definition);
+            Kind::Table(_) => {
+                generator.table(&mut writer, index);
                 writer.blank();
                 generator.fields(&mut writer, index);
             }
@@ -290,7 +290,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, definition);
             } else {
-                generator.vector_view(&mut writer, definition);
+                generator.vector_view(&mut writer, index);
             }
         }
     }
@@ -299,6 +299,13 @@ pub fn generate(
         path,
         contents: writer.finish(),
     }]
+}
+
+/// How a table writes fixed vectors and the ends of their items.
+#[derive(Clone, Copy)]
+struct VectorWriters {
+    shared: bool,
+    offsets: OffsetType,
 }
 
 struct Generator<'a> {
@@ -461,19 +468,38 @@ impl Generator<'_> {
 
     /// A nested table's reader, which reads its fields at its position in
     /// its parent's reader
-    fn table(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn table(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let reader = self.runtime_type("TableReader");
 
         summary(writer, &schema_docs(&definition.docs));
         open_block(writer, format!("public readonly ref struct {name}"));
+        let offsets = definition.offset_type();
+        let own_layout = self.schema.changes_offsets(index) || offsets != OffsetType::Uint32;
+        if own_layout {
+            writer.line(format!(
+                "internal static readonly {} TableLayout = {};",
+                self.runtime_type("TableLayout"),
+                self.layout_expression(Layout::nested(offsets))
+            ));
+            writer.blank();
+        }
         writer.line(format!("private readonly {reader} _reader;"));
         writer.line("private readonly int _position;");
         writer.blank();
         writer.line(format!("internal {name}({reader} reader, int position)"));
         writer.line("{");
         writer.indent();
-        writer.line("_reader = reader;");
+        if own_layout {
+            // The vector bounds the bytes before supplying this reader. A
+            // table field can keep its parent's bytes and absolute position.
+            writer.line(format!(
+                "_reader = new {reader}(reader.Bytes, TableLayout);"
+            ));
+        } else {
+            writer.line("_reader = reader;");
+        }
         writer.line("_position = position;");
         writer.close("}");
 
@@ -782,7 +808,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => match self.fixed.table(index) {
+            Kind::Table(_) => match self.fixed.table(index) {
                 Some(size) => self.put_to(writer, index, size),
                 None => self.add_to_and_write_to(writer, index),
             },
@@ -791,7 +817,7 @@ impl Generator<'_> {
         if let Some(vectors) = self.shared_vectors(definition) {
             for (table, size) in vectors.collect::<BTreeMap<_, _>>() {
                 writer.blank();
-                self.vector_writer(writer, table, size);
+                self.vector_writer(writer, table, size, definition.offset_type());
             }
         }
         writer.close("}");
@@ -806,9 +832,9 @@ impl Generator<'_> {
         // a constant length within its offset type
         let constant = whole.as_ref().is_some_and(|whole| whole.string.is_none());
         let build_exception = format!(
-            "/// <exception cref=\"{}\">The message is longer than its offset type, {}, addresses.</exception>",
+            "/// <exception cref=\"{}\">The message is {}.</exception>",
             self.runtime_type("BuildException"),
-            layout.offset_type.name()
+            length_error(definition, &self.fixed, layout.offset_type.name())
         );
 
         summary(
@@ -855,8 +881,8 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
 
-        let into_exception = (!constant).then_some(build_exception.as_str());
-        self.serialize_into(writer, definition, into_exception, split, counted.as_ref());
+        let exception = (!constant).then_some(build_exception.as_str());
+        self.serialize_into(writer, definition, exception, split, counted.as_ref());
         writer.blank();
 
         self.serialize_to(
@@ -864,7 +890,7 @@ impl Generator<'_> {
             definition,
             layout,
             whole.as_ref(),
-            constant,
+            exception,
             counted.as_ref(),
         );
 
@@ -875,7 +901,7 @@ impl Generator<'_> {
                 definition,
                 layout,
                 whole.as_ref(),
-                constant,
+                exception,
                 counted.as_ref(),
             );
         }
@@ -1112,7 +1138,7 @@ impl Generator<'_> {
         definition: &Definition,
         layout: Layout,
         whole: Option<&WholeMessage>,
-        constant: bool,
+        build_exception: Option<&str>,
         cursor: Option<&Cursor>,
     ) {
         let name = &definition.name;
@@ -1131,12 +1157,8 @@ impl Generator<'_> {
                 "into its bytes.".to_owned(),
             ],
         );
-        if !constant {
-            writer.line(format!(
-                "/// <exception cref=\"{}\">The message is longer than its offset type, {}, addresses.</exception>",
-                self.runtime_type("BuildException"),
-                layout.offset_type.name()
-            ));
+        if let Some(build_exception) = build_exception {
+            writer.line(build_exception);
         }
         writer.line(
             "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]",
@@ -1167,7 +1189,7 @@ impl Generator<'_> {
         definition: &Definition,
         layout: Layout,
         whole: Option<&WholeMessage>,
-        constant: bool,
+        build_exception: Option<&str>,
         cursor: Option<&Cursor>,
     ) {
         let name = &definition.name;
@@ -1175,12 +1197,8 @@ impl Generator<'_> {
         let fields = definition.fields.len();
 
         Self::serialize_to_docs(writer, name, &table);
-        if !constant {
-            writer.line(format!(
-                "/// <exception cref=\"{}\">The message is longer than its offset type, {}, addresses.</exception>",
-                self.runtime_type("BuildException"),
-                layout.offset_type.name()
-            ));
+        if let Some(build_exception) = build_exception {
+            writer.line(build_exception);
         }
         open_block(
             writer,
@@ -1750,6 +1768,20 @@ impl Generator<'_> {
         let definition = self.schema.definition(index);
         let name = &definition.name;
         let fields = definition.fields.len();
+        let changes_offsets = self.schema.changes_offsets(index);
+        let parent = if changes_offsets { "parent" } else { "sizer" };
+
+        // A table shared by several parents has just one AddTo and WriteTo.
+        // Keep the separate child layout if any parent changes offset type.
+        let tail = if changes_offsets {
+            None
+        } else {
+            // TableWriter.WriteArray writes a four-byte offset and count.
+            self.fixed
+                .array_tail(self.schema, definition, MAX_LAID_OUT)
+                .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
+        };
+
         // A table that holds vectors of strings takes the cursor of its
         // message's vectors, which encodes them into a scratch or counts them
         let cursor = self
@@ -1771,12 +1803,11 @@ impl Generator<'_> {
             )],
         );
         writer.line(format!(
-            "internal void AddTo(ref {} sizer{parameter})",
+            "internal void AddTo(ref {} {parent}{parameter})",
             self.runtime_type("TableSizer")
         ));
         writer.line("{");
         writer.indent();
-        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
         if let Some(tail) = &tail {
             writer.line(format!("sizer.AddTableBytes(1, {});", tail.length()));
             for array in tail.arrays() {
@@ -1786,6 +1817,12 @@ impl Generator<'_> {
                     array.size()
                 ));
             }
+        } else if changes_offsets {
+            // A sizer of its own checks the child's length against the
+            // limit of its own offset type.
+            self.new_sizer(writer, definition);
+            self.sizes(writer, definition, &[], cursor.as_ref());
+            writer.line("parent.AddTableBytes(1, sizer.GetByteLength());");
         } else {
             writer.line(format!("var parent = sizer.StartTable({fields});"));
             self.sizes(writer, definition, &[], cursor.as_ref());
@@ -1811,28 +1848,32 @@ impl Generator<'_> {
         if let Some(tail) = &tail {
             self.write_arrays(writer, definition, tail);
         } else {
-            writer.line(format!("var parent = writer.StartTable({fields});"));
+            if changes_offsets {
+                writer.line(format!(
+                    "var parent = writer.StartTable({fields}, {name}.TableLayout.OffsetType);"
+                ));
+            } else {
+                writer.line(format!("var parent = writer.StartTable({fields});"));
+            }
             self.writes(writer, definition, &[], cursor.as_ref(), "strings");
             writer.line("writer.EndTable(parent);");
         }
         writer.close("}");
         writer.blank();
 
-        self.max_byte_length(writer, definition, tail.as_ref());
+        self.max_byte_length(writer, index, tail.as_ref());
     }
 
     /// A table's `MaxByteLength()`, the most bytes that it takes in its
     /// parent, by the lengths of its strings and arrays, for the
     /// `SerializeTo()` of a message that holds it, as `AddTo()` adds its
-    /// bytes to its parent's sizer. Its parent's offset type is `uint32`,
-    /// as that of every message that holds a nested table is. A table with
-    /// a `tail` takes exactly that many, which its `WriteTo()` reserves.
-    fn max_byte_length(
-        &self,
-        writer: &mut CodeWriter,
-        definition: &Definition,
-        tail: Option<&ArrayTail>,
-    ) {
+    /// bytes to its parent's sizer. A table with an array tail reserves
+    /// exactly that length in `WriteTo()`. If the upper bound exceeds a child's
+    /// offset type, ask the message to size it exactly before writing.
+    fn max_byte_length(&self, writer: &mut CodeWriter, index: usize, tail: Option<&ArrayTail>) {
+        let definition = self.schema.definition(index);
+        let offsets = definition.offset_type();
+        let check = self.schema.changes_offsets(index) && offsets != OffsetType::Uint32;
         let name = &definition.name;
         let bytes = if tail.is_some() {
             "the exact number of bytes"
@@ -1848,14 +1889,14 @@ impl Generator<'_> {
             )],
         );
 
-        let (fixed, mut terms) = self.rooms(definition, 0, OffsetType::Uint32);
+        let (fixed, mut terms) = self.rooms(definition, 0, offsets);
         // The schema fixes the padding of a table that ends in these arrays,
         // so its length is exact, as WriteTo() needs it to reserve the table
         let fixed = tail.map_or(fixed, |tail| room_bytes(tail.length()));
         // Any room past an array's makes its message's room so, so the
         // constant stays within a `long`
         terms.insert(0, format!("{}L", fixed.min(BUFFER_WRITER_MAX_ROOM + 1)));
-        if !has_varying_items(&self.fixed, definition) {
+        if !check && !has_varying_items(&self.fixed, definition) {
             expression_body(writer, "internal long MaxByteLength()", &terms.join(" + "));
             return;
         }
@@ -1864,7 +1905,15 @@ impl Generator<'_> {
         sum(writer, "var room = ", &terms);
         self.room_loops(writer, definition);
         writer.blank();
-        writer.line("return room;");
+        if check {
+            let buffer = self.runtime_type("BufferWriterTable");
+            writer.line(format!(
+                "return room <= {} ? room : {buffer}.MaxRoom + 1L;",
+                offsets.max_value()
+            ));
+        } else {
+            writer.line("return room;");
+        }
         writer.close("}");
     }
 
@@ -2074,7 +2123,7 @@ impl Generator<'_> {
         });
         let mut bytes = 0;
         for (_, size) in vectors.clone() {
-            bytes += NESTED_OFFSET_SIZE + size;
+            bytes += definition.offset_type().size() + size;
             if bytes >= SHARED_VECTOR_BYTES {
                 return Some(vectors);
             }
@@ -2094,7 +2143,10 @@ impl Generator<'_> {
         cursor: Option<&Cursor>,
         scratch: &str,
     ) {
-        let share_vectors = self.shared_vectors(definition).is_some();
+        let vectors = VectorWriters {
+            shared: self.shared_vectors(definition).is_some(),
+            offsets: definition.offset_type(),
+        };
         let mut first = 0;
         if let Some(prefix) = self.message_prefix(definition) {
             writer.line(format!("PutTo(writer.ReservePrefix({}));", prefix.end()));
@@ -2128,7 +2180,7 @@ impl Generator<'_> {
             }
 
             if !field.optional {
-                self.write(writer, index, field, &property, cursor, share_vectors);
+                self.write(writer, index, field, &property, cursor, vectors);
                 continue;
             }
 
@@ -2142,7 +2194,7 @@ impl Generator<'_> {
                 field,
                 &present(field.field_type, &property),
                 cursor,
-                share_vectors,
+                vectors,
             );
             writer.close("}");
         }
@@ -2158,7 +2210,7 @@ impl Generator<'_> {
         field: &Field,
         value: &str,
         cursor: Option<&Cursor>,
-        share_vectors: bool,
+        vectors: VectorWriters,
     ) {
         // A table that holds vectors of strings writes them with the cursor
         let strings = |table| {
@@ -2214,7 +2266,7 @@ impl Generator<'_> {
             }
             FieldType::Vector(table) => {
                 let size = self.fixed.table(table);
-                Self::write_vector(writer, index, value, size, strings(table), share_vectors);
+                Self::write_vector(writer, index, value, size, strings(table), vectors);
                 return;
             }
         };
@@ -2228,10 +2280,10 @@ impl Generator<'_> {
         value: &str,
         size: Option<usize>,
         strings: &str,
-        share_vectors: bool,
+        vectors: VectorWriters,
     ) {
         let small = size.filter(|&n| n <= MAX_FIXED_VECTOR_ITEM);
-        if small.is_some() && share_vectors {
+        if small.is_some() && vectors.shared {
             writer.line(format!("WriteTo(ref writer, {index}, {value}.Span);"));
             return;
         }
@@ -2239,7 +2291,7 @@ impl Generator<'_> {
         writer.line(format!("var items{index} = {value}.Span;"));
         if let Some(bytes) = small {
             let position = index.to_string();
-            Self::write_fixed_vector(writer, &position, &position, bytes);
+            Self::write_fixed_vector(writer, &position, &position, bytes, vectors.offsets);
             return;
         }
         let write = match size {
@@ -2259,7 +2311,13 @@ impl Generator<'_> {
     }
 
     /// One overload per item type, shared by the table's serializers.
-    fn vector_writer(&self, writer: &mut CodeWriter, table: usize, size: usize) {
+    fn vector_writer(
+        &self,
+        writer: &mut CodeWriter,
+        table: usize,
+        size: usize,
+        offsets: OffsetType,
+    ) {
         let name = &self.schema.definition(table).name;
         let table_writer = self.runtime_type("TableWriter");
         open_block(
@@ -2268,14 +2326,20 @@ impl Generator<'_> {
                 "private static void WriteTo(ref {table_writer} writer, int index, global::System.ReadOnlySpan<{name}Fields> items)"
             ),
         );
-        Self::write_fixed_vector(writer, "index", "", size);
+        Self::write_fixed_vector(writer, "index", "", size, offsets);
         writer.close("}");
     }
 
     /// Writes a vector of fixed tables into the two ranges reserved for
     /// its ends and its tables, advancing both after each item.
-    fn write_fixed_vector(writer: &mut CodeWriter, position: &str, suffix: &str, size: usize) {
-        let width = NESTED_OFFSET_SIZE;
+    fn write_fixed_vector(
+        writer: &mut CodeWriter,
+        position: &str,
+        suffix: &str,
+        size: usize,
+        offsets: OffsetType,
+    ) {
+        let width = offsets.size();
         writer.line(format!(
             "var tables{suffix} = writer.ReserveFixedVector({position}, items{suffix}.Length, {size}, out var ends{suffix});"
         ));
@@ -2290,9 +2354,15 @@ impl Generator<'_> {
             "items{suffix}[item].PutTo(tables{suffix}[..{size}]);"
         ));
         writer.line(format!("end{suffix} += {size};"));
-        writer.line(format!(
-            "{BINARY_PRIMITIVES}.WriteUInt32LittleEndian(ends{suffix}, end{suffix});"
-        ));
+        writer.line(match offsets {
+            OffsetType::Uint8 => format!("ends{suffix}[0] = (byte)end{suffix};"),
+            OffsetType::Uint16 => format!(
+                "{BINARY_PRIMITIVES}.WriteUInt16LittleEndian(ends{suffix}, (ushort)end{suffix});"
+            ),
+            OffsetType::Uint32 => {
+                format!("{BINARY_PRIMITIVES}.WriteUInt32LittleEndian(ends{suffix}, end{suffix});")
+            }
+        });
         writer.line(format!("ends{suffix} = ends{suffix}[{width}..];"));
         writer.line(format!("tables{suffix} = tables{suffix}[{size}..];"));
         writer.close("}");
@@ -2442,7 +2512,8 @@ impl Generator<'_> {
     /// holds the bytes as its reader does, so it lives no longer than them,
     /// and implements no collection interface, which a `ref struct` can't be
     /// used through, but `foreach` reads it.
-    fn vector_view(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn vector_view(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let table = &definition.name;
         let name = format!("{table}Vector");
         let reader = self.runtime_type("TableReader");
@@ -2483,10 +2554,18 @@ impl Generator<'_> {
         writer.line(
             "/// <exception cref=\"global::System.ArgumentOutOfRangeException\">The vector has no item <paramref name=\"index\"/>.</exception>",
         );
+        let (get, items) = match self.schema.item_bounds(index) {
+            ItemBounds::InPlace => ("GetInPlace(index)".to_owned(), "ItemsInPlace()".to_owned()),
+            ItemBounds::Bounded => ("Get(index)".to_owned(), "Items()".to_owned()),
+            ItemBounds::ByOffsetType => (
+                format!("GetTable(index, {table}.TableLayout.OffsetType)"),
+                format!("Tables({table}.TableLayout.OffsetType)"),
+            ),
+        };
         expression_body(
             writer,
             &format!("public {table} this[int index]"),
-            &format!("new(new {reader}(_vector.GetInPlace(index)), 0)"),
+            &format!("new(new {reader}(_vector.{get}), 0)"),
         );
         writer.blank();
         summary(
@@ -2496,9 +2575,9 @@ impl Generator<'_> {
                     .to_owned(),
             ],
         );
-        writer.line(
-            "public Enumerator GetEnumerator() => new(_vector.ItemsInPlace().GetEnumerator());",
-        );
+        writer.line(format!(
+            "public Enumerator GetEnumerator() => new(_vector.{items}.GetEnumerator());"
+        ));
         writer.blank();
 
         self.vector_enumerator(writer, table, &name);
