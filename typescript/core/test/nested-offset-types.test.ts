@@ -165,6 +165,28 @@ const ITEM_CORRUPTIONS = fc.array(
 );
 
 describe('a vector item of another offset type than its table', () => {
+    it.each(OFFSET_TYPES)(
+        'should allow a %s slot and a scalar to end exactly at the item boundary',
+        offsetType => {
+            const width = OFFSET_SIZES[offsetType];
+            const table = 1;
+            const value = table + width;
+            const end = value + 4;
+            const bytes = new Uint8Array(end + 1);
+            bytes[table] = width;
+            const reader = new TableReader(bytes);
+            const offset = FIELD_OFFSETS[offsetType];
+
+            expect(offset(reader, table, 0, value)).toBe(value);
+            expect(() => offset(reader, table, 0, value - 1)).toThrow(DecodeError);
+            expect(offset(reader, table, 0, end, 4)).toBe(value);
+            expect(() => offset(reader, table, 0, end - 1, 4)).toThrow(DecodeError);
+
+            bytes.buffer.transfer();
+            expect(() => offset(reader, table, 0, end, 4)).toThrow(DecodeError);
+        }
+    );
+
     it.prop([ITEM_TABLES, ITEM_CORRUPTIONS, fc.uint8Array({ maxLength: 64 })])(
         'should read every field as the same value or DecodeError whatever its bytes hold and whatever follows its end',
         ({ table, index }, corruptions, tail) => {

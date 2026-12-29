@@ -263,6 +263,10 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
   offsets. In Node 26 and 27, a vector of 100 tables that each nest another took
   10–11 µs to build from builders and 20 µs from bytes, and a table nesting
   100,000 rows of three columns took 31–40 µs and 80–101 µs.
+- **Reuse the bytes of a repeated item.** A headerless builder written in place
+  writes its fields once per occurrence. If a vector repeats the same item many
+  times, call `item.bytes()` once and pass those bytes for each occurrence. The
+  parent then copies the item without writing its fields again.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
   `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
   a vector, among the builder's own fields, rather than from a builder of its

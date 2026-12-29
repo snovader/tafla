@@ -43,9 +43,10 @@ repository's first commits, for code built from its source before the release.
     `getVectorItemEnd(reader, position, index, start)` reads one end in a
     forward scan. `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()`,
     each `(reader, table, index, end, size?)`, find a field of a table of that
-    offset type and check its slot, and the `size` bytes of a scalar or struct,
-    against the end of the bytes that the table may read. An index outside the
-    vector throws `RangeError`, and bytes that leave the item or the table throw
+    offset type. They check the slot and the `size` bytes of a scalar or struct
+    against the supplied end, even when a nested table shares its parent's
+    reader and uses a different offset type. An index outside the vector throws
+    `RangeError`, and bytes that leave the item or the table throw
     `DecodeError`.
   - The package has a second entry, `tafla/generated`, for those functions.
     `tafla` and `tafla/generated` are built as `dist/index.js` and
