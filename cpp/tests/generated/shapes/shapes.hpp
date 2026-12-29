@@ -147,7 +147,7 @@ struct Step {
 };
 
 /** A vector of `Item`s, which reads each item when it's asked for */
-using ItemVector = ::tafla::TableVector<Item, ::tafla::kItemsInPlace>;
+using ItemVector = ::tafla::TableVector<Item>;
 
 /** A small table of two coordinates, an identifier and a name */
 class Point {

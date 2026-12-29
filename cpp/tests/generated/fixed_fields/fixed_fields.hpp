@@ -201,7 +201,7 @@ struct Block {
 };
 
 /** A vector of `Range`s, which reads each item when it's asked for */
-using RangeVector = ::tafla::TableVector<Range, ::tafla::kItemsInPlace>;
+using RangeVector = ::tafla::TableVector<Range>;
 
 /** A vector of `Reading`s, which reads each item when it's asked for */
 using ReadingVector = ::tafla::TableVector<Reading, 1>;

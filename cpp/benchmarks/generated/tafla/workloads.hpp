@@ -130,7 +130,7 @@ struct Sample {
 };
 
 /** A vector of `Item`s, which reads each item when it's asked for */
-using ItemVector = ::tafla::TableVector<Item, ::tafla::kItemsInPlace>;
+using ItemVector = ::tafla::TableVector<Item>;
 
 /** A vector of `NarrowItem`s, which reads each item when it's asked for */
 using NarrowItemVector = ::tafla::TableVector<NarrowItem, 1>;

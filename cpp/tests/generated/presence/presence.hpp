@@ -104,10 +104,10 @@ struct Extent {
 };
 
 /** A vector of `Entry`s, which reads each item when it's asked for */
-using EntryVector = ::tafla::TableVector<Entry, ::tafla::kItemsInPlace>;
+using EntryVector = ::tafla::TableVector<Entry>;
 
 /** A vector of `EntryV1`s, which reads each item when it's asked for */
-using EntryV1Vector = ::tafla::TableVector<EntryV1, ::tafla::kItemsInPlace>;
+using EntryV1Vector = ::tafla::TableVector<EntryV1>;
 
 /** A point whose second revision appends `z` and `label` */
 class Point {

@@ -2490,17 +2490,18 @@ fn view_aliases(writer: &mut CodeWriter, schema: &Schema) {
                     "A vector of `{name}`s, which reads each item when it's asked for"
                 )],
             );
-            // Items that only vectors of their own offset type hold are
-            // read in place, and others by comparing their offset size with
-            // the vector's
-            let item_offset_size = if schema.item_bounds(index) == ItemBounds::InPlace {
-                "::tafla::kItemsInPlace".to_owned()
+            // The one-argument form reads items in place and also works
+            // with runtimes from before tables had their own offset types.
+            if schema.item_bounds(index) == ItemBounds::InPlace {
+                writer.line(format!(
+                    "using {name}Vector = ::tafla::TableVector<{name}>;"
+                ));
             } else {
-                definition.offset_type().size().to_string()
-            };
-            writer.line(format!(
-                "using {name}Vector = ::tafla::TableVector<{name}, {item_offset_size}>;"
-            ));
+                let width = definition.offset_type().size();
+                writer.line(format!(
+                    "using {name}Vector = ::tafla::TableVector<{name}, {width}>;"
+                ));
+            }
         }
     }
 }
