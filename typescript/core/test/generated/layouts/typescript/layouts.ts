@@ -769,16 +769,7 @@ export class Page {
      */
     static size(sizer: TableSizer, fields: PageFields): void {
         const parent = sizer.startTable(3, 'uint8');
-        sizer.addFloat64Array(fields.values.length);
-        if (fields.label != null) {
-            sizer.addString(fields.label);
-        }
-        if (fields.children != null) {
-            sizer.addVector(fields.children.length);
-            for (const item of fields.children) {
-                Page.size(sizer, item);
-            }
-        }
+        sizePageFields(sizer, fields);
         endTableWithOffsetType(sizer, parent);
     }
 
@@ -788,21 +779,7 @@ export class Page {
      */
     static write(writer: TableWriter, fields: PageFields): void {
         const parent = writer.startTable(3, 'uint8');
-        writer.setFloat64Array(0, fields.values);
-        if (fields.label == null) {
-            writer.setAbsent(1);
-        } else {
-            writer.setString(1, fields.label);
-        }
-        if (fields.children == null) {
-            writer.setAbsent(2);
-        } else {
-            const vector2 = writer.setVector(2, fields.children.length);
-            for (let i = 0; i < fields.children.length; i++) {
-                Page.write(writer, fields.children[i]);
-                writer.setItemEnd(vector2, i);
-            }
-        }
+        writePageFields(writer, fields);
         endTableWithOffsetType(writer, parent);
     }
 
@@ -864,6 +841,49 @@ export class Page {
 
         return new PageVector(this._reader, offset);
     }
+}
+
+function sizePageFields(sizer: TableSizer, fields: PageFields): void {
+    sizer.addFloat64Array(fields.values.length);
+    if (fields.label != null) {
+        sizer.addString(fields.label);
+    }
+    if (fields.children != null) {
+        sizer.addVector(fields.children.length);
+        for (const item of fields.children) {
+            sizePageInPlace(sizer, item);
+        }
+    }
+}
+
+function sizePageInPlace(sizer: TableSizer, fields: PageFields): void {
+    const parent = sizer.startTable(3);
+    sizePageFields(sizer, fields);
+    sizer.endTable(parent);
+}
+
+function writePageFields(writer: TableWriter, fields: PageFields): void {
+    writer.setFloat64Array(0, fields.values);
+    if (fields.label == null) {
+        writer.setAbsent(1);
+    } else {
+        writer.setString(1, fields.label);
+    }
+    if (fields.children == null) {
+        writer.setAbsent(2);
+    } else {
+        const vector2 = writer.setVector(2, fields.children.length);
+        for (let i = 0; i < fields.children.length; i++) {
+            writePageInPlace(writer, fields.children[i]);
+            writer.setItemEnd(vector2, i);
+        }
+    }
+}
+
+function writePageInPlace(writer: TableWriter, fields: PageFields): void {
+    const parent = writer.startTable(3);
+    writePageFields(writer, fields);
+    writer.endTable(parent);
 }
 
 /** The fields of a `Page`, to write */
@@ -1012,18 +1032,18 @@ export class SmallBatch {
     static serialize(fields: SmallBatchFields): Uint8Array {
         const sizer = new TableSizer(2, SmallBatch.#LAYOUT);
         sizer.addTable(Page.ALIGNMENT);
-        Page.size(sizer, fields.first);
+        sizePageInPlace(sizer, fields.first);
         sizer.addVector(fields.pages.length);
         for (const item of fields.pages) {
-            Page.size(sizer, item);
+            sizePageInPlace(sizer, item);
         }
 
         const writer = sizer.writer();
         writer.setTable(0, Page.ALIGNMENT);
-        Page.write(writer, fields.first);
+        writePageInPlace(writer, fields.first);
         const vector1 = writer.setVector(1, fields.pages.length);
         for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+            writePageInPlace(writer, fields.pages[i]);
             writer.setItemEnd(vector1, i);
         }
 
@@ -1060,10 +1080,10 @@ export class SmallBatch {
 
         const writer = TableWriter.forward(bytes, 2, SmallBatch.#LAYOUT);
         writer.setTable(0, Page.ALIGNMENT);
-        Page.write(writer, fields.first);
+        writePageInPlace(writer, fields.first);
         const vector1 = writer.setVector(1, fields.pages.length);
         for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+            writePageInPlace(writer, fields.pages[i]);
             writer.setItemEnd(vector1, i);
         }
 
@@ -1086,18 +1106,18 @@ export class SmallBatch {
     ): Uint8Array {
         const sizer = new TableSizer(2, SmallBatch.#LAYOUT);
         sizer.addTable(Page.ALIGNMENT);
-        Page.size(sizer, fields.first);
+        sizePageInPlace(sizer, fields.first);
         sizer.addVector(fields.pages.length);
         for (const item of fields.pages) {
-            Page.size(sizer, item);
+            sizePageInPlace(sizer, item);
         }
 
         const writer = sizer.writer(bytes);
         writer.setTable(0, Page.ALIGNMENT);
-        Page.write(writer, fields.first);
+        writePageInPlace(writer, fields.first);
         const vector1 = writer.setVector(1, fields.pages.length);
         for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+            writePageInPlace(writer, fields.pages[i]);
             writer.setItemEnd(vector1, i);
         }
 

@@ -617,7 +617,9 @@ static `read` returns the fields of its type from the given starting point.
 - `Table.read(reader, position)` reads a nested table without constructing a
   reader for it. For fixed tables whose offsets can differ from their
   parent's, `Table.read(reader, position, end)` checks the fields against
-  the end of the item.
+  the end of the item. If the table is also read in place, the reader's
+  constructor and `read` accept both forms. Omit `end` only when the
+  table can read up to the end of the reader's bytes.
 - `Struct.read(bytes, offset)` reads a struct at a byte offset, zero by
   default, without constructing the struct.
 

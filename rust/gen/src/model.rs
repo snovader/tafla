@@ -376,30 +376,18 @@ struct Nesting {
     in_array: bool,
     /// Counts both table fields and vectors.
     different_offsets: bool,
-    /// Only vectors have item ends to bound a read by.
-    bounds: Option<ItemBounds>,
-    /// The common offset type of the vectors that hold this table, if any.
-    vector_offset_type: Option<OffsetType>,
+    /// The slot sizes of every vector holding this table. The three
+    /// widths, 1, 2 and 4, are distinct bits.
+    vector_widths: usize,
 }
 
-impl Nesting {
-    fn add_vector(&mut self, offset_type: OffsetType, different_offsets: bool) {
-        if self.bounds.is_none() {
-            self.vector_offset_type = Some(offset_type);
-        } else if self.vector_offset_type != Some(offset_type) {
-            self.vector_offset_type = None;
-        }
-
-        // Two different parent widths can both require bounded reads.
-        let bounds = if different_offsets {
-            ItemBounds::Bounded
-        } else {
-            ItemBounds::InPlace
-        };
-        self.bounds = Some(match self.bounds {
-            Some(previous) if previous != bounds => ItemBounds::ByOffsetType,
-            _ => bounds,
-        });
+/// The one width in a set of slot sizes, if there is just one.
+fn single_offset_type(widths: usize) -> Option<OffsetType> {
+    match widths {
+        1 => Some(OffsetType::Uint8),
+        2 => Some(OffsetType::Uint16),
+        4 => Some(OffsetType::Uint32),
+        _ => None,
     }
 }
 
@@ -421,7 +409,7 @@ impl Schema {
                         usage.different_offsets |= different;
 
                         if matches!(field.field_type, FieldType::Vector(_)) {
-                            usage.add_vector(parent.offset_type(), different);
+                            usage.vector_widths |= parent.offset_type().size();
                         }
                     }
                     _ => {}
@@ -456,7 +444,15 @@ impl Schema {
     /// The offset type for the count and ends, if every vector of this
     /// table has the same one
     pub(crate) fn vector_offset_type(&self, index: usize) -> Option<OffsetType> {
-        self.nesting[index].vector_offset_type
+        single_offset_type(self.nesting[index].vector_widths)
+    }
+
+    /// The slot width left after the reader has handled vectors of the
+    /// item's own offset type in place. Two other widths need a general
+    /// reader even though both bound each item by its end.
+    pub(crate) fn bounded_vector_offset_type(&self, index: usize) -> Option<OffsetType> {
+        let item = self.definition(index).offset_type().size();
+        single_offset_type(self.nesting[index].vector_widths & !item)
     }
 
     /// How far a reader of a vector's item may read
@@ -465,7 +461,16 @@ impl Schema {
     ///
     /// If the table isn't an item of a vector.
     pub fn item_bounds(&self, index: usize) -> ItemBounds {
-        self.nesting[index].bounds.expect("an item of a vector")
+        let widths = self.nesting[index].vector_widths;
+        assert_ne!(widths, 0, "an item of a vector");
+        let item = self.definition(index).offset_type().size();
+        if widths == item {
+            ItemBounds::InPlace
+        } else if widths & item == 0 {
+            ItemBounds::Bounded
+        } else {
+            ItemBounds::ByOffsetType
+        }
     }
 
     pub fn definition(&self, index: usize) -> &Definition {
@@ -480,7 +485,7 @@ impl Schema {
     /// `index`, so that the generators write a view of its items
     pub fn is_item(&self, index: usize) -> bool {
         let nested = &self.nesting[index];
-        nested.in_array || nested.bounds.is_some()
+        nested.in_array || nested.vector_widths != 0
     }
 
     /// The definitions selected by `matches` and every definition that
@@ -948,6 +953,28 @@ mod tests {
         assert_eq!(schema.item_bounds(1), ItemBounds::Bounded);
         assert_eq!(schema.vector_offset_type(0), None);
         assert_eq!(schema.vector_offset_type(1), Some(OffsetType::Uint16));
+    }
+
+    #[test]
+    fn vectors_read_in_place_do_not_determine_the_width_of_a_bounded_read() {
+        let schema = crate::parse(
+            "table Two { id: uint32; }
+             table Three { id: uint32; }
+             message Wide { left: [Two]; right: [Three]; }
+             message Narrow (offset_type: uint16) { left: [Two]; right: [Three]; }
+             message Tiny (offset_type: uint8) { right: [Three]; }",
+        )
+        .unwrap();
+
+        for index in 0..2 {
+            assert_eq!(schema.item_bounds(index), ItemBounds::ByOffsetType);
+            assert_eq!(schema.vector_offset_type(index), None);
+        }
+        assert_eq!(
+            schema.bounded_vector_offset_type(0),
+            Some(OffsetType::Uint16)
+        );
+        assert_eq!(schema.bounded_vector_offset_type(1), None);
     }
 
     #[test]

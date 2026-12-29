@@ -56,8 +56,28 @@ describe('TypeScript', () => {
         view.setUint32(vector + 4, 8 + 8, true);
 
         const span = new fixed.Span(bytes);
-        expect(span.ranges().get(0).end()).toBe(42);
+        const item = span.ranges().get(0);
+        expect(item).toBeInstanceOf(fixed.Range);
+        expect(item.end()).toBe(42);
+        expect(item.fields()).toStrictEqual(range);
         expect(span.fields()).toStrictEqual(fields);
+    });
+
+    it('should honor an explicit end when reading a shared table directly', () => {
+        const fields = { start: 7, end: 42 };
+        const bytes = new Uint8Array(fixed.Range.SIZE);
+        fixed.Range.writeAt(bytes, 0, fields);
+        const reader = new TableReader(bytes);
+        const end = bytes.length - 1;
+
+        expect(fixed.Range.read(reader, 0)).toStrictEqual(fields);
+        expect(fixed.Range.read(reader, 0, bytes.length)).toStrictEqual(fields);
+        expect(() => fixed.Range.read(reader, 0, end)).toThrow(DecodeError);
+
+        const range = new fixed.Range(reader, 0, end);
+        expect(range.start()).toBe(7);
+        expect(() => range.end()).toThrow(DecodeError);
+        expect(() => range.fields()).toThrow(DecodeError);
     });
 
     it('should keep the nested range within each mixed-width item', async () => {
@@ -75,8 +95,11 @@ describe('TypeScript', () => {
 
         const cut = new fixed.Series(await readFile(invalid));
         const first = cut.readings().get(0);
-        expect(first.range().start()).toBe(7);
-        expect(() => first.range().end()).toThrow(DecodeError);
+        const range = first.range();
+        expect(range).toBeInstanceOf(fixed.Range);
+        expect(range.start()).toBe(7);
+        expect(() => range.end()).toThrow(DecodeError);
+        expect(() => range.fields()).toThrow(DecodeError);
         expect(() => first.fields()).toThrow(DecodeError);
         expect(() => cut.fields()).toThrow(DecodeError);
 

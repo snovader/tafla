@@ -26,11 +26,14 @@ first commits, for code built from its source before the release.
   needs the matching runtime changes in this release: each target starts
   such a table with its runtime's call that takes the offset type, as
   `API.md` lists, and reads a vector's item of another offset type within
-  the item's end. A table that parents of several offset types hold is
-  written that way under each of them. The one-call writers of array
-  tables and of vectors of fixed-size tables stay as they were, for tables
-  whose own and whose parents' offsets are `uint32`, or in Python, for
-  tables of their parents' offset type. Rust's whole-table writes take
+  the item's end. TypeScript and JavaScript keep reading fixed fields
+  and writing variable-size tables in place when the parent's offset
+  type matches, even if another parent uses a different type. A read
+  inside a bounded item keeps its end through every nested table.
+  The one-call writers of array tables and of vectors of fixed-size
+  tables stay as they were for tables whose own and whose parents'
+  offsets are `uint32`, or in Python, for tables of their parents'
+  offset type. Rust's whole-table writes take
   every offset type. Generated C++ keeps `TableVector<T>` for items that
   always have the vector's offset type, so regenerating an existing
   schema still works with the earlier runtime.

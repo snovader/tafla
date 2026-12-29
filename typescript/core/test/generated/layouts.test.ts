@@ -135,4 +135,22 @@ describe('TypeScript', () => {
         expect(() => layouts.Batch.serializeInto(fields, into)).toThrow(BuildError);
         expect(into).toStrictEqual(before);
     });
+
+    it('should enforce the 255-byte limit of a batch even when both pages fit', () => {
+        // The aligned first page ends at 16. The vector takes two bytes
+        // before its page, which takes nine before its label's text.
+        const page = { values: [], label: 'a'.repeat(228) };
+        const fields = { first: { values: [] }, pages: [page] };
+        const bytes = layouts.SmallBatch.serialize(fields);
+        expect(bytes).toHaveLength(255);
+        expect(new layouts.SmallBatch(bytes).pages().get(0).label()).toBe(page.label);
+
+        const into = new Uint8Array(512).fill(0xff);
+        expect(layouts.SmallBatch.serializeInto(fields, into)).toStrictEqual(bytes);
+        const before = into.slice();
+        page.label += 'b';
+        expect(() => layouts.SmallBatch.serialize(fields)).toThrow(BuildError);
+        expect(() => layouts.SmallBatch.serializeInto(fields, into)).toThrow(BuildError);
+        expect(into).toStrictEqual(before);
+    });
 });

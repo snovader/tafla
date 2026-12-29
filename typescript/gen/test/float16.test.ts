@@ -1,6 +1,5 @@
-import { stripTypeScriptTypes } from 'node:module';
-import { compile, type Target } from '@tafla/gen';
 import { expect, it } from 'hypotes';
+import { generated, TARGETS } from './generated.ts';
 
 const SCHEMA = `
 struct Half { value: float16; }
@@ -34,16 +33,10 @@ function expectItems(bytes: Uint8Array, count: number, item: number[]): void {
     expect(bytes.subarray(-expected.length)).toEqual(expected);
 }
 
-const targets: Target[] = ['typescript', 'javascript'];
-
-it.each(targets)(
+it.each(TARGETS)(
     'should write all float16 NaNs as 0x7e00 in arrays and vectors in %s',
     async target => {
-        const runtime = new URL('../../core/source/index.ts', import.meta.url).href;
-        const [file] = compile('samples.tafla', SCHEMA, target, { runtime });
-        const code = target === 'typescript' ? stripTypeScriptTypes(file.contents) : file.contents;
-        const url = `data:text/javascript,${encodeURIComponent(code)}`;
-        const { Samples, Values } = (await import(url)) as Generated;
+        const { Samples, Values } = (await generated('samples.tafla', SCHEMA, target)) as Generated;
 
         const nans = new Float64Array(2);
         new BigUint64Array(nans.buffer).set([0xfff8_0000_0000_0000n, 0x7ffb_4000_0000_0001n]);

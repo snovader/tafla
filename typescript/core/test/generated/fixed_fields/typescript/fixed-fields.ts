@@ -427,10 +427,10 @@ export class Range {
 
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
-    declare private readonly _end: number;
+    declare private readonly _end: number | undefined;
 
     /** Reads the table at `position`, as its parent's getter finds it */
-    constructor(reader: TableReader, position: number, end: number) {
+    constructor(reader: TableReader, position: number, end?: number) {
         this._reader = reader;
         this._position = position;
         this._end = end;
@@ -443,12 +443,13 @@ export class Range {
     static read(
         reader: TableReader,
         position: number,
-        end: number
+        end?: number
     ): RangeFields {
-        return {
-            start: reader.getUint32(fieldOffset32(reader, position, 0, end, 4)),
-            end: reader.getUint32(fieldOffset32(reader, position, 1, end, 4))
-        };
+        if (end == null) {
+            return readRangeInPlace(reader, position);
+        }
+
+        return readRangeWithin(reader, position, end);
     }
 
     /**
@@ -541,16 +542,31 @@ export class Range {
         }
     }
 
-    start(): number {
-        return this._reader.getUint32(
-            fieldOffset32(this._reader, this._position, 0, this._end, 4)
+    private _offset(index: number, size?: number): number {
+        if (this._end != null) {
+            return this._offsetWithin(index, size);
+        }
+
+        const position = this._position;
+        return position + this._reader.getUint32(position + index * 4);
+    }
+
+    private _offsetWithin(index: number, size?: number): number {
+        return fieldOffset32(
+            this._reader,
+            this._position,
+            index,
+            this._end as number,
+            size
         );
     }
 
+    start(): number {
+        return this._reader.getUint32(this._offset(0, 4));
+    }
+
     end(): number {
-        return this._reader.getUint32(
-            fieldOffset32(this._reader, this._position, 1, this._end, 4)
-        );
+        return this._reader.getUint32(this._offset(1, 4));
     }
 
     /**
@@ -560,6 +576,24 @@ export class Range {
     fields(): RangeFields {
         return Range.read(this._reader, this._position, this._end);
     }
+}
+
+function readRangeInPlace(reader: TableReader, position: number): RangeFields {
+    return {
+        start: reader.getUint32(position + reader.getUint32(position)),
+        end: reader.getUint32(position + reader.getUint32(position + 4))
+    };
+}
+
+function readRangeWithin(
+    reader: TableReader,
+    position: number,
+    end: number
+): RangeFields {
+    return {
+        start: reader.getUint32(fieldOffset32(reader, position, 0, end, 4)),
+        end: reader.getUint32(fieldOffset32(reader, position, 1, end, 4))
+    };
 }
 
 /** The fields of a `Range`, to write */
@@ -604,8 +638,7 @@ export class RangeVector {
                 this._position,
                 this._length,
                 index
-            ),
-            this._reader.bytes().length
+            )
         );
     }
 
@@ -615,18 +648,11 @@ export class RangeVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): RangeFields[] {
-        const reader = this._reader;
-        const position = this._position;
-        const count = this._length;
-        const size = reader.offsetSize();
-        const available = reader.bytes().length;
-        const items = new Array<RangeFields>(count);
-        let start = position + (count + 1) * size;
+        const offsets = this._reader.getVectorOffsets(this._position);
+        const items = new Array<RangeFields>(offsets.length);
 
-        for (let i = 0; i < count; i++) {
-            const end = getVectorItemEnd(reader, position, i, start);
-            items[i] = Range.read(reader, start, available);
-            start = end;
+        for (let i = 0; i < offsets.length; i++) {
+            items[i] = readRangeInPlace(this._reader, offsets[i]);
         }
 
         return items;
@@ -666,11 +692,7 @@ export class Frame {
     static read(reader: TableReader, position: number): FrameFields {
         return {
             origin: Vec2.read(reader.bytes(), reader.fieldOffset(position, 0)),
-            range: Range.read(
-                reader,
-                reader.fieldOffset(position, 1),
-                reader.bytes().length
-            ),
+            range: readRangeInPlace(reader, reader.fieldOffset(position, 1)),
             flags: reader.getUint16(reader.fieldOffset(position, 2))
         };
     }
@@ -734,8 +756,7 @@ export class Frame {
     range(): Range {
         return new Range(
             this._reader,
-            this._reader.fieldOffset(this._position, 1),
-            this._reader.bytes().length
+            this._reader.fieldOffset(this._position, 1)
         );
     }
 
@@ -1493,11 +1514,7 @@ export class Box {
     }
 
     range(): Range {
-        return new Range(
-            this._reader,
-            this._reader.rootOffset(2),
-            this._reader.bytes().length
-        );
+        return new Range(this._reader, this._reader.rootOffset(2));
     }
 
     /**
@@ -1508,11 +1525,7 @@ export class Box {
         return {
             min: Vec2.read(this._reader.bytes(), this._reader.rootOffset(0)),
             max: Vec2.read(this._reader.bytes(), this._reader.rootOffset(1)),
-            range: Range.read(
-                this._reader,
-                this._reader.rootOffset(2),
-                this._reader.bytes().length
-            )
+            range: readRangeInPlace(this._reader, this._reader.rootOffset(2))
         };
     }
 }
@@ -1976,11 +1989,7 @@ export class Span {
     }
 
     range(): Range {
-        return new Range(
-            this._reader,
-            this._reader.rootOffset(1),
-            this._reader.bytes().length
-        );
+        return new Range(this._reader, this._reader.rootOffset(1));
     }
 
     frame(): Frame {
@@ -1998,11 +2007,7 @@ export class Span {
     fields(): SpanFields {
         return {
             name: this._reader.getString(this._reader.rootOffset(0)),
-            range: Range.read(
-                this._reader,
-                this._reader.rootOffset(1),
-                this._reader.bytes().length
-            ),
+            range: readRangeInPlace(this._reader, this._reader.rootOffset(1)),
             frame: Frame.read(this._reader, this._reader.rootOffset(2)),
             ranges: new RangeVector(
                 this._reader,
@@ -2175,7 +2180,7 @@ export class Reading {
                 reader.bytes(),
                 fieldOffset8(reader, position, 0, end, 8)
             ),
-            range: Range.read(
+            range: readRangeWithin(
                 reader,
                 fieldOffset8(reader, position, 1, end),
                 end
