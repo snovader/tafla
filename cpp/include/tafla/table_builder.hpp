@@ -249,6 +249,16 @@ public:
         // Checked before the floats are rounded, so that a field too long for
         // the table allocates nothing
         static_cast<void>(check_array(values.size(), sizeof(Float16)));
+
+        if (use_vectorized_float16(values.size())) {
+            // With a function pointer in the view, GCC 16 calls it once per
+            // float. With a lambda it vectorizes the conversion.
+            const auto rounded =
+                values | std::views::transform([](float value) { return round_float16_element(value); });
+            set_owned_array(std::vector<Float16>(std::from_range, rounded));
+            return;
+        }
+
         set_owned_array(std::vector<Float16>(values.begin(), values.end()));
     }
 

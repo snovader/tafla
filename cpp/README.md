@@ -220,13 +220,14 @@ includes the whole runtime instead.
   A `Float16` widens to a `float`
   exactly and implicitly, as a `std::float16_t` does. The scalars' setters,
   such as `set_float16()`, take a `float`, and `get_float16()` returns one,
-  as the generated code's float16 fields do. Arrays are read in place, as an
-  `ArrayView<Float16>`, whose `as_span()` views them, and written from
-  `Float16`s as their bits, or from `float`s rounded one by one:
-  `TableWriter` rounds them as it writes them, and `TableBuilder` into
-  `Float16`s of its own, which it allocates, as it owns a `std::vector`, so
-  that floats may be a temporary. The generated code's arrays of float16 are
-  `ArrayView<Float16>`s, and its fields structs take a
+  as the generated code's float16 fields do. Arrays are read in place as an
+  `ArrayView<Float16>`. Both writers copy the bits of `Float16`s, including
+  NaN payloads. Given `float`s, `TableWriter` rounds them as it writes them,
+  and `TableBuilder` rounds them into a vector of its own, so the input may
+  be a temporary. On arm64 with NEON, for eight or more floats, both use
+  integer shifts and additions that GCC and Clang can vectorize. Shorter
+  arrays and other targets use `Float16(value)` for each float. Both paths
+  produce the same bytes. The generated code's fields structs take a
   `std::span<const Float16>`.
 - **`ArrayView::as_span()`** returns a `std::span<const T>` of the elements
   where they're aligned on a little-endian host, as `TableBuilder` aligns

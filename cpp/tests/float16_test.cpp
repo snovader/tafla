@@ -4,12 +4,17 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <span>
 #include <type_traits>
+#include <vector>
 
 #include <tafla/tafla.hpp>
 
@@ -69,6 +74,69 @@ TEST(Float16, EveryFloat16WidensAndRoundsBackToItself) {
         const auto expected = nan ? (bits & 0x8000) | 0x7e00 : bits;
         ASSERT_EQ(Float16(value.to_float()).bits(), expected) << bits;
     }
+}
+
+// Both writers must produce the same bytes as rounding each float on its
+// own, including when the start of the table is unaligned.
+void expect_rounded_array(std::span<const float> values) {
+    TableBuilder scalars(1, TableLayout());
+    scalars.set_float16_array(std::vector<Float16>(values.begin(), values.end()));
+    const auto expected = scalars.to_bytes();
+
+    TableBuilder builder(1, TableLayout());
+    builder.set_float16_array(values);
+    EXPECT_EQ(builder.to_bytes(), expected);
+
+    TableSizer sizer(1, TableLayout());
+    sizer.add_float16_array(values.size());
+    std::vector<std::uint8_t> bytes(sizer.byte_length() + 1);
+    const auto output = std::span(bytes).subspan(1);
+    auto writer = sizer.writer(output);
+    writer.set_float16_array(0, values);
+    EXPECT_EQ(writer.finish_into(), expected.size());
+    EXPECT_TRUE(std::ranges::equal(output, expected));
+}
+
+TEST(Float16, ArraysRoundMixedValuesAtDifferentLengths) {
+    const std::array values{-0.0F,
+                            0x1p-25F,
+                            -0x1.8p-24F,
+                            1.0F + 0x1p-11F,
+                            65520.0F,
+                            -std::numeric_limits<float>::infinity(),
+                            std::bit_cast<float>(0x7f80'0001U),
+                            std::bit_cast<float>(0xffc1'2345U),
+                            0.0F,
+                            -0x1p-25F,
+                            0x1p-14F,
+                            1.0F + 0x3p-11F,
+                            -65504.0F,
+                            std::numeric_limits<float>::max(),
+                            std::numeric_limits<float>::denorm_min(),
+                            -0.1F,
+                            0.1F};
+
+    for (std::size_t count = 0; count <= values.size(); ++count) {
+        SCOPED_TRACE(count);
+        expect_rounded_array(std::span(values).first(count));
+    }
+}
+
+TEST(Float16, ArraysRoundEveryMidpointAndTheFloatsOnEitherSide) {
+    std::vector<float> values;
+    values.reserve(0x7c00 * 6);
+    for (std::uint16_t bits = 0; bits < 0x7c00; ++bits) {
+        // The last midpoint is 65,520, halfway to the next power of two.
+        const auto low = Float16::from_bits(bits).to_float();
+        const auto high =
+            bits == 0x7bff ? 65536.0F : Float16::from_bits(static_cast<std::uint16_t>(bits + 1)).to_float();
+        const auto halfway = (low + high) * 0.5F;
+        for (const auto value : {std::nextafter(halfway, low), halfway, std::nextafter(halfway, high)}) {
+            values.push_back(value);
+            values.push_back(-value);
+        }
+    }
+    expect_rounded_array(values);
 }
 
 // A float rounds to one of the two float16s around it, the nearer, or the
