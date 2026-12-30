@@ -985,6 +985,20 @@ It also has a default constructor, of no bytes, whose getters throw a
 `tafla::DecodeError`, so that `to_vector()` of a vector's view can size its
 `std::vector` before reading the items into it.
 
+Keep the bytes alive while using a C++ reader or a view from it. With
+`__cpp_range_based_for >= 202211L`, a range-based `for` keeps the temporary
+bytes in its range expression alive through the loop. This loop reads the
+tags of `all_types::StringVectorsFields fields` from `schemas/all_types.tafla`.
+
+```cpp
+for (const auto tag : all_types::StringVectors(fields.serialize()).tags()) {
+    // Use tag here, or copy it into a std::string to keep it.
+}
+```
+
+Saving `tags()` in a variable instead doesn't extend the bytes' lifetime.
+In that case, or on an older compiler, save `fields.serialize()` first.
+
 Swift's messages and tables are nonescapable views of a `RawSpan`, as the
 runtime's `TableReader` is, so the compiler keeps them, and the arrays and
 views that their getters return, within the lifetime of the bytes that
