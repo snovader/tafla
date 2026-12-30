@@ -1465,6 +1465,12 @@ since a writer writes its own version:
 | Swift                  | `nil`, of a `T?`, the nonescapable views too                                | Its default, and `hasX`         | `T?`, `nil` by default                  |
 | C#                     | `null` for a string or struct; an empty span or view, or a default reader, which `HasX` tells apart | Its default, and `HasX` | `T?`, not `required`                    |
 
+For a C++ `presence::Record record` from `schemas/presence.tafla`,
+`record.origin().and_then(&presence::Point::label)` reads the label of the
+origin. A missing origin or label gives `std::nullopt`. A present label,
+even an empty one, gives a string view that borrows the record's bytes.
+Invalid UTF-8 still throws `tafla::DecodeError`.
+
 A message that reads earlier versions has `FIRST_VERSION`, as
 [versions](#versions) describes, `<Message>FirstVersion` in Go and
 `FirstVersion` in C# and `firstVersion` in Swift. A version outside them
