@@ -528,25 +528,36 @@ class TableWriter:
         Generated code calls it to write such a table of an offset type of
         its own."""
         size = fields._item_size(self.__size)
+        pack = fields._packers[size]
+        limit = MAX_LENGTHS[size]
         encoded = b""
+        count = 0
         try:
             if fields._string:
                 encoded = string.encode()
-                packed = fields._packers[size](*values, len(encoded))
+                count = len(encoded)
+                # An oversized count would fail after converting the values.
+                packed = pack(*values, count) if count <= limit else None
             else:
-                packed = fields._packers[size](*values)
+                packed = pack(*values)
         except _FIELD_ERRORS:
             packed = None
 
-        if packed is None or len(packed) + len(encoded) > MAX_LENGTHS[size]:
-            # The setters raise for the value that can't be written, or for
-            # the table's length, between the calls that check it
+        if packed is None:
+            # The setters identify the field that couldn't be packed.
             parent = self.start_table_with_offset_type(
                 fields._fields, OFFSET_TYPES[size]
             )
             self.__set_each(fields, iter(values), string)
             self.end_table_with_offset_type(parent)
             return
+
+        # Packing has already converted the values, which may be single-use.
+        length = len(packed) + count
+        if length > limit:
+            raise BuildError.too_long(
+                index=None, length=length, offset_type=OFFSET_TYPES[size]
+            )
 
         data = self.__data
         data += packed

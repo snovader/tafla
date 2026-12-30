@@ -58,7 +58,9 @@ repository's first commits, for code built from its source before the release.
     fields' setters or `set_fields()`, and `end_table_with_offset_type()`.
     They write the same bytes and raise the same `BuildError`, with the
     table's own length and offset type, and `TypeError` for fields whose
-    layout has a header. The code that tafla-gen generates calls them for
+    layout has a header. A table or string that's too long doesn't cause
+    the pure-Python writer to convert the preceding fixed fields twice.
+    The code that tafla-gen generates calls them for
     a table of another offset type than a parent's that is of fixed fields,
     with or without a string, or ends in arrays of numbers.
     `write_table()` and `write_array_table()` are unchanged.

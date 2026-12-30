@@ -260,6 +260,35 @@ class TestLimits(unittest.TestCase):
                 self.assertEqual(outcome(partial(write_table, description)), expected)
                 self.assertEqual(built(description), expected)
 
+    def test_rejects_an_overlong_table_with_a_single_use_integer(self) -> None:
+        class SingleUseInteger:
+            def __init__(self) -> None:
+                self.values = iter([7])
+
+            def __index__(self) -> int:
+                return next(self.values)
+
+        for reader, fields, path, offset_type, empty in _WIDER:
+            if path[-1] != "text":
+                continue
+
+            message = _MESSAGES[reader]
+            limit = LONGEST[offset_type]
+            with self.subTest(message=message.name, path=path):
+                longest = grown(fields, path, limit - empty)
+                expected = message.serialize(longest)
+                longest[path[0]]["id"] = SingleUseInteger()
+                self.assertEqual(message.serialize(longest), expected)
+
+                # First the table overflows, then the string count itself.
+                for count in (limit - empty + 1, limit + 1):
+                    too_long = grown(fields, path, count)
+                    too_long[path[0]]["id"] = SingleUseInteger()
+                    self.assertEqual(
+                        serialized(message, too_long),
+                        (BuildErrorKind.TOO_LONG, empty + count, offset_type),
+                    )
+
     def test_a_message_of_a_tables_own_offset_type_limits_it(self) -> None:
         """A table that fits its offset type, in a message of the same one
         that it then makes too long, is rejected as the calls that wrote it
