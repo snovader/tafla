@@ -298,10 +298,15 @@ impl SampleFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.value.to_bits();
 
-        let word = (value2 << 16) | 0x0000_0602_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value2 >> 16) | 0x0602_0000_u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (u64::from(value2) << 16) | 0x0602_0000_0000_0602_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = (value2 << 16) | 0x0000_0602_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value2 >> 16) | 0x0602_0000_u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         bytes[8..12].copy_from_slice(&self.interval.first.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.interval.last.to_le_bytes());
 
@@ -499,10 +504,15 @@ impl GroupFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.scale.to_bits();
 
-        let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value2 >> 16) as u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (value2 << 16) | 0x0000_0000_0000_0a02_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value2 >> 16) as u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         let word = ((value2 >> 48) as u32) | 0x0002_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.measurement.reading.to_bytes());
@@ -758,10 +768,16 @@ impl SignedFields {
         let value3 = self.x.cast_unsigned();
         let value7 = self.y;
 
-        let word = (value3 << 24) | 0x000b_0703_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) | (value7 << 24);
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (u64::from(value3) << 24) | 0x0000_0000_000b_0703_u64;
+            let word = (u64::from(value7) << 56) | word;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = (value3 << 24) | 0x000b_0703_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value3 >> 8) | (value7 << 24);
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         let word = (value7 >> 8) | 0x0100_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.tail.flag.to_le_bytes());
@@ -935,10 +951,15 @@ impl DeepFields {
         let mut bytes = [0; Self::SIZE];
         let value3 = self.middle.level.0.cast_unsigned();
 
-        let word = (value3 << 24) | 0x0006_0201_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) | 0x0100_0000_u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (u64::from(value3) << 24) | 0x0100_0000_0006_0201_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = (value3 << 24) | 0x0006_0201_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value3 >> 8) | 0x0100_0000_u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         bytes[8..12].copy_from_slice(&self.middle.tail.flag.to_le_bytes());
 
         bytes
@@ -1261,10 +1282,15 @@ impl KindsFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = u64::from_le_bytes(self.span.to_bytes());
 
-        let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value2 >> 16) as u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (value2 << 16) | 0x0000_0000_0000_0a02_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value2 >> 16) as u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         let word = ((value2 >> 48) as u32) | 0x0002_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.measurement.reading.to_bytes());
@@ -1456,10 +1482,15 @@ impl RevisedFields {
         let mut bytes = [0; Self::SIZE];
         let value3 = self.mode.mode.0.cast_unsigned();
 
-        let word = ((value3 as u32) << 24) | 0x0001_0b02_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) as u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (value3 << 24) | 0x0000_0000_0001_0b02_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = ((value3 as u32) << 24) | 0x0001_0b02_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value3 >> 8) as u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         let word = ((value3 >> 40) as u32) | 0x0100_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.tail.flag.to_le_bytes());

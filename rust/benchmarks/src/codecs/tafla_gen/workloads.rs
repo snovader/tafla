@@ -694,10 +694,15 @@ impl NarrowItemFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.value.to_bits();
 
-        let word = (value2 << 16) | 0x0000_0602_u32;
-        bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value2 >> 16) | 0x0602_0000_u32;
-        bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        if cfg!(target_family = "wasm") {
+            let word = (u64::from(value2) << 16) | 0x0602_0000_0000_0602_u64;
+            bytes[0..8].copy_from_slice(&word.to_le_bytes());
+        } else {
+            let word = (value2 << 16) | 0x0000_0602_u32;
+            bytes[0..4].copy_from_slice(&word.to_le_bytes());
+            let word = (value2 >> 16) | 0x0602_0000_u32;
+            bytes[4..8].copy_from_slice(&word.to_le_bytes());
+        }
         bytes[8..12].copy_from_slice(&self.pair.first.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.pair.second.to_le_bytes());
 

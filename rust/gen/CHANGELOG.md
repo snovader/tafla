@@ -384,8 +384,10 @@ first commits, for code built from its source before the release.
   narrow offsets as four-byte words when a field straddles words. This
   applies to items of whole words that contain nested tables and fields of
   four or eight bytes. Combining offsets and field bits in each word lets
-  LLVM vectorize writes across 16-byte items on arm64. The bytes are
-  unchanged. Larger items keep their field-by-field writes.
+  LLVM vectorize writes across 16-byte items on arm64. On WebAssembly,
+  when a field crosses the first word boundary, one eight-byte store
+  writes both words. Larger items keep their field-by-field writes.
+  The bytes are unchanged.
 - TypeScript and JavaScript import the runtime's functions for changes of
   offset type and for aligned vectors only where needed, from
   `tafla/generated`, or with `--runtime`, from that one module. The

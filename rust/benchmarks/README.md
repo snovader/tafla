@@ -1022,10 +1022,12 @@ times.
 
 `cargo bench -p tafla-benchmarks --bench packed_items` compares two ways
 of writing a vector of 100 nested tables with narrow offsets. The generated
-Rust code combines the offsets and the field bits in four-byte words when
-a field crosses a word boundary. Larger items keep their field-by-field
-writes because packing can prevent LLVM from copying adjacent fields
-together.
+Rust code combines offsets and field bits in four-byte words when a field
+crosses a word boundary. If a field crosses the first boundary, WebAssembly
+builds store the first two words together to save shifts. The choice is
+made when compiling the generated code. Items larger than 16 bytes keep
+their field-by-field writes because packing can prevent LLVM from copying
+adjacent fields together.
 
 The schema in `benches/packed_items/packed_items.tafla` covers both sizes
 that pack. Both vectors have `uint16` offsets. The **12-byte** item holds

@@ -1073,7 +1073,7 @@ impl Generator<'_> {
         writer.close("}");
     }
 
-    /// How `to_bytes()` writes the table at `index` as four-byte words, when
+    /// How `to_bytes()` divides the table at `index` into four-byte words, when
     /// it's a vector's item of narrow offsets and of whole words, up to
     /// `MAX_PACKED_ITEM` bytes, that holds only nested tables and fields of
     /// four and eight bytes, of which at least one straddles words.
@@ -2013,18 +2013,12 @@ fn fixed_field(
     )
 }
 
-/// The bytes of a small vector item, with those of the tables nested in it,
-/// as the four-byte words that its `to_bytes()` stores: each word combines
-/// the offsets that lie in it with the bits of the fields that do, so that
-/// the item is written by stores of one width, each of a word's own bytes
+/// A small vector item, including its nested tables, as four-byte words.
+/// Each word combines the offsets and the parts of fields that lie in it.
 struct PackedItem {
     words: Vec<ItemWord>,
-    /// The statement that binds each field that straddles words to its bits,
-    /// as a local named after the field's position in the item
-    values: Vec<String>,
-    /// Whether a field of eight bytes straddles words, whose bits are cast
-    /// to each word's
-    splits_u64: bool,
+    /// The byte range and bits of each field that straddles words, in order
+    values: Vec<(Range<usize>, String)>,
 }
 
 impl PackedItem {
@@ -2033,7 +2027,6 @@ impl PackedItem {
         Self {
             words: vec![ItemWord::default(); size / 4],
             values: Vec::new(),
-            splits_u64: false,
         }
     }
 
@@ -2042,8 +2035,8 @@ impl PackedItem {
         !self.values.is_empty()
     }
 
-    const fn splits_u64(&self) -> bool {
-        self.splits_u64
+    fn splits_u64(&self) -> bool {
+        self.values.iter().any(|(range, _)| range.len() == 8)
     }
 
     /// Adds the offsets and the fields of the table that starts at `base` in
@@ -2126,7 +2119,6 @@ impl PackedItem {
             }
             _ => unreachable!("a packed field is a scalar or a struct of four or eight bytes"),
         };
-        self.values.push(format!("let {name} = {bits};"));
 
         let words = &mut self.words[range.start / 4..];
         let shift = range.start % 4 * 8;
@@ -2135,23 +2127,73 @@ impl PackedItem {
             words[0].parts.push(format!("{name} << {shift}"));
             words[1].parts.push(format!("{name} >> {rest}"));
         } else {
-            self.splits_u64 = true;
             words[0].parts.push(format!("({name} as u32) << {shift}"));
             words[1].parts.push(format!("({name} >> {rest}) as u32"));
             words[2]
                 .parts
                 .push(format!("({name} >> {}) as u32", 32 + rest));
         }
+
+        self.values.push((range, bits));
     }
 
     /// Writes the body of `to_bytes()` after its `bytes`: the fields that
     /// straddle words, and then each word's store, in the order of the bytes
     fn write(self, writer: &mut CodeWriter) {
-        writer.lines(&self.values);
+        for (range, bits) in &self.values {
+            writer.line(format!("let value{} = {bits};", range.start));
+        }
         writer.blank();
+
+        // The generator can run on a different target from its output.
+        let wide_prefix = !self.words[0].parts.is_empty();
+        if wide_prefix {
+            writer.open("if cfg!(target_family = \"wasm\") {");
+            self.write_wasm_prefix(writer);
+            writer.close("} else {");
+            writer.indent();
+        }
+
         for (index, word) in self.words.into_iter().enumerate() {
             word.write(writer, 4 * index);
+            if wide_prefix && index == 1 {
+                writer.close("}");
+            }
         }
+    }
+
+    /// A field crossing the first word boundary leaves no room in either
+    /// word for an aligned field. One `i64` store combines the offsets and
+    /// field bits in those eight bytes with fewer shifts on WebAssembly.
+    /// Native targets keep the `u32` stores LLVM vectorizes across items.
+    fn write_wasm_prefix(&self, writer: &mut CodeWriter) {
+        let low = self.words[0].offsets;
+        let high = self.words[1].offsets;
+        let offsets = format!(
+            "0x{:04x}_{:04x}_{:04x}_{:04x}_u64",
+            high >> 16,
+            high & 0xffff,
+            low >> 16,
+            low & 0xffff
+        );
+
+        let mut word = offsets.as_str();
+        for (range, _) in &self.values {
+            if range.start >= 8 {
+                break;
+            }
+
+            let value = format!("value{}", range.start);
+            let bits = if range.len() == 4 {
+                format!("u64::from({value})")
+            } else {
+                value
+            };
+            let shift = range.start * 8;
+            writer.line(format!("let word = ({bits} << {shift}) | {word};"));
+            word = "word";
+        }
+        writer.line("bytes[0..8].copy_from_slice(&word.to_le_bytes());");
     }
 }
 
