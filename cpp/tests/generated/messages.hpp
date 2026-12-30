@@ -2,7 +2,7 @@
 // `message_properties.hpp` and `struct_properties.hpp` check every property
 // of, and the pieces that their entries are written with.
 //
-// C++20 can't list a type's members, so an entry writes by hand what it takes
+// C++23 can't list a type's members, so an entry writes by hand what it takes
 // to compare the generated code with the tests' descriptions of tables. Each
 // schema's entries lie in `<schema>_messages.hpp`:
 //

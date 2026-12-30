@@ -58,7 +58,7 @@ such as `0.1.0`.
 | `java/`        | The Java runtime                                                         |
 | `rust/`        | The Rust runtime and the generator                                       |
 | `go/`          | The Go runtime                                                           |
-| `cpp/`         | The C++ runtime, a header-only library of C++20                          |
+| `cpp/`         | The C++ runtime, a header-only library of C++23                          |
 | `swift/`       | The Swift runtime, a Swift package                                       |
 | `csharp/`      | The C# runtime, for .NET 10                                              |
 | `schemas/`     | Example schemas, which the generator's tests compile                     |

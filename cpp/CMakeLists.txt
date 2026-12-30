@@ -2,19 +2,19 @@ cmake_minimum_required(VERSION 3.25)
 
 project(tafla VERSION 0.0.0 DESCRIPTION "Binary tables of scalars, strings and typed arrays" LANGUAGES CXX)
 
-# tafla's own targets compile as ISO C++20 rather than GNU's dialect, CMake's
+# tafla's own targets compile as ISO C++23 rather than GNU's dialect, CMake's
 # default, which predefines macros such as `linux` and `unix`. A project that
 # adds tafla chooses its own.
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The runtime is header-only, and depends only on the standard library of
-# C++20, so that the compiler inlines and specializes its reads and writes
+# C++23, so that the compiler inlines and specializes its reads and writes
 # where they're called
 add_library(tafla INTERFACE)
 add_library(tafla::tafla ALIAS tafla)
 target_include_directories(tafla INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
                                            $<INSTALL_INTERFACE:include>)
-target_compile_features(tafla INTERFACE cxx_std_20)
+target_compile_features(tafla INTERFACE cxx_std_23)
 
 option(TAFLA_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
 option(TAFLA_BUILD_BENCHMARKS "Build the comparison benchmarks, which need FlatBuffers, protobuf and msgpack-cxx" OFF)

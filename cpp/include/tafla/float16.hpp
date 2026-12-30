@@ -12,9 +12,8 @@ namespace tafla {
 /// A float16, an IEEE 754 binary16, held as its bits: the element of the
 /// arrays that `TableReader::get_float16_array()` views in place and that the
 /// writers' `set_float16_array()` copies as they are. C++23's
-/// `std::float16_t` isn't in C++20, so it converts from and to `float` with
-/// integer arithmetic, alike on every host and compiler, and in constant
-/// expressions.
+/// `std::float16_t` is optional. `Float16` converts from and to `float` with
+/// integer arithmetic, alike on every host and in constant expressions.
 ///
 /// `Float16(value)` rounds a float to the nearest float16, and one halfway
 /// between two to the one whose last bit is 0, as SPEC.md's float16 section
