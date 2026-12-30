@@ -102,6 +102,30 @@ TEST(GeneratedPresence, AbsentFieldsReadAsNulloptOrTheirDefaults) {
     EXPECT_EQ(record.extent(), std::nullopt);
 }
 
+TEST(GeneratedPresence, ReadsAnOptionalLabelThroughAnOptionalOrigin) {
+    const auto origin_label = [](const Bytes& bytes) {
+        const presence::Record record(bytes);
+        return record.origin().and_then(&presence::Point::label);
+    };
+
+    presence::RecordFields fields;
+    EXPECT_EQ(origin_label(fields.serialize()), std::nullopt);
+    fields.origin = presence::PointFields{};
+    EXPECT_EQ(origin_label(fields.serialize()), std::nullopt);
+    fields.origin->label = "";
+    EXPECT_EQ(origin_label(fields.serialize()), "");
+
+    fields.origin->label = "example";
+    auto bytes = fields.serialize();
+    const auto label = origin_label(bytes);
+    ASSERT_EQ(label, "example");
+
+    // Corrupt the label's first UTF-8 byte.
+    const auto* first = reinterpret_cast<const std::uint8_t*>(label->data());
+    bytes.data()[static_cast<std::size_t>(first - bytes.data())] = 0xff;
+    EXPECT_THROW(static_cast<void>(origin_label(bytes)), DecodeError);
+}
+
 /// The description of a record of the first version as the reader of the
 /// second reads it: the fields that the second version added to the record,
 /// and the second revision to its point and its entries, are missing
