@@ -1,6 +1,6 @@
 # tafla for C++
 
-A header-only runtime of C++20 in `include/tafla/`, which depends only on the
+A header-only runtime of C++23 in `include/tafla/`, which depends only on the
 standard library, and its tests, fuzz targets and benchmarks. `TableBuilder`
 writes a table at its exact size, copying arrays in bulk, and `TableReader`
 reads fields back by offset, with strings and aligned arrays as views of the
@@ -205,15 +205,14 @@ includes the whole runtime instead.
   for 1,000 bools with GCC 16, where the copy took 12 ns, and 4.9 ns for 100
   with Apple Clang 21, where it took 2.3 ns.
 - **A float16 is a `float` as a scalar, and a `Float16` in an array.**
-  C++20 has no float16, and C++23's `std::float16_t` isn't in it, so
-  `Float16` holds a float16's bits and converts them itself, with integer
-  arithmetic, alike on every host and compiler and in constant expressions,
-  without `_Float16` or the host's conversion instructions. `Float16(value)`
-  rounds a `float` as SPEC.md's float16 section describes, to the nearest
-  float16, ties to even, to infinity from 65,520, and a NaN to `0x7e00` or
-  `0xfe00`, which the tests check against every conversion of the suite, and
-  which matched arm64's conversion of every float but the NaNs, the top bits
-  of whose payload the hardware keeps. A `Float16` widens to a `float`
+  C++23's `std::float16_t` is optional. `Float16` holds the bits and
+  converts them with integer arithmetic, alike on every host and in
+  constant expressions. As SPEC.md describes, `Float16(value)` rounds a
+  `float` to the nearest float16, ties to even, to infinity from 65,520,
+  and a NaN to `0x7e00` or `0xfe00`. The tests check every conversion in
+  the conformance suite. The conversion matched arm64's for every float
+  except NaNs, whose payload's top bits the hardware keeps.
+  A `Float16` widens to a `float`
   exactly and implicitly, as a `std::float16_t` does. The scalars' setters,
   such as `set_float16()`, take a `float`, and `get_float16()` returns one,
   as the generated code's float16 fields do. Arrays are read in place, as an
@@ -399,13 +398,13 @@ scalars at fixed offsets, without bounds, at any alignment, a float16 as a
 
 ## Development
 
-CMake 3.25 or later builds the tests in ISO C++20, without GNU's extensions,
+CMake 3.25 or later builds the tests in ISO C++23, without GNU's extensions,
 which predefine macros such as `linux`. CI tests the compilers that the
 runtime supports: GCC and Clang on 64-bit Linux, GCC for 32-bit x86 and for
-s390x, and Apple Clang on macOS. Other C++20 compilers, such as MSVC, aren't
-tested yet. Run the commands below from this
-directory. The tests' dependencies, GoogleTest, RapidCheck and nlohmann/json,
-are fetched at their pinned versions when CMake configures the build.
+s390x, and Apple Clang on macOS. Other C++23 compilers, such as MSVC, aren't
+tested yet. Run the commands below from this directory. CMake fetches the
+tests' dependencies, GoogleTest, RapidCheck and nlohmann/json, at their
+pinned versions when it configures the build.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_WARNINGS_AS_ERRORS=ON
@@ -588,5 +587,6 @@ the workloads of the other languages' comparisons, as its
 ## Releases
 
 The runtime isn't published yet. `cmake --install` installs its headers and
-a CMake package, which `find_package(tafla)` finds, of the target
-`tafla::tafla`. A release would add a port to vcpkg or Conan.
+a CMake package, which `find_package(tafla)` finds. Linking to
+`tafla::tafla` sets the minimum C++ standard of the target to C++23.
+A release would add a port to vcpkg or Conan.

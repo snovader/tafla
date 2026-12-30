@@ -40,7 +40,7 @@ pub enum Target {
     Java,
     Rust,
     Go,
-    /// A header of C++20
+    /// A header of C++23
     Cpp,
     Swift,
     /// C# 14, for .NET 10

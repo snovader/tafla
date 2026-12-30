@@ -1,4 +1,4 @@
-//! C++ for `tafla`'s header-only runtime, in a header of C++20. Messages and
+//! C++ for `tafla`'s header-only runtime, in a header of C++23. Messages and
 //! tables are views that read fields lazily from bytes that the caller owns,
 //! as `std::string_view`s, `tafla::ArrayView`s and `tafla::StringVector`s of
 //! strings, arrays and vectors of strings; they're written from structs of
@@ -71,7 +71,7 @@ const INDENT: &str = "    ";
 /// which comments stay
 const WIDTH: usize = 120;
 
-/// C++20's keywords and alternative tokens, which names take a `_` after
+/// C++23's keywords and alternative tokens, which names take a `_` after
 const KEYWORDS: [&str; 96] = [
     "alignas",
     "alignof",
