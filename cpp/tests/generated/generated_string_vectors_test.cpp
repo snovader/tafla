@@ -130,6 +130,20 @@ TEST(GeneratedStringVectors, ATagThatIsntValidUtf8FailsAndTheOthersRead) {
     EXPECT_TRUE(table.labels().values().empty());
 }
 
+#if __cpp_range_based_for >= 202211L
+TEST(GeneratedStringVectors, TheTemporaryBytesOfTheTagsLiveThroughTheLoop) {
+    const std::string_view tags[]{"one", "two"};
+    const all_types::StringVectorsFields fields{.tags = tags, .labels = {}};
+
+    std::vector<std::string> copies;
+    for (const auto tag : all_types::StringVectors(fields.serialize()).tags()) {
+        copies.emplace_back(tag);
+    }
+
+    EXPECT_TRUE(std::ranges::equal(copies, tags));
+}
+#endif
+
 TEST(GeneratedStringVectors, ViewsOfEmptyVectorsOfStringsHoldNoStrings) {
     const auto bytes = all_types::StringVectorsFields{}.serialize();
     const all_types::StringVectors table(bytes);
