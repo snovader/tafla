@@ -81,6 +81,24 @@ RC_GTEST_PROP(GeneratedShapes, AnItemListIsWrittenFromAViewOfOtherItemsAsFromThe
     RC_ASSERT(written_into_any_bytes(converted, expected.span()));
 }
 
+#if __cpp_lib_ranges_zip >= 202110L
+/// The columns in tafla-gen's README, with no intermediate list of rows
+TEST(GeneratedShapes, AnItemListIsWrittenFromColumnsAsFromItsFields) {
+    const float values[]{1, 2};
+    const float first[]{0.5F, 1.5F};
+    const float second[]{1.5F, 2.5F};
+    const auto item = [](float value, float a, float b) {
+        return shapes::ItemFields{.value = value, .pair = {.first = a, .second = b}};
+    };
+    const auto items = std::views::zip_transform(item, values, first, second);
+    const shapes::generic::ItemListFields fields{.items = items};
+
+    const shapes::ItemFields rows[]{{1, {0.5F, 1.5F}}, {2, {1.5F, 2.5F}}};
+    const auto expected = shapes::ItemListFields{.items = rows}.serialize();
+    EXPECT_EQ(fields.serialize(), expected);
+}
+#endif
+
 /// Items are read in place, so an item whose offsets lead past its end reads
 /// the bytes after it, within its item list's bytes, as every target reads it
 TEST(GeneratedShapes, AnItemIsReadInPlacePastItsEndWithinTheBytesOfItsItemList) {
