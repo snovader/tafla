@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <limits>
@@ -37,6 +39,32 @@ GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GeneratedVersionedMessage);
 
 TEST(GeneratedAllTypes, ListsEveryMessageAndStruct) {
     expect_lists_every_message_and_struct<AllTypesMessages, AllTypesStructs>("all_types");
+}
+
+/// A nested struct with scalars of every width, including an unaligned -0
+TEST(GeneratedAllTypes, AStructHasTheSameBytesAtCompileTimeAndAtRunTime) {
+    constexpr all_types::Mark mark{.level = all_types::Level::medium,
+                                   .change = all_types::Change::least,
+                                   .weight = -0.0F,
+                                   .extent = all_types::Extent::least,
+                                   .turn = {all_types::Direction::backward, all_types::Mask::beyond_float64}};
+    constexpr std::array<std::uint8_t, 24> bytes{
+        1,                                      // level
+        0,    0x80,                             // change
+        0,    0,    0, 0x80,                    // weight
+        0,    0,    0, 0,    0, 0, 0,    0x80,  // extent
+        0xff,                                   // turn.direction
+        1,    0,    0, 0,    0, 0, 0x20, 0,     // turn.mask
+    };
+
+    static_assert(std::ranges::equal(all_types::Mark::array_to_bytes(std::array{mark}), bytes));
+    constexpr auto read = all_types::Mark::read(bytes);
+    static_assert(read == mark);
+    static_assert(std::bit_cast<std::uint32_t>(read.weight) == 0x8000'0000U);
+
+    std::array<std::uint8_t, all_types::Mark::SIZE> written;
+    mark.to_bytes(written.data());
+    EXPECT_EQ(written, bytes);
 }
 
 /// The getter of an array of bools returns its bytes in place, 1 or 0 for

@@ -9,7 +9,8 @@
 //! namespace `generic` takes them as views of any items that convert into
 //! theirs, rather than as spans of their own, and writes them with a
 //! `TableWriter`, which checks each write.
-//! Structs are aggregates read and written at fixed offsets.
+//! Structs are aggregates read and written at fixed offsets, including in
+//! constant expressions.
 //!
 //! An enum is an `enum class` of its integer type, which holds any value of
 //! that type, named or not, so that its fields read any integer. A reader
@@ -875,7 +876,7 @@ impl Generator<'_> {
             )],
         );
         writer.line(format!(
-            "[[nodiscard]] static {name} from_bytes(const std::uint8_t* bytes) noexcept {{"
+            "[[nodiscard]] static constexpr {name} from_bytes(const std::uint8_t* bytes) noexcept {{"
         ));
         writer.indent();
         writer.line("return {");
@@ -921,7 +922,7 @@ impl Generator<'_> {
                 article(name)
             )],
         );
-        writer.line("void to_bytes(std::uint8_t* bytes_) const noexcept {");
+        writer.line("constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {");
         writer.indent();
         let mut offset = 0;
         for field in &definition.fields {
@@ -2436,7 +2437,7 @@ fn struct_read(writer: &mut CodeWriter, name: &str) {
         )],
     );
     writer.line(format!(
-        "[[nodiscard]] static {name} read(std::span<const std::uint8_t> bytes) {{"
+        "[[nodiscard]] static constexpr {name} read(std::span<const std::uint8_t> bytes) {{"
     ));
     writer.indent();
     writer.line("if (bytes.size() < SIZE) {");
@@ -2459,7 +2460,7 @@ fn struct_array_to_bytes(writer: &mut CodeWriter, name: &str) {
         )],
     );
     writer.line(format!(
-        "[[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const {name}> items) {{"
+        "[[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const {name}> items) {{"
     ));
     writer.indent();
     writer.line("std::vector<std::uint8_t> bytes(items.size() * SIZE);");

@@ -50,7 +50,7 @@ struct NULL_ {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `NULL_` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static NULL_ read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr NULL_ read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -58,19 +58,19 @@ struct NULL_ {
     }
 
     /** Reads a `NULL_` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static NULL_ from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr NULL_ from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .x = ::tafla::load_le<double>(bytes),
         };
     }
 
     /** Writes the `SIZE` bytes of a `NULL_` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, x);
     }
 
     /** Writes `NULL_`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const NULL_> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const NULL_> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);

@@ -64,7 +64,7 @@ struct Sample {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads a `Sample` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Sample read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Sample read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -72,7 +72,7 @@ struct Sample {
     }
 
     /** Reads a `Sample` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Sample from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Sample from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .key = ::tafla::load_le<std::uint32_t>(bytes),
             .a = ::tafla::load_le<float>(bytes + 4),
@@ -81,14 +81,14 @@ struct Sample {
     }
 
     /** Writes the `SIZE` bytes of a `Sample` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, key);
         ::tafla::store_le(bytes_ + 4, a);
         ::tafla::store_le(bytes_ + 8, b);
     }
 
     /** Writes `Sample`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Sample> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Sample> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -112,7 +112,7 @@ struct Step {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads a `Step` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Step read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Step read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -120,7 +120,7 @@ struct Step {
     }
 
     /** Reads a `Step` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Step from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Step from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .state = static_cast<State>(::tafla::load_le<std::uint16_t>(bytes)),
             .priority = static_cast<Priority>(::tafla::load_le<std::int8_t>(bytes + 2)),
@@ -129,14 +129,14 @@ struct Step {
     }
 
     /** Writes the `SIZE` bytes of a `Step` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, std::to_underlying(state));
         ::tafla::store_le(bytes_ + 2, std::to_underlying(priority));
         ::tafla::store_le(bytes_ + 3, seconds);
     }
 
     /** Writes `Step`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Step> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Step> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
