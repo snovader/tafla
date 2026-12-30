@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -1777,7 +1776,7 @@ inline void detail::TableFields::append_nested(NestedTable&& table, Alignment al
         values_.push_back(Field::table(alignment, owned->fields_, owned->offset_type_));
         values_.append(owned->values_);
         plain_ &= owned->plain_ && owned->offset_type_ == offset_type_;
-        std::move(owned->owned_.begin(), owned->owned_.end(), std::back_inserter(owned_));
+        owned_.append_range(owned->owned_ | std::views::as_rvalue);
         return;
     }
 
