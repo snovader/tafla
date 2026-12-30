@@ -746,15 +746,17 @@ impl Generator<'_> {
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
         let mut values = self.function_imports();
-        let nested = self.nested_functions();
+        let mut nested = self.nested_functions();
+        let aligned = self.aligned_functions();
         if !self.standard_runtime {
             // Another runtime is one module, which exports these too. The
-            // getters follow float16Bits, and the others precede it.
+            // getters follow float16Bits, the others precede it, and the
+            // writes of aligned vectors follow the reads.
             let (reads, others): (Vec<_>, Vec<_>) = nested
                 .iter()
                 .cloned()
                 .partition(|name| name.starts_with("get"));
-            for functions in [others, reads] {
+            for functions in [others, reads, aligned.clone()] {
                 let Some(first) = functions.first() else {
                     continue;
                 };
@@ -804,7 +806,28 @@ impl Generator<'_> {
         }
         import_statement(writer, &values, runtime);
         if self.standard_runtime {
+            nested.extend(aligned);
             import_statement(writer, &nested, GENERATED_RUNTIME);
+        }
+    }
+
+    /// The functions of the runtime's entry for generated code that write
+    /// the aligned vectors of tables, if the schema has any
+    fn aligned_functions(&self) -> Vec<String> {
+        let aligns = self
+            .schema
+            .definitions
+            .iter()
+            .flat_map(|definition| &definition.fields)
+            .any(|field| self.schema.item_alignment(field).is_some());
+
+        if aligns {
+            vec![
+                "setItemEndAligned".to_owned(),
+                "setVectorAligned".to_owned(),
+            ]
+        } else {
+            Vec::new()
         }
     }
 
@@ -1547,7 +1570,7 @@ impl Generator<'_> {
         let mut terms = Vec::new();
         for field in &definition.fields {
             let value = format!("fields.{}", identifier(&field.name));
-            let room = FieldRoom::of(self.schema, &self.fixed, field.field_type, width);
+            let room = FieldRoom::of(self.schema, &self.fixed, field, width);
             fixed = fixed.saturating_add(room.fixed);
             let term = match room.varying {
                 VaryingRoom::None => None,
@@ -3887,6 +3910,9 @@ impl Generator<'_> {
                         return;
                     }
                     writer.open(format!("for (const item of {value}) {{"));
+                    if self.schema.item_alignment(field).is_some() {
+                        writer.line(format!("sizer.addTable({table}.ALIGNMENT);"));
+                    }
                     let size = self.nested_writer(parent, index, "size");
                     writer.line(format!("{size}(sizer, item);"));
                     writer.close("}");
@@ -4022,23 +4048,7 @@ impl Generator<'_> {
                     return;
                 }
                 FieldType::Vector(table_index) => {
-                    // The vector's local is named after the field's index,
-                    // since its name may be a reserved word
-                    let write = self.nested_writer(parent, table_index, "write");
-                    let vector = format!("vector{index}");
-                    writer.statement(
-                        &STYLE,
-                        &format!("const {vector} = "),
-                        &call(
-                            "writer.setVector",
-                            vec![position, text(format!("{value}.length"))],
-                        ),
-                        ";",
-                    );
-                    writer.open(format!("for (let i = 0; i < {value}.length; i++) {{"));
-                    writer.line(format!("{write}(writer, {value}[i]);"));
-                    writer.line(format!("writer.setItemEnd({vector}, i);"));
-                    writer.close("}");
+                    self.write_vector(writer, parent, index, field, table_index, &value);
                     return;
                 }
             };
@@ -4049,6 +4059,44 @@ impl Generator<'_> {
                 ";",
             );
         }
+    }
+
+    /// Writes each variable-size table and its end. The first item's
+    /// padding, if any, precedes the vector's count.
+    fn write_vector(
+        &self,
+        writer: &mut CodeWriter,
+        parent: OffsetType,
+        index: usize,
+        field: &Field,
+        table_index: usize,
+        value: &str,
+    ) {
+        let table = &self.schema.definition(table_index).name;
+        let vector = format!("vector{index}");
+        let mut start = vec![text(index.to_string()), text(format!("{value}.length"))];
+        let mut end = vec![text(&vector), text("i")];
+        let (set_vector, set_end) = if self.schema.item_alignment(field).is_some() {
+            start.insert(0, text("writer"));
+            start.push(text(format!("{table}.ALIGNMENT")));
+            end.insert(0, text("writer"));
+            end.push(text(format!("{value}.length")));
+            end.push(text(format!("{table}.ALIGNMENT")));
+            ("setVectorAligned", "setItemEndAligned")
+        } else {
+            ("writer.setVector", "writer.setItemEnd")
+        };
+        writer.statement(
+            &STYLE,
+            &format!("const {vector} = "),
+            &call(set_vector, start),
+            ";",
+        );
+        writer.open(format!("for (let i = 0; i < {value}.length; i++) {{"));
+        let write = self.nested_writer(parent, table_index, "write");
+        writer.line(format!("{write}(writer, {value}[i]);"));
+        writer.statement(&STYLE, "", &call(set_end, end), ";");
+        writer.close("}");
     }
 
     /// The position of a field in an instance getter

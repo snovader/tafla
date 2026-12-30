@@ -13,6 +13,7 @@ import {
     TableSizer,
     TableWriter
 } from 'tafla';
+import { setItemEndAligned, setVectorAligned } from 'tafla/generated';
 import { growing } from './array-likes.ts';
 import {
     fitsItsLayout,
@@ -205,6 +206,7 @@ describe('tables longer than the offsets address', () => {
     const unpaddedFields = FIELDS.filter(
         field =>
             field.type !== 'table' &&
+            !(field.type === 'vector' && field.alignment != null) &&
             !(isArrayField(field) && ELEMENT_SIZES[elementTypeOf(field.type)] > 1) &&
             !(field.type === 'struct[]' && structAlignment(field.fields) > 1)
     ).map(field => nestedInPlace({ layout: UINT8_LAYOUT, fields: [field] }).fields[0]);
@@ -376,6 +378,7 @@ describe('counts and sizes', () => {
 
             const writer = sizer.writer();
             expect(() => writer.setVector(1, count)).toThrow(RangeError);
+            expect(() => setVectorAligned(writer, 1, count, 8)).toThrow(RangeError);
             expect(() => writer.startTable(count)).toThrow(RangeError);
             expect(() => writer.startTable(count, 'uint8')).toThrow(RangeError);
             writer.setUint16Array(0, [7]);
@@ -457,6 +460,20 @@ const ALIGNED_KINDS: FieldKind[] = [
             writer.endTable(writer.startTable(0));
         },
         build: builder => builder.setTable(new TableBuilder(0), 8)
+    },
+    {
+        name: 'vector',
+        add: sizer => {
+            sizer.addVector(1);
+            sizer.addTable(8);
+            sizer.endTable(sizer.startTable(0));
+        },
+        set: (writer, index) => {
+            const vector = setVectorAligned(writer, index, 1, 8);
+            writer.endTable(writer.startTable(0));
+            setItemEndAligned(writer, vector, 0, 1, 8);
+        },
+        build: builder => builder.setVector([new TableBuilder(0)], 8)
     }
 ];
 
@@ -499,6 +516,7 @@ describe('alignments', () => {
             expect(() => new TableSizer(1).addStructArray(1, 4, invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setTable(new Uint8Array(0), invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setStructArray(STRUCT, 4, invalid)).toThrow(error);
+            expect(() => new TableBuilder(1).setVector([], invalid)).toThrow(error);
         }
     );
 
@@ -511,6 +529,8 @@ describe('alignments', () => {
             writeAround(kind, writer => {
                 if (kind.name === 'table') {
                     expect(() => writer.setTable(1, invalid)).toThrow(error);
+                } else if (kind.name === 'vector') {
+                    expect(() => setVectorAligned(writer, 1, 0, invalid)).toThrow(error);
                 } else {
                     expect(() => writer.setStructArray(1, STRUCT, STRUCT.length, invalid)).toThrow(
                         error
@@ -608,6 +628,30 @@ describe('bytes that are part of a larger buffer', () => {
                 )
             );
             expect(bytes).toStrictEqual(new Uint8Array(bytes.length).fill(fill));
+        }
+    );
+
+    it.prop([fc.constantFrom(...OFFSET_TYPES), SLICES])(
+        'should leave the writer and its target untouched when only the unpadded vector fits',
+        (offsetType, slice) => {
+            // The field offset, count and item end take three slots.
+            // No offset type puts the item on an eight-byte boundary.
+            const layout = TableLayout.create({ offsetType });
+            const builder = new TableBuilder(1, layout);
+            builder.setVector([new TableBuilder(0, layout)]);
+            const expected = builder.bytes();
+
+            const bytes = sliceOf(new Uint8Array(expected.length).fill(99), slice);
+            const writer = new TableWriter(bytes, 1, layout);
+            const before = new Uint8Array(bytes.buffer.slice(0));
+
+            expect(() => setVectorAligned(writer, 0, 1, 8)).toThrow(RangeError);
+            expect(new Uint8Array(bytes.buffer)).toStrictEqual(before);
+
+            const vector = writer.setVector(0, 1);
+            writer.endTable(writer.startTable(0));
+            writer.setItemEnd(vector, 0);
+            expect(writer.bytes()).toStrictEqual(expected);
         }
     );
 
@@ -734,6 +778,7 @@ class IndexReplacer {
     readonly #call: number;
     readonly #value: number;
     #calls = 0;
+    #forwarding = false;
 
     /** Replaces the index or item of call `call` of those that take one */
     constructor(call: number, value: number) {
@@ -746,33 +791,51 @@ class IndexReplacer {
         return this.#calls;
     }
 
+    /**
+     * The writer itself, with each of its methods replaced by one that
+     * passes it the call. A Proxy of it wouldn't do: it isn't a TableWriter
+     * to the package's functions that write through a writer's private
+     * members, as `setVectorAligned()` pads a vector's items.
+     */
     wrap(writer: TableWriter): TableWriter {
-        return new Proxy(writer, {
-            get: (target, name) => {
-                const member: unknown = Reflect.get(target, name);
-                if (typeof member !== 'function') {
-                    return member;
-                }
-
-                const method = member as (...args: unknown[]) => unknown;
-                return (...args: unknown[]) => this.#forward(target, method, name, args);
+        for (const name of Object.getOwnPropertyNames(TableWriter.prototype)) {
+            const member: unknown = Reflect.get(writer, name);
+            if (name === 'constructor' || typeof member !== 'function') {
+                continue;
             }
-        });
+
+            const method = member as (...args: unknown[]) => unknown;
+            Object.defineProperty(writer, name, {
+                value: (...args: unknown[]) => this.#forward(writer, method, name, args)
+            });
+        }
+
+        return writer;
     }
 
     #forward(
         writer: TableWriter,
         method: (...args: unknown[]) => unknown,
-        name: string | symbol,
+        name: string,
         args: unknown[]
     ): unknown {
+        // A call that a method of the writer makes isn't the caller's
+        if (this.#forwarding) {
+            return method.apply(writer, args);
+        }
+
         // setItemEnd(vector, item), and every other setter set*(index, ...)
-        const argument = name === 'setItemEnd' ? 1 : String(name).startsWith('set') ? 0 : -1;
+        const argument = name === 'setItemEnd' ? 1 : name.startsWith('set') ? 0 : -1;
         if (argument >= 0 && this.#calls++ === this.#call) {
             args[argument] = this.#value;
         }
 
-        return method.apply(writer, args);
+        this.#forwarding = true;
+        try {
+            return method.apply(writer, args);
+        } finally {
+            this.#forwarding = false;
+        }
     }
 }
 

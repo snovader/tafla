@@ -3,7 +3,8 @@
 //
 // The shapes are sized to bracket how tafla is used: small tables of scalars
 // and a string, documents whose header nests a table of numeric columns,
-// vectors of small nested tables, arrays of structs, and fixed-size records.
+// vectors of small nested tables, vectors of tables that each hold an array,
+// arrays of structs, and fixed-size records.
 // The values come from a port of the TypeScript comparison's seeded
 // generator, so that the languages' numbers compare.
 //
@@ -23,6 +24,10 @@ var DocumentRows = []int{100, 100_000}
 // ListItems are the items of the vector of nested tables and of the array of
 // structs.
 const ListItems = 100
+
+// SeriesValues are the float64s of each series, which make its table 81
+// bytes long.
+const SeriesValues = 8
 
 // Record is a small table: two float64s, an int64 and a 16-byte string.
 //
@@ -58,6 +63,18 @@ type Item struct {
 // structs.
 type List struct {
 	Items []Item `msgpack:"items"`
+}
+
+// Series is a table of an array of float64s and a uint8 after it, which
+// makes its length odd.
+type Series struct {
+	Values []float64
+	ID     uint8
+}
+
+// SeriesList is a table holding a vector of series tables.
+type SeriesList struct {
+	Series []Series
 }
 
 // Sample is a fixed-size record of a uint32 and two float32s.
@@ -113,6 +130,34 @@ func NewList(items int) List {
 	}
 
 	return list
+}
+
+// NewSeriesList returns the list of count series, at most 256. Series i has
+// the id i and the values (8*i + j) / 4 for j from 0 to 7, which are exact
+// in a float64, as are their sums: 79,900 for 100 series, and 1,591 for the
+// last of them.
+func NewSeriesList(count int) SeriesList {
+	list := SeriesList{Series: make([]Series, count)}
+	for i := range list.Series {
+		values := make([]float64, SeriesValues)
+		for j := range values {
+			values[j] = float64(SeriesValues*i+j) / 4
+		}
+		list.Series[i] = Series{Values: values, ID: uint8(i)}
+	}
+
+	return list
+}
+
+// SumValues returns the sum of values in their order, as every read of a
+// series' array sums it.
+func SumValues(values []float64) float64 {
+	sum := 0.0
+	for _, value := range values {
+		sum += value
+	}
+
+	return sum
 }
 
 // SumColumn returns the sum of values in their order, in a float64, as the
@@ -176,6 +221,14 @@ func (d Document) Same(other Document) bool {
 func (l List) Same(other List) bool {
 	return slices.EqualFunc(l.Items, other.Items, func(a, b Item) bool {
 		return sameFloat32(a.Value, b.Value) && sameFloat32(a.First, b.First) && sameFloat32(a.Second, b.Second)
+	})
+}
+
+// Same reports whether two lists of series are the same, with floats by
+// their bits.
+func (l SeriesList) Same(other SeriesList) bool {
+	return slices.EqualFunc(l.Series, other.Series, func(a, b Series) bool {
+		return a.ID == b.ID && slices.EqualFunc(a.Values, b.Values, sameFloat64)
 	})
 }
 

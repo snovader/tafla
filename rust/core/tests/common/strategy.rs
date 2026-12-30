@@ -89,9 +89,9 @@ fn with_absences(mut table: Table, absences: &mut impl Iterator<Item = bool>) ->
                 nested: within(nested, absences),
                 alignment,
             },
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items.into_iter().map(|item| within(item, absences));
-                Field::Vector(items.collect())
+                Field::Vector(items.collect(), alignment)
             }
             field => field,
         });
@@ -461,12 +461,14 @@ fn nested_table(
         .prop_map(|(nested, alignment)| Field::Table { nested, alignment })
 }
 
-/// Vectors of tables of any layout, from their builders or bytes
+/// Vectors of tables of any layout, from their builders or bytes, without
+/// padding or with their items aligned to 1, 2, 4 or 8
 fn vector(depth: u32, small: bool, values: &Values) -> impl Strategy<Value = Field> + use<> {
     let items = 0..=Limits::of(small).items;
     let item = nested(layout().boxed(), depth, small, values);
 
-    vec(item, items).prop_map(Field::Vector)
+    (vec(item, items), option::of(alignment()))
+        .prop_map(|(items, alignment)| Field::Vector(items, alignment))
 }
 
 fn nested(
@@ -552,11 +554,12 @@ fn longest(field: &Field, width: u64) -> u64 {
             alignment - 1 + width + items.len() as u64 * size
         }
         Field::Table { nested, .. } => 7 + longest_table(&nested.table),
-        Field::Vector(items) => {
+        Field::Vector(items, alignment) => {
+            let padding = alignment.map_or(0, |alignment| alignment.bytes() as u64 - 1);
             let items = items.iter();
             width
                 + items
-                    .map(|item| width + longest_table(&item.table))
+                    .map(|item| width + padding + longest_table(&item.table))
                     .sum::<u64>()
         }
         Field::StringVector(strings) => {

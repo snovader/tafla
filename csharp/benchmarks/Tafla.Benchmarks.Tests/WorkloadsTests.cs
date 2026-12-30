@@ -41,6 +41,20 @@ public class WorkloadsTests
         Assert.Equal((0x4193_d915u, 0x3f97_9e05u, 0x418f_26e1u), Bits(items[99]));
     }
 
+    /// <summary>Series i has the id i and the values (8 * i + j) / 4, as every language's comparison has them</summary>
+    [Fact]
+    public void GeneratesTheSeriesOfEveryLanguagesComparison()
+    {
+        var series = Workloads.NewSeriesList(Workloads.ListItems).Series;
+
+        Assert.Equal(100, series.Length);
+        Assert.Equal([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75], series[0].Values);
+        Assert.Equal([198, 198.25, 198.5, 198.75, 199, 199.25, 199.5, 199.75], series[99].Values);
+        Assert.All(series, (item, index) => Assert.Equal((index, 8), (item.Id, item.Values.Length)));
+        Assert.Equal(79_900, series.Sum(item => item.Values.Sum()));
+        Assert.Equal(1_591, series[99].Values.Sum());
+    }
+
     [Fact]
     public void SameComparesFloatsByTheirBits()
     {

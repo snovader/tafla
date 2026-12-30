@@ -47,6 +47,10 @@ public readonly struct NestedTable
     /// <summary>Returns the table of <paramref name="bytes"/>, as <see cref="FromBytes"/> does.</summary>
     public static implicit operator NestedTable(ReadOnlyMemory<byte> bytes) => FromBytes(bytes);
 
+    /// <summary>The length used to check that the vector fits before accessing any external memory</summary>
+    /// <exception cref="BuildException">The builder has fields left to set.</exception>
+    internal int ByteLength => _builder is null ? _bytes.Length : _builder.WrittenBytes().Length;
+
     /// <summary>The table's bytes, which a builder must have written all its fields of</summary>
     /// <exception cref="BuildException">The builder has fields left to set.</exception>
     internal ReadOnlySpan<byte> Bytes => _builder is null ? _bytes.Span : _builder.WrittenBytes();

@@ -229,7 +229,11 @@ def set_field(builder: TableBuilder, field: Description) -> None:
     elif kind == "table":
         builder.set_table(_build_nested(field), field.get("alignment"))
     elif kind == "vector":
-        builder.set_vector([_build_nested(item) for item in field["items"]])
+        items = [_build_nested(item) for item in field["items"]]
+        if "alignment" in field:
+            builder.set_vector(items, alignment=field["alignment"])
+        else:
+            builder.set_vector(items)
     elif kind == "struct":
         scalars = field["fields"]
         packing = struct_of(scalar["type"] for scalar in scalars)
@@ -271,7 +275,7 @@ def build_table_in_place(table: Description) -> TableBuilder:
     ``set_table_in_place()``, and each vector of them whose items hold as
     many fields with ``set_vector_in_place()``, rather than from their
     builders. A table nested at an alignment of its own is nested from its
-    builder still."""
+    builder still, and so are the items of a vector with an alignment."""
     builder = create_builder(table)
     offset_type = table["layout"]["offsetType"]
     for field in table["fields"]:
@@ -297,8 +301,10 @@ def set_field_in_place(
         builder.set_table_in_place(
             _set_fields_in_place, fields, offset_type, fields=len(fields)
         )
-    elif kind == "vector" and all(
-        records_in_place(item, offset_type) for item in field["items"]
+    elif (
+        kind == "vector"
+        and "alignment" not in field
+        and all(records_in_place(item, offset_type) for item in field["items"])
     ):
         tables = [item["table"]["fields"] for item in field["items"]]
         counts = {len(fields) for fields in tables}
@@ -361,7 +367,9 @@ def write_table(
     header, as ``nested_in_place()`` makes them. One of another offset type
     than its parent's is written between
     ``start_table_with_offset_type()`` and ``end_table_with_offset_type()``.
-    ``wrap`` returns what the fields are written through instead of the
+    A vector with an alignment is written with ``set_vector_aligned()`` and
+    ``set_item_end_aligned()``, and any other with ``set_vector()`` and
+    ``set_item_end()``. ``wrap`` returns what the fields are written through instead of the
     writer, which can change the calls."""
     layout = table["layout"]
     sized, offset_type = layout["sized"], layout["offsetType"]
@@ -392,10 +400,7 @@ def write_field(
         writer.set_table(index, alignment_of(field))
         _write_nested(writer, field["table"], offset_type)
     elif kind == "vector":
-        vector = writer.set_vector(index, len(field["items"]))
-        for item, nested in enumerate(field["items"]):
-            _write_nested(writer, nested["table"], offset_type)
-            writer.set_item_end(vector, item)
+        _write_vector(writer, index, field, offset_type)
     elif kind == "struct":
         scalars = field["fields"]
         packing = struct_of(scalar["type"] for scalar in scalars)
@@ -418,6 +423,27 @@ def write_field(
         writer.set_uint8(index, _bool_byte(field))
     else:
         getattr(writer, f"set_{kind}")(index, from_json(kind, field["value"]))
+
+
+def _write_vector(
+    writer: TableWriter, index: int, field: Description, offset_type: OffsetType
+) -> None:
+    """Writes a vector of tables in place, with the aligned calls when its
+    description has an alignment, even of 1"""
+    items = field["items"]
+    count = len(items)
+    alignment = field.get("alignment")
+
+    if alignment is None:
+        vector = writer.set_vector(index, count)
+        for item, nested in enumerate(items):
+            _write_nested(writer, nested["table"], offset_type)
+            writer.set_item_end(vector, item)
+    else:
+        vector = writer.set_vector_aligned(index, count, alignment)
+        for item, nested in enumerate(items):
+            _write_nested(writer, nested["table"], offset_type)
+            writer.set_item_end_aligned(vector, item, count, alignment)
 
 
 def _write_nested(
@@ -480,9 +506,9 @@ def nested_in_place(
 def alignment_of(field: Description) -> Alignment:
     """The alignment that ``set_table()`` pads a nested table's field to: the
     one passed, or by default 4 for bytes, and for a builder the largest
-    alignment of its arrays, of scalars and of structs, and of its nested
-    tables, or 1 if it has neither. Arrays of bools are bytes, which aren't
-    padded."""
+    alignment of its arrays, of scalars and of structs, of its nested
+    tables and of its aligned vectors, or 1 if it has none of them. Arrays of
+    bools are bytes, which aren't padded."""
     if "alignment" in field:
         return field["alignment"]
 
@@ -494,6 +520,8 @@ def alignment_of(field: Description) -> Alignment:
         kind = nested["type"]
         if kind == "table":
             alignments.append(alignment_of(nested))
+        elif kind == "vector":
+            alignments.append(nested.get("alignment", 1))
         elif kind == "struct[]":
             alignments.append(struct_alignment(nested["fields"]))
         elif is_typed_array(kind):
@@ -640,16 +668,24 @@ class DescriptionReader:
         self.__offset_type = layout["offsetType"]
         self.__visit = visit
 
-    def read_table(self, table: Description) -> Description:
+    def read_table(
+        self, table: Description, *, alignment: Alignment = 1
+    ) -> Description:
         """Reads the header and every field of a table from its own bytes,
-        which hold that table alone. Raises ``MismatchError`` if its size slot
-        doesn't hold its length."""
+        which hold that table alone, and then the zeros that pad the next
+        item of an aligned vector to ``alignment``, for an item of one that
+        isn't its last: an item's end counts them, and its size slot doesn't.
+        Raises ``MismatchError`` if its size slot doesn't hold its length."""
         reader = self.__reader
-        if table["layout"]["sized"] and reader.size() != len(reader.bytes()):
-            raise MismatchError(
-                f"The size slot holds {reader.size()}, "
-                f"but the table has {len(reader.bytes())} bytes"
-            )
+        if table["layout"]["sized"]:
+            # An item starts at a multiple of the alignment, so its length
+            # pads as its end does
+            padded = reader.size() + -reader.size() % alignment
+            if padded != len(reader.bytes()):
+                raise MismatchError(
+                    f"The size slot holds {reader.size()}, "
+                    f"but the table has {len(reader.bytes())} bytes"
+                )
 
         return self.__read_header_and_fields(table)
 
@@ -738,7 +774,9 @@ class DescriptionReader:
             return {**field, "table": self.__read_nested(position, field["table"])}
 
         if kind == "vector":
-            return {**field, "items": self.__read_vector(position, field["items"])}
+            alignment = field.get("alignment", 1)
+            items = self.__read_vector(position, field["items"], alignment)
+            return {**field, "items": items}
 
         if kind == "struct":
             return {**field, "fields": self.__read_struct(position, field["fields"])}
@@ -765,7 +803,7 @@ class DescriptionReader:
         return {**field, "value": getattr(self.__reader, f"get_{kind}")(position)}
 
     def __read_vector(
-        self, position: int, items: list[Description]
+        self, position: int, items: list[Description], alignment: Alignment
     ) -> list[Description]:
         """Reads the items that the vector and its description both hold, and
         then raises ``MismatchError`` if they hold different numbers of
@@ -783,9 +821,21 @@ class DescriptionReader:
                     f"but at {offset} among every item"
                 )
 
+        # Every item but the last is followed by the next one's padding
+        last = len(vector) - 1
         read = [
-            {**item, "table": self.__read_item(offset, item_bytes, item["table"])}
-            for item, offset, item_bytes in zip(items, offsets, vector, strict=False)
+            {
+                **item,
+                "table": self.__read_item(
+                    offset,
+                    item_bytes,
+                    item["table"],
+                    alignment if index < last else 1,
+                ),
+            }
+            for index, (item, offset, item_bytes) in enumerate(
+                zip(items, offsets, vector, strict=False)
+            )
         ]
 
         if len(vector) != len(items):
@@ -841,13 +891,17 @@ class DescriptionReader:
         return [list(values) for values in packing.iter_unpack(data)]
 
     def __read_item(
-        self, position: int, item_bytes: memoryview[int], table: Description
+        self,
+        position: int,
+        item_bytes: memoryview[int],
+        table: Description,
+        alignment: Alignment,
     ) -> Description:
         if self.__reads_in_place(table):
             return self.__read_in_place(position, table)
 
         return DescriptionReader(item_bytes, table["layout"], self.__visit).read_table(
-            table
+            table, alignment=alignment
         )
 
     def __read_nested(self, position: int, table: Description) -> Description:

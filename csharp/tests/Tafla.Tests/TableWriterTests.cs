@@ -659,6 +659,9 @@ public class TableWriterTests
         {
             () => writer.StartTable(-1),
             () => writer.SetVector(0, -1),
+            () => writer.SetVectorAligned(0, -1, 8),
+            () => writer.SetVectorAligned(0, 0, 3),
+            () => writer.SetItemEndAligned(default, 0, 1, 16),
             () => writer.ReserveFixedVector(0, -1, 0, out _),
             () => writer.ReserveFixedVector(0, 0, -1, out _),
             () => writer.ReserveStruct(0, -1),
@@ -689,7 +692,9 @@ public class TableWriterTests
 
     /// <summary>
     /// Field indices and item ends outside their tables write over other slots and fields, which
-    /// leaves the table's bytes undefined, but every write stays within the writer's bytes
+    /// leaves the table's bytes undefined, but every write stays within the writer's bytes. The item
+    /// also tells an aligned vector whether another follows, and so whether to pad, so a last item
+    /// given as an earlier one is padded past what the sizer counted, which is a BuildException.
     /// </summary>
     [Fact]
     public void AnyIndexOfAFieldOrItemWritesWithinTheBytesOrThrowsArgumentOutOfRangeException() =>
@@ -710,8 +715,22 @@ public class TableWriterTests
                 Write.SetFields(ref fields, table, index => index % 3 == 1 ? wild : index + shift);
             });
 
-            Assert.True(exception is null or ArgumentOutOfRangeException, exception?.ToString());
+            Assert.True(
+                exception is null or ArgumentOutOfRangeException || (exception is BuildException && HasAlignedVector(table)),
+                exception?.ToString()
+            );
         });
+
+    /// <summary>Whether the table or a table in it holds a vector whose alignment pads its items</summary>
+    private static bool HasAlignedVector(Table table) =>
+        table.Fields.Any(field =>
+            field switch
+            {
+                VectorField vector => vector.Alignment is > 1 || vector.Items.Any(item => HasAlignedVector(item.Table)),
+                TableField nested => HasAlignedVector(nested.Nested.Table),
+                _ => false,
+            }
+        );
 
     [Fact]
     public void TheDefaultSizerAndWriterWriteATableOfNoBytes()

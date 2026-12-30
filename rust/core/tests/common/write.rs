@@ -127,7 +127,8 @@ impl Table {
 
     /// The alignment that `set_table()` pads the table to when given its
     /// builder: the largest alignment of its arrays, of scalars and of
-    /// structs, and of its nested tables, or 1 if it has none
+    /// structs, of its nested tables, and of its vectors of aligned items,
+    /// or 1 if it has none
     pub fn alignment(&self) -> Alignment {
         let alignments = self.fields.iter().map(Field::alignment);
         alignments.max().unwrap_or(Alignment::One)
@@ -180,13 +181,22 @@ impl Field {
                 sizer.add_table(self.alignment());
                 nested.add(sizer, index, offset_type)?;
             }
-            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+            Self::Vector(items, None) if items.iter().all(is_scalar_item) => {
                 sizer.add_vector(items.len());
                 sizer.add_table_bytes(items.len(), 8);
             }
-            Self::Vector(items) => {
+            Self::Vector(items, None) => {
                 sizer.add_vector(items.len());
                 for (item, nested) in items.iter().enumerate() {
+                    nested.add(sizer, item, offset_type)?;
+                }
+            }
+            // As `TableWriter::set_vector_aligned()` documents: the vector,
+            // and then each item after its padding, the first included
+            Self::Vector(items, Some(alignment)) => {
+                sizer.add_vector(items.len());
+                for (item, nested) in items.iter().enumerate() {
+                    sizer.add_table(*alignment);
                     nested.add(sizer, item, offset_type)?;
                 }
             }
@@ -245,14 +255,21 @@ impl Field {
             }
             // The description has no schema. Specialize one fixed layout
             // as generated code does, including when the vector is nested.
-            Self::Vector(items) if items.iter().all(is_scalar_item) => {
+            Self::Vector(items, None) if items.iter().all(is_scalar_item) => {
                 writer.set_fixed_vector(index, items, scalar_item_bytes);
             }
-            Self::Vector(items) => {
+            Self::Vector(items, None) => {
                 let vector = writer.set_vector(index, items.len());
                 for (item, nested) in items.iter().enumerate() {
                     nested.write(writer, item, offset_type)?;
                     writer.set_item_end(vector, item);
+                }
+            }
+            Self::Vector(items, Some(alignment)) => {
+                let vector = writer.set_vector_aligned(index, items.len(), *alignment);
+                for (item, nested) in items.iter().enumerate() {
+                    nested.write(writer, item, offset_type)?;
+                    writer.set_item_end_aligned(vector, item, *alignment);
                 }
             }
             Self::StringVector(strings) => writer.set_str_vector(index, strings),
@@ -263,7 +280,7 @@ impl Field {
 
     /// The alignment that the field needs from its table's start: an array's
     /// element size, an array of structs' largest scalar's, the alignment
-    /// that a nested table is set with, or else 1
+    /// that a nested table is set with, that of a vector's items, or else 1
     pub fn alignment(&self) -> Alignment {
         match self {
             Self::I16Array(_) | Self::U16Array(_) | Self::F16Array(_) => Alignment::Two,
@@ -274,6 +291,7 @@ impl Field {
                 Source::Builder => nested.table.alignment(),
                 Source::Bytes => Alignment::Four,
             }),
+            Self::Vector(_, Some(alignment)) => *alignment,
             // Arrays of bytes, and the fields that aren't padded
             _ => Alignment::One,
         }
@@ -302,7 +320,9 @@ impl Field {
                 nested: in_place(nested),
                 alignment: *alignment,
             },
-            Self::Vector(items) => Self::Vector(items.iter().map(in_place).collect()),
+            Self::Vector(items, alignment) => {
+                Self::Vector(items.iter().map(in_place).collect(), *alignment)
+            }
             _ => self.clone(),
         }
     }

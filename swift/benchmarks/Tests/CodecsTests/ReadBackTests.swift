@@ -53,6 +53,41 @@ import Workloads
     #expect(try codec.deserializeNarrowList(narrow).isSame(as: codec.deserializeList(wide)))
 }
 
+@Test func taflaGenReadsBackTheVectorsOfSeries() throws {
+    try checkSeriesLists(TaflaGenCodec())
+}
+
+// The values are exact, so the sums are too, in any order
+@Test func generatesTheTypeScriptVectorOfSeries() {
+    let series = SeriesList(series: listItems).series
+
+    #expect(series.count == 100)
+    #expect(series[0].values == [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75])
+    #expect(series[99].id == 99)
+    #expect(series[99].values.reduce(0, +) == 1_591)
+    #expect(series.reduce(0) { $0 + $1.values.reduce(0, +) } == 79_900)
+}
+
+// A uint32 offset, count and 100 ends, and 100 series of two offsets, four
+// bytes of padding, a count, eight float64s and a uint8, 81 bytes each. The
+// aligned vector's first series already starts at a multiple of 8, and each
+// but the last has 7 bytes of padding after it. Its arrays are then all
+// aligned to 8 from the message's start, and read in place from an array of
+// bytes, which is aligned in memory.
+@Test func theAlignedVectorOfSeriesPadsEachSeriesButTheLast() throws {
+    let codec = TaflaGenCodec()
+    let list = SeriesList(series: listItems)
+
+    let unpadded = try codec.serializeSeriesList(list)
+    let aligned = try codec.serializeAlignedSeriesList(list)
+
+    #expect(unpadded.count == 8_508)
+    #expect(aligned.count == 9_201)
+    #expect(aligned.count == unpadded.count + 99 * 7)
+    #expect(try codec.readsEveryAlignedSeriesInPlace(aligned))
+    #expect(try codec.deserializeAlignedSeriesList(aligned).isSame(as: codec.deserializeSeriesList(unpadded)))
+}
+
 @Test func taflasSeparateBuildersWriteTheBytesOfItsWritesInPlace() throws {
     try checkNestedWrites(TaflaCodec())
 }

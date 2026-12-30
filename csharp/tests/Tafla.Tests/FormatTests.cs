@@ -115,15 +115,61 @@ public class FormatTests
                 {
                     Assert.Equal(Bytes.SlotBytes(vector.Items.Count, width), bytes[..width]);
 
-                    long end = (vector.Items.Count + 1) * width;
+                    int end = (vector.Items.Count + 1) * width;
                     for (var index = 0; index < vector.Items.Count; index++)
                     {
+                        // An item of an aligned vector that another follows ends after its padding
                         end += vector.Items[index].Table.Bytes().Length;
+                        if (index + 1 < vector.Items.Count)
+                        {
+                            end += ItemPadding(field.Position + end, vector.ItemAlignment);
+                        }
+
                         Assert.Equal(Bytes.SlotBytes(end, width), bytes[((index + 1) * width)..((index + 2) * width)]);
                     }
                 }
             }
         });
+
+    /// <summary>
+    /// Every item of an aligned vector starts at a multiple of the vector's alignment from the start
+    /// of the table that holds the vector. The zeroed padding that brings the next item there lies
+    /// after the item, within its end, and is the least that does. The last item has none, so the
+    /// vector ends where its last item does, and a vector without items has none either.
+    /// </summary>
+    [Fact]
+    public void ItemsOfAnAlignedVectorStartAtAMultipleOfItsAlignmentAndTheLastHasNoPaddingAfterIt() =>
+        CheckFormat(found =>
+        {
+            int width = found.Table.Layout.OffsetType.Size;
+            foreach (var field in found.Fields)
+            {
+                if (field.Field is not VectorField { Alignment: { } alignment } vector)
+                {
+                    continue;
+                }
+
+                var bytes = found.Bytes.AsSpan(field.Position, field.Length);
+                int start = (vector.Items.Count + 1) * width;
+                for (var index = 0; index < vector.Items.Count; index++)
+                {
+                    Assert.Equal(0, (field.Position + start) % alignment);
+
+                    int itemEnd = start + vector.Items[index].Table.Bytes().Length;
+                    int end = (int)Bytes.Slot(bytes, (index + 1) * width, width);
+                    int padding = index + 1 < vector.Items.Count ? ItemPadding(field.Position + itemEnd, alignment) : 0;
+                    Assert.Equal(itemEnd + padding, end);
+                    Assert.All(bytes[itemEnd..end].ToArray(), value => Assert.Equal(0, value));
+
+                    start = end;
+                }
+
+                Assert.Equal(field.Length, start);
+            }
+        });
+
+    /// <summary>The padding after an item of an aligned vector that ends at <paramref name="end"/> from its table's start, before the next item</summary>
+    private static int ItemPadding(int end, int alignment) => (alignment - end % alignment) % alignment;
 
     /// <summary>
     /// Values follow the header and offsets in field order, each after the previous one, with only the
@@ -220,6 +266,9 @@ public class FormatTests
                     int end = position + (vector.Items.Count + 1) * width;
                     foreach (var item in vector.Items)
                     {
+                        // The padding before an item of an aligned vector, which follows the item before
+                        // it, or lies before the count for the first one, where the field's padding finds it
+                        end += ItemPadding(end, vector.ItemAlignment);
                         end += FindNested(bytes, end, item, found);
                     }
 
@@ -283,6 +332,18 @@ public class FormatTests
     private static int Padding(Field field, int end, int width)
     {
         int start = ValueOf(field) is { IsArray: true } ? end + width : end;
+        if (field is VectorField vector)
+        {
+            // An aligned vector is padded before its count, so that its first item, after the count and
+            // the ends, is aligned. One without items isn't padded
+            if (vector.Items.Count == 0)
+            {
+                return 0;
+            }
+
+            start += (vector.Items.Count + 1) * width;
+        }
+
         int alignment = AlignmentOf(field);
 
         return (alignment - start % alignment) % alignment;
@@ -297,6 +358,7 @@ public class FormatTests
         {
             _ when ValueOf(field) is { IsArray: true } value => value.Alignment,
             TableField { Alignment: { } alignment } => alignment,
+            VectorField vector => vector.ItemAlignment,
             TableField { Nested.From: Source.Bytes } => TableBuilder.DefaultTableAlignment,
             // A builder's is the largest alignment of its fields
             TableField nested => nested.Nested.Table.Fields.Select(AlignmentOf).DefaultIfEmpty(1).Max(),

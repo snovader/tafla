@@ -1,0 +1,24 @@
+table Label {
+    id: uint32;
+    name: string;
+}
+
+table Group {
+    labels: [Label];
+}
+
+table Series {
+    values: [float64];
+}
+
+table Node {
+    children: [Node]? (aligned);
+    label: Label;
+}
+
+message Batch (version: 2, since: 1) {
+    labels: [Label] (aligned);
+    series: [Series] (aligned);
+    nodes: [Node] (aligned);
+    groups: [Group]? (aligned, since: 2);
+}

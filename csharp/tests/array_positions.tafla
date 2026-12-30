@@ -23,12 +23,12 @@ table Summary {
     levels: [int8];
 }
 
-// The packets follow one another without padding. The padding before the
-// sample count belongs to the packet, which has one-byte offsets and counts.
+// The list owns the padding between packets. The padding before the sample
+// count belongs to the packet, which has one-byte offsets and counts.
 message PacketList (sized, offset_type: uint16) {
     tag: uint8;
     source: uint16;
-    packets: [Packet];
+    packets: [Packet] (aligned);
 }
 
 table Packet (offset_type: uint8) {

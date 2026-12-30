@@ -372,7 +372,8 @@ func drawNestedTable(t *rapid.T, parent tafla.OffsetType, depth int, small bool)
 // drawVector draws a vector of tables of any layout, from their builders or
 // bytes. Its items have no header as often as not, as the items that a
 // schema declares, which are read in place where their offset type is the
-// vector's table's, and within their ends where it's narrower or wider.
+// vector's table's, and within their ends where it's narrower or wider. It's
+// aligned to 1, 2, 4 or 8 bytes, or not at all, as a nested table is.
 func drawVector(t *rapid.T, depth int, small bool) Field {
 	count := rapid.IntRange(0, limitsOf(small).items).Draw(t, "items")
 	layouts := Layouts()
@@ -380,12 +381,19 @@ func drawVector(t *rapid.T, depth int, small bool) Field {
 		layouts = rapid.Map(rapid.SampledFrom(OffsetTypes), Headerless)
 	}
 
-	vector := make(Vector, count)
-	for index := range vector {
-		vector[index] = drawNested(t, layouts, depth, small)
+	items := make([]Nested, count)
+	for index := range items {
+		items[index] = drawNested(t, layouts, depth, small)
 	}
 
-	return vector
+	return Vector{Items: items, Alignment: ItemAlignments().Draw(t, "item alignment")}
+}
+
+// ItemAlignments generates the alignment of a vector's items: 1, 2, 4 or 8
+// bytes, which SetVectorAligned takes, or 0 for a vector that isn't aligned,
+// which SetVector writes.
+func ItemAlignments() *rapid.Generator[tafla.Alignment] {
+	return rapid.SampledFrom([]tafla.Alignment{0, tafla.Align1, tafla.Align2, tafla.Align4, tafla.Align8})
 }
 
 func drawNested(t *rapid.T, layouts *rapid.Generator[Layout], depth int, small bool) Nested {
@@ -421,11 +429,11 @@ func WithAbsences(table Table, absences []bool) Table {
 		case TableField:
 			return TableField{Nested: nested(value.Nested), Alignment: value.Alignment}
 		case Vector:
-			items := make(Vector, len(value))
-			for index, item := range value {
+			items := make([]Nested, len(value.Items))
+			for index, item := range value.Items {
 				items[index] = nested(item)
 			}
-			return items
+			return Vector{Items: items, Alignment: value.Alignment}
 		default:
 			return field
 		}
@@ -555,8 +563,8 @@ func longest(field Field, width uint64) uint64 {
 		return 7 + longestTable(value.Nested.Table)
 	case Vector:
 		length := width
-		for _, item := range value {
-			length += width + longestTable(item.Table)
+		for _, item := range value.Items {
+			length += width + uint64(value.ItemAlignment()-1) + longestTable(item.Table)
 		}
 		return length
 	default:

@@ -44,10 +44,15 @@ struct ConformanceTests {
 
     // With TableSizer and TableWriter, which write nested tables in place,
     // each in its own offset type: every table whose nested tables have no
-    // header, among them those of other offset types than their parents'
+    // header, among them those of other offset types than their parents',
+    // and those whose vectors are aligned
     @Test func writesEveryValidTableThatNestsInPlaceByteForByte() throws {
         let written = suite.valid.filter(\.table.nestsInPlace)
-        for name in ["mixed-width-readings", "wide-items-in-narrow-table", "nested-table-widths"] {
+        let named = [
+            "mixed-width-readings", "wide-items-in-narrow-table", "nested-table-widths", "aligned-pages",
+            "aligned-narrow-arrays",
+        ]
+        for name in named {
             #expect(written.contains { $0.name == name }, "\(name)")
         }
 

@@ -1,6 +1,7 @@
 """Generic table shapes, sized to bracket how tafla is used: small tables of
 scalars and a string, documents whose header nests a table of numeric columns,
-vectors of small nested tables, arrays of structs, and fixed-size records.
+vectors of small nested tables, vectors of tables that each hold an array,
+arrays of structs, and fixed-size records.
 
 The values are the TypeScript comparison's, from a port of its seeded
 generator, so that the languages' numbers compare.
@@ -88,6 +89,21 @@ class ListInput:
 
 
 @dataclass(slots=True)
+class SeriesInput:
+    """A table of an array of float64s and a uint8 after it"""
+
+    values: Sequence[float]
+    id: int
+
+
+@dataclass(slots=True)
+class SeriesListInput:
+    """A table holding a vector of series tables"""
+
+    series: Sequence[SeriesInput]
+
+
+@dataclass(slots=True)
 class SampleInput:
     """A fixed-size record of a uint32 and two float32s"""
 
@@ -100,6 +116,9 @@ DOCUMENT_ROWS = (100, 100_000)
 """Rows per document: a small one and a large one"""
 
 LIST_ITEMS = 100
+
+SERIES_VALUES = 8
+"""The float64s of each series, which make its table 81 bytes long"""
 
 RECORD = RecordInput(x=59.3293, y=18.0686, id=-631_152_000, name="tafla-benchmarks")
 
@@ -146,6 +165,24 @@ def list_input(items: int) -> ListInput:
                 second=_round_to_float32(next(random) * 50),
             )
             for _ in range(items)
+        ]
+    )
+
+
+def series_list_input(count: int) -> SeriesListInput:
+    """Series ``i`` has the id ``i`` and the values ``(8 * i + j) / 4`` for
+    ``j`` from 0 to 7: quarters, which are exact as float64s, as are their
+    sums, so that every language and every order of adding them gives the
+    same numbers"""
+    return SeriesListInput(
+        series=[
+            SeriesInput(
+                values=array(
+                    "d", [(SERIES_VALUES * i + j) / 4 for j in range(SERIES_VALUES)]
+                ),
+                id=i,
+            )
+            for i in range(count)
         ]
     )
 

@@ -46,7 +46,7 @@ proptest! {
         let mut bytes = built.unwrap();
         prop_assert_eq!(&table.write()?, &bytes);
 
-        let Field::Vector(items) = &table.fields[index] else {
+        let Field::Vector(items, _) = &table.fields[index] else {
             unreachable!("a vector field");
         };
         let item = item.index(items.len());
@@ -182,7 +182,9 @@ fn tables_of_bounded_items() -> impl Strategy<Value = (Table, usize)> {
                 table,
             });
             let index = at.index(table.fields.len() + 1);
-            table.fields.insert(index, Field::Vector(items.collect()));
+            table
+                .fields
+                .insert(index, Field::Vector(items.collect(), None));
 
             (table, index)
         })
@@ -246,7 +248,7 @@ fn holding(offset_type: OffsetType, child: Table, as_items: bool) -> Table {
         table: child,
     };
     let held = if as_items {
-        Field::Vector(vec![nested.clone(), nested])
+        Field::Vector(vec![nested.clone(), nested], None)
     } else {
         Field::Table {
             nested,
@@ -365,7 +367,7 @@ fn test_returns_an_items_bytes_by_its_offset_type() {
     let table = Table {
         layout: Layout::headerless(OffsetType::Uint16),
         version: None,
-        fields: vec![Field::Vector(vec![item(5), item(6)]), Field::U8(9)],
+        fields: vec![Field::Vector(vec![item(5), item(6)], None), Field::U8(9)],
         missing: None,
     };
     let bytes = table.to_bytes().unwrap();

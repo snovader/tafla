@@ -57,6 +57,36 @@ repository's first commits, for code built from its source before the release.
     `TableSizer.addFixedVector()`, only where the vector's table, its items
     and the tables nested in them all have `uint32` offsets. It writes any
     other vector item by item, field by field.
+- Vectors of tables whose items are padded to an alignment, so that each
+  item starts at a multiple of it from the start of the table that holds the
+  vector, and the arrays of every item lie aligned in the table's bytes, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes. The padding before the first item precedes the vector's count,
+  the end of each other item includes the padding after it, and none follows
+  the last item. A vector without items has no padding, and an alignment of 1
+  writes the bytes of a vector without one.
+  - `TableWriter.setVectorAligned(int index, int count, int alignment)`
+    writes the padding before the count, and then the offset and the count
+    as `setVector()` does. `TableWriter.setItemEndAligned(int vector, int
+    item, int count, int alignment)` writes the padding after an item that
+    isn't the last, and then its end as `setItemEnd()` does. `setVector()`
+    and `setItemEnd()` are unchanged, and write a vector whose items aren't
+    padded.
+  - `TableSizer` has no call of its own for it: `addVector(count)`, and then
+    `addTable(alignment)` before each item's `startTable()`, the first too,
+    count the same bytes, as `setVectorAligned()` documents.
+  - `TableBuilder.setVector(List<TableBuilder> tables, int alignment)` and
+    `TableBuilder.setVector(byte[][] tables, int alignment)`, and its
+    `Item`'s, write a vector of builders or of bytes with each item padded
+    to `alignment`, and make it the builder's own alignment, which
+    `setTable(TableBuilder)` pads it to. The padding counts towards the
+    length of the table that holds the vector, and not towards the items',
+    so an item as long as its own offset type addresses still fits.
+    `setVector(tables)` is unchanged, and doesn't pad.
+  - The code that tafla-gen generates writes a vector that its schema
+    declares `(aligned)` with these calls, item by item, and never with
+    `setFixedVector()`. Readers read an aligned vector as any other: an
+    item's end includes the padding after it, which nothing reads.
 - `TableBuilder.setAbsent()`, its `Item`'s, and `TableWriter.setAbsent()`,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as

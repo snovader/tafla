@@ -3,7 +3,9 @@ package generated_test
 // The code generated from the pages of schemas/layouts.tafla: tables of
 // uint8 offsets, which hold a vector of themselves, nested in a message of
 // uint16 offsets, whose reader bounds each page by its end, and in one of
-// uint8 offsets, which reads its pages in place.
+// uint8 offsets, which reads its pages in place. The first message's pages,
+// and a page's children, are aligned to the page's float64s, and the second
+// message's aren't.
 //
 // The tests read a page through its getters into the conformance suite's
 // description of its table, as presence_test.go reads its records, so that
@@ -16,9 +18,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/generated/layouts"
@@ -76,16 +81,27 @@ func describePage(page layouts.PageFields) tables.Nested {
 		Fields: []tables.Field{
 			tables.Float64Array(page.Values),
 			describeOptional(page.Label, describeString),
-			describeOptional(page.Children, describePages),
+			describeOptional(page.Children, describeAlignedPages),
 		},
 	}}
 }
 
+// describePages describes a vector of pages that isn't aligned, as a
+// SmallBatch's
 func describePages(pages []layouts.PageFields) tables.Field {
 	vector := tables.Vector{}
 	for _, page := range pages {
-		vector = append(vector, describePage(page))
+		vector.Items = append(vector.Items, describePage(page))
 	}
+
+	return vector
+}
+
+// describeAlignedPages describes a vector of pages aligned to their
+// float64s, as a Batch's and a page's children
+func describeAlignedPages(pages []layouts.PageFields) tables.Field {
+	vector := describePages(pages).(tables.Vector)
+	vector.Alignment = tafla.Align8
 
 	return vector
 }
@@ -93,7 +109,7 @@ func describePages(pages []layouts.PageFields) tables.Field {
 func describePageBatch(fields layouts.BatchFields) tables.Table {
 	return tables.Table{Layout: batchLayout, Fields: []tables.Field{
 		tables.Uint8(fields.Tag),
-		describePages(fields.Pages),
+		describeAlignedPages(fields.Pages),
 		tables.Uint8(fields.Tail),
 	}}
 }
@@ -117,7 +133,7 @@ func readPage(page layouts.Page) (tables.Nested, error) {
 			return readValues(values)
 		},
 		func() (tables.Field, error) { return readOptional(page.Label, justString) },
-		func() (tables.Field, error) { return readOptional(page.Children, readPages) },
+		func() (tables.Field, error) { return readOptional(page.Children, readAlignedPages) },
 	})
 
 	return tables.Nested{From: tables.FromBuilder, Table: tables.Table{Layout: tables.Headerless(tafla.Uint8), Fields: fields}}, err
@@ -136,7 +152,7 @@ func readPages(pages layouts.PageVector) (tables.Field, error) {
 		if err != nil {
 			return nil, err
 		}
-		byIndex = append(byIndex, read)
+		byIndex.Items = append(byIndex.Items, read)
 	}
 
 	iterated := tables.Vector{}
@@ -148,7 +164,7 @@ func readPages(pages layouts.PageVector) (tables.Field, error) {
 		if err != nil {
 			return nil, err
 		}
-		iterated = append(iterated, read)
+		iterated.Items = append(iterated.Items, read)
 	}
 
 	if !tables.EqualFields(byIndex, iterated) {
@@ -156,6 +172,20 @@ func readPages(pages layouts.PageVector) (tables.Field, error) {
 	}
 
 	return byIndex, nil
+}
+
+// readAlignedPages reads the pages of a vector as readPages does, into the
+// description of a vector aligned to their float64s, which the bytes don't
+// tell from another
+func readAlignedPages(pages layouts.PageVector) (tables.Field, error) {
+	read, err := readPages(pages)
+	if err != nil {
+		return nil, err
+	}
+	vector := read.(tables.Vector)
+	vector.Alignment = tafla.Align8
+
+	return vector, nil
 }
 
 func readBatch(batch layouts.Batch) ([]tables.Field, error) {
@@ -169,7 +199,7 @@ func readBatch(batch layouts.Batch) ([]tables.Field, error) {
 			if err != nil {
 				return nil, err
 			}
-			return readPages(pages)
+			return readAlignedPages(pages)
 		},
 		func() (tables.Field, error) {
 			tail, err := batch.Tail()
@@ -277,6 +307,57 @@ func TestPagesOfTheirOwnOffsetTypeAreWrittenAsTableBuilderWritesThemOrFailAsItFa
 	}
 }
 
+// The generated code writes the conformance suite's aligned-pages byte for
+// byte, into bytes at any address, and reads the array of a page in a page
+// in place wherever the batch's bytes are aligned, since every page starts
+// at a multiple of 8 from the start of the table that holds it
+func TestWritesTheSuitesAlignedPagesAndReadsTheirArraysInPlace(t *testing.T) {
+	page := func(values []float64, label string, children ...layouts.PageFields) layouts.PageFields {
+		return layouts.PageFields{Values: values, Label: tafla.Some(label), Children: tafla.Some(children)}
+	}
+	fields := layouts.BatchFields{
+		Tag:   7,
+		Pages: []layouts.PageFields{page([]float64{1.5}, "a"), page(nil, "", page([]float64{-2}, "bc"))},
+		Tail:  9,
+	}
+	expected := must(os.ReadFile(filepath.Join(tables.Conformance(), "valid", "aligned-pages.bin")))
+
+	for byteOffset := range 8 {
+		// After other bytes, and before one that the writer mustn't reach
+		buffer := tables.AtByteOffset(bytes.Repeat([]byte{0xa5}, 3+len(expected)+1), (byteOffset+5)%8)
+		written := must(fields.AppendBinary(buffer[:3]))[3:]
+		if !bytes.Equal(written, expected) || buffer[len(buffer)-1] != 0xa5 {
+			t.Fatalf("at %d, wrote % x\nrather than % x", byteOffset, written, expected)
+		}
+		if read, err := readBatch(layouts.NewBatch(written)); err != nil || !sameFields(read, describePageBatch(fields).Fields) {
+			t.Errorf("at %d, read %+v, %v", byteOffset, read, err)
+		}
+
+		// The first page's array, and that of the page in the second page
+		pages := must(layouts.NewBatch(written).Pages())
+		children, ok, err := must(pages.Get(1)).Children()
+		if err != nil || !ok {
+			t.Fatalf("at %d, the second page's children: %v, %v", byteOffset, ok, err)
+		}
+		for _, page := range []layouts.Page{must(pages.Get(0)), must(children.Get(0))} {
+			values := must(page.Values())
+			_, inPlace := values.AsSlice()
+			if aligned := byteOffset%int(unsafe.Alignof(float64(0))) == 0; inPlace != (readsInPlace && aligned) {
+				t.Errorf("at %d, in place: %v", byteOffset, inPlace)
+			}
+		}
+	}
+
+	// The suite's page cut short at its array's elements fails, rather than
+	// reading them from the padding and the page after it
+	cut := must(os.ReadFile(filepath.Join(tables.Conformance(), "invalid", "aligned-page-cut-short.bin")))
+	first := must(must(layouts.NewBatch(cut).Pages()).Get(0))
+	outOfRange := &tafla.DecodeError{Kind: tafla.OutOfRange, Position: 8, ByteLength: 8, Available: 8}
+	if _, err := first.Values(); !sameError(err, outOfRange) {
+		t.Errorf("a page cut short read its array: %v", err)
+	}
+}
+
 // labelled returns a page of length bytes: its three offsets, the count of
 // its empty array, padded so that its elements would start at 8, and then
 // its label, after a count of a byte
@@ -286,16 +367,20 @@ func labelled(length int) layouts.PageFields {
 
 // A page's length is limited by its own offset type, uint8, whatever its
 // parent's: in a batch of uint16 offsets, pages of 255 bytes each are
-// written, and a page of 256 fails, though the batch has room for it
+// written, and a page of 256 fails, though the batch has room for it. The
+// byte of padding that aligns the second page follows the first one's 255
+// bytes within its end, which is its parent's to count, and not the page's.
 func TestAPageAsLongAsItsUint8OffsetsAddressIsWrittenAndOneAByteLongerFails(t *testing.T) {
 	longest := layouts.BatchFields{Tag: 1, Pages: []layouts.PageFields{labelled(255), labelled(255)}, Tail: 2}
 	written := must(longest.MarshalBinary())
 	if built := must(describePageBatch(longest).Bytes()); !bytes.Equal(written, built) {
 		t.Fatalf("wrote % x\nrather than % x", written, built)
 	}
-	// The size, the offsets, the tag, the count and two ends, the pages and
+	// The size, the offsets, the tag, a byte of padding, so that the first
+	// page starts at 16, the count and two ends, the first page and the
+	// byte of padding that brings the second to 272, the second page, and
 	// the tail
-	if len(written) != 2+3*2+1+3*2+2*255+1 {
+	if len(written) != 2+3*2+1+1+3*2+255+1+255+1 {
 		t.Errorf("wrote %d bytes", len(written))
 	}
 	if read, err := readBatch(layouts.NewBatch(written)); err != nil || !sameFields(read, describePageBatch(longest).Fields) {
@@ -329,10 +414,12 @@ func TestAPageAsLongAsItsUint8OffsetsAddressIsWrittenAndOneAByteLongerFails(t *t
 // them doesn't fit in its own: a page that holds them as its children, and
 // a message of uint8 offsets
 func TestPagesThatFitFailWhereTheirParentIsTooLongForItsOwnOffsetType(t *testing.T) {
-	// The offsets and the empty array take 8 bytes, the vector's count and
-	// ends 3, and the children 127 and 117: 255
+	// The offsets and the empty array take 8 bytes, the padding that brings
+	// the first child to 16 takes 5, the vector's count and ends 3, the first
+	// child 127, the padding that brings the second to 144 takes 1, and the
+	// second child 111: 255
 	fits := layouts.BatchFields{Pages: []layouts.PageFields{
-		{Children: tafla.Some([]layouts.PageFields{labelled(127), labelled(117)})},
+		{Children: tafla.Some([]layouts.PageFields{labelled(127), labelled(111)})},
 	}}
 	written := must(fits.MarshalBinary())
 	if built := must(describePageBatch(fits).Bytes()); !bytes.Equal(written, built) {
@@ -349,7 +436,7 @@ func TestPagesThatFitFailWhereTheirParentIsTooLongForItsOwnOffsetType(t *testing
 	// A byte more: the sizer and TableBuilder both find the page too long
 	// at its last field, its children
 	tooLong := layouts.BatchFields{Pages: []layouts.PageFields{
-		{Children: tafla.Some([]layouts.PageFields{labelled(127), labelled(118)})},
+		{Children: tafla.Some([]layouts.PageFields{labelled(127), labelled(112)})},
 	}}
 	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 256, OffsetType: tafla.Uint8}
 	if _, err := tooLong.MarshalBinary(); !sameError(err, expected) {
@@ -467,7 +554,7 @@ func TestACorruptedPageOfAnotherOffsetTypeReadsTheSameWhateverLiesAfterIt(t *tes
 		}
 		for _, after := range tables.BytesAfter(t, len(written)-end) {
 			page, err := read(slices.Concat(written[:end], after))
-			if !sameError(err, expectedErr) || err == nil && !tables.EqualFields(tables.Vector{page}, tables.Vector{expected}) {
+			if !sameError(err, expectedErr) || err == nil && !tables.EqualFields(tables.Vector{Items: []tables.Nested{page}}, tables.Vector{Items: []tables.Nested{expected}}) {
 				t.Fatalf("read %+v, %v\nrather than %+v, %v with % x after the page", page, err, expected, expectedErr, after)
 			}
 		}

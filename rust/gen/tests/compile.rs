@@ -118,6 +118,61 @@ fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_en
     }
 }
 
+/// A vector whose items are padded for their arrays, of tables of their
+/// parent's offset type, so that only the vector's writes need the entry
+const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
+    table Page { values: [float64]; id: uint8; }\n";
+
+/// TypeScript and JavaScript import the writes of an aligned vector from
+/// the runtime's entry for generated code, and another runtime's from its
+/// one module, and a schema without such a vector imports neither
+#[test]
+fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
+    let entry = "import { setItemEndAligned, setVectorAligned } from 'tafla/generated';\n";
+    let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
+
+    for target in ["typescript", "javascript"] {
+        let [file] = &generate("book.tafla", ALIGNED_VECTOR, target, &Options::default())[..]
+        else {
+            panic!("{target} generates one module");
+        };
+        assert!(file.contents.contains(entry), "{target}: {}", file.contents);
+        assert!(
+            file.contents.contains("sizer.addTable(Page.ALIGNMENT);\n")
+                && file.contents.contains("setVectorAligned(")
+                && file.contents.contains("setItemEndAligned("),
+            "{target}: {}",
+            file.contents
+        );
+
+        let options = Options {
+            runtime: Some("./tafla.js".to_owned()),
+            package: None,
+        };
+        let [file] = &generate("book.tafla", ALIGNED_VECTOR, target, &options)[..] else {
+            panic!("{target} generates one module");
+        };
+        let names = ["    setItemEndAligned,\n", "    setVectorAligned,\n"];
+        let positions = names.map(|name| file.contents.find(name));
+        assert!(
+            !file.contents.contains("tafla/generated")
+                && positions[0].is_some()
+                && positions[0] < positions[1],
+            "{target}: {}",
+            file.contents
+        );
+
+        let [file] = &generate("book.tafla", &unaligned, target, &Options::default())[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(
+            !file.contents.contains("tafla/generated") && !file.contents.contains("Aligned"),
+            "{target}: {}",
+            file.contents
+        );
+    }
+}
+
 /// A vector's view chooses how it reads an item as it runs only where the
 /// item's table is also held by a table of its own offset type
 #[test]

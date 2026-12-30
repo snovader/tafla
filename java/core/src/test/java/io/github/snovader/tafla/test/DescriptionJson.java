@@ -68,7 +68,8 @@ final class DescriptionJson {
                 field.containsKey("alignment") ? OptionalInt.of(field.getInt("alignment")) : OptionalInt.empty()
             );
             case "vector" -> new VectorField(
-                field.getJsonArray("items").stream().map(item -> readNestedTable(item.asJsonObject())).toList()
+                field.getJsonArray("items").stream().map(item -> readNestedTable(item.asJsonObject())).toList(),
+                field.containsKey("alignment") ? OptionalInt.of(field.getInt("alignment")) : OptionalInt.empty()
             );
             case "string[]" -> new StringVectorField(
                 field.getJsonArray("value").stream().map(string -> ((JsonString) string).getString()).toList()
@@ -298,7 +299,10 @@ final class DescriptionJson {
             items.add(write(item));
         }
 
-        return Json.createObjectBuilder().add("type", "vector").add("items", items).build();
+        var json = Json.createObjectBuilder().add("type", "vector").add("items", items);
+        vector.alignment().ifPresent(alignment -> json.add("alignment", alignment));
+
+        return json.build();
     }
 
     private static JsonObject writeStringVector(StringVectorField vector) {

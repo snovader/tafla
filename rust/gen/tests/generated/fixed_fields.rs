@@ -228,6 +228,7 @@ pub const SPAN: Message<OwnedSpan> = Message {
 fn readings(items: Vec<Vec<Value>>) -> Value {
     Value::Vector {
         layout: UINT8,
+        alignment: Alignment::One,
         items,
     }
 }

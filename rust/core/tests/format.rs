@@ -111,12 +111,22 @@ proptest! {
                         prop_assert_eq!(&value[..width], slot_bytes(count, width));
                         prop_assert_eq!(&value[width..], elements);
                     }
-                    (Field::Vector(items), None) => {
+                    (Field::Vector(items, alignment), None) => {
                         prop_assert_eq!(&value[..width], slot_bytes(items.len(), width));
 
+                        // Each item of an aligned vector starts at a multiple
+                        // of the alignment from the table's start, and ends
+                        // with the zeros before the next. The last has none.
+                        let alignment = alignment.map_or(1, Alignment::bytes);
                         let mut end = (items.len() + 1) * width;
                         for (index, item) in items.iter().enumerate() {
+                            prop_assert_eq!((field.position + end) % alignment, 0);
                             end += item.table.to_bytes().unwrap().len();
+                            if index + 1 < items.len() {
+                                let next = (field.position + end).next_multiple_of(alignment) - field.position;
+                                prop_assert!(value[end..next].iter().all(|&byte| byte == 0));
+                                end = next;
+                            }
 
                             let position = (index + 1) * width;
                             let slot = &value[position..position + width];
@@ -241,10 +251,13 @@ fn find_tables<'a>(
                 continue;
             }
             Field::Table { nested, .. } => find_nested(bytes, position, nested, tables),
-            Field::Vector(items) => {
-                // The items follow the count and the ends
+            Field::Vector(items, alignment) => {
+                // The items follow the count and the ends, each after the
+                // padding of an aligned vector
+                let alignment = alignment.map_or(1, Alignment::bytes);
                 let mut end = position + (items.len() + 1) * width;
                 for item in items {
+                    end = end.next_multiple_of(alignment);
                     end += find_nested(bytes, end, item, tables);
                 }
 
@@ -347,7 +360,7 @@ impl Value {
                     .flat_map(|scalars| struct_bytes(scalars))
                     .collect(),
             },
-            Field::Table { .. } | Field::Vector(_) | Field::StringVector(_) | Field::Absent => {
+            Field::Table { .. } | Field::Vector(..) | Field::StringVector(_) | Field::Absent => {
                 return None;
             }
         })
@@ -378,10 +391,14 @@ impl Value {
 }
 
 /// The padding before `field` when it would start at `end`, which aligns
-/// an array's elements, after its count, and a nested table's start
+/// an array's elements, after its count, a nested table's start, and the
+/// first item of an aligned vector, after its count and ends. An empty
+/// vector has none.
 fn padding(field: &Field, end: usize, width: usize) -> usize {
-    let start = match Value::of(field) {
-        Some(Value::Array { .. }) => end + width,
+    let start = match (field, Value::of(field)) {
+        (_, Some(Value::Array { .. })) => end + width,
+        (Field::Vector(items, _), _) if items.is_empty() => return 0,
+        (Field::Vector(items, _), _) => end + width * (items.len() + 1),
         _ => end,
     };
 
@@ -389,21 +406,23 @@ fn padding(field: &Field, end: usize, width: usize) -> usize {
 }
 
 /// The multiple of bytes from the start of its table that a field starts
-/// at, after its count when it's an array: an array's alignment, a nested
-/// table's alignment, and 1 for any other
+/// at, after its count when it's an array, and after its count and ends
+/// when it's a vector: an array's alignment, a nested table's alignment, an
+/// aligned vector's, and 1 for any other
 fn alignment_of(field: &Field) -> usize {
     match (field, Value::of(field)) {
         (_, Some(Value::Array { alignment, .. })) => alignment,
         (Field::Table { nested, alignment }, _) => {
             alignment.map_or_else(|| default_alignment(nested), Alignment::bytes)
         }
+        (Field::Vector(_, Some(alignment)), _) => alignment.bytes(),
         _ => 1,
     }
 }
 
 /// The alignment of a table nested without one: a builder's is the largest
 /// alignment of its fields, which is that of its arrays, of scalars and of
-/// structs, and nested tables, and bytes' is 4
+/// structs, nested tables and aligned vectors, and bytes' is 4
 fn default_alignment(nested: &Nested) -> usize {
     match nested.from {
         Source::Builder => nested

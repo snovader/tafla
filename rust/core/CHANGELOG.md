@@ -39,6 +39,29 @@ first commits, for code built from its source before the release.
     it's another.
   - `BuildError::TooLong` names a nested table that is too long for an
     offset type of its own, with that offset type, as it names the root.
+- A vector of tables can pad its items so that each starts at a multiple
+  of an alignment, 1, 2, 4 or 8, from the start of the table that holds it,
+  as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes, so that a reader borrows the items' typed arrays in place. The
+  padding of the first item lies before the vector's count, that of each
+  later item is part of the end of the item before it, and the last item
+  has none after it. It counts towards the length of the table that holds
+  the vector, not the items'.
+  - `TableBuilder::set_vector_aligned(items, alignment)` and
+    `InPlaceTable::set_vector_aligned(items, alignment)` write such a
+    vector, from builders or bytes, as `set_vector()` writes one without
+    padding. A builder then needs the alignment itself, as it does for an
+    array of such elements, when it's nested.
+    `set_vector()` and the bytes that it writes stay as they were.
+  - `TableWriter::set_vector_aligned(index, count, alignment)` starts such
+    a vector, as `set_vector()` starts one without padding, and
+    `TableWriter::set_item_end_aligned(vector, item, alignment)` ends each
+    item, after the padding that the next one needs. The sizer takes no
+    call of its own: the vector is added with `TableSizer::add_vector()`,
+    and `TableSizer::add_table(alignment)` is called before each item, the
+    first included. A vector whose padding, count and ends don't fit in
+    the bytes sized fails before any of them is written.
 - `ArrayView::values()` reads the same elements as `iter()` through a
   slice iterator, for collecting transformed elements or combining arrays
   with `zip()`. The named `Iter` and both `IntoIterator` implementations

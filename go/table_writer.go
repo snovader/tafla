@@ -481,7 +481,9 @@ func elements(count int) uint64 {
 // table follows its parent's [TableWriter.SetTable], between
 // [TableWriter.StartTable] and [TableWriter.EndTable]; the items of a vector
 // follow its [TableWriter.SetVector] the same way, each followed by
-// [TableWriter.SetItemEnd], which writes where it ends. Arrays and nested
+// [TableWriter.SetItemEnd], which writes where it ends, or its
+// [TableWriter.SetVectorAligned] and [TableWriter.SetItemEndAligned], which
+// pad each item to an alignment. Arrays and nested
 // tables are padded so that their elements are aligned from their table's
 // start, as the sizer counts them. The writer writes every byte of a table
 // whose fields are as sized, its padding's zeros too, so the bytes that
@@ -947,6 +949,28 @@ func (w *TableWriter) SetVector(index, count int) VectorPosition {
 	return VectorPosition{position: position}
 }
 
+// SetVectorAligned writes the offset and count of vector field index as
+// [TableWriter.SetVector] does, for a vector whose items each start at a
+// multiple of alignment from the table's start, so that the arrays in them
+// are read in place wherever the table's are. It pads before the count, so
+// that the first item, which follows the count and the ends, is aligned; a
+// vector of no items isn't padded. Each item then follows as SetVector's do,
+// with [TableWriter.SetItemEndAligned] in place of SetItemEnd.
+//
+// The sizer has no call of its own for it: the vector is added with
+// [TableSizer.AddVector], and each item, the first too, with
+// [TableSizer.AddTable] of alignment before its fields. The sizer then pads
+// after the ends where the writer pads before the count, which are as many
+// bytes, since the count and the ends between them are as long either way.
+func (w *TableWriter) SetVectorAligned(index, count int, alignment Alignment) VectorPosition {
+	if count > 0 && alignment != Align1 {
+		first := w.position - w.table + (count+1)*w.width
+		w.pad(int(alignment.padding(uint64(first))))
+	}
+
+	return w.SetVector(index, count)
+}
+
 // ReserveFixedVector writes the offset and count of vector field index and
 // returns the bytes of its item ends and of its tables. The sizer added
 // them with [TableSizer.AddVector] and [TableSizer.AddTableBytes], count
@@ -978,6 +1002,19 @@ func (w *TableWriter) SetItemEnd(vector VectorPosition, item int) {
 	// Each end counts from the vector's position, which is its count's
 	slot := vector.position + (item+1)*w.width
 	w.putSlot(slot, uint32(w.position-vector.position))
+}
+
+// SetItemEndAligned writes the end of item item of a vector of count items
+// that [TableWriter.SetVectorAligned] started with alignment, after the
+// padding that brings the next item to a multiple of alignment from the
+// table's start, which the end includes. The last item isn't padded, so the
+// vector ends where it does.
+func (w *TableWriter) SetItemEndAligned(vector VectorPosition, item, count int, alignment Alignment) {
+	if item+1 < count && alignment != Align1 {
+		w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	}
+
+	w.SetItemEnd(vector, item)
 }
 
 // copyTable writes a finished table's bytes as they are, in place of the

@@ -83,16 +83,34 @@ final class DescriptionReader {
      * counts the fields that it's missing when it describes some
      */
     TableDescription readTable(TableDescription table) {
-        var version = readHeader();
+        return readTable(table, 1);
+    }
+
+    /**
+     * Reads the table as {@link #readTable(TableDescription)} does, from bytes that end with the
+     * padding that a vector of {@code alignment} adds after an item
+     */
+    private TableDescription readTable(TableDescription table, int alignment) {
+        var version = readHeader(alignment);
         return new TableDescription(layout, version, readRootFields(table.fields()), countMissing(0, table));
     }
 
     /** Reads the header's slots, checking a strict reader's size, and returns the version */
     OptionalLong readHeader() {
+        return readHeader(1);
+    }
+
+    /**
+     * Reads the header of a table whose bytes end with the padding to {@code alignment} that
+     * follows it in a vector. An item starts at a multiple of the alignment, so its length gives
+     * the padding, which its size slot doesn't count.
+     */
+    private OptionalLong readHeader(int alignment) {
         if (layout.sized()) {
             var size = reader.size();
             if (strict) {
-                assertEquals(reader.bytes().length, size, "The size slot doesn't hold the table's length");
+                var padding = Math.floorMod(-size, alignment);
+                assertEquals(reader.bytes().length, size + padding, "The size slot doesn't hold the table's length");
             }
         }
 
@@ -182,7 +200,7 @@ final class DescriptionReader {
             case StructField struct -> StructBytes.read(reader, position, struct.types());
             case StructArrayField array -> StructBytes.readArray(reader, position, array.fields());
             case TableField table -> new TableField(table.from(), readNested(position, table.table()), table.alignment());
-            case VectorField vector -> new VectorField(readVector(position, vector.items()));
+            case VectorField vector -> new VectorField(readVector(position, vector), vector.alignment());
             case StringVectorField ignored -> new StringVectorField(readStringVector(position));
         };
     }
@@ -264,7 +282,8 @@ final class DescriptionReader {
         return new TableDescription(table.layout(), version, fields, nestedReader.countMissing(0, table));
     }
 
-    private List<NestedTable> readVector(int position, List<NestedTable> items) {
+    private List<NestedTable> readVector(int position, VectorField field) {
+        var items = field.items();
         var offsets = reader.getVectorOffsets(position);
         var vector = reader.getVectorItemBytes(position);
         if (strict) {
@@ -286,7 +305,10 @@ final class DescriptionReader {
         var read = new ArrayList<NestedTable>(items.size());
         for (int index = 0; index < Math.min(items.size(), offsets.length); index++) {
             var item = items.get(index);
-            read.add(new NestedTable(item.from(), readItem(position, offsets, index, vector[index], item.table())));
+            // An item's end includes the padding before the next item, which the last item has none of
+            var alignment = index + 1 < offsets.length ? field.alignment().orElse(1) : 1;
+            var table = readItem(position, offsets, index, vector[index], item.table(), alignment);
+            read.add(new NestedTable(item.from(), table));
         }
 
         return read;
@@ -295,15 +317,23 @@ final class DescriptionReader {
     /**
      * Reads item {@code index} of the vector at {@code position}, whose items are at
      * {@code offsets}: in place, within its end when it has no header and another offset type, or
-     * else from {@code bytes}, a copy of its own
+     * else from {@code bytes}, a copy of its own, which end with the padding to {@code alignment}
+     * that follows the item
      */
-    private TableDescription readItem(int position, int[] offsets, int index, byte[] bytes, TableDescription table) {
+    private TableDescription readItem(
+        int position,
+        int[] offsets,
+        int index,
+        byte[] bytes,
+        TableDescription table,
+        int alignment
+    ) {
         var offset = offsets[index];
         if (readsInPlace(table.layout())) {
             return readInPlace(offset, table);
         }
         if (table.layout().headerSize() != 0) {
-            return new DescriptionReader(bytes, table.layout(), strict).readTable(table);
+            return new DescriptionReader(bytes, table.layout(), strict).readTable(table, alignment);
         }
 
         // The item's start and end are the same whether its ends are read together or one by one

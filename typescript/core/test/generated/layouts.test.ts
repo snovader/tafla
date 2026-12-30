@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
 import { BuildError, DecodeError } from 'tafla';
+import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { readFields, IN_ORDER } from './kinds.ts';
 import { messageNamed } from './messages.ts';
 import { SCHEMAS } from './schemas.ts';
@@ -41,7 +43,7 @@ describe('TypeScript', () => {
         expect(() => layouts.Uint16OffsetsSized.serialize(tooLong)).toThrow(RangeError);
     });
 
-    it('should write pages and their children alike, even into nonzero bytes', () => {
+    it('should write the aligned pages of the suite, even into nonzero bytes', async () => {
         const fields = {
             tag: 7,
             pages: [
@@ -50,7 +52,9 @@ describe('TypeScript', () => {
             ],
             tail: 9
         };
-        const expected = layouts.Batch.serialize(fields);
+        const file = new URL('valid/aligned-pages.bin', SUITE_DIRECTORY);
+        const expected = new Uint8Array(await readFile(file));
+        expect(layouts.Batch.serialize(fields)).toStrictEqual(expected);
         for (const room of [0, 1000]) {
             const bytes = new Uint8Array(expected.length + room).fill(0xff);
             expect(layouts.Batch.serializeInto(fields, bytes)).toStrictEqual(expected);
@@ -64,14 +68,9 @@ describe('TypeScript', () => {
         expect(child?.valuesView().get(0)).toBe(-2);
     });
 
-    it('should bound a narrower page by its end and read a page of its parent’s offset type in place', () => {
-        const cut = layouts.Batch.serialize({ tag: 7, pages: [{ values: [1.5] }], tail: 9 });
-        // The batch's length and first offset precede the pages offset. The
-        // page's end follows the count: two slots, then the eight bytes of
-        // the page up to its array's elements.
-        const view = new DataView(cut.buffer, cut.byteOffset, cut.length);
-        view.setUint16(view.getUint16(4, true) + 2, 4 + 8, true);
-        const pages = new layouts.Batch(cut).pages();
+    it('should bound a narrower page by its end and read a page of its parent’s offset type in place', async () => {
+        const file = new URL('invalid/aligned-page-cut-short.bin', SUITE_DIRECTORY);
+        const pages = new layouts.Batch(await readFile(file)).pages();
         expect(() => pages.get(0).values()).toThrow(DecodeError);
         expect(() => pages.get(0).valuesView()).toThrow(DecodeError);
 
@@ -122,7 +121,7 @@ describe('TypeScript', () => {
         expect(page.children()).toBeUndefined();
     });
 
-    it('should write a 255-byte page and reject a 256-byte page before writing', () => {
+    it('should charge the padding after a 255-byte page to the batch alone and reject a 256-byte page before writing', () => {
         const page = { values: [], label: 'a'.repeat(246) };
         const fields = { tag: 7, pages: [page, { values: [] }], tail: 9 };
         const bytes = layouts.Batch.serialize(fields);

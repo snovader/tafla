@@ -144,7 +144,7 @@ proptest! {
 
         let root = table(vec![
             Field::Table {
-                nested: nested(vec![Field::U8(1), Field::Vector(items), Field::U16(2)]),
+                nested: nested(vec![Field::U8(1), Field::Vector(items, None), Field::U16(2)]),
                 alignment: None,
             },
             Field::U32(3),
@@ -330,13 +330,16 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
                 sizer.add_table_bytes(1, bytes.len());
                 nested.push(vec![bytes]);
             }
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items
                     .iter()
                     .map(|item| item.table.write())
                     .collect::<Result<Vec<_>, _>>()?;
                 sizer.add_vector(items.len());
                 for item in &items {
+                    if let Some(alignment) = alignment {
+                        sizer.add_table(*alignment);
+                    }
                     sizer.add_table_bytes(1, item.len());
                 }
                 nested.push(items);
@@ -349,7 +352,7 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
     let mut nested = nested.iter();
     for (index, field) in table.fields.iter().enumerate() {
         match field {
-            Field::Table { .. } | Field::Vector(_) => {
+            Field::Table { .. } | Field::Vector(..) => {
                 let items = nested.next().expect("the bytes of each nested table");
                 write_items_whole(&mut writer, index, field, items);
             }
@@ -369,10 +372,19 @@ fn write_items_whole(writer: &mut TableWriter, index: usize, field: &Field, item
         return;
     }
 
-    let vector = writer.set_vector(index, items.len());
+    let Field::Vector(_, Some(alignment)) = field else {
+        let vector = writer.set_vector(index, items.len());
+        for (item, bytes) in items.iter().enumerate() {
+            writer.copy_table(bytes);
+            writer.set_item_end(vector, item);
+        }
+        return;
+    };
+
+    let vector = writer.set_vector_aligned(index, items.len(), *alignment);
     for (item, bytes) in items.iter().enumerate() {
         writer.copy_table(bytes);
-        writer.set_item_end(vector, item);
+        writer.set_item_end_aligned(vector, item, *alignment);
     }
 }
 
@@ -445,6 +457,15 @@ enum Call {
     ItemEnd {
         item: usize,
     },
+    AlignedVector {
+        index: usize,
+        count: usize,
+        alignment: Alignment,
+    },
+    AlignedItemEnd {
+        item: usize,
+        alignment: Alignment,
+    },
     CopyTable {
         length: usize,
     },
@@ -478,12 +499,22 @@ fn call() -> impl Strategy<Value = Call> {
             size
         }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::Structs { index, count }),
-        (small(), alignments).prop_map(|(index, alignment)| Call::Table { index, alignment }),
+        (small(), alignments.clone())
+            .prop_map(|(index, alignment)| Call::Table { index, alignment }),
         small().prop_map(|fields| Call::StartTable { fields }),
         Just(Call::EndTable),
         (small(), small()).prop_map(|(index, count)| Call::Vector { index, count }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::FixedVector { index, count }),
         small().prop_map(|item| Call::ItemEnd { item }),
+        (small(), small(), alignments.clone()).prop_map(|(index, count, alignment)| {
+            Call::AlignedVector {
+                index,
+                count,
+                alignment,
+            }
+        }),
+        (small(), alignments)
+            .prop_map(|(item, alignment)| Call::AlignedItemEnd { item, alignment }),
         (0..40_usize).prop_map(|length| Call::CopyTable { length }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::StrVector { index, count }),
         small().prop_map(|index| Call::Absent { index }),
@@ -525,6 +556,16 @@ impl Call {
             Self::ItemEnd { item } => {
                 if let Some(&vector) = vectors.last() {
                     writer.set_item_end(vector, item);
+                }
+            }
+            Self::AlignedVector {
+                index,
+                count,
+                alignment,
+            } => vectors.push(writer.set_vector_aligned(index, count, alignment)),
+            Self::AlignedItemEnd { item, alignment } => {
+                if let Some(&vector) = vectors.last() {
+                    writer.set_item_end_aligned(vector, item, alignment);
                 }
             }
             Self::CopyTable { length } => writer.copy_table(&vec![0xa5; length]),
@@ -569,7 +610,7 @@ fn test_pads_a_struct_array_a_nested_table_and_a_vector_as_table_builder_counts_
                 nested: nested(vec![Field::F64Array(vec![6.0])]),
                 alignment: None,
             },
-            Field::Vector(vec![nested(vec![Field::String("🦀".to_owned())])]),
+            Field::Vector(vec![nested(vec![Field::String("🦀".to_owned())])], None),
         ],
         missing: None,
     };
@@ -614,7 +655,11 @@ fn test_names_the_last_root_field_and_the_whole_length_of_a_table_too_long() {
     let table = Table {
         layout: Layout::headerless(OffsetType::Uint8),
         version: None,
-        fields: vec![Field::U8(1), Field::Vector(vec![item; 3]), Field::U8(2)],
+        fields: vec![
+            Field::U8(1),
+            Field::Vector(vec![item; 3], None),
+            Field::U8(2),
+        ],
         missing: None,
     };
 

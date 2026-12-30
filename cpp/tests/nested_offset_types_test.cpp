@@ -63,12 +63,20 @@ rc::Gen<Nested> nested_tables(OffsetType offset_type, std::size_t fields) {
 }
 
 /// A field that nests `tables`: the first alone in a table field, or all of
-/// them as the items of a vector
-Field nesting(std::vector<Nested> tables, bool in_vector) {
+/// them as the items of a vector, aligned to `alignment` if it's given
+Field nesting(std::vector<Nested> tables, bool in_vector, std::optional<Alignment> alignment = std::nullopt) {
     if (in_vector) {
-        return {VectorField{std::move(tables)}};
+        return {VectorField{std::move(tables), alignment}};
     }
     return {TableField{std::move(tables.front()), std::nullopt}};
+}
+
+/// No alignment, or any of them, for a vector's items
+rc::Gen<std::optional<Alignment>> item_alignment() {
+    return rc::gen::weightedOneOf<std::optional<Alignment>>({
+        {1, rc::gen::just(std::optional<Alignment>())},
+        {1, rc::gen::map(strategy::alignment(), [](Alignment value) { return std::optional<Alignment>(value); })},
+    });
 }
 
 /// An offset type other than `offset_type`, narrower or wider
@@ -83,8 +91,9 @@ void insert_field(Table& table, std::size_t index, Field field) {
 }
 
 /// A table of any layout that nests tables of another offset type, as a
-/// field or as a vector's items, each of which nests tables of yet another,
-/// narrower and wider than their parents, among fields of every other type
+/// field or as a vector's items, aligned or not, each of which nests tables
+/// of yet another, narrower and wider than their parents, among fields of
+/// every other type
 rc::Gen<Table> tables_of_mixed_offset_types() {
     return rc::gen::exec([] {
         const auto outer = *strategy::offset_type();
@@ -97,13 +106,13 @@ rc::Gen<Table> tables_of_mixed_offset_types() {
             auto inners =
                 *rc::gen::container<std::vector<Nested>>(*rc::gen::inRange<std::size_t>(1, 3), nested_tables(inner, 2));
             insert_field(nested.table, *rc::gen::inRange<std::size_t>(0, 3),
-                         nesting(std::move(inners), *rc::gen::arbitrary<bool>()));
+                         nesting(std::move(inners), *rc::gen::arbitrary<bool>(), *item_alignment()));
         }
 
         auto table = *strategy::tables(strategy::layouts(rc::gen::just(outer)));
         table.fields.resize((std::min<std::size_t>)(table.fields.size(), 3));
         insert_field(table, *rc::gen::inRange<std::size_t>(0, 4),
-                     nesting(std::move(middles), *rc::gen::arbitrary<bool>()));
+                     nesting(std::move(middles), *rc::gen::arbitrary<bool>(), *item_alignment()));
         return table;
     });
 }
@@ -223,7 +232,7 @@ RC_GTEST_PROP(NestedOffsetTypes, AnItemOfAnotherOffsetTypeReadsTheSameWhateverFo
                                                           nested_tables(*another_than(outer), 4));
     const auto item = *rc::gen::inRange<std::size_t>(0, items.size());
     const auto index = *rc::gen::inRange<std::size_t>(0, table.fields.size() + 1);
-    insert_field(table, index, {VectorField{std::move(items)}});
+    insert_field(table, index, {VectorField{std::move(items), *item_alignment()}});
 
     const auto built = written_by([&] { return to_bytes(table); });
     RC_PRE(built.bytes.has_value());

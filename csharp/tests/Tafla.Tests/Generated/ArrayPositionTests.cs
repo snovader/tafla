@@ -120,22 +120,26 @@ public class ArrayPositionTests
         new(Source.Builder, new Table(Layout.Headerless(OffsetType.UInt8), Of(channel), Of(samples), Of(flags)));
 
     private static Table Describe(byte tag, ushort source, IEnumerable<Nested> packets) =>
-        Message(new Layout(true, false, OffsetType.UInt16), Of(tag), Of(source), new VectorField(new Seq<Nested>(packets)));
+        Message(new Layout(true, false, OffsetType.UInt16), Of(tag), Of(source), new VectorField(new Seq<Nested>(packets), 8));
 
     /// <summary>
     /// A packet's sample is aligned to 8 from the packet's own start, wherever the packet lies in the
     /// list, so it starts at the packet's byte 8, and it and the flags' count leave 238 bytes of the
-    /// 255 that the packet's uint8 offsets address. The packets follow one another without padding,
-    /// after the list's 17 bytes of header, offsets, tag, source, count and ends.
+    /// 255 that the packet's uint8 offsets address. The list aligns its packets to 8 from its own
+    /// start: its 17 bytes of header, offsets, tag, source, count and ends are padded to 24, before
+    /// the count, and the first packet to 256, which the list pays for and not the packet, whose own
+    /// length is checked before that padding. The last packet has none after it.
     /// </summary>
     [Fact]
-    public void ChecksEachPacketsLengthWithItsArraysPaddingAgainstItsOwnOffsetType()
+    public void ChecksEachPacketAfterArrayPaddingAndBeforeVectorPadding()
     {
         var packet = new PacketFields { Channel = 3, Samples = new double[] { 1.5 }, Flags = new byte[238] };
         PacketFields[] packets = [packet, packet];
         var fields = new PacketListFields { Tag = 1, Source = 2, Packets = packets };
         var bytes = fields.Serialize();
-        Assert.Equal(17 + 255 + 255, bytes.Length);
+        Assert.Equal(24 + 256 + 255, bytes.Length);
+        Assert.Equal(Describe(fields.Tag, fields.Source, packets.Select(item => DescribePacket(item.Channel, item.Samples.Span, item.Flags.Span))).Bytes(), bytes);
+        Assert.Equal(1.5, new PacketList(bytes).Packets[0].Samples[0]);
         Assert.Equal(1.5, new PacketList(bytes).Packets[1].Samples[0]);
         Assert.Equal(238, new PacketList(bytes).Packets[1].Flags.Length);
 

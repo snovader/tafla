@@ -57,6 +57,33 @@ type NarrowListCodec interface {
 	DeserializeNarrowList(bytes []byte) (workloads.List, error)
 }
 
+// SeriesCodec encodes the vector of series, whose items follow one another
+// without padding, so that most of their arrays lie unaligned.
+type SeriesCodec interface {
+	Codec
+	SerializeSeries(list workloads.SeriesList) ([]byte, error)
+	// DeserializeSeries reads the array and the id of every series, each
+	// through its own getter.
+	DeserializeSeries(bytes []byte) (workloads.SeriesList, error)
+	// SumLastSeries reads the array of the last series alone, as the slice
+	// that the library returns for it, and sums its values.
+	SumLastSeries(bytes []byte) (float64, error)
+	// SumEverySeries reads the array of every series so, in order, and sums
+	// the values of them all.
+	SumEverySeries(bytes []byte) (float64, error)
+}
+
+// AlignedSeriesCodec encodes the same series in a vector that pads each item
+// to its alignment, 8, so that every array lies aligned in aligned bytes. Its
+// methods are SeriesCodec's.
+type AlignedSeriesCodec interface {
+	Codec
+	SerializeAlignedSeries(list workloads.SeriesList) ([]byte, error)
+	DeserializeAlignedSeries(bytes []byte) (workloads.SeriesList, error)
+	SumLastAlignedSeries(bytes []byte) (float64, error)
+	SumEveryAlignedSeries(bytes []byte) (float64, error)
+}
+
 // StructsCodec encodes the same items as an array of structs.
 type StructsCodec interface {
 	Codec

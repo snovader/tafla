@@ -350,7 +350,7 @@ public struct Uint32OffsetsSizedFields: Hashable, Sendable {
     }
 }
 
-/// Pages with offsets of their own type, between a tag and a tail
+/// Pages with independently sized offsets, aligned even after a short tag
 @frozen
 public struct Batch: ~Escapable {
     /// The layout that a `Batch` is written and read in
@@ -425,16 +425,17 @@ public struct BatchFields: Hashable, Sendable {
         sizer.addUInt8()
         sizer.addVector(count: self.pages.count)
         for item in self.pages {
+            sizer.addTable(alignment: .eight)
             item.add(to: &sizer)
         }
         sizer.addUInt8()
 
         return try sizer.bytes { writer in
             writer.setUInt8(0, self.tag)
-            let vector1 = writer.setVector(1, count: self.pages.count)
+            let vector1 = writer.setVector(1, count: self.pages.count, alignment: .eight)
             for (index, item) in self.pages.enumerated() {
                 item.write(to: &writer)
-                writer.setItemEnd(vector1, item: index)
+                writer.setItemEnd(vector1, item: index, count: self.pages.count, alignment: .eight)
             }
             writer.setUInt8(2, self.tail)
         }
@@ -627,6 +628,7 @@ public struct PageFields: Hashable, Sendable {
         if let value = self.children {
             sizer.addVector(count: value.count)
             for item in value {
+                sizer.addTable(alignment: .eight)
                 item.add(to: &sizer)
             }
         }
@@ -643,10 +645,10 @@ public struct PageFields: Hashable, Sendable {
             writer.setAbsent(1)
         }
         if let value = self.children {
-            let vector2 = writer.setVector(2, count: value.count)
+            let vector2 = writer.setVector(2, count: value.count, alignment: .eight)
             for (index, item) in value.enumerated() {
                 item.write(to: &writer)
-                writer.setItemEnd(vector2, item: index)
+                writer.setItemEnd(vector2, item: index, count: value.count, alignment: .eight)
             }
         } else {
             writer.setAbsent(2)

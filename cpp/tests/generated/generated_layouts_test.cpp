@@ -4,7 +4,7 @@
 // writes tables of `uint8` and `uint16` offsets up to the longest that they
 // address, and fails past it, also for pages of `uint8` offsets nested in a
 // batch of another offset type, which read within their own bytes whatever
-// follows them
+// follows them, and which the batch aligns to their `float64` arrays
 
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "common/build.hpp"
+#include "common/cases.hpp"
 #include "common/given_bytes.hpp"
 #include "common/values.hpp"
 #include "layouts_messages.hpp"
@@ -80,7 +81,9 @@ TEST(GeneratedLayouts, EveryLayoutOfShortOffsetsIsWrittenUpToItsLimitAndFailsPas
 
 /// A page is read within its own bytes in a batch of another offset type, so
 /// that an end that cuts it short fails the reads past it, and in place in a
-/// batch of its own, whose reads go on past its end
+/// batch of its own, whose reads go on past its end. The batch's pages and
+/// their children are aligned, as the conformance suite's table of the same
+/// values has them.
 TEST(GeneratedLayouts, BoundsOnlyThePagesOfAnotherOffsetTypeThanTheirBatch) {
     const std::array values{1.5};
     const std::array nested_values{-2.0};
@@ -91,6 +94,7 @@ TEST(GeneratedLayouts, BoundsOnlyThePagesOfAnotherOffsetTypeThanTheirBatch) {
 
     const layouts::BatchFields fields{.tag = 7, .pages = pages, .tail = 9};
     auto bytes = fields.serialize().to_vector();
+    EXPECT_EQ(bytes, read_file(conformance_directory() / "valid/aligned-pages.bin"));
     for (auto way : kWays) {
         const auto read = items_of(layouts::Batch(bytes).pages(), way);
         EXPECT_EQ(read.front().values().to_vector(), std::vector<double>{1.5}) << name_of(way);
@@ -109,6 +113,14 @@ TEST(GeneratedLayouts, BoundsOnlyThePagesOfAnotherOffsetTypeThanTheirBatch) {
         const auto cut = items_of(layouts::Batch(bytes).pages(), way);
         EXPECT_THROW(static_cast<void>(cut.front().values()), DecodeError) << name_of(way);
         EXPECT_THROW(static_cast<void>(cut.front().label()), DecodeError) << name_of(way);
+    }
+
+    // As the conformance suite's table of these pages does, whose first
+    // page ends before its values
+    const auto cut_short = read_file(conformance_directory() / "invalid/aligned-page-cut-short.bin");
+    for (auto way : kWays) {
+        const auto cut = items_of(layouts::Batch(cut_short).pages(), way);
+        EXPECT_THROW(static_cast<void>(cut.front().values()), DecodeError) << name_of(way);
     }
 
     // The same end of a page in a batch of its own offset type, after a
@@ -139,7 +151,7 @@ Outcome outcome_of(Read read) {
 /// Reads each field of the page with its getter, and its children with theirs
 std::vector<Outcome> read_fields(const layouts::Page& page) {
     const auto read_children = [](const layouts::PageVector& children) {
-        return vector_field(children, layouts_messages::read_page, OffsetType::uint8);
+        return vector_field(children, layouts_messages::read_page, OffsetType::uint8, Alignment::eight);
     };
 
     return {outcome_of([&] { return Field{page.values().to_vector()}; }),
@@ -215,23 +227,31 @@ RC_GTEST_PROP(GeneratedLayouts, APageOfABatchReadsTheSameWhateverFollowsIt, ()) 
 }
 
 /// A page holds up to the 255 bytes that its own offset type addresses,
-/// whatever its batch's, and a batch of `uint8` offsets fails for a page
-/// that fits, since the batch then doesn't
+/// whatever its batch's, and whatever padding the batch's aligned vector
+/// puts after it, which lies within the page's end but belongs to the
+/// batch. A batch of `uint8` offsets fails for a page that fits, since the
+/// batch then doesn't.
 TEST(GeneratedLayouts, APageIsWrittenUpToTheLimitOfItsOwnOffsetTypeAndFailsPastIt) {
-    const auto page_length = [](const layouts::BatchFields& batch) {
+    const auto item_length = [](const layouts::BatchFields& batch, std::size_t item) {
         const auto bytes = batch.serialize();
-        return layouts::Batch(bytes).pages().vector().get(0).size();
+        return layouts::Batch(bytes).pages().vector().get(item).size();
     };
 
-    std::array pages{layouts::PageFields{.label = ""}, layouts::PageFields{}};
+    // The last page has no padding after it, so its bytes are its own length
+    std::array pages{layouts::PageFields{}, layouts::PageFields{.label = ""}};
     const layouts::BatchFields fields{.pages = pages};
     const std::size_t max = max_value(OffsetType::uint8);
-    const auto empty = page_length(fields);
+    const auto empty = item_length(fields, 1);
     ASSERT_LT(empty, max);
 
     std::string label(max - empty, 'a');
-    pages[0].label = label;
-    EXPECT_EQ(page_length(fields), max);
+    pages[1].label = label;
+    EXPECT_EQ(item_length(fields, 1), max);
+
+    // Before another page, it ends after a byte of padding, which brings
+    // that page to a multiple of 8, and which its 255 bytes don't count
+    std::swap(pages[0], pages[1]);
+    EXPECT_EQ(item_length(fields, 0), max + 1);
     const auto bytes = fields.serialize();
     for (auto way : kWays) {
         const auto read = items_of(layouts::Batch(bytes).pages(), way);

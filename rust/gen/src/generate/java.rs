@@ -1462,6 +1462,9 @@ fn size(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, field: &Fi
 
             writer.line(format!("sizer.addVector({value}.size());"));
             writer.open(format!("for (var item : {value}) {{"));
+            if let Some(alignment) = schema.item_alignment(field) {
+                writer.line(format!("sizer.addTable({alignment});"));
+            }
             writer.line(format!("{table}.size(sizer, item);"));
             writer.close("}");
             return;
@@ -1561,21 +1564,36 @@ fn write(
             let table = &schema.definition(table_index).name;
             let vector = format!("vector{index}");
             let written = format!("written{index}");
-            writer.statement(
-                &STYLE,
-                &format!("var {vector} = "),
-                &call(
+            let alignment = schema.item_alignment(field);
+            let start = if let Some(alignment) = alignment {
+                writer.line(format!("var count{index} = {value}.size();"));
+                call(
+                    "writer.setVectorAligned",
+                    vec![
+                        position,
+                        text(format!("count{index}")),
+                        text(alignment.to_string()),
+                    ],
+                )
+            } else {
+                call(
                     "writer.setVector",
                     vec![position, text(format!("{value}.size()"))],
-                ),
-                ";",
-            );
+                )
+            };
+            writer.statement(&STYLE, &format!("var {vector} = "), &start, ";");
             // Iterated rather than indexed, since get() of a List without
             // random access, such as a LinkedList, walks the list
             writer.line(format!("var {written} = 0;"));
             writer.open(format!("for (var item : {value}) {{"));
             writer.line(format!("{table}.write(writer, item);"));
-            writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
+            if let Some(alignment) = alignment {
+                writer.line(format!(
+                    "writer.setItemEndAligned({vector}, {written}++, count{index}, {alignment});"
+                ));
+            } else {
+                writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
+            }
             writer.close("}");
             return;
         }

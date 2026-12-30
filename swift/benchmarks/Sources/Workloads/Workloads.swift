@@ -14,8 +14,12 @@
 /// The rows of the documents: a small one and a large one
 public let documentRows = [100, 100_000]
 
-/// The items of the vector of nested tables and of the array of structs
+/// The items of the vector of nested tables and of the array of structs, and
+/// the series of the vectors of series
 public let listItems = 100
+
+/// The float64s of each series, which make its table 81 bytes long
+public let seriesValues = 8
 
 /// A small table: two float64s, an int64 and a 16-byte string.
 ///
@@ -142,6 +146,51 @@ public struct List: Codable, Sendable {
     /// Whether the lists are the same, with floats by their bits
     public func isSame(as other: List) -> Bool {
         items.elementsEqual(other.items) { $0.isSame(as: $1) }
+    }
+}
+
+/// A table of an array of float64s and a uint8 after it
+public struct Series: Codable, Sendable {
+    public var values: [Double]
+    public var id: UInt8
+
+    public init(values: [Double], id: UInt8) {
+        self.values = values
+        self.id = id
+    }
+
+    /// Whether the series are the same, with floats by their bits
+    public func isSame(as other: Series) -> Bool {
+        id == other.id && values.elementsEqual(other.values, by: sameFloat)
+    }
+}
+
+/// A table holding a vector of series tables
+public struct SeriesList: Codable, Sendable {
+    public var series: [Series]
+
+    public init(series: [Series]) {
+        self.series = series
+    }
+
+    /// The list of `series` series, as the TypeScript comparison makes it:
+    /// series `i` has the id `i` and the values `(8 * i + j) / 4` for `j`
+    /// from 0 to 7, which are exact, as their sums are. `series` is at most
+    /// 256, which the ids hold.
+    public init(series count: Int) {
+        var series: [Series] = []
+        series.reserveCapacity(count)
+        for i in 0..<count {
+            let values = (0..<seriesValues).map { j in Double(seriesValues * i + j) / 4 }
+            series.append(Series(values: values, id: UInt8(i)))
+        }
+
+        self.init(series: series)
+    }
+
+    /// Whether the lists are the same, with floats by their bits
+    public func isSame(as other: SeriesList) -> Bool {
+        series.elementsEqual(other.series) { $0.isSame(as: $1) }
     }
 }
 

@@ -344,7 +344,7 @@ func describeField(value reflect.Value) tables.Field {
 		case isFields(element):
 			vector := tables.Vector{}
 			for index := range value.Len() {
-				vector = append(vector, nested(value.Index(index)))
+				vector.Items = append(vector.Items, nested(value.Index(index)))
 			}
 			return vector
 		case isStruct(element):

@@ -1,6 +1,8 @@
 package codecs
 
 import (
+	"errors"
+
 	gen "github.com/snovader/tafla/go/benchmarks/generated/tafla"
 	"github.com/snovader/tafla/go/benchmarks/workloads"
 )
@@ -24,7 +26,16 @@ import (
 // item through its All(), with its Fields(). The getter of the array returns
 // a view too, whose Slice() returns the structs in place where the bytes are
 // aligned to them in memory, as they are here.
+//
+// The two vectors of series differ in the schema alone, SeriesList and
+// AlignedSeriesList, so each is written and read by the same calls. A
+// series' array is read with its getter's Slice(), which returns it in place
+// where it's aligned in memory, as every array of the aligned vector is in
+// the bytes that MarshalBinary returns, and copies it otherwise, as most
+// arrays of the other vector.
 type TaflaGen struct{}
+
+var errNoSeries = errors.New("the vector holds no series")
 
 func (TaflaGen) Name() string { return "tafla-gen" }
 
@@ -187,6 +198,137 @@ func (TaflaGen) DeserializeNarrowList(bytes []byte) (workloads.List, error) {
 	}
 
 	return list, nil
+}
+
+func (TaflaGen) SerializeSeries(list workloads.SeriesList) ([]byte, error) {
+	return gen.SeriesListFields{Series: seriesFields(list)}.MarshalBinary()
+}
+
+func (TaflaGen) DeserializeSeries(bytes []byte) (workloads.SeriesList, error) {
+	series, err := gen.NewSeriesList(bytes).Series()
+	if err != nil {
+		return workloads.SeriesList{}, err
+	}
+
+	return readSeries(series)
+}
+
+func (TaflaGen) SumLastSeries(bytes []byte) (float64, error) {
+	series, err := gen.NewSeriesList(bytes).Series()
+	if err != nil {
+		return 0, err
+	}
+
+	return sumLastSeries(series)
+}
+
+func (TaflaGen) SumEverySeries(bytes []byte) (float64, error) {
+	series, err := gen.NewSeriesList(bytes).Series()
+	if err != nil {
+		return 0, err
+	}
+
+	return sumEverySeries(series)
+}
+
+func (TaflaGen) SerializeAlignedSeries(list workloads.SeriesList) ([]byte, error) {
+	return gen.AlignedSeriesListFields{Series: seriesFields(list)}.MarshalBinary()
+}
+
+func (TaflaGen) DeserializeAlignedSeries(bytes []byte) (workloads.SeriesList, error) {
+	series, err := gen.NewAlignedSeriesList(bytes).Series()
+	if err != nil {
+		return workloads.SeriesList{}, err
+	}
+
+	return readSeries(series)
+}
+
+func (TaflaGen) SumLastAlignedSeries(bytes []byte) (float64, error) {
+	series, err := gen.NewAlignedSeriesList(bytes).Series()
+	if err != nil {
+		return 0, err
+	}
+
+	return sumLastSeries(series)
+}
+
+func (TaflaGen) SumEveryAlignedSeries(bytes []byte) (float64, error) {
+	series, err := gen.NewAlignedSeriesList(bytes).Series()
+	if err != nil {
+		return 0, err
+	}
+
+	return sumEverySeries(series)
+}
+
+// seriesFields are the generated fields of the series, which share their
+// arrays
+func seriesFields(list workloads.SeriesList) []gen.SeriesFields {
+	series := make([]gen.SeriesFields, len(list.Series))
+	for index, item := range list.Series {
+		series[index] = gen.SeriesFields{Values: item.Values, Id: item.ID}
+	}
+
+	return series
+}
+
+// readSeries reads the array and the id of every series of a vector, each
+// through its getter
+func readSeries(series gen.SeriesVector) (workloads.SeriesList, error) {
+	list := workloads.SeriesList{Series: make([]workloads.Series, 0, series.Len())}
+	for item, err := range series.All() {
+		if err != nil {
+			return workloads.SeriesList{}, err
+		}
+		values, err := item.Values()
+		if err != nil {
+			return workloads.SeriesList{}, err
+		}
+		id, err := item.Id()
+		if err != nil {
+			return workloads.SeriesList{}, err
+		}
+		list.Series = append(list.Series, workloads.Series{Values: values.Slice(), ID: id})
+	}
+
+	return list, nil
+}
+
+// sumLastSeries sums the array of the last series of a vector, which its
+// view finds without reading the others
+func sumLastSeries(series gen.SeriesVector) (float64, error) {
+	if series.Len() == 0 {
+		return 0, errNoSeries
+	}
+
+	item, err := series.Get(series.Len() - 1)
+	if err != nil {
+		return 0, err
+	}
+	values, err := item.Values()
+	if err != nil {
+		return 0, err
+	}
+
+	return workloads.SumValues(values.Slice()), nil
+}
+
+// sumEverySeries sums the arrays of every series of a vector, in order
+func sumEverySeries(series gen.SeriesVector) (float64, error) {
+	sum := 0.0
+	for item, err := range series.All() {
+		if err != nil {
+			return 0, err
+		}
+		values, err := item.Values()
+		if err != nil {
+			return 0, err
+		}
+		sum += workloads.SumValues(values.Slice())
+	}
+
+	return sum, nil
 }
 
 func (TaflaGen) SerializeStructs(list workloads.List) ([]byte, error) {

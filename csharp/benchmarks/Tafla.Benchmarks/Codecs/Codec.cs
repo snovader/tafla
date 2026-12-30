@@ -60,6 +60,14 @@ internal interface IListCodec : ICodec
     ItemList DeserializeList(byte[] bytes);
 }
 
+/// <summary>Encodes a vector of series, each an array of float64s and a uint8.</summary>
+internal interface ISeriesCodec : ICodec
+{
+    byte[] SerializeSeries(SeriesList list);
+
+    SeriesList DeserializeSeries(byte[] bytes);
+}
+
 /// <summary>Encodes the same items as an array of structs.</summary>
 internal interface IStructsCodec : ICodec
 {

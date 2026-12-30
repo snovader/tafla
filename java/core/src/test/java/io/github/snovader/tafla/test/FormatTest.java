@@ -117,11 +117,15 @@ public class FormatTest {
     }
 
     /**
-     * Asserts that the vector at {@code position} holds its count, then the end of each item from
-     * that position, and then each item's bytes, starting where the item before it ends
+     * Asserts that the vector at {@code position} of a root table holds its count, then the end of
+     * each item from that position, and then each item's bytes, starting where the item before it
+     * ends. A vector with an alignment has each item start at a multiple of it from the table's
+     * start, after zeros that the end of the item before it includes, and none after the last
+     * item, whose end is where its bytes end.
      */
     private static void assertVector(byte[] bytes, int position, int width, VectorField vector) {
         var items = vector.items();
+        var alignment = vector.alignment().orElse(1);
         assertEquals(items.size(), unsigned(bytes, position, width), "The count of " + vector);
 
         // Item 0 starts after the count and the ends
@@ -129,10 +133,18 @@ public class FormatTest {
         for (int i = 0; i < items.size(); i++) {
             var item = items.get(i);
             var itemBytes = Tables.build(item.table()).bytes();
-            var end = start + itemBytes.length;
+            var last = i + 1 == items.size();
+            var padding = last ? 0 : Math.floorMod(-(position + start + itemBytes.length), alignment);
+            var end = start + itemBytes.length + padding;
 
+            assertEquals(0, (position + start) % alignment, "The start of " + item);
             assertEquals(end, unsigned(bytes, position + (i + 1) * width, width), "The end of " + item);
             assertArrayEquals(itemBytes, slice(bytes, position + start, itemBytes.length), "The bytes of " + item);
+            assertArrayEquals(
+                new byte[padding],
+                slice(bytes, position + start + itemBytes.length, padding),
+                "The padding after " + item
+            );
             start = end;
         }
     }

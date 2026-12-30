@@ -516,6 +516,71 @@ const VALID_CASES: ValidCase[] = [
         ])
     ),
     validCase(
+        'aligned-pages',
+        'A sized uint16 table with a tag, two aligned uint8 pages and a tail byte. Their float64 arrays include an empty one. The second page holds another aligned page. The first page ends with an empty vector.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector(
+                    [
+                        fromBuilder(page([1.5], 'a', [])),
+                        fromBytes(
+                            page([], '', [fromBuilder(page([-2], 'bc', []))])
+                        )
+                    ],
+                    8
+                ),
+                scalar('uint8', 9)
+            ],
+            layout({ sized: true, offsetType: 'uint16' })
+        )
+    ),
+    validCase(
+        'aligned-sized-items',
+        'A sized table of 255 bytes, the limit of its uint8 offsets. Its end includes one more byte for the next table, which has no trailing padding. Even an empty aligned vector aligns its enclosing table to eight.',
+        table([
+            scalar('uint8', 3),
+            nested(
+                fromBuilder(
+                    table([
+                        vector(
+                            [
+                                fromBuilder(sizedString('a'.repeat(252))),
+                                fromBytes(sizedString(''))
+                            ],
+                            8
+                        )
+                    ])
+                )
+            ),
+            nested(fromBuilder(table([vector([], 8)])))
+        ])
+    ),
+    validCase(
+        'aligned-narrow-arrays',
+        'A table of uint8 offsets with a uint8 and two aligned vectors, whose items end with a uint8, so that each needs padding after it. The first is aligned to 2, for uint16 arrays, with a byte before its count and a byte between its items. The second is aligned to 4, for float32 arrays, with two bytes before its count and three between its items. No padding follows the last item of either.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector(
+                    [
+                        fromBuilder(tailed('uint16', [1, 0xffff], 2)),
+                        fromBytes(tailed('uint16', [], 3))
+                    ],
+                    2
+                ),
+                vector(
+                    [
+                        fromBuilder(tailed('float32', [1.5], 4)),
+                        fromBytes(tailed('float32', [-2, 0.25], 5))
+                    ],
+                    4
+                )
+            ],
+            layout({ offsetType: 'uint8' })
+        )
+    ),
+    validCase(
         'vector-item-layouts',
         "A vector of a table read in place and then tables of other layouts, which are read from their items' bytes: of uint16 offsets, which its builder writes and the vector copies; with a size and a version, written straight into the vector; and of uint8 offsets with both, from bytes",
         table([
@@ -612,6 +677,9 @@ export const SUITE: Suite = {
 function equivalentCases(): EquivalentCase[] {
     const bools = inspect('bools');
     const boolArrays = inspect('bool-arrays');
+    const pages = inspect('aligned-pages');
+    const count = pages.reader.rootOffset(1);
+    const tail = pages.reader.rootOffset(2);
 
     return [
         equivalentCase(
@@ -629,6 +697,18 @@ function equivalentCases(): EquivalentCase[] {
                 boolArrays.reader.rootOffset(0) + 4,
                 [0x02, 0x00, 0x80, 0xff]
             )
+        ),
+        equivalentCase(
+            'unaligned-pages',
+            'The padding byte before the vector of aligned-pages lies after it instead. Both items and the nested page start one byte earlier. The item ends still count from the vector.',
+            pages,
+            // The vector's two-byte offset follows the length and the tag's offset.
+            overwrite(4, [
+                ...littleEndian(count - 1, 2),
+                ...pages.bytes.subarray(6, count - 1),
+                ...pages.bytes.subarray(count, tail),
+                0
+            ])
         )
     ];
 }
@@ -647,6 +727,7 @@ function invalidCases(): InvalidCase[] {
     const nestedTables = inspect('nested-tables');
     const vectors = inspect('vectors');
     const itemLayouts = inspect('vector-item-layouts');
+    const pages = inspect('aligned-pages');
     const readings = inspect('mixed-width-readings');
     const wideItems = inspect('wide-items-in-narrow-table');
     const widths = inspect('nested-table-widths');
@@ -844,6 +925,14 @@ function invalidCases(): InvalidCase[] {
             ),
             0,
             outOfRange(12, 4, 12)
+        ),
+        invalidCase(
+            'aligned-page-cut-short',
+            'The first page ends at its array elements. Its offsets are narrower than its parent’s, so the array cannot read the float64 just beyond that end.',
+            pages,
+            overwrite(pages.reader.rootOffset(1) + 2, littleEndian(6 + 8, 2)),
+            1,
+            outOfRange(8, 8, 8)
         ),
         invalidCase(
             'wide-item-cut-short',
@@ -2390,6 +2479,38 @@ function labelled(label: string, note: string): TableDescription {
     );
 }
 
+/** A page from schemas/layouts.tafla with all its fields present */
+function page(
+    values: number[],
+    label: string,
+    items: NestedTable[]
+): TableDescription {
+    return table(
+        [array('float64', values), string(label), vector(items, 8)],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+/**
+ * A table of uint8 offsets that ends with a uint8, after an array, so that
+ * the next table doesn't start where the array's elements are aligned
+ */
+function tailed(
+    type: 'uint16' | 'float32',
+    values: number[],
+    tail: number
+): TableDescription {
+    return table(
+        [array(type, values), scalar('uint8', tail)],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+/** One byte each for the table length, the offset and the string length */
+function sizedString(value: string): TableDescription {
+    return table([string(value)], layout({ sized: true, offsetType: 'uint8' }));
+}
+
 /** A reading from schemas/fixed_fields.tafla */
 function reading(
     x: number,
@@ -2413,8 +2534,10 @@ function reading(
     );
 }
 
-function vector(items: NestedTable[]): FieldDescription {
-    return { type: 'vector', items };
+function vector(items: NestedTable[], alignment?: Alignment): FieldDescription {
+    return alignment == null
+        ? { type: 'vector', items }
+        : { type: 'vector', items, alignment };
 }
 
 function fromBuilder(table: TableDescription): NestedTable {

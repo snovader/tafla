@@ -1572,7 +1572,7 @@ fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, fir
         let key = identifier(&field.name);
         if !field.optional {
             let value = format!("fields[\"{key}\"]");
-            write(writer, schema, index, field.field_type, &value);
+            write(writer, schema, index, field, &value);
             continue;
         }
 
@@ -1583,22 +1583,16 @@ fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, fir
         writer.line(format!("writer.set_absent({index})"));
         writer.dedent();
         writer.open("else:");
-        write(writer, schema, index, field.field_type, "value");
+        write(writer, schema, index, field, "value");
         writer.dedent();
     }
 }
 
 /// The calls that write field `index` of a table, of `field_type`, from
 /// `value`
-fn write(
-    writer: &mut CodeWriter,
-    schema: &Schema,
-    index: usize,
-    field_type: FieldType,
-    value: &str,
-) {
+fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field, value: &str) {
     let position = text(index.to_string());
-    let (method, arguments) = match field_type {
+    let (method, arguments) = match field.field_type {
         FieldType::Scalar(Scalar::Bool) => (
             "set_uint8".to_owned(),
             vec![position, text(format!("1 if {value} else 0"))],
@@ -1647,11 +1641,26 @@ fn write(
         FieldType::Vector(table_index) => {
             let table = &schema.definition(table_index).name;
             let count = call("len", vec![text(value)]);
-            let start = call("writer.set_vector", vec![position, count]);
+            let alignment = schema.item_alignment(field);
+            let start = if let Some(alignment) = alignment {
+                writer.statement(&STYLE, "count = ", &count, "");
+                call(
+                    "writer.set_vector_aligned",
+                    vec![position, text("count"), text(alignment.to_string())],
+                )
+            } else {
+                call("writer.set_vector", vec![position, count])
+            };
             writer.statement(&STYLE, "vector = ", &start, "");
             writer.open(format!("for i, item in enumerate({value}):"));
             writer.line(format!("{table}.write(writer, item)"));
-            writer.line("writer.set_item_end(vector, i)");
+            if let Some(alignment) = alignment {
+                writer.line(format!(
+                    "writer.set_item_end_aligned(vector, i, count, {alignment})"
+                ));
+            } else {
+                writer.line("writer.set_item_end(vector, i)");
+            }
             writer.dedent();
             return;
         }

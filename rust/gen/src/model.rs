@@ -179,6 +179,8 @@ pub struct Field {
     /// Whether a writer may leave the field out, with an offset of 0, which
     /// its reader checks for
     pub optional: bool,
+    /// Whether the writer aligns the items of this vector of tables
+    pub aligned: bool,
     /// The version of its message, or the revision of its table, that added
     /// the field: a reader finds it missing from a table written before
     pub since: Option<u32>,
@@ -417,17 +419,7 @@ impl Schema {
             }
         }
 
-        let mut alignments = vec![None; definitions.len()];
-        let table_alignments = (0..definitions.len())
-            .map(|index| {
-                if definitions[index].is_struct() {
-                    1
-                } else {
-                    alignment_within(&definitions, index, &mut alignments)
-                }
-            })
-            .collect();
-
+        let table_alignments = table_alignments(&definitions);
         Self {
             definitions,
             enums,
@@ -555,44 +547,61 @@ impl Schema {
         }
     }
 
-    /// The alignment that a parent pads the nested table at `index` to, so
-    /// that its arrays are aligned from the parent's start too: the largest
-    /// alignment of its arrays, of scalars and of structs, and of the tables
-    /// nested in it, or 1 if it has none. A vector's items aren't padded, so
-    /// they don't count.
+    /// The largest alignment of the table's arrays and its aligned
+    /// children, even optional ones, or 1 if it has none
     pub fn table_alignment(&self, index: usize) -> u8 {
         self.table_alignments[index]
     }
+
+    /// The alignment of an `aligned` vector's items. The checker requires
+    /// it to be greater than 1.
+    pub fn item_alignment(&self, field: &Field) -> Option<u8> {
+        if let FieldType::Vector(index) = field.field_type
+            && field.aligned
+        {
+            Some(self.table_alignment(index))
+        } else {
+            None
+        }
+    }
 }
 
-/// The alignment of the message or table at `index`, as
-/// [`Schema::table_alignment()`] describes it, with those of the tables
-/// nested in it by index in `alignments` once they're known, since a table
-/// may nest another in many fields, and that one the next, and so on
-fn alignment_within(definitions: &[Definition], index: usize, alignments: &mut [Option<u8>]) -> u8 {
-    if let Some(alignment) = alignments[index] {
-        return alignment;
+/// A table inherits the alignment of tables nested in it and of items of
+/// aligned vectors. Vectors can be recursive. Propagate each increase back
+/// to the parents, at most three times per edge (2, 4 and 8).
+fn table_alignments(definitions: &[Definition]) -> Vec<u8> {
+    let mut parents = vec![Vec::new(); definitions.len()];
+    let mut alignments = vec![1; definitions.len()];
+    let mut pending = Vec::new();
+
+    for (index, definition) in definitions.iter().enumerate() {
+        let mut largest = 1;
+        for field in &definition.fields {
+            match field.field_type {
+                FieldType::Array(scalar) => largest = largest.max(scalar.size()),
+                FieldType::StructArray(item) => {
+                    largest = largest.max(definitions[item].struct_layout().alignment);
+                }
+                FieldType::Table(child) => parents[child].push(index),
+                FieldType::Vector(child) if field.aligned => parents[child].push(index),
+                _ => {}
+            }
+        }
+        if largest > 1 {
+            alignments[index] = largest;
+            pending.push(index);
+        }
     }
 
-    let mut largest = 1;
-    for field in &definitions[index].fields {
-        let alignment = match field.field_type {
-            FieldType::Array(scalar) => scalar.size(),
-            FieldType::StructArray(item) => definitions[item].struct_layout().alignment,
-            // Tables nest in place only acyclically and at most 64 deep,
-            // which the checker ensures, so this ends soon
-            FieldType::Table(nested) => alignment_within(definitions, nested, alignments),
-            FieldType::Scalar(_)
-            | FieldType::String
-            | FieldType::StringVector
-            | FieldType::Struct(_)
-            | FieldType::Vector(_) => 1,
-        };
-        largest = largest.max(alignment);
+    while let Some(child) = pending.pop() {
+        for &parent in &parents[child] {
+            if alignments[parent] < alignments[child] {
+                alignments[parent] = alignments[child];
+                pending.push(parent);
+            }
+        }
     }
-
-    alignments[index] = Some(largest);
-    largest
+    alignments
 }
 
 impl Definition {
@@ -793,6 +802,7 @@ mod tests {
             docs: Vec::new(),
             field_type: FieldType::Scalar(Scalar::Int32),
             optional,
+            aligned: false,
             since,
             default: None,
             enumeration: None,
@@ -975,6 +985,37 @@ mod tests {
             Some(OffsetType::Uint16)
         );
         assert_eq!(schema.bounded_vector_offset_type(1), None);
+    }
+
+    #[test]
+    fn an_optional_array_aligns_every_table_in_a_cycle_of_aligned_vectors() {
+        let schema = crate::parse(
+            "message Root { first: Branch; }
+             table Branch { children: [Node] (aligned); }
+             table Node { leaf: Leaf; }
+             table Leaf { branches: [Branch]? (aligned); values: [float64]?; }
+             message Packed { nodes: [Node]; }",
+        )
+        .unwrap();
+
+        for index in 0..4 {
+            assert_eq!(
+                schema.table_alignment(index),
+                8,
+                "{}",
+                schema.definition(index).name
+            );
+        }
+        assert_eq!(
+            schema.item_alignment(&schema.definition(1).fields[0]),
+            Some(8)
+        );
+        assert_eq!(
+            schema.item_alignment(&schema.definition(3).fields[0]),
+            Some(8)
+        );
+        assert_eq!(schema.table_alignment(4), 1);
+        assert_eq!(schema.item_alignment(&schema.definition(4).fields[0]), None);
     }
 
     #[test]

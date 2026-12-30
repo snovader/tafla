@@ -105,6 +105,12 @@ final class GeneratedFields {
         NestedTable item(List<FieldDescription> fields) {
             return new NestedTable(Source.BUILDER, nested(fields));
         }
+
+        /** {@return a vector of the items, padded to the alignment that its schema gives it, if any} */
+        VectorField vector(List<NestedTable> items) {
+            var alignment = GeneratedCode.ALIGNMENTS.get(nameOf(accessor.getDeclaringClass()) + "." + name);
+            return new VectorField(items, alignment == null ? OptionalInt.empty() : OptionalInt.of(alignment));
+        }
     }
 
     /** {@return the fields of a generated record, those of a struct its scalars and structs} */
@@ -328,7 +334,9 @@ final class GeneratedFields {
             case STRUCT -> struct(scalarsOf(value));
             case STRUCT_ARRAY -> structArray(field.recordType(), List.of((Object[]) value));
             case TABLE -> field.table(describe(value));
-            case VECTOR -> vector(((List<Object>) value).stream().map(item -> field.item(describe(item))).toList());
+            case VECTOR -> field.vector(
+                ((List<Object>) value).stream().map(item -> field.item(describe(item))).toList()
+            );
         };
     }
 
@@ -436,7 +444,7 @@ final class GeneratedFields {
             case STRING_VECTOR -> stringVector(order.read((List<String>) value, name));
             case STRUCT_ARRAY -> structArray(field.recordType(), order.read((List<Object>) value, name));
             case TABLE -> field.table(read(value, field.recordType(), order));
-            case VECTOR -> vector(
+            case VECTOR -> field.vector(
                 order.read((List<Object>) value, name).stream()
                     .map(item -> field.item(read(item, field.recordType(), order)))
                     .toList()

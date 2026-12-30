@@ -1,0 +1,5 @@
+error: `aligned` has no effect on a vector of `Page`
+ --> aligned_byte_array.tafla:2:20
+  |
+2 |     pages: [Page] (aligned);
+  |                    ^^^^^^^ no array in `Page`, its nested tables or its aligned vectors needs more than one-byte alignment

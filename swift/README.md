@@ -101,6 +101,15 @@ then the fields in the order they were set:
   A headerless item with an offset type of its own is read from
   `Vector.item(at:offsetType:)`, which returns those bytes when the type is
   the vector's, and otherwise `item(at:)`'s, which end where the item does.
+- A vector's items follow one another without padding, unless it's aligned:
+  `setVector(_:alignment:)` starts each item at a multiple of the alignment,
+  1, 2, 4 or 8 bytes, from the start of the table that holds the vector, so
+  that the items' arrays are aligned where that table is. Zeroed padding
+  before the vector's count aligns the first item, and padding after each
+  item but the last, which the item's end includes, aligns the next. An
+  empty vector has none. The padding counts towards the length of the table
+  that holds the vector, rather than the item's, and a table with an aligned
+  vector is aligned to at least the vector's alignment in turn.
 - A vector of strings is a vector whose items are the strings' UTF-8, one
   after another, without a count or padding of their own, so
   `StringVector`'s subscript finds any string from two ends without reading
@@ -228,8 +237,10 @@ try list.setVector(count: readings.count, fields: 2) { index, item throws(BuildE
 The item counts the table's own fields and length, as a builder of it would,
 so its setters throw as that builder's would. A table recorded in place has no
 header and its parent's offset type, and is padded as `setTable(_:alignment:)`
-pads a builder, to the largest alignment of its arrays and nested tables. A
-vector's items aren't padded. An item can't be copied, so it can't outlive its
+pads a builder, to the largest alignment of its arrays and nested tables. The
+items of a vector recorded in place aren't padded: an aligned vector takes
+builders or bytes, with `setVector(_:alignment:)`, which an item has too. An
+item can't be copied, so it can't outlive its
 closure, and Swift's exclusive access to the builder keeps the closure from
 using the builder itself. Whatever the closure throws is passed on, and the
 builder is left as it was, as it is when the errors below are thrown.
@@ -326,6 +337,36 @@ and so do each vector item's, after the vector's `addVector(count:)` and
 `setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`.
 For a vector of tables of fixed size, `addVector(count:tableSize:)` counts
 the entire vector in one call, including all its tables.
+
+An aligned vector is started with `setVector(_:count:alignment:)`, which
+pads before the count, and each of its items is followed by
+`setItemEnd(_:item:count:alignment:)`, which pads before the next item, with
+the same count and alignment. The sizer has no call of its own for it: it
+adds the vector with `addVector(count:)`, and then `addTable(alignment:)`
+with the vector's alignment before each item's fields, the first too. That
+pads after the ends where the writer pads before the count, by the same
+number of bytes.
+
+```swift
+var sizer = try TableSizer(fields: 1)
+sizer.addVector(count: series.count)
+for values in series {
+    sizer.addTable(alignment: .eight)
+    let parent = sizer.startTable(fields: 1)
+    sizer.addFloat64Array(count: values.count)
+    sizer.endTable(parent)
+}
+
+let bytes = try sizer.bytes { writer in
+    let vector = writer.setVector(0, count: series.count, alignment: .eight)
+    for (index, values) in series.enumerated() {
+        let parent = writer.startTable(fields: 1)
+        writer.setFloat64Array(0, values)
+        writer.endTable(parent)
+        writer.setItemEnd(vector, item: index, count: series.count, alignment: .eight)
+    }
+}
+```
 
 A nested table or vector item has its parent's offset type, unless the sizer
 and the writer both start it with `startTable(fields:offsetType:)`, which
@@ -540,6 +581,16 @@ The tests are:
   does, which the sizer checks where the table ends, also past 4 GiB of
   `uint32` offsets; and a chain of forty tables of mixed offset types is
   written and read.
+- `AlignedVectorTests.swift`: aligned vectors, of items with offset types of
+  their own, are written alike by `TableBuilder` and by `TableSizer` and
+  `TableWriter`, and read back; every item starts at a multiple of the
+  alignment, and the last has no padding after it; an alignment of 1 writes
+  the bytes of a vector that isn't aligned; with examples of alignments of
+  2, 4 and 8, of an empty vector, of a table recorded in place that holds
+  one, of a table that the padding alone makes too long for `uint8` and
+  `uint16` offsets, and of an item at its own offset type's limit, which
+  isn't charged for the padding after it. `FormatTests.swift` checks the
+  same of the vectors of any description, which draw an alignment or none.
 - `StringVectorTests.swift`: reading every string of a vector of strings
   reads what reading each from its ends reads, and fails where the first
   string that fails does, in overwritten and arbitrary bytes, with examples
@@ -574,9 +625,11 @@ The tests are:
   combination of empty and short arrays, and at the length that the offset
   type's limit rejects, and tables of other offset types, which are written
   field by field. `LayoutsTests.swift` writes and reads pages of `uint8`
-  offsets in batches of `uint16` and of `uint8` offsets, up to each's limit
-  and 25 deep, and a vector's item of another offset type, whose bytes are
-  overwritten, reads the same whatever follows it.
+  offsets in batches of `uint16` offsets, whose vector is aligned, as the
+  conformance suite's aligned pages, and of `uint8` offsets, whose vector
+  isn't, up to each's limit and 16 deep, and a vector's item of another
+  offset type, whose bytes are overwritten, reads the same whatever follows
+  it.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

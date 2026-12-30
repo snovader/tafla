@@ -201,6 +201,13 @@ extension TableBuilder {
             try builder.pointee.setVector(items)
         }
 
+        /// Writes a vector of tables with each item at a multiple of
+        /// `alignment` from this table's start, as
+        /// ``TableBuilder/setVector(_:alignment:)`` does.
+        public mutating func setVector(_ items: [NestedTable], alignment: Alignment) throws(BuildError) {
+            try builder.pointee.setVector(items, alignment: alignment)
+        }
+
         /// Records a table nested in this one in place, as
         /// ``TableBuilder/setTable(fields:_:)`` does.
         public mutating func setTable(fields: Int, _ fill: (inout Item) throws(BuildError) -> Void) throws(BuildError) {

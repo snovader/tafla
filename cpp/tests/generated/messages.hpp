@@ -266,10 +266,13 @@ inline Field nested(std::vector<Field> fields) {
 }
 
 /// A vector of the tables that `describe` describes each of `items` as, of
-/// `offset_type` offsets
+/// `offset_type` offsets, aligned to `alignment` where its schema declares
+/// it `(aligned)`
 template <class Range, class Describe>
-Field vector_field(const Range& items, Describe describe, OffsetType offset_type = OffsetType::uint32) {
+Field vector_field(const Range& items, Describe describe, OffsetType offset_type = OffsetType::uint32,
+                   std::optional<Alignment> alignment = std::nullopt) {
     VectorField vector;
+    vector.alignment = alignment;
     for (const auto& value : items) {
         vector.items.push_back(item(describe(value), offset_type));
     }

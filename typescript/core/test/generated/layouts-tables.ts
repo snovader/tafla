@@ -27,7 +27,7 @@ const PAGE: TableShape<PageFields> = table<PageFields>(
         values: array('float64'),
         label: optional('string'),
         get children() {
-            return optional(vector(PAGE, { whole: false }));
+            return optional(vector(PAGE, { whole: false, alignment: 8 }));
         }
     },
     { whole: false, offsetType: 'uint8' }
@@ -39,7 +39,7 @@ export const LAYOUTS_MESSAGES = [
         'Batch',
         {
             tag: 'uint8',
-            pages: vector(PAGE, { whole: false }),
+            pages: vector(PAGE, { whole: false, alignment: 8 }),
             tail: 'uint8'
         },
         { sized: true, offsetType: 'uint16', whole: false }

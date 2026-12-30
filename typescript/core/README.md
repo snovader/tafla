@@ -109,6 +109,12 @@ with it:
   offset type addresses, and gives the parent its offset type back. `parent` is
   what that `startTable()` returned, which only this end takes. The tables that
   start within it without an offset type have its offset type.
+- A vector whose items are padded to an alignment is written with
+  `setVectorAligned(writer, index, count, alignment)` and
+  `setItemEndAligned(writer, vector, item, count, alignment)`, of the entry
+  `tafla/generated`, in place of the writer's `setVector()` and `setItemEnd()`.
+  The sizer adds it with `addVector(count)`, and then `addTable(alignment)`
+  before each item, the first included.
 - The entry `tafla/generated` exports that end, and the reads of such tables
   through their parent's reader: `fieldOffset8()`, `fieldOffset16()` and
   `fieldOffset32()` find a field of a table of that offset type and check it
@@ -272,6 +278,12 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
   writes its fields once per occurrence. If a vector repeats the same item many
   times, call `item.bytes()` once and pass those bytes for each occurrence. The
   parent then copies the item without writing its fields again.
+- **Align vector items for typed arrays.** `setVector(pages, 8)` pads each item
+  to start at a multiple of 8 from its parent's start, so that the items'
+  `Float64Array`s are views of an aligned message's bytes rather than copies. A
+  view keeps the whole message alive: use `.slice()` to keep one array alone.
+  `setVector(pages)` writes no padding. Readers find the items of both from the
+  same count and ends.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
   `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
   a vector, among the builder's own fields, rather than from a builder of its

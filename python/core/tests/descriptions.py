@@ -8,7 +8,8 @@ Basic Multilingual Plane and U+FEFF, but no lone surrogates, which
 ``set_string()`` rejects, alone and in vectors of strings, empty too; arrays
 of bools, empty too; structs of one to four scalars of any type, alone and
 in arrays, empty too; nested tables from builders and from bytes, with and
-without an alignment; and vectors of tables of any layout.
+without an alignment; and vectors of tables of any layout, with and without
+an alignment.
 
 They follow the format's rules: a table nested with ``set_table()`` has no
 header, as the builder's docstring asks, and is read in place when it has its
@@ -44,6 +45,7 @@ from hypothesis.strategies import (
 from tests.tables import (
     ELEMENT_SIZES,
     LONGEST,
+    Alignment,
     Description,
     OffsetType,
     from_json,
@@ -54,6 +56,9 @@ from tests.tables import (
 )
 
 OFFSET_TYPES: tuple[OffsetType, ...] = ("uint8", "uint16", "uint32")
+
+# What a nested table or the items of a vector are aligned to
+ALIGNMENTS: tuple[Alignment, ...] = (1, 2, 4, 8)
 
 # Levels of tables nested below the root
 MAX_DEPTH = 2
@@ -302,20 +307,49 @@ def _table_fields(depth: int, offset_type: OffsetType) -> SearchStrategy[Descrip
             "from": sampled_from(["builder", "bytes"]),
             "table": tables(depth, header=False, parent_offset_type=offset_type),
         },
-        optional={"alignment": sampled_from([1, 2, 4, 8])},
+        optional={"alignment": sampled_from(ALIGNMENTS)},
     )
 
 
 def _vector_fields(depth: int, offset_type: OffsetType) -> SearchStrategy[Description]:
-    """Vectors of tables of any layout"""
+    """Vectors of tables of any layout, aligned or not: an alignment of 1 is
+    written through the aligned calls, as the bytes of a vector without one"""
+    return fixed_dictionaries(
+        {"type": just("vector"), "items": _vector_items(depth, offset_type)},
+        optional={"alignment": sampled_from(ALIGNMENTS)},
+    )
+
+
+def _vector_items(
+    depth: int, offset_type: OffsetType
+) -> SearchStrategy[list[Description]]:
     item = fixed_dictionaries(
         {
             "from": sampled_from(["builder", "bytes"]),
             "table": tables(depth, parent_offset_type=offset_type),
         }
     )
-    return fixed_dictionaries(
-        {"type": just("vector"), "items": lists(item, max_size=MAX_ITEMS)}
+    return lists(item, max_size=MAX_ITEMS)
+
+
+@cache
+def aligned_vector_field_lists(
+    depth: int, offset_type: OffsetType
+) -> SearchStrategy[list[Description]]:
+    """The fields of a table that holds a vector of tables with an alignment,
+    of 1 too, between fields of every kind, which start it at any offset. Its
+    items nest tables ``depth`` - 1 levels deep, which is at least 0, with
+    vectors that have an alignment or none."""
+    vector = fixed_dictionaries(
+        {
+            "type": just("vector"),
+            "items": _vector_items(depth - 1, offset_type),
+            "alignment": sampled_from(ALIGNMENTS),
+        }
+    )
+    others = _field_lists(0, offset_type)
+    return tuples(others, vector, others).map(
+        lambda drawn: [*drawn[0], drawn[1], *drawn[2]]
     )
 
 
@@ -343,7 +377,9 @@ def _longest_field_length(field: Description, offset_size: int) -> int:
     if kind == "vector":
         items = field["items"]
         lengths = sum(longest_length(item["table"]) for item in items)
-        return offset_size * (1 + len(items)) + lengths
+        # Each item of an aligned vector is padded
+        padding = (field.get("alignment", 1) - 1) * len(items)
+        return offset_size * (1 + len(items)) + padding + lengths
 
     if kind == "string":
         return offset_size + len(field["value"].encode())

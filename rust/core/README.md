@@ -82,6 +82,14 @@ the schema, so it doesn't check them again. Its contract:
   by a `TableSizer` of its own, of a headerless layout of that offset type,
   whose `byte_length()` returns `BuildError::TooLong` for a table too long
   for it, and whose length the parent's sizer adds with `add_table_bytes()`.
+- A vector whose items are aligned is started with
+  `set_vector_aligned(index, count, alignment)`, and each item ends with
+  `set_item_end_aligned(vector, item, alignment)`, rather than with
+  `set_vector()` and `set_item_end()`. The sizer has no call of its own for
+  it: it adds the vector with `add_vector(count)`, and calls
+  `add_table(alignment)` before each item, the first included. It then
+  counts the first item's padding after the count and the ends, where the
+  writer puts it before them, which is the same number of bytes.
 
 Rust's writer also reports an index past its table's fields, as
 `BuildError::TooManyFields`, and an item past its vector's count, as
@@ -154,6 +162,16 @@ and then the fields in the order they were set:
   `Vector::tables()` take the item's offset type and choose between the
   two, for a headerless table that is an item of vectors in parents of
   several offset types.
+- A vector's items follow one another without padding, unless the vector
+  is written with an alignment, 2, 4 or 8, with
+  `TableBuilder::set_vector_aligned()`. Each item then starts at a multiple
+  of it from the start of the table that holds the vector: the padding of
+  the first item lies before the vector's count, and that of each later
+  item after the item before it, whose end includes it. The last item has
+  none after it, and an empty vector none at all. The padding counts
+  towards the length of the table that holds the vector, so an item as long
+  as its own offset type addresses still fits. A reader finds the items as
+  it finds those of any vector.
 - A vector of strings is laid out as a vector is, with each string's UTF-8
   as an item, without a count of its own, and the strings one after another
   without padding. `TableBuilder::set_str_vector()` and
@@ -182,6 +200,16 @@ repository's conformance suite, which covers the whole format.
   nested as bytes was written into an allocation of its own and is copied,
   and so is a builder with a header. A headerless builder writes directly
   even with an offset type of its own.
+- **Align a vector's items to borrow their arrays.** `set_vector()` saves
+  the padding, and leaves an item's arrays wherever the items before it
+  end, so an `ArrayView` of one borrows a slice, with `as_slice()` or
+  `to_cow()`, only when it happens to be aligned.
+  `set_vector_aligned(items, Alignment::Eight)` starts each item at a
+  multiple of 8 from the table's start, so that an item's array of `f64`s,
+  or of any smaller element, is borrowed from a table that starts at a
+  multiple of 8 in memory, on a little-endian host. Give it the largest
+  element size of the arrays that the items hold. An `ArrayView` reads
+  either vector's arrays in place through `get()`, `iter()` and `values()`.
 - **Record nested tables in place.** `set_table_with()` and
   `set_vector_with()` record a nested table, or each item of a vector of
   them, straight among the builder's own fields, rather than from a builder

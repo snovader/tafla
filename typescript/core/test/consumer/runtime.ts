@@ -50,7 +50,7 @@ const ENTRIES: Record<string, Entry> = {
     [NESTED_OFFSET_TYPES]: {
         exports: `{ ${CLASSES} }`,
         generated: '*',
-        check: checkNestedOffsetTypes
+        check: checkGeneratedEntry
     },
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
     'every export of both entries': {
@@ -142,8 +142,9 @@ for (const [name, maxShare] of MAX_SHARES) {
 }
 
 // A bundle of the classes alone leaves out the functions of
-// `tafla/generated`, for nested tables of another offset type. Exporting
-// their names alone accounts for less than 1% of the larger bundle.
+// `tafla/generated`, for nested tables of another offset type and for
+// aligned vectors. Exporting their names alone accounts for less than 1% of
+// the larger bundle.
 const defaults = bundles.get(DEFAULT_TABLES)!.bytes;
 const nested = bundles.get(NESTED_OFFSET_TYPES)!.bytes;
 assert.ok(
@@ -289,10 +290,65 @@ function checkNestedOffsetTypes(bundle: Exports): void {
     );
 }
 
+/**
+ * Sizes and writes a uint8 and a vector of two tables of a float64 array,
+ * each padded to 8 from the table's start, and reads the arrays in place.
+ * The first table's padding lies before the vector's count, and the last
+ * table has none after it.
+ */
+function checkAlignedVector(bundle: Exports): void {
+    const values = [1.5, -2];
+    const sizer = new bundle.TableSizer!(2);
+    sizer.addUint8();
+    sizer.addVector(values.length);
+    for (let i = 0; i < values.length; i++) {
+        sizer.addTable(8);
+        const parent = sizer.startTable(2);
+        sizer.addFloat64Array(1);
+        sizer.addUint8();
+        sizer.endTable(parent);
+    }
+
+    const writer = sizer.writer();
+    writer.setUint8(0, 7);
+    const vector = bundle.setVectorAligned!(writer, 1, values.length, 8);
+    for (const [i, value] of values.entries()) {
+        const parent = writer.startTable(2);
+        writer.setFloat64Array(0, [value]);
+        writer.setUint8(1, i);
+        writer.endTable(parent);
+        bundle.setItemEndAligned!(writer, vector, i, values.length, 8);
+    }
+
+    const bytes = writer.bytes();
+    const reader = new bundle.TableReader!(bytes);
+    const position = reader.rootOffset(1);
+    const count = reader.getVectorLength(position);
+    let start = position + (count + 1) * reader.offsetSize();
+    for (let i = 0; i < count; i++) {
+        const end = bundle.getVectorItemEnd!(reader, position, i, start);
+        const array = reader.getFloat64Array(reader.fieldOffset(start, 0));
+
+        assert.equal(start % 8, 0);
+        assert.deepEqual([...array], [values[i]]);
+        assert.equal(array.buffer, bytes.buffer);
+        start = end;
+    }
+    // The last table ends with its uint8, which no padding follows
+    assert.equal(start, bytes.length);
+    assert.equal(bytes.length % 8, 1);
+}
+
+/** Checks every export of `tafla/generated`, with the classes of `tafla` */
+function checkGeneratedEntry(bundle: Exports): void {
+    checkNestedOffsetTypes(bundle);
+    checkAlignedVector(bundle);
+}
+
 /** Checks every export of `tafla` and of `tafla/generated` */
 function checkBothEntries(bundle: Exports): void {
     checkEveryExport(bundle);
-    checkNestedOffsetTypes(bundle);
+    checkGeneratedEntry(bundle);
 }
 
 /**

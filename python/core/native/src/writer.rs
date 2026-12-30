@@ -239,8 +239,11 @@ fn frozen() -> PyErr {
 /// Fields are set in order, each with its index in its table. A nested table
 /// follows its parent's ``set_table()``, between ``start_table()`` and
 /// ``end_table()``; the items of a vector follow its ``set_vector()`` the same
-/// way, each followed by ``set_item_end()``, which writes where it ends. Each
-/// field's offset is written as the writer reaches the field.
+/// way, each followed by ``set_item_end()``, which writes where it ends. A
+/// vector whose items are aligned starts with ``set_vector_aligned()``
+/// instead, and each item is followed by ``set_item_end_aligned()``, which
+/// pad the items. Each field's offset is written as the writer reaches the
+/// field.
 ///
 /// An array from a list or tuple of ``int``, ``float`` and ``bool`` values
 /// holds them as they are at one moment, whatever another thread does to the
@@ -1623,6 +1626,63 @@ impl TableWriter {
     /// ``set_item_end()`` takes.
     fn set_vector(&mut self, index: usize, count: usize) -> PyResult<usize> {
         self.start_vector(index, count)
+    }
+
+    /// Writes the offset and count of a vector of ``count`` tables as
+    /// ``set_vector()`` does, for a vector whose items each start at a
+    /// multiple of ``alignment`` from the start of the table that holds it,
+    /// so that the arrays of every item can be read in place. Each item is
+    /// then followed by ``set_item_end_aligned()`` rather than
+    /// ``set_item_end()``. Returns the vector's position, which that call
+    /// takes.
+    ///
+    /// It pads before the count, so that the first item, which follows the
+    /// count and the ``count`` ends, is aligned, and writes no padding for
+    /// an empty vector. The writer has no sizer to count the padding with,
+    /// as the other runtimes' ``add_vector()`` and ``add_table()`` do: it
+    /// appends the zeros, here and in ``set_item_end_aligned()``, and
+    /// checks the offsets, ends and lengths that follow them as it checks
+    /// any other, so padding that makes the table too long for its offset
+    /// type raises ``BuildError`` from the call whose value doesn't fit.
+    ///
+    /// Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8. An
+    /// alignment of 1 writes what ``set_vector()`` does.
+    fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<usize> {
+        let alignment = self::alignment(alignment)?;
+        if count > 0 {
+            // A count whose ends wrap fits no offset type, which
+            // start_vector() raises for
+            let ends = count.wrapping_add(1).wrapping_mul(self.size());
+            self.pad(self.len().wrapping_add(ends), alignment)?;
+        }
+
+        self.start_vector(index, count)
+    }
+
+    /// Writes the end of item ``item`` of a vector of ``count`` items that
+    /// ``set_vector_aligned()`` started, which was just written, after the
+    /// zeros that pad the next item to ``alignment``, so that the end is
+    /// where the next item starts. The last item is followed by no padding.
+    ///
+    /// Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
+    fn set_item_end_aligned(
+        &mut self,
+        vector: usize,
+        item: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<()> {
+        let alignment = self::alignment(alignment)?;
+        if item.saturating_add(1) < count {
+            self.pad(self.len(), alignment)?;
+        }
+
+        self.set_item_end(vector, item)
     }
 
     /// Writes the end of item ``item`` of the vector, which was just

@@ -1007,6 +1007,8 @@ public class TableBuilderTest {
 
         assertThrows(IllegalArgumentException.class, () -> builder.setTable(new byte[0], alignment));
         assertThrows(IllegalArgumentException.class, () -> builder.setTable(new TableBuilder(0), alignment));
+        assertThrows(IllegalArgumentException.class, () -> builder.setVector(List.of(), alignment));
+        assertThrows(IllegalArgumentException.class, () -> builder.setVector(new byte[0][], alignment));
         assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[0], 1, alignment));
     }
 

@@ -51,7 +51,9 @@
 //     from the vector's start, and then the items, so [Vector.Get] finds any
 //     item from two ends without reading the others. [Vector.GetTable]
 //     reads a headerless item in place if its offset type is its parent's,
-//     and within its own end otherwise.
+//     and within its own end otherwise. [TableBuilder.SetVectorAligned] pads
+//     each item to start at a multiple of an alignment from the table's
+//     start, so that its arrays are read in place wherever the table's are.
 //   - A vector of strings is laid out as a vector is, with its strings' UTF-8
 //     as its items, one after another without padding. [StringVector.Get]
 //     finds any string from two ends, and [StringVector.Strings] reads every

@@ -190,6 +190,9 @@ Field field_of(const nlohmann::json& field) {
     }
     if (type == "vector") {
         VectorField vector;
+        if (field.contains("alignment")) {
+            vector.alignment = alignment_of_bytes(field.at("alignment").get<std::uint64_t>());
+        }
         for (const auto& item : field.at("items")) {
             vector.items.push_back(nested_of(item));
         }

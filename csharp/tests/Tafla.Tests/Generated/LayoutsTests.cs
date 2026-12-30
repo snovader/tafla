@@ -92,14 +92,14 @@ public class LayoutsTests
         new GeneratedMessage<BatchFields>(
             "layouts.Batch",
             Gen.Select(UInt8s, ArraysOf(Pages, 5), UInt8s, (tag, pages, tail) => new BatchFields { Tag = tag, Pages = pages, Tail = tail }),
-            fields => new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages), Of(fields.Tail)),
+            fields => new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages, 8), Of(fields.Tail)),
             fields => fields.Serialize(),
             (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
                 var message = new Batch(bytes);
-                return new Table(Uint16Sized, Of(message.Tag), ReadPages(message.Pages), Of(message.Tail));
+                return new Table(Uint16Sized, Of(message.Tag), ReadPages(message.Pages, 8), Of(message.Tail));
             }
         ),
         new GeneratedMessage<SmallBatchFields>(
@@ -119,16 +119,17 @@ public class LayoutsTests
 
     private static Nested DescribePage(PageFields page) =>
         new(Source.Builder, new Table(Uint8, Of(page.Values.Span), page.Label is null ? new Absent() : Of(page.Label),
-            page.Children is { } children ? DescribePages(children) : new Absent()));
+            page.Children is { } children ? DescribePages(children, 8) : new Absent()));
 
-    private static VectorField DescribePages(ReadOnlyMemory<PageFields> pages) =>
-        new(new Seq<Nested>(pages.ToArray().Select(DescribePage)));
+    /// <summary>The pages as a vector: aligned to <paramref name="alignment"/>, or unpadded without one, as a small batch's are</summary>
+    private static VectorField DescribePages(ReadOnlyMemory<PageFields> pages, int? alignment = null) =>
+        new(new Seq<Nested>(pages.ToArray().Select(DescribePage)), alignment);
 
     private static Nested ReadPage(Page page) =>
         new(Source.Builder, new Table(Uint8, Of(page.Values), page.Label is null ? new Absent() : Of(page.Label),
-            page.HasChildren ? ReadPages(page.Children) : new Absent()));
+            page.HasChildren ? ReadPages(page.Children, 8) : new Absent()));
 
-    private static VectorField ReadPages(PageVector pages)
+    private static VectorField ReadPages(PageVector pages, int? alignment = null)
     {
         var items = new List<Nested>();
         foreach (var page in pages)
@@ -136,15 +137,18 @@ public class LayoutsTests
             items.Add(ReadPage(page));
         }
 
-        return new VectorField(items);
+        return new VectorField(items, alignment);
     }
 
     /// <summary>
-    /// A batch's pages have another offset type than the batch, so each is read within its end. A
-    /// small batch's have its own, and are read in place, on to the end of the batch.
+    /// A batch aligns its pages to 8 from its start, and a page its own pages from its own, so the
+    /// batch holds the bytes of the conformance suite's aligned pages. A batch's pages have another
+    /// offset type than the batch, so each is read within its end, which lies after the padding that
+    /// aligns the next page. A small batch's have its own, and are read in place, on to the end of
+    /// the batch.
     /// </summary>
     [Fact]
-    public void BoundsOnlyThePagesOfAnotherOffsetTypeThanTheirVector()
+    public void AlignsRecursivePagesAndBoundsOnlyItemsWithOtherOffsets()
     {
         PageFields[] children = [new PageFields { Values = new double[] { -2 }, Label = "bc", Children = Array.Empty<PageFields>() }];
         PageFields[] pages =
@@ -154,15 +158,18 @@ public class LayoutsTests
         ];
         var fields = new BatchFields { Tag = 7, Pages = pages, Tail = 9 };
         var bytes = fields.Serialize();
-        Assert.Equal(new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages), Of(fields.Tail)).Bytes(), bytes);
+        Assert.Equal(Suite.Instance.Valid.Single(valid => valid.Name == "aligned-pages").Bytes, bytes);
+        Assert.Equal(new Table(Uint16Sized, Of(fields.Tag), DescribePages(fields.Pages, 8), Of(fields.Tail)).Bytes(), bytes);
         Assert.Equal(-2, new Batch(bytes).Pages[1].Children[0].Values[0]);
 
-        // The header's length, three offsets and the tag come before the vector's count and its two ends
-        const int FirstEnd = 2 + 3 * 2 + 1 + 2;
-        Assert.Equal(6 + 19, bytes[FirstEnd]);
+        // The header's length, three offsets and the tag come before a byte of padding, which brings
+        // the first page to byte 16, and then the vector's count and its two ends. The first page's 19
+        // bytes are padded to 24, within its end
+        const int FirstEnd = 2 + 3 * 2 + 1 + 1 + 2;
+        Assert.Equal(6 + 24, bytes[FirstEnd]);
         bytes[FirstEnd] = 6 + 15;
         Assert.Throws<DecodeException>(() => new Batch(bytes).Pages[0].Values.Length);
-        Assert.Throws<DecodeException>(() => ReadPages(new Batch(bytes).Pages));
+        Assert.Throws<DecodeException>(() => ReadPages(new Batch(bytes).Pages, 8));
 
         var small = new SmallBatchFields { First = new PageFields { Values = default }, Pages = pages.AsMemory(0, 1) };
         var packed = small.Serialize();
@@ -180,7 +187,8 @@ public class LayoutsTests
     /// A page's three offsets, its values' count after the padding that aligns their elements to 8,
     /// and its label's count take 9 bytes, so a label of 246 bytes makes it 255 bytes, the most that
     /// its uint8 offsets address. Its batch is longer, within its own uint16 offsets, and a small
-    /// batch of the same page is too long for its uint8 offsets though the page isn't.
+    /// batch of the same page is too long for its uint8 offsets though the page isn't. The batch
+    /// aligns its pages, with a byte before the vector's count and one after the first page.
     /// </summary>
     [Fact]
     public void APageIsLimitedByItsOwnOffsetTypeAndNotItsParents()
@@ -189,7 +197,7 @@ public class LayoutsTests
         PageFields[] pages = [page, new PageFields { Values = default }];
         var fields = new BatchFields { Tag = 0, Pages = pages, Tail = 0 };
         var buffer = new ArrayBufferWriter<byte>();
-        Assert.Equal(15 + 255 + 8 + 1, fields.SerializeTo(buffer));
+        Assert.Equal(16 + 256 + 8 + 1, fields.SerializeTo(buffer));
         Assert.Equal(fields.Serialize(), buffer.WrittenSpan.ToArray());
         Assert.Equal(page.Label, new Batch(buffer.WrittenSpan).Pages[0].Label);
 
@@ -206,13 +214,50 @@ public class LayoutsTests
         Assert.Equal(256, error.Length);
         Assert.Equal(256, Assert.Throws<BuildException>(() => fields.SerializeInto(new byte[512])).Length);
         Assert.Equal(256, Assert.Throws<BuildException>(() => fields.SerializeTo(buffer)).Length);
-        Assert.Equal(15 + 255 + 8 + 1, buffer.WrittenCount);
+        Assert.Equal(16 + 256 + 8 + 1, buffer.WrittenCount);
+    }
+
+    /// <summary>
+    /// A page of 255 bytes, the most that its uint8 offsets address, isn't charged for the padding
+    /// that aligns the page after it: that byte lies within the page's end, in the batch, which pays
+    /// for it. The same page last in the batch, or alone, has no padding after it.
+    /// </summary>
+    [Fact]
+    public void TheParentPaysForPaddingAfterAPageAtItsLimit()
+    {
+        var page = new PageFields { Values = default, Label = new string('a', 246) };
+        var last = new PageFields { Values = default };
+
+        PageFields[] followed = [page, last];
+        var bytes = new BatchFields { Tag = 0, Pages = followed, Tail = 0 }.Serialize();
+        Assert.Equal(16 + 256 + 8 + 1, bytes.Length);
+        Assert.Equal(new Table(Uint16Sized, Of((byte)0), DescribePages(followed, 8), Of((byte)0)).Bytes(), bytes);
+
+        // The first page's end, after the count, counts from the count: two ends, the page and a byte
+        var reader = new TableReader(bytes, Uint16Sized.ToTableLayout());
+        var vector = reader.GetVector(reader.RootOffset(1));
+        Assert.Equal(256, vector.Get(0).Length);
+        Assert.Equal(0, vector.Get(0)[255]);
+        Assert.Equal(8, vector.Get(1).Length);
+        Assert.Equal(page.Label, new Batch(bytes).Pages[0].Label);
+
+        PageFields[] ending = [last, page];
+        Assert.Equal(16 + 8 + 255 + 1, new BatchFields { Tag = 0, Pages = ending, Tail = 0 }.Serialize().Length);
+
+        PageFields[] alone = [page];
+        var buffer = new ArrayBufferWriter<byte>();
+        Assert.Equal(16 + 255 + 1, new BatchFields { Tag = 0, Pages = alone, Tail = 0 }.SerializeTo(buffer));
+
+        // A page of 255 bytes within a page: the outer page is charged for the padding after it
+        PageFields[] nested = [new PageFields { Values = default, Children = followed }];
+        var error = Assert.Throws<BuildException>(() => new BatchFields { Tag = 0, Pages = nested, Tail = 0 }.Serialize());
+        Assert.Equal((BuildErrorKind.TooLong, OffsetType.UInt8), (error.Kind, error.OffsetType));
     }
 
     /// <summary>
     /// <c>SerializeTo()</c> asks its buffer writer for the most bytes that a batch can take, 3 for
-    /// each UTF-16 code unit of a label, while that's within each page's 255 bytes: a page of one
-    /// value and a label of 78 code units may take exactly 255. A page that may take more, such as
+    /// each UTF-16 code unit of a label and 7 of padding before each page, while that's within each
+    /// page's 255 bytes: a page of one value and a label of 78 code units may take exactly 255. A page that may take more, such as
     /// one of a label of 81 code units, at most 256 bytes, may still fit, which only counting its
     /// strings tells. Its batch is written by <c>Serialize()</c> and copied, so the buffer writer is
     /// asked for the batch's length alone, and one with just that much room holds it.
@@ -223,7 +268,7 @@ public class LayoutsTests
         double[] values = [1.5];
         var within = Batch(new PageFields { Values = values, Label = new string('a', 78) });
         var bytes = within.Serialize();
-        const int Room = 12 + 2 + 255;
+        const int Room = 12 + 2 + 7 + 255;
 
         var exact = new BoundedBufferWriter(Room);
         Assert.Equal(bytes.Length, within.SerializeTo(exact));
@@ -350,7 +395,7 @@ public class LayoutsTests
                     0 => Of(page.Values),
                     1 => page.Label is { } label ? Of(label) : new Absent(),
                     2 => page.HasChildren,
-                    _ => page.HasChildren ? ReadPages(page.Children) : new Absent(),
+                    _ => page.HasChildren ? ReadPages(page.Children, 8) : new Absent(),
                 });
             }
             catch (DecodeException error)

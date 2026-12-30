@@ -986,6 +986,255 @@ class NarrowPairFields(TypedDict):
 type NarrowPairFieldValues = tuple[float, float]
 
 
+class SeriesList:
+    """A table holding a vector of series, whose items follow one another
+    without padding, so that most of their arrays lie unaligned
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout.DEFAULT
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[SeriesListFields]) -> memoryview:
+        """Writes a ``SeriesList`` with every field"""
+        writer = TableWriter(1, cls._LAYOUT)
+        vector = writer.set_vector(0, len(fields["series"]))
+        for i, item in enumerate(fields["series"]):
+            Series.write(writer, item)
+            writer.set_item_end(vector, i)
+
+        return writer.bytes()
+
+    def series(self) -> SeriesVector:
+        return SeriesVector(self._reader, self._reader.root_offset(0))
+
+    def field_values(self) -> SeriesListFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (SeriesVector(reader, reader.root_offset(0)),)
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> SeriesListFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``SeriesList``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data)
+        return (SeriesVector(reader, reader.root_offset(0)),)
+
+
+class SeriesListFields(TypedDict):
+    """The fields of a ``SeriesList``, to write"""
+
+    series: Sequence[SeriesFields]
+
+
+type SeriesListFieldValues = tuple[SeriesVector]
+
+
+class AlignedSeriesList:
+    """The same series in a vector that pads each item to its alignment, 8, so
+    that every array lies aligned in an aligned message
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout.DEFAULT
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[AlignedSeriesListFields]) -> memoryview:
+        """Writes an ``AlignedSeriesList`` with every field"""
+        writer = TableWriter(1, cls._LAYOUT)
+        count = len(fields["series"])
+        vector = writer.set_vector_aligned(0, count, 8)
+        for i, item in enumerate(fields["series"]):
+            Series.write(writer, item)
+            writer.set_item_end_aligned(vector, i, count, 8)
+
+        return writer.bytes()
+
+    def series(self) -> SeriesVector:
+        return SeriesVector(self._reader, self._reader.root_offset(0))
+
+    def field_values(self) -> AlignedSeriesListFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (SeriesVector(reader, reader.root_offset(0)),)
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> AlignedSeriesListFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating an ``AlignedSeriesList``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data)
+        return (SeriesVector(reader, reader.root_offset(0)),)
+
+
+class AlignedSeriesListFields(TypedDict):
+    """The fields of an ``AlignedSeriesList``, to write"""
+
+    series: Sequence[SeriesFields]
+
+
+type AlignedSeriesListFieldValues = tuple[SeriesVector]
+
+
+class Series:
+    """An array of float64s and a uint8 after it, which makes the table's length
+    odd: 81 bytes with eight values
+    """
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 8
+    """The alignment that a parent pads a ``Series`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: SeriesFields) -> None:
+        """Writes a ``Series`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table(2)
+        writer.set_float64_array(0, fields["values"])
+        writer.set_uint8(1, fields["id"])
+        writer.end_table(parent)
+
+    def values(self) -> memoryview[float]:
+        return self._reader.get_float64_array(
+            self._reader.field_offset(self._position, 0)
+        )
+
+    def id(self) -> int:
+        return self._reader.get_uint8(self._reader.field_offset(self._position, 1))
+
+    def fields(self) -> SeriesFields:
+        """Reads every field at once, as ``write()`` takes them.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {
+            "values": reader.get_float64_array(reader.field_offset(self._position, 0)),
+            "id": reader.get_uint8(reader.field_offset(self._position, 1)),
+        }
+
+    def field_values(self) -> SeriesFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (
+            reader.get_float64_array(reader.field_offset(self._position, 0)),
+            reader.get_uint8(reader.field_offset(self._position, 1)),
+        )
+
+
+class SeriesFields(TypedDict):
+    """The fields of a ``Series``, to write"""
+
+    values: Buffer | Iterable[float]
+    id: int
+
+
+type SeriesFieldValues = tuple[memoryview[float], int]
+
+
+class SeriesVector:
+    """A vector of ``Series``s, which reads each item when it's asked for, so
+    an item whose bytes are corrupt raises ``DecodeError`` when it's read, rather
+    than when its parent's getter returns the vector
+    """
+
+    __slots__ = ("_length", "_position", "_reader")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Views the vector at ``position``, as its parent's getter finds it.
+
+        Raises ``DecodeError`` if the vector's count or the ends of its items lie
+        outside the bytes.
+        """
+        self._reader = reader
+        self._position = position
+        self._length = reader.get_vector_length(position)
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: int) -> Series:
+        """Reads item ``index``, without reading the others, counting from the end if
+        it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and
+        ``DecodeError`` if the item lies outside the bytes.
+        """
+        if index < 0:
+            index += self._length
+        offset = self._reader.get_vector_item_offset(
+            self._position, self._length, index
+        )
+        return Series(self._reader, offset)
+
+    def __iter__(self) -> Iterator[Series]:
+        """Reads the items one after another, after reading every item's end.
+
+        Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
+        """
+        reader = self._reader
+        for offset in reader.get_vector_offsets(self._position):
+            yield Series(reader, offset)
+
+    def item_field_values(self, index: int) -> SeriesFieldValues:
+        """Reads the values of item ``index``, as ``Series.field_values()`` reads
+        them, without reading the others, counting from the end if it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and ``DecodeError``
+        for bytes that the item's getters can't read.
+        """
+        return self[index].field_values()
+
+    def field_values(self) -> list[SeriesFieldValues]:
+        """Reads every item's values at once, as ``Series.field_values()`` reads
+        each, in one call when the items' offsets are those that their writer
+        writes, and otherwise item by item
+        """
+        return [item.field_values() for item in self]
+
+    def iter_field_values(self) -> Iterator[SeriesFieldValues]:
+        """Reads every item's values one after another, as ``Series.field_values()`` reads each"""
+        return (item.field_values() for item in self)
+
+
 class Triples:
     """A table holding the items as an array of structs"""
 

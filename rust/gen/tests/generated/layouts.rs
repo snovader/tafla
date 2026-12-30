@@ -14,7 +14,7 @@ use generated::{
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::Index;
-use tafla::{BuildError, DecodeError, OffsetType, TableLayout, TableReader};
+use tafla::{Alignment, BuildError, DecodeError, OffsetType, TableLayout, TableReader};
 
 use crate::messages::{Message, Versions};
 use crate::tables::{
@@ -241,7 +241,13 @@ fn page() -> impl Strategy<Value = OwnedPage> {
 }
 
 fn describe_page(page: &OwnedPage) -> Vec<Value> {
-    let children = |children: &Vec<OwnedPage>| pages(children.iter().map(describe_page).collect());
+    // A page's children are aligned, as the pages of a batch are
+    let children = |children: &Vec<OwnedPage>| {
+        pages(
+            children.iter().map(describe_page).collect(),
+            Alignment::Eight,
+        )
+    };
 
     vec![
         Value::f64_array(page.values.iter().copied()),
@@ -250,9 +256,13 @@ fn describe_page(page: &OwnedPage) -> Vec<Value> {
     ]
 }
 
-fn pages(items: Vec<Vec<Value>>) -> Value {
+/// A vector of pages, which each start at a multiple of `alignment`: 8
+/// where the schema declares the vector aligned, for the pages' float64
+/// arrays, and 1 where it doesn't
+fn pages(items: Vec<Vec<Value>>, alignment: Alignment) -> Value {
     Value::Vector {
         layout: UINT8,
+        alignment,
         items,
     }
 }
@@ -262,18 +272,23 @@ fn read_page(page: &Page<'_>, order: ViewOrder) -> Fields {
         page.values().map(|values| Value::f64_array(to_vec(values))),
         page.label()
             .map(|label| Value::optional(label, Value::string)),
-        page.children()
-            .and_then(|children| optional(children, |view| read_pages(view, order))),
+        page.children().and_then(|children| {
+            optional(children, |view| read_pages(view, order, Alignment::Eight))
+        }),
     ]
 }
 
-fn read_pages(view: PageVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
+fn read_pages(
+    view: PageVector<'_>,
+    order: ViewOrder,
+    alignment: Alignment,
+) -> Result<Value, DecodeError> {
     let mut items = Vec::with_capacity(view.len());
     for page in view_items!(view, order) {
         let fields = read_page(&page?, order);
         items.push(fields.into_iter().collect::<Result<_, _>>()?);
     }
-    Ok(pages(items))
+    Ok(pages(items, alignment))
 }
 
 pub const BATCH: Message<(u8, Vec<OwnedPage>, u8)> = Message {
@@ -301,7 +316,7 @@ pub const BATCH: Message<(u8, Vec<OwnedPage>, u8)> = Message {
     describe: |(tag, items, tail)| {
         vec![
             Value::U8(*tag),
-            pages(items.iter().map(describe_page).collect()),
+            pages(items.iter().map(describe_page).collect(), Alignment::Eight),
             Value::U8(*tail),
         ]
     },
@@ -309,7 +324,9 @@ pub const BATCH: Message<(u8, Vec<OwnedPage>, u8)> = Message {
         let batch = Batch::new(bytes);
         Ok(vec![
             batch.tag().map(Value::U8),
-            batch.pages().and_then(|view| read_pages(view, order)),
+            batch
+                .pages()
+                .and_then(|view| read_pages(view, order, Alignment::Eight)),
             batch.tail().map(Value::U8),
         ])
     },
@@ -342,7 +359,7 @@ pub const SMALL_BATCH: Message<(OwnedPage, Vec<OwnedPage>)> = Message {
                 layout: UINT8,
                 fields: describe_page(first),
             },
-            pages(items.iter().map(describe_page).collect()),
+            pages(items.iter().map(describe_page).collect(), Alignment::One),
         ]
     },
     read: |bytes, order| {
@@ -357,10 +374,57 @@ pub const SMALL_BATCH: Message<(OwnedPage, Vec<OwnedPage>)> = Message {
                     fields,
                 })
             }),
-            batch.pages().and_then(|view| read_pages(view, order)),
+            batch
+                .pages()
+                .and_then(|view| read_pages(view, order, Alignment::One)),
         ])
     },
 };
+
+/// The bytes that the generated code writes for an aligned vector, apart
+/// from `TableBuilder`, which the other tests compare them with
+#[test]
+fn aligned_pages_have_the_suites_bytes_and_end_at_their_uint16_ends()
+-> Result<(), Box<dyn std::error::Error>> {
+    let children = [PageFields {
+        values: &[-2.0],
+        label: Some("bc"),
+        children: Some(&[]),
+    }];
+    let rows = [
+        PageFields {
+            values: &[1.5],
+            label: Some("a"),
+            children: Some(&[]),
+        },
+        PageFields {
+            values: &[],
+            label: Some(""),
+            children: Some(&children),
+        },
+    ];
+    let bytes = BatchFields {
+        tag: 7,
+        pages: &rows,
+        tail: 9,
+    }
+    .serialize()?;
+    assert_eq!(
+        bytes,
+        include_bytes!("../../../../conformance/valid/aligned-pages.bin")
+    );
+    let pages = Batch::new(&bytes).pages()?;
+    assert!(pages.get(0).unwrap()?.children()?.unwrap().is_empty());
+    let second = pages.get(1).unwrap()?;
+    let inner = second.children()?.unwrap().get(0).unwrap()?;
+    assert_eq!(inner.label()?, Some("bc"));
+
+    let cut = include_bytes!("../../../../conformance/invalid/aligned-page-cut-short.bin");
+    let pages = Batch::new(cut).pages()?;
+    assert!(pages.get(0).unwrap()?.values().is_err());
+    assert!(pages.iter().next().unwrap()?.values().is_err());
+    Ok(())
+}
 
 #[test]
 fn a_page_of_another_width_ends_at_its_uint16_end() -> Result<(), Box<dyn std::error::Error>> {
@@ -467,7 +531,9 @@ fn built_labelled_batch(
     let mut rows = vec![describe_page(&page(filler)); count - 1];
     rows.push(describe_page(&page(last)));
 
-    build(BATCH.header, &[Value::U8(7), pages(rows), Value::U8(9)])
+    let fields = [Value::U8(7), pages(rows, Alignment::Eight), Value::U8(9)];
+
+    build(BATCH.header, &fields)
 }
 
 const EMPTY_FIELDS: PageFields<'static> = PageFields {
@@ -523,6 +589,72 @@ fn a_page_is_written_up_to_255_bytes_and_rejected_past_them()
     Ok(())
 }
 
+/// The padding after a page counts towards the batch's length and the
+/// page's end, not the page's own length: a page of 255 bytes, the most
+/// that its `uint8` offsets address, is written before another, a byte of
+/// padding after it, and one of 256 is rejected for its own offset type
+#[test]
+fn the_padding_after_a_full_page_counts_only_towards_its_parent()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Three offsets, the array's count and its padding to 8, and the
+    // label's length
+    let overhead = 3 + 5 + 1;
+    let write = |length| {
+        let text = "a".repeat(length);
+        let rows = [
+            PageFields {
+                label: Some(&text),
+                ..EMPTY_FIELDS
+            },
+            EMPTY_FIELDS,
+        ];
+
+        BatchFields {
+            tag: 7,
+            pages: &rows,
+            tail: 9,
+        }
+        .serialize()
+    };
+    let built = |length| {
+        let full = OwnedPage {
+            label: Some("a".repeat(length)),
+            ..EMPTY_PAGE
+        };
+        let rows = vec![describe_page(&full), describe_page(&EMPTY_PAGE)];
+        let fields = [Value::U8(7), pages(rows, Alignment::Eight), Value::U8(9)];
+
+        build(BATCH.header, &fields)
+    };
+
+    // The count and the two 16-bit ends bring the first page to 16. Then a
+    // page of 255 bytes and one of padding, a page of 8 bytes and the tail.
+    let bytes = write(255 - overhead)?;
+    assert_eq!(bytes.len(), 16 + 256 + 8 + 1);
+    assert_eq!(bytes, built(255 - overhead)?);
+    assert_eq!(page_range(&bytes, 0), (16, 16 + 256));
+    assert_eq!(page_range(&bytes, 1), (16 + 256, 16 + 256 + 8));
+    let label = Batch::new(&bytes).pages()?.get(0).unwrap()?.label()?;
+    assert_eq!(label.map(str::len), Some(255 - overhead));
+
+    let error = BuildError::TooLong {
+        index: 2,
+        length: 256,
+        offset_type: OffsetType::Uint8,
+    };
+    assert_eq!(write(256 - overhead), Err(error));
+    assert!(matches!(
+        built(256 - overhead),
+        Err(BuildError::TooLong {
+            length: 256,
+            offset_type: OffsetType::Uint8,
+            ..
+        })
+    ));
+
+    Ok(())
+}
+
 /// The pages within a page count towards its 255 bytes, though each fits
 /// its own
 #[test]
@@ -531,8 +663,10 @@ fn a_page_is_limited_with_the_pages_within_it() -> Result<(), Box<dyn std::error
         label: Some("b".repeat(length)),
         ..EMPTY_PAGE
     };
-    // The parent's offsets and array, the vector's count and two ends, and
-    // the two children, of 9 bytes and their labels
+    // The parent's offsets and array, the vector's count and two ends
+    // after the padding that brings the first child to 16, and the two
+    // children, of 9 bytes and their labels, the second after the padding
+    // that brings it from 125 to 128
     let write = |length| {
         let page = OwnedPage {
             children: Some(vec![child(100), child(length)]),
@@ -547,7 +681,7 @@ fn a_page_is_limited_with_the_pages_within_it() -> Result<(), Box<dyn std::error
 
         serialized
     };
-    let longest = 255 - (8 + 3 + 9 + 100 + 9);
+    let longest = 255 - (16 + 9 + 100 + 3 + 9);
 
     let bytes = write(longest)?;
     let page = Batch::new(&bytes).pages()?.get(0).unwrap()?;
@@ -579,8 +713,9 @@ fn a_page_is_limited_with_the_pages_within_it() -> Result<(), Box<dyn std::error
 fn a_batch_of_pages_is_written_up_to_65535_bytes_and_rejected_past_them()
 -> Result<(), Box<dyn std::error::Error>> {
     let empty = EMPTY_FIELDS;
-    // Each page but the last is 209 bytes, and takes an end of two
-    let (pages, filler) = (311, 200);
+    // Each page but the last is 209 bytes and the 7 of padding that align
+    // the next, and takes an end of two
+    let (pages, filler) = (301, 200);
     let shortest = labelled_batch(pages, filler, 0, &empty)?.len();
     let last = 65_535 - shortest;
     assert!(last <= 200, "{shortest} bytes");
@@ -680,11 +815,13 @@ fn a_page_too_long_is_reported_before_the_batch_that_an_earlier_page_makes_too_l
         serialized
     };
 
-    // The page's offsets and array, its vector's count and two ends, and
-    // the two pages within it, of 9 bytes and their labels
+    // The page's offsets and array, its vector's count and two ends after
+    // the padding that brings the first page within it to 16, and the two
+    // pages, of 9 bytes and their labels, with a byte of padding between
+    // them
     let page_error = BuildError::TooLong {
         index: 2,
-        length: 8 + 3 + 2 * (9 + 150),
+        length: 16 + (9 + 150) + 1 + (9 + 150),
         offset_type: OffsetType::Uint8,
     };
     assert_eq!(write(vec![page(1), too_long]), Err(page_error));

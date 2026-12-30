@@ -68,11 +68,55 @@ pub fn check(schema: &Declarations) -> Result<Schema, Vec<Diagnostic>> {
         measure_structs(&mut definitions, declarations, &order, &mut errors);
     }
 
-    if errors.is_empty() {
-        Ok(Schema::new(definitions, enums))
-    } else {
+    if !errors.is_empty() {
         errors.sort_by_key(|error| error.span.start);
+        return Err(errors);
+    }
+
+    // A table's alignment is the schema's to find, once it can be built
+    let schema = Schema::new(definitions, enums);
+    check_aligned_vectors(&schema, declarations, &mut errors);
+    if errors.is_empty() {
+        Ok(schema)
+    } else {
         Err(errors)
+    }
+}
+
+/// Rejects `aligned` when the item's alignment is one byte. Adding an
+/// array with a larger alignment later would otherwise change the vector's
+/// bytes without a change to the field that asks for padding.
+fn check_aligned_vectors(
+    schema: &Schema,
+    declarations: &[Declaration],
+    errors: &mut Vec<Diagnostic>,
+) {
+    for (definition, declaration) in schema.definitions.iter().zip(declarations) {
+        for (field, declared) in definition.fields.iter().zip(&declaration.fields) {
+            let FieldType::Vector(item) = field.field_type else {
+                continue;
+            };
+            if !field.aligned || schema.table_alignment(item) > 1 {
+                continue;
+            }
+
+            let span = declared
+                .attributes
+                .iter()
+                .find(|attribute| attribute.name.text == "aligned")
+                .map_or(declared.name.span, |attribute| attribute.name.span);
+            let name = &schema.definition(item).name;
+            errors.push(
+                Diagnostic::new(
+                    format!("`aligned` has no effect on a vector of `{name}`"),
+                    span,
+                )
+                .with_help(format!(
+                    "no array in `{name}`, its nested tables or its aligned vectors \
+                     needs more than one-byte alignment"
+                )),
+            );
+        }
     }
 }
 
@@ -384,13 +428,15 @@ fn check_declaration(
                 ));
             }
 
+            let (since, aligned) = presence.attributes(field, field_type, errors);
             fields.push(Field {
                 name: field.name.text.clone(),
                 docs: field.docs.clone(),
                 field_type,
                 enumeration,
                 optional: field.optional.is_some(),
-                since: presence.since(field, errors),
+                since,
+                aligned,
                 default: check_default(field, field_type, errors),
             });
         }
@@ -972,6 +1018,16 @@ fn check_since(
     }
 }
 
+/// The name of a field's `since`, even when its value is invalid. The
+/// presence checks are independent of any other field attributes.
+fn since_span(field: &FieldDeclaration) -> Option<Span> {
+    field
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name.text == "since")
+        .map(|attribute| attribute.name.span)
+}
+
 /// The rules of a declaration's optional fields and of the fields that its
 /// versions or revisions added, which are checked field by field, in order
 struct Presence<'a> {
@@ -1006,18 +1062,18 @@ impl<'a> Presence<'a> {
             return;
         }
 
-        if let Some(attribute) = fields.first().and_then(|field| field.attributes.first()) {
+        if let Some(span) = fields.first().and_then(since_span) {
             errors.push(
                 Diagnostic::new(
                     "the first field can't be added `since` a later version",
-                    attribute.name.span,
+                    span,
                 )
                 .with_help("every version or revision of a table holds its first field"),
             );
         }
 
         let versioned = matches!(self.kind, Kind::Message(layout) if layout.version.is_some());
-        let adds_fields = fields.iter().any(|field| !field.attributes.is_empty());
+        let adds_fields = fields.iter().any(|field| since_span(field).is_some());
         if let Some(span) = fields.first().and_then(|field| field.optional)
             && adds_fields
             && !versioned
@@ -1036,13 +1092,15 @@ impl<'a> Presence<'a> {
         }
     }
 
-    /// The version or revision that added a field, from its `since`
-    /// attribute, which is the field's only one. A message with a version
-    /// adds fields after the first version that it reads, up to its own,
-    /// and any other table from its second revision, and each appends them,
-    /// so that no field comes after one that a later version added.
-    fn since(&mut self, field: &FieldDeclaration, errors: &mut Vec<Diagnostic>) -> Option<u32> {
+    /// Checks the field's attributes and the order in which fields were added.
+    fn attributes(
+        &mut self,
+        field: &FieldDeclaration,
+        field_type: FieldType,
+        errors: &mut Vec<Diagnostic>,
+    ) -> (Option<u32>, bool) {
         let mut since = None;
+        let mut aligned = false;
 
         for attribute in &field.attributes {
             let name = attribute.name.text.as_str();
@@ -1051,6 +1109,16 @@ impl<'a> Presence<'a> {
                     "a struct's fields have no attributes",
                     attribute.name.span,
                 )),
+                ("aligned", _) if !matches!(field_type, FieldType::Vector(_)) => errors.push(
+                    Diagnostic::new("only a vector of tables can be `aligned`", attribute.name.span)
+                ),
+                ("aligned", Some(value)) => errors.push(
+                    Diagnostic::new("`aligned` takes no value", value.span())
+                ),
+                ("aligned", None) if aligned => errors.push(
+                    Diagnostic::new("`aligned` is given twice", attribute.name.span)
+                ),
+                ("aligned", None) => aligned = true,
                 ("since", Some(AttributeValue::Integer(_, span))) if since.is_some() => {
                     errors.push(Diagnostic::new("`since` is given twice", *span));
                 }
@@ -1067,11 +1135,22 @@ impl<'a> Presence<'a> {
                 ),
                 (other, _) => errors.push(
                     Diagnostic::new(format!("unknown attribute `{other}`"), attribute.name.span)
-                        .with_help("a field's only attribute is `since`, such as `since: 2`"),
+                        .with_help("expected `since`, such as `since: 2`, or `aligned` on a vector of tables"),
                 ),
             }
         }
 
+        (self.since(field, since, errors), aligned)
+    }
+
+    /// A versioned message adds fields after the first version that it
+    /// reads, and other tables from their second revision. Each appends them.
+    fn since(
+        &mut self,
+        field: &FieldDeclaration,
+        since: Option<(u64, Span)>,
+        errors: &mut Vec<Diagnostic>,
+    ) -> Option<u32> {
         let Some((value, span)) = since else {
             if let Some(latest) = self.latest {
                 errors.push(
@@ -1178,7 +1257,7 @@ fn check_default(
     errors: &mut Vec<Diagnostic>,
 ) -> Option<ScalarValue> {
     // Syntactically, so that an error in `since` doesn't add one here
-    let may_be_missing = field.optional.is_some() || !field.attributes.is_empty();
+    let may_be_missing = field.optional.is_some() || since_span(field).is_some();
 
     let FieldType::Scalar(scalar) = field_type else {
         if let Some(literal) = &field.default {

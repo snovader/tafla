@@ -643,7 +643,7 @@ public readonly record struct Uint32OffsetsSizedFields
     }
 }
 
-/// <summary>Pages with offsets of their own type, between a tag and a tail</summary>
+/// <summary>Pages with independently sized offsets, aligned even after a short tag</summary>
 public readonly ref struct Batch
 {
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, OffsetType = global::Tafla.OffsetType.UInt16 };
@@ -683,6 +683,7 @@ public readonly record struct BatchFields
         sizer.AddVector(Pages.Length);
         foreach (ref readonly var item in Pages.Span)
         {
+            sizer.AddTable(alignment: 8);
             item.AddTo(ref sizer);
         }
         sizer.AddUInt8();
@@ -690,11 +691,11 @@ public readonly record struct BatchFields
         var writer = sizer.CreateWriter();
         writer.SetUInt8(0, Tag);
         var items1 = Pages.Span;
-        var vector1 = writer.SetVector(1, items1.Length);
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 8);
         for (var item = 0; item < items1.Length; item++)
         {
             items1[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector1, item);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 8);
         }
         writer.SetUInt8(2, Tail);
 
@@ -717,6 +718,7 @@ public readonly record struct BatchFields
         sizer.AddVector(Pages.Length);
         foreach (ref readonly var item in Pages.Span)
         {
+            sizer.AddTable(alignment: 8);
             item.AddTo(ref sizer);
         }
         sizer.AddUInt8();
@@ -724,11 +726,11 @@ public readonly record struct BatchFields
         var writer = sizer.CreateWriter(bytes);
         writer.SetUInt8(0, Tag);
         var items1 = Pages.Span;
-        var vector1 = writer.SetVector(1, items1.Length);
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 8);
         for (var item = 0; item < items1.Length; item++)
         {
             items1[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector1, item);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 8);
         }
         writer.SetUInt8(2, Tail);
 
@@ -756,7 +758,7 @@ public readonly record struct BatchFields
     /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
-        var room = 12L + 2L * Pages.Length;
+        var room = 12L + 9L * Pages.Length;
         foreach (ref readonly var item in Pages.Span)
         {
             room += item.MaxByteLength();
@@ -772,11 +774,11 @@ public readonly record struct BatchFields
         var writer = table.CreateWriter(3, Batch.TableLayout);
         writer.SetUInt8(0, Tag);
         var items1 = Pages.Span;
-        var vector1 = writer.SetVector(1, items1.Length);
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 8);
         for (var item = 0; item < items1.Length; item++)
         {
             items1[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector1, item);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 8);
         }
         writer.SetUInt8(2, Tail);
 
@@ -1015,6 +1017,7 @@ public readonly record struct PageFields
             sizer.AddVector(Children.GetValueOrDefault().Length);
             foreach (ref readonly var item in Children.GetValueOrDefault().Span)
             {
+                sizer.AddTable(alignment: 8);
                 item.AddTo(ref sizer);
             }
         }
@@ -1041,11 +1044,11 @@ public readonly record struct PageFields
         else
         {
             var items2 = Children.GetValueOrDefault().Span;
-            var vector2 = writer.SetVector(2, items2.Length);
+            var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
             for (var item = 0; item < items2.Length; item++)
             {
                 items2[item].WriteTo(ref writer);
-                writer.SetItemEnd(vector2, item);
+                writer.SetItemEndAligned(vector2, item, items2.Length, 8);
             }
         }
         writer.EndTable(parent);
@@ -1058,7 +1061,7 @@ public readonly record struct PageFields
             12L
             + 8L * Values.Length
             + (Label is null ? 0 : global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt8))
-            + (Children is null ? 0 : Children.GetValueOrDefault().Length);
+            + (Children is null ? 0 : 8L * Children.GetValueOrDefault().Length);
         if (Children is not null)
         {
             foreach (ref readonly var item in Children.GetValueOrDefault().Span)

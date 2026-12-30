@@ -151,7 +151,7 @@ func describeRecord(fields presence.RecordFields) tables.Table {
 		vector := tables.Vector{}
 		for _, entry := range entries {
 			note := describeOptional(entry.Note, describeString)
-			vector = append(vector, nested(tables.Uint16(entry.Key), note, tables.Float32(entry.Weight)))
+			vector.Items = append(vector.Items, nested(tables.Uint16(entry.Key), note, tables.Float32(entry.Weight)))
 		}
 		return vector
 	}
@@ -178,7 +178,7 @@ func describeFromFirstVersion(fields presence.RecordV1Fields) []tables.Field {
 	describeEntries := func(entries []presence.EntryV1Fields) tables.Field {
 		vector := tables.Vector{}
 		for _, entry := range entries {
-			vector = append(vector, nested(tables.Uint16(entry.Key), describeOptional(entry.Note, describeString), absent))
+			vector.Items = append(vector.Items, nested(tables.Uint16(entry.Key), describeOptional(entry.Note, describeString), absent))
 		}
 		return vector
 	}
@@ -292,7 +292,7 @@ func readEntries(entries presence.EntryVector) (tables.Field, error) {
 		if err != nil {
 			return nil, err
 		}
-		byIndex = append(byIndex, read)
+		byIndex.Items = append(byIndex.Items, read)
 	}
 
 	iterated := tables.Vector{}
@@ -304,7 +304,7 @@ func readEntries(entries presence.EntryVector) (tables.Field, error) {
 		if err != nil {
 			return nil, err
 		}
-		iterated = append(iterated, read)
+		iterated.Items = append(iterated.Items, read)
 	}
 
 	if !tables.EqualFields(byIndex, iterated) {

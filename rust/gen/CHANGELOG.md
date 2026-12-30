@@ -37,6 +37,24 @@ first commits, for code built from its source before the release.
   every offset type. Generated C++ keeps `TableVector<T>` for items that
   always have the vector's offset type, so regenerating an existing
   schema still works with the earlier runtime.
+- A vector field of tables takes `(aligned)`, as `pages: [Page] (aligned)`.
+  Its items are then padded so that each starts at a multiple of the item
+  table's alignment from the start of the table that holds the vector, as
+  `SPEC.md` describes under "Alignment of nested tables", so that their
+  arrays can be read in place when the message is aligned. The item's
+  alignment is the largest element size of its arrays, of the tables nested
+  in it and of its own aligned vectors, counting fields that may be absent.
+  Every target writes such a vector with its runtime's aligned calls, as
+  `API.md` lists under "Writing for generated code", and sizes it with the
+  sizer's `addVector()` and an `addTable(alignment)` before each item, or
+  `add_item_padding(alignment)` in C++. They need the matching runtime
+  changes in this release. A vector without `aligned` keeps its bytes, and
+  the code for a schema without it is unchanged.
+- The checker rejects `aligned` on a field that isn't a vector of tables,
+  with a value, or given twice, and on a vector whose item table has an
+  alignment of 1. This includes items whose arrays need only one-byte
+  alignment. Adding an array with a larger alignment later would otherwise
+  change the vector's bytes without a change to the field that asks for it.
 - TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
   scalars. The view reads the count once and individual elements without
   copying an unaligned array. A missing field has no view. These getters
@@ -363,8 +381,9 @@ first commits, for code built from its source before the release.
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
 - TypeScript and JavaScript import the runtime's functions for changes of
-  offset type only where needed, from `tafla/generated`, or with
-  `--runtime`, from that one module. The generated code
+  offset type and for aligned vectors only where needed, from
+  `tafla/generated`, or with `--runtime`, from that one module. The
+  generated code
   saves the parent's start and offset size without an object per child.
   A vector of fixed tables with explicit bounds reads its fields in one pass.
   Each table reads its offsets with the getter for its declared type.

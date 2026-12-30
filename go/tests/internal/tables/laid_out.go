@@ -81,12 +81,17 @@ func addLaidOut(sizer *tafla.TableSizer, field Field, offsetType tafla.OffsetTyp
 		sizer.AddTable(FieldAlignment(value))
 		value.Nested.Table.addNestedLaidOut(sizer, offsetType)
 	case Vector:
-		sizer.AddVector(len(value))
-		if length, ok := sameFixedLength(value); ok {
-			sizer.AddTableBytes(len(value), length)
+		// Only the items of a vector that isn't aligned follow each other
+		// without padding, as AddTableBytes adds them
+		sizer.AddVector(len(value.Items))
+		if length, ok := sameFixedLength(value.Items); ok && value.ItemAlignment() == tafla.Align1 {
+			sizer.AddTableBytes(len(value.Items), length)
 			return
 		}
-		for _, item := range value {
+		for _, item := range value.Items {
+			if value.Alignment != 0 {
+				sizer.AddTable(value.Alignment)
+			}
 			item.Table.addNestedLaidOut(sizer, offsetType)
 		}
 	default:
@@ -119,8 +124,18 @@ func writeLaidOut(writer *tafla.TableWriter, index int, field Field, offsetType 
 		writer.SetTable(index, FieldAlignment(value))
 		value.Nested.Table.writeNestedLaidOut(writer, offsetType)
 	case Vector:
-		vector := writer.SetVector(index, len(value))
-		for item, nested := range value {
+		count := len(value.Items)
+		if value.Alignment != 0 {
+			vector := writer.SetVectorAligned(index, count, value.Alignment)
+			for item, nested := range value.Items {
+				nested.Table.writeNestedLaidOut(writer, offsetType)
+				writer.SetItemEndAligned(vector, item, count, value.Alignment)
+			}
+			return
+		}
+
+		vector := writer.SetVector(index, count)
+		for item, nested := range value.Items {
 			nested.Table.writeNestedLaidOut(writer, offsetType)
 			writer.SetItemEnd(vector, item)
 		}

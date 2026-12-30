@@ -80,7 +80,7 @@ error: unknown attribute `added`
   --> optional_and_since.tafla:33:19
    |
 33 |     fifth: uint8 (added: 3);
-   |                   ^^^^^ a field's only attribute is `since`, such as `since: 2`
+   |                   ^^^^^ expected `since`, such as `since: 2`, or `aligned` on a vector of tables
 
 error: `since` is given twice
   --> optional_and_since.tafla:34:36

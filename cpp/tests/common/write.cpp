@@ -70,6 +70,7 @@ Field field_in_place(const Field& field) {
 
     if (const auto* vector = std::get_if<VectorField>(&field.value)) {
         VectorField items;
+        items.alignment = vector->alignment;
         for (const auto& item : vector->items) {
             items.items.push_back(in_place(item));
         }
@@ -214,6 +215,9 @@ void add_field(const Field& field, TableSizer& sizer, OffsetType offset_type) {
                 static_assert(std::is_same_v<T, VectorField>);
                 sizer.add_vector(value.items.size());
                 for (const auto& item : value.items) {
+                    if (value.alignment) {
+                        sizer.add_item_padding(*value.alignment);
+                    }
                     add_nested(item.table, sizer, offset_type);
                 }
             }
@@ -290,6 +294,15 @@ void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::siz
                 write_nested(value.nested.table, writer, offset_type);
             } else {
                 static_assert(std::is_same_v<T, VectorField>);
+                if (value.alignment) {
+                    const auto vector = writer.set_vector(index, value.items.size(), *value.alignment);
+                    for (std::size_t item = 0; item < value.items.size(); ++item) {
+                        write_nested(value.items[item].table, writer, offset_type);
+                        writer.set_item_end(vector, item, *value.alignment);
+                    }
+                    return;
+                }
+
                 const auto vector = writer.set_vector(index, value.items.size());
                 for (std::size_t item = 0; item < value.items.size(); ++item) {
                     write_nested(value.items[item].table, writer, offset_type);

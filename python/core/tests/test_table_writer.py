@@ -678,6 +678,9 @@ class TestAlignments(unittest.TestCase):
                     writer.set_table(0, cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 with self.assertRaises(ValueError) as raised:
+                    writer.set_vector_aligned(0, 0, cast(Any, alignment))
+                self.assertEqual(str(raised.exception), message)
+                with self.assertRaises(ValueError) as raised:
                     writer.set_struct_array(0, b"\x01", 1, cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 self.assertEqual(second_uint8(writer), second_uint8(TableWriter(2)))
@@ -685,6 +688,9 @@ class TestAlignments(unittest.TestCase):
                 builder = TableBuilder(1)
                 with self.assertRaises(ValueError) as raised:
                     builder.set_table(b"", cast(Any, alignment))
+                self.assertEqual(str(raised.exception), message)
+                with self.assertRaises(ValueError) as raised:
+                    builder.set_vector([], alignment=cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 with self.assertRaises(ValueError) as raised:
                     builder.set_struct_array(b"\x01", 1, cast(Any, alignment))

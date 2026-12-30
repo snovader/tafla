@@ -66,8 +66,10 @@ class TableWriter:
     follows its parent's ``set_table()``, between ``start_table()`` and
     ``end_table()``; the items of a vector follow its ``set_vector()`` the same
     way, each followed by ``set_item_end()``, which writes where it ends. A
-    nested table or item of another offset type than its parent's lies
-    between ``start_table_with_offset_type()`` and
+    vector whose items are aligned starts with ``set_vector_aligned()``
+    instead, and each item is followed by ``set_item_end_aligned()``, which
+    pad the items. A nested table or item of another offset type than its
+    parent's lies between ``start_table_with_offset_type()`` and
     ``end_table_with_offset_type()`` instead. Each field's offset is written
     as the writer reaches the field. ``TableBuilder`` writes through a writer
     too, once it has recorded its fields and counted their length, so the two
@@ -97,7 +99,10 @@ class TableWriter:
     vector, writes an offset or end over another slot or field, so the table's
     bytes are undefined, though never outside them: a slot past them raises
     ``ValueError``. Without a sizer, the writer can't tell a field that wasn't
-    set: ``bytes()`` returns a table without it, whose offset is 0.
+    set: ``bytes()`` returns a table without it, whose offset is 0. Nor can
+    it tell an item or a count given to ``set_item_end_aligned()`` that isn't
+    the item's or the vector's, which pads where the vector isn't padded, or
+    doesn't where it is, so the table's length is another.
     Hand-written tables use ``TableBuilder``, which checks every field.
 
     The bytes grow as fields are appended, and ``bytes()`` returns a view of
@@ -892,6 +897,53 @@ class TableWriter:
         self.__data += bytes(ends)
 
         return vector
+
+    def set_vector_aligned(self, index: int, count: int, alignment: ElementSize) -> int:
+        """Writes the offset and count of a vector of ``count`` tables as
+        ``set_vector()`` does, for a vector whose items each start at a
+        multiple of ``alignment`` from the start of the table that holds it,
+        so that the arrays of every item can be read in place. Each item is
+        then followed by ``set_item_end_aligned()`` rather than
+        ``set_item_end()``. Returns the vector's position, which that call
+        takes.
+
+        It pads before the count, so that the first item, which follows the
+        count and the ``count`` ends, is aligned, and writes no padding for
+        an empty vector. The writer has no sizer to count the padding with,
+        as the other runtimes' ``add_vector()`` and ``add_table()`` do: it
+        appends the zeros, here and in ``set_item_end_aligned()``, and
+        checks the offsets, ends and lengths that follow them as it checks
+        any other, so padding that makes the table too long for its offset
+        type raises ``BuildError`` from the call whose value doesn't fit.
+
+        Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8. An
+        alignment of 1 writes what ``set_vector()`` does.
+        """
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if count:
+            self.__pad(len(self.__data) + (count + 1) * self.__size, alignment)
+
+        return self.set_vector(index, count)
+
+    def set_item_end_aligned(
+        self, vector: int, item: int, count: int, alignment: ElementSize
+    ) -> None:
+        """Writes the end of item ``item`` of a vector of ``count`` items that
+        ``set_vector_aligned()`` started, which was just written, after the
+        zeros that pad the next item to ``alignment``, so that the end is
+        where the next item starts. The last item is followed by no padding.
+
+        Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
+        """
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if item + 1 < count:
+            self.__pad(len(self.__data), alignment)
+
+        self.set_item_end(vector, item)
 
     def set_item_end(self, vector: int, item: int) -> None:
         """Writes the end of item ``item`` of the vector, which was just

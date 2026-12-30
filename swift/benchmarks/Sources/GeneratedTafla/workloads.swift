@@ -858,6 +858,266 @@ public struct NarrowPairFields: Hashable, Sendable {
     }
 }
 
+/// A table holding a vector of series, whose items follow one another
+/// without padding, so that most of their arrays lie unaligned
+@frozen
+public struct SeriesList: ~Escapable {
+    /// The layout that a `SeriesList` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout.default }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads a `SeriesList` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// A view of the items, which reads each `Series` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var series: SeriesVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return try SeriesVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `SeriesList`, to write
+public struct SeriesListFields: Hashable, Sendable {
+    public var series: [SeriesFields]
+
+    public init(series: [SeriesFields]) {
+        self.series = series
+    }
+
+    /// Writes a `SeriesList` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 1, layout: SeriesList.layout)
+        sizer.addVector(count: self.series.count)
+        for item in self.series {
+            item.add(to: &sizer)
+        }
+
+        return try sizer.bytes { writer in
+            let vector0 = writer.setVector(0, count: self.series.count)
+            for (index, item) in self.series.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector0, item: index)
+            }
+        }
+    }
+}
+
+/// The same series in a vector that pads each item to its alignment, 8, so
+/// that every array lies aligned in an aligned message
+@frozen
+public struct AlignedSeriesList: ~Escapable {
+    /// The layout that an `AlignedSeriesList` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout.default }
+
+    @usableFromInline
+    let _bytes: RawSpan
+
+    /// Reads an `AlignedSeriesList` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
+    /// A view of the items, which reads each `Series` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var series: SeriesVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(0)
+            return try SeriesVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of an `AlignedSeriesList`, to write
+public struct AlignedSeriesListFields: Hashable, Sendable {
+    public var series: [SeriesFields]
+
+    public init(series: [SeriesFields]) {
+        self.series = series
+    }
+
+    /// Writes an `AlignedSeriesList` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 1, layout: AlignedSeriesList.layout)
+        sizer.addVector(count: self.series.count)
+        for item in self.series {
+            sizer.addTable(alignment: .eight)
+            item.add(to: &sizer)
+        }
+
+        return try sizer.bytes { writer in
+            let vector0 = writer.setVector(0, count: self.series.count, alignment: .eight)
+            for (index, item) in self.series.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector0, item: index, count: self.series.count, alignment: .eight)
+            }
+        }
+    }
+}
+
+/// An array of float64s and a uint8 after it, which makes the table's length
+/// odd: 81 bytes with eight values
+@frozen
+public struct Series: ~Escapable {
+    @usableFromInline
+    let _bytes: RawSpan
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
+        _position = position
+    }
+
+    /// The reader of the bytes in the default layout, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var values: ArrayView<Double> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.float64Array(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public var id: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.fieldOffset(1, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `Series`, to write
+public struct SeriesFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Series` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .eight
+
+    public var values: [Double]
+    public var id: UInt8
+
+    public init(values: [Double], id: UInt8) {
+        self.values = values
+        self.id = id
+    }
+
+    /// Adds a `Series` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 2)
+        sizer.addFloat64Array(count: self.values.count)
+        sizer.addUInt8()
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Series` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 2)
+        writer.setFloat64Array(0, self.values)
+        writer.setUInt8(1, self.id)
+        writer.endTable(parent)
+    }
+}
+
+/// A vector of `Series`s, which reads each item when it's asked for
+@frozen
+public struct SeriesVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    @inline(__always)
+    public subscript(index: Int) -> Series {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try Series(bytes: vector.itemInPlace(at: index), position: 0)
+        }
+    }
+}
+
 /// A table holding the items as an array of structs
 @frozen
 public struct Triples: ~Escapable {

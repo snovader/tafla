@@ -16,8 +16,32 @@ error: `offset_type` is given twice
 5 | table Label (offset_type: uint16, offset_type: uint32) {
   |                                   ^^^^^^^^^^^
 
-error: unknown attribute `aligned`
-  --> nested_layouts.tafla:11:20
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:10:24
    |
-11 |     pages: [Page] (aligned);
-   |                    ^^^^^^^ a field's only attribute is `since`, such as `since: 2`
+10 |     strings: [string] (aligned);
+   |                        ^^^^^^^
+
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:11:19
+   |
+11 |     single: Page (aligned);
+   |                   ^^^^^^^
+
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:12:23
+   |
+12 |     arrays: [uint16] (aligned);
+   |                       ^^^^^^^
+
+error: `aligned` takes no value
+  --> nested_layouts.tafla:13:29
+   |
+13 |     pages: [Page] (aligned: 4);
+   |                             ^
+
+error: `aligned` is given twice
+  --> nested_layouts.tafla:14:31
+   |
+14 |     labels: [Label] (aligned, aligned);
+   |                               ^^^^^^^

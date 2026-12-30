@@ -97,9 +97,12 @@ pub enum Value {
         layout: TableLayout,
         fields: Vec<Value>,
     },
-    /// A vector with the layout of its items
+    /// A vector with the layout of its items, and the alignment that each
+    /// starts at a multiple of, which is 1 unless the schema declares the
+    /// vector aligned
     Vector {
         layout: TableLayout,
+        alignment: Alignment,
         items: Vec<Vec<Value>>,
     },
     StringVector(Vec<String>),
@@ -160,6 +163,7 @@ impl Value {
     pub const fn vector(items: Vec<Vec<Self>>) -> Self {
         Self::Vector {
             layout: TableLayout::DEFAULT,
+            alignment: Alignment::One,
             items,
         }
     }
@@ -485,7 +489,7 @@ fn nested(values: &[Value], layout: TableLayout) -> Result<TableBuilder<'_>, Rej
 /// before any field of their parent is set
 enum Field<'a> {
     Table(TableBuilder<'a>),
-    Vector(Vec<TableBuilder<'a>>),
+    Vector(Vec<TableBuilder<'a>>, Alignment),
     Other(&'a Value),
 }
 
@@ -494,11 +498,15 @@ impl<'a> Field<'a> {
     fn of(value: &'a Value) -> Result<Self, Rejected> {
         match value {
             Value::Table { layout, fields } => nested(fields, *layout).map(Self::Table),
-            Value::Vector { layout, items } => items
+            Value::Vector {
+                layout,
+                alignment,
+                items,
+            } => items
                 .iter()
                 .map(|values| nested(values, *layout))
                 .collect::<Result<_, _>>()
-                .map(Self::Vector),
+                .map(|items| Self::Vector(items, *alignment)),
             other => Ok(Self::Other(other)),
         }
     }
@@ -513,7 +521,8 @@ fn set_all<'a>(builder: &mut TableBuilder<'a>, values: &'a [Value]) -> Result<()
     for field in fields {
         let set = match field {
             Field::Table(table) => builder.set_table(table),
-            Field::Vector(items) => builder.set_vector(items),
+            Field::Vector(items, Alignment::One) => builder.set_vector(items),
+            Field::Vector(items, alignment) => builder.set_vector_aligned(items, alignment),
             Field::Other(value) => set(builder, value),
         };
         set.map_err(|error| Rejected {

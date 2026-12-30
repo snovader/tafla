@@ -61,7 +61,7 @@ extension Table {
         fields.allSatisfy { field in
             switch field {
             case .table(let nested, _): nested.table.isInPlace
-            case .vector(let items): items.allSatisfy(\.table.isInPlace)
+            case .vector(let items, _): items.allSatisfy(\.table.isInPlace)
             default: true
             }
         }
@@ -85,7 +85,7 @@ extension Field {
 
         switch self {
         case .table(let nested, let alignment): return .table(inPlace(nested), alignment: alignment)
-        case .vector(let items): return .vector(items.map(inPlace))
+        case .vector(let items, let alignment): return .vector(items.map(inPlace), alignment: alignment)
         default: return self
         }
     }
@@ -137,9 +137,13 @@ extension TableSizer {
         case .table(let nested, _):
             addTable(alignment: field.tableAlignment)
             add(nested: nested.table, in: offsetType, starting: start)
-        case .vector(let items):
+        case .vector(let items, let alignment):
             addVector(count: items.count)
             for item in items {
+                // The padding of an aligned vector, before each item
+                if let alignment {
+                    addTable(alignment: alignment)
+                }
                 add(nested: item.table, in: offsetType, starting: start)
             }
         case .stringVector(let utf8): addStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
@@ -208,11 +212,17 @@ extension TableWriter {
         case .table(let nested, _):
             setTable(index, alignment: field.tableAlignment)
             write(nested: nested.table, in: offsetType, starting: start)
-        case .vector(let items):
+        case .vector(let items, nil):
             let vector = setVector(index, count: items.count)
             for (item, nested) in items.enumerated() {
                 write(nested: nested.table, in: offsetType, starting: start)
                 setItemEnd(vector, item: item)
+            }
+        case .vector(let items, let alignment?):
+            let vector = setVector(index, count: items.count, alignment: alignment)
+            for (item, nested) in items.enumerated() {
+                write(nested: nested.table, in: offsetType, starting: start)
+                setItemEnd(vector, item: item, count: items.count, alignment: alignment)
             }
         case .stringVector(let utf8): setStringVector(index, utf8.map { String(decoding: $0, as: UTF8.self) })
         }

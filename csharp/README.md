@@ -91,6 +91,15 @@ and then the fields in the order they were set:
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
   `Vector.GetTable(i, offsetType)` chooses between these bytes and
   `Get(i)`'s for a headerless item with another offset type.
+  By default the items follow one another without padding, so their arrays
+  are read in place only where they happen to be aligned.
+  `SetVector(pages, alignment: 8)` sets an aligned vector, whose items each
+  start at a multiple of the alignment from the table's start: the largest
+  element size of the arrays that the items and their nested tables hold.
+  The first item's padding lies before the vector's count, and each later
+  item's after the item before it, within that item's end. The last item has
+  no padding after it. The padding counts towards the table that holds the
+  vector, and not towards an item with an offset type of its own.
 - A vector of strings is a vector whose items are strings' UTF-8, without a
   count of their own, one after another without padding, so a
   `StringVector`'s indexer finds any string from two ends too. It takes each
@@ -231,8 +240,9 @@ so its setters throw as that builder's would. A table recorded in place has
 no header and its parent's offset type, and is padded as `SetTable()` pads a
 builder, to the largest alignment of its arrays and nested tables. That's
 known once its fields are set, so a table that needs padding is moved by those
-few bytes once `fill` returns. A vector's items aren't padded, so they're
-never moved.
+few bytes once `fill` returns. Items set through `fill` follow one another
+without padding, so they're never moved: an aligned vector takes its items
+as `NestedTable`s, with `SetVector(items, alignment)`.
 
 `TableBuilder.Item` is a `ref struct`, valid only while `fill` runs, which
 keeps a lambda from capturing it. The builder is used only through it
@@ -285,7 +295,18 @@ its own, in which it writes the table's offsets, counts and item ends until
 `EndTable()`, which returns to the parent's. The table is limited by its own
 offset type, which a sizer of its own checks, in a headerless layout of that
 offset type: the parent's sizer adds its `GetByteLength()` with
-`AddTableBytes()`, in place of `StartTable()` and `EndTable()`:
+`AddTableBytes()`, in place of `StartTable()` and `EndTable()`.
+
+An aligned vector is written with `SetVectorAligned(index, count, alignment)`
+in place of `SetVector()`, and each of its items is ended with
+`SetItemEndAligned(vector, item, count, alignment)` in place of
+`SetItemEnd()`, which pads every item but the last. The sizer has no call of
+its own for one: it adds the vector with `AddVector(count)` and then
+`AddTable(alignment)` before each item, the first included. The sizer so
+counts the first item's padding after the count and the ends, where the
+writer writes it before the count, and the two are equal.
+
+A table with an offset type of its own, written by the writer:
 
 ```csharp
 var city = new TableSizer(1, new TableLayout { OffsetType = OffsetType.UInt8 });
@@ -605,7 +626,7 @@ throw the argument exceptions of .NET's own APIs:
 | `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `WrittenBytes()`, `ToArray()` and nesting the builder throw `InvalidOperationException` |
 | `new TableSizer()`                              | `ArgumentOutOfRangeException` for a negative number of fields |
 | `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields, table size or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
-| `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
+| `TableWriter`'s field indices, `SetItemEnd()`, `SetItemEndAligned()` | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
 | `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
@@ -803,6 +824,14 @@ The tests in `tests/Tafla.Tests` are:
   `Vector.GetTable()` and `Tables()` read an item in place or within its
   end, so that an item of another offset type, with any of its bytes
   overwritten, reads the same whatever follows it.
+- `AlignedVectorTests`: aligned vectors of tables, whose descriptions the
+  properties above also draw with each alignment: the bytes that the builder
+  and the writer write for alignments of 1, 2, 4 and 8, from the start of the
+  table that holds the vector; a table that padding alone pushes past 255 or
+  65,535 bytes is rejected, and fits with items shorter by that padding; an
+  item of exactly its own offset type's limit isn't charged for the padding
+  after it; and a writer whose sizer didn't count the padding throws before
+  writing any of it.
 - `StringScratchTests`: a table whose own strings are encoded once, into a
   `StringScratch`, holds the bytes that the builder writes, for the
   descriptions' tables with strings of any UTF-16 code units and absent

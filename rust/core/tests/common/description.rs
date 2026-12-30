@@ -78,7 +78,10 @@ pub enum Field {
         nested: Nested,
         alignment: Option<Alignment>,
     },
-    Vector(Vec<Nested>),
+    /// A vector of tables set with `set_vector()`, or with
+    /// `set_vector_aligned()` when the description gives an alignment,
+    /// which each item then starts at a multiple of
+    Vector(Vec<Nested>, Option<Alignment>),
     /// A vector of strings, each found from its end and the end of the one
     /// before it
     StringVector(Vec<String>),
@@ -291,7 +294,7 @@ impl PartialEq for Field {
                     alignment: b_alignment,
                 },
             ) => a == b && a_alignment == b_alignment,
-            (Self::Vector(a), Self::Vector(b)) => a == b,
+            (Self::Vector(a, x), Self::Vector(b, y)) => a == b && x == y,
             (Self::StringVector(a), Self::StringVector(b)) => a == b,
             (Self::Absent, Self::Absent) => true,
             _ => false,

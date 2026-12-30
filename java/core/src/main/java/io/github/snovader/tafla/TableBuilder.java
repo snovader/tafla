@@ -417,8 +417,9 @@ public final class TableBuilder {
      * any item without reading the others. Builders must have all their fields set, and are written
      * straight into this table as {@link #setTable(TableBuilder)} writes them, except for those
      * that were written already, or whose layout has a header, which are written to their own
-     * bytes and copied. Items aren't padded. An item whose offset type differs from this table's
-     * is read by a reader from {@link TableReader#forVectorItem}.
+     * bytes and copied. Items aren't padded, unless {@link #setVector(List, int)} is given their
+     * alignment. An item whose offset type differs from this table's is read by a reader from
+     * {@link TableReader#forVectorItem}.
      *
      * @throws BuildException if a builder has fields left to set
      * @throws IllegalArgumentException if a fill is recording a table in it
@@ -435,6 +436,38 @@ public final class TableBuilder {
         addField(byteLength, 0, new NestedBuilders(items));
     }
 
+    /**
+     * Writes a vector of tables from their builders as {@link #setVector(List)} does, with each
+     * item padded to start at a multiple of {@code alignment} from this table's start, so that a
+     * reader finds the arrays of every item aligned in the table's bytes, as they are in the
+     * item's own. Pass the largest alignment of the arrays of the items and of the tables nested
+     * in them: 8 for items with 64-bit arrays.
+     *
+     * <p>The padding before the first item precedes the vector's count, and the padding before
+     * each later item follows the item before it, whose end includes it. It counts towards this
+     * table's length and not the items', so an item as long as its own offset type addresses
+     * still fits. No padding follows the last item, and a vector without items has none. An
+     * alignment of 1 writes the bytes that {@code setVector(tables)} writes. This table is then
+     * padded to {@code alignment} itself by {@link #setTable(TableBuilder)}.</p>
+     *
+     * @param alignment what each item's start is padded to a multiple of: 1, 2, 4 or 8
+     * @throws BuildException if a builder has fields left to set
+     * @throws IllegalArgumentException if a fill is recording a table in a builder, or the
+     *     alignment isn't 1, 2, 4 or 8
+     */
+    public void setVector(List<TableBuilder> tables, int alignment) {
+        // A copy, so that the items can't change before the table is written
+        var items = tables.toArray(new TableBuilder[0]);
+
+        var byteLength = alignedSlots(items.length, alignment);
+        for (var item : items) {
+            byteLength += TableLayout.padding(offset + byteLength, alignment) + (long) lengthOf(item);
+        }
+
+        addField(byteLength, 0, new AlignedBuilders(items, alignment));
+        alignTo(alignment);
+    }
+
     /** Writes a vector of tables from their bytes, after the end of each */
     public void setVector(byte[][] tables) {
         var items = tables.clone();
@@ -445,6 +478,41 @@ public final class TableBuilder {
         }
 
         addField(byteLength, 0, (writer, index, depth) -> writeVector(writer, index, items));
+    }
+
+    /**
+     * Writes a vector of tables from their bytes, with each item padded to start at a multiple of
+     * {@code alignment} from this table's start, as {@link #setVector(List, int)} pads them. The
+     * bytes are each item's own, without padding.
+     *
+     * @param alignment what each item's start is padded to a multiple of: 1, 2, 4 or 8
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     */
+    public void setVector(byte[][] tables, int alignment) {
+        var items = tables.clone();
+
+        var byteLength = alignedSlots(items.length, alignment);
+        for (var item : items) {
+            byteLength += TableLayout.padding(offset + byteLength, alignment) + (long) item.length;
+        }
+
+        addField(byteLength, 0, (writer, index, depth) -> writeVectorAligned(writer, index, items, alignment));
+        alignTo(alignment);
+    }
+
+    /**
+     * {@return the byte length of the count and ends of a vector of {@code count} items that are
+     * padded to {@code alignment}}, which the padding before each item is then added to: the
+     * first item's lies before the count when written, and is as long after the ends
+     *
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     */
+    private long alignedSlots(int count, int alignment) {
+        var slots = (count + 1L) * offsetType.size();
+        // A vector without items isn't padded, so only this checks its alignment
+        TableLayout.padding(slots, alignment);
+
+        return slots;
     }
 
     /**
@@ -787,6 +855,14 @@ public final class TableBuilder {
         }
     }
 
+    private static void writeVectorAligned(TableWriter writer, int index, byte[][] items, int alignment) {
+        var vector = writer.setVectorAligned(index, items.length, alignment);
+        for (int i = 0; i < items.length; i++) {
+            writer.copyTable(items[i]);
+            writer.setItemEndAligned(vector, i, items.length, alignment);
+        }
+    }
+
     /**
      * Writes a nested builder as field {@code index}, for {@link NestedBuilder#write}, which only
      * calls this, as a lambda's method only calls its body. C2 then keeps this out of the loop
@@ -886,6 +962,40 @@ public final class TableBuilder {
         }
     }
 
+    /**
+     * A vector of builders whose items are padded to an alignment, which
+     * {@link #setVector(List, int)} recorded
+     */
+    private final class AlignedBuilders extends Nesting {
+        private final TableBuilder[] items;
+        private final int alignment;
+
+        AlignedBuilders(TableBuilder[] items, int alignment) {
+            this.items = items;
+            this.alignment = alignment;
+        }
+
+        @Override
+        public void write(TableWriter writer, int index, int depth) {
+            if (depth >= RECURSION_DEPTH) {
+                writeInLoop(TableBuilder.this, writer, index);
+                return;
+            }
+
+            var vector = writer.setVectorAligned(index, items.length, alignment);
+            for (int i = 0; i < items.length; i++) {
+                writeTable(writer, items[i], depth + 1);
+                writer.setItemEndAligned(vector, i, items.length, alignment);
+            }
+        }
+
+        @Override
+        Level enter(Level level, int index) {
+            var vector = level.writer.setVectorAligned(index, items.length, alignment);
+            return level.enterAlignedBuilders(items, vector, alignment);
+        }
+    }
+
     /** A table recorded in place, which {@link #setTable(int, Consumer)} recorded */
     private final class TableInPlace extends Nesting {
         /** Where the table's writes start, among those of the builder that records it */
@@ -975,7 +1085,7 @@ public final class TableBuilder {
                 return;
             }
             if (outer.kind != Level.TABLE) {
-                outer.writer.setItemEnd(outer.position, outer.next - 1);
+                outer.endItem(outer.next - 1);
             }
             level = outer;
         }
@@ -995,6 +1105,8 @@ public final class TableBuilder {
         static final int BUILDERS = 1;
         /** A vector of tables recorded in place, whose items are written */
         static final int ITEMS = 2;
+        /** A vector of builders, whose items are written, each padded to {@link #itemAlignment} */
+        static final int ALIGNED_BUILDERS = 3;
 
         /** No parent of another offset type, which a writer's {@code startTable()} never returns */
         private static final long SAME_OFFSET_TYPE = -1;
@@ -1025,6 +1137,8 @@ public final class TableBuilder {
         private int start;
         /** The number of fields of an item recorded in place */
         private int itemFields;
+        /** What the items of a vector of {@link #ALIGNED_BUILDERS} are padded to a multiple of */
+        private int itemAlignment;
         /** The number of the table's fields, or of the vector's items */
         private int count;
         /** The field or item to write next */
@@ -1107,6 +1221,14 @@ public final class TableBuilder {
             return level;
         }
 
+        /** {@return the level of a vector of builders at {@code vector}, padded to {@code alignment}} */
+        Level enterAlignedBuilders(TableBuilder[] items, int vector, int alignment) {
+            var level = inner(ALIGNED_BUILDERS, builder, writer, 0, items.length, vector);
+            level.items = items;
+            level.itemAlignment = alignment;
+            return level;
+        }
+
         /** {@return the level of a vector of {@code count} tables recorded in place at {@code vector}} */
         Level enterItems(int start, int count, int fields, int vector) {
             var level = inner(ITEMS, builder, writer, start, count, vector);
@@ -1158,10 +1280,22 @@ public final class TableBuilder {
                 if (inner != null) {
                     return inner;
                 }
-                writer.setItemEnd(position, item);
+                endItem(item);
             }
 
             return null;
+        }
+
+        /**
+         * Writes the end of the vector's item {@code item}, which was just written, after the
+         * padding that the next item of a vector of {@link #ALIGNED_BUILDERS} needs
+         */
+        void endItem(int item) {
+            if (kind == ALIGNED_BUILDERS) {
+                writer.setItemEndAligned(position, item, count, itemAlignment);
+            } else {
+                writer.setItemEnd(position, item);
+            }
         }
 
         /** Ends the level's table, {@return the level that holds it} */
@@ -1338,8 +1472,16 @@ public final class TableBuilder {
             TableBuilder.this.setVector(tables);
         }
 
+        public void setVector(List<TableBuilder> tables, int alignment) {
+            TableBuilder.this.setVector(tables, alignment);
+        }
+
         public void setVector(byte[][] tables) {
             TableBuilder.this.setVector(tables);
+        }
+
+        public void setVector(byte[][] tables, int alignment) {
+            TableBuilder.this.setVector(tables, alignment);
         }
 
         public void setVector(int count, int fields, ObjIntConsumer<Item> fill) {

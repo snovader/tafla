@@ -50,13 +50,17 @@ struct Mismatch: Error, CustomStringConvertible {
 
 /// Reads a table from its own bytes, as the root or a vector item is read: its
 /// header, whose size must be the table's byte length when it's sized, and
-/// then its fields
-func readTable(_ bytes: RawSpan, _ table: Table) throws -> Table {
+/// then its fields. An item of an aligned vector that another follows is
+/// given its `padding`, the alignment that the next item starts at: its
+/// bytes then end with the fewest bytes that pad its size to a multiple of
+/// it, which the size in its header leaves out.
+func readTable(_ bytes: RawSpan, _ table: Table, padding alignment: Alignment = .one) throws -> Table {
     let reader = TableReader(bytes, layout: table.layout)
 
     if table.layout.isSized {
         let size = try reader.size
-        guard size == bytes.byteCount else {
+        let padding = (alignment.bytes - size % alignment.bytes) % alignment.bytes
+        guard size == bytes.byteCount - padding else {
             throw Mismatch(.size, "The header holds the size \(size) of \(bytes.byteCount) bytes")
         }
     }
@@ -165,8 +169,8 @@ func readField(_ reader: TableReader, at position: Int, _ field: Field) throws -
     case .table(let nested, let alignment):
         .table(
             Nested(from: nested.from, table: try readNested(reader, at: position, nested.table)), alignment: alignment)
-    case .vector(let items):
-        try readVector(reader, at: position, items)
+    case .vector(let items, let alignment):
+        try readVector(reader, at: position, items, alignment: alignment)
     case .stringVector:
         .stringVector(try readStringVector(reader, at: position))
     }
@@ -274,8 +278,11 @@ func readNested(_ reader: TableReader, at position: Int, _ table: Table) throws 
 }
 
 /// Reads a vector's items, after checking that finding each from its ends
-/// in place finds what finding it as a table of its own finds
-func readVector(_ reader: TableReader, at position: Int, _ items: [Nested]) throws -> Field {
+/// in place finds what finding it as a table of its own finds. The items of
+/// a vector aligned to `alignment` end with the padding before the next.
+func readVector(
+    _ reader: TableReader, at position: Int, _ items: [Nested], alignment: Alignment? = nil
+) throws -> Field {
     let vector = try reader.vector(at: position)
 
     var firstError: DecodeError?
@@ -303,13 +310,15 @@ func readVector(_ reader: TableReader, at position: Int, _ items: [Nested]) thro
         } else if layout == headerless(layout.offsetType) {
             table = try readTable(vector.item(at: index, offsetType: layout.offsetType), nested.table)
         } else {
-            table = try readTable(vector.item(at: index), nested.table)
+            // Every item but the last ends with the padding before the next
+            let padding = index + 1 < items.count ? alignment ?? .one : .one
+            table = try readTable(vector.item(at: index), nested.table, padding: padding)
         }
 
         read.append(Nested(from: nested.from, table: table))
     }
 
-    return .vector(read)
+    return .vector(read, alignment: alignment)
 }
 
 /// Checks that item `index` of a vector fails to read in place as it fails

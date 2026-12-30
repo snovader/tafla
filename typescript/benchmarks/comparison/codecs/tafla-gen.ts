@@ -1,13 +1,21 @@
 import {
+    AlignedSeriesList,
     Document,
     ItemList,
     NarrowItemList,
     Record,
     Sample,
+    SeriesList,
     Triples,
-    type ItemFields
+    type ItemFields,
+    type SeriesVector
 } from '../generated/tafla/workloads.ts';
-import type { DocumentOutput, ItemInput } from '../workloads.ts';
+import type {
+    DocumentOutput,
+    ItemInput,
+    SeriesInput,
+    SeriesListInput
+} from '../workloads.ts';
 import type { Codec } from './codec.ts';
 
 /**
@@ -119,6 +127,54 @@ export const taflaGen: Codec = {
             return { items };
         }
     },
+    // The two vectors of series differ in the schema alone, so each is
+    // written and read by the same calls, with a loop of its own
+    seriesList: {
+        serialize(input) {
+            return SeriesList.serialize(input);
+        },
+        deserialize(bytes) {
+            return readSeries(new SeriesList(bytes).series());
+        },
+        sumLast(bytes) {
+            const series = new SeriesList(bytes).series();
+
+            return sumValues(series.get(series.length() - 1).values());
+        },
+        sumEvery(bytes) {
+            const series = new SeriesList(bytes).series();
+
+            let sum = 0;
+            for (let i = 0; i < series.length(); i++) {
+                sum += sumValues(series.get(i).values());
+            }
+
+            return sum;
+        }
+    },
+    alignedSeriesList: {
+        serialize(input) {
+            return AlignedSeriesList.serialize(input);
+        },
+        deserialize(bytes) {
+            return readSeries(new AlignedSeriesList(bytes).series());
+        },
+        sumLast(bytes) {
+            const series = new AlignedSeriesList(bytes).series();
+
+            return sumValues(series.get(series.length() - 1).values());
+        },
+        sumEvery(bytes) {
+            const series = new AlignedSeriesList(bytes).series();
+
+            let sum = 0;
+            for (let i = 0; i < series.length(); i++) {
+                sum += sumValues(series.get(i).values());
+            }
+
+            return sum;
+        }
+    },
     structs: {
         serialize(input) {
             return Triples.serialize(input);
@@ -140,4 +196,24 @@ export const taflaGen: Codec = {
 
 function toItemFields({ value, first, second }: ItemInput): ItemFields {
     return { value, pair: { first, second } };
+}
+
+/** Every series' array, as its getter returns it, and its id */
+function readSeries(tables: SeriesVector): SeriesListInput {
+    const series = new Array<SeriesInput>(tables.length());
+    for (let i = 0; i < series.length; i++) {
+        const item = tables.get(i);
+        series[i] = { values: item.values(), id: item.id() };
+    }
+
+    return { series };
+}
+
+function sumValues(values: Float64Array): number {
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) {
+        sum += values[i];
+    }
+
+    return sum;
 }

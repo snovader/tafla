@@ -101,3 +101,50 @@ fn nested_array_positions_require_constant_padding() {
         );
     }
 }
+
+/// An aligned vector is sized with `AddTable()` before each item and written
+/// with the runtime's aligned calls, which take the vector's count and its
+/// alignment, the largest element size of its items' arrays, so that the
+/// rule that the last item has no padding after it lies in the runtime. The
+/// room of `SerializeTo()` counts each item's end and the most padding that
+/// it can take. A vector that isn't aligned is sized and written as it was.
+#[test]
+fn aligned_vectors_pass_their_count_and_alignment_to_the_runtime() {
+    for (element, alignment) in [("uint16", 2), ("float32", 4), ("float64", 8)] {
+        let source = format!(
+            "message Book {{ tag: uint8; pages: [Page] (aligned); }}
+             table Page {{ values: [{element}]; id: uint8; }}"
+        );
+        let files = compile("book.tafla", &source, Target::CSharp, &Options::default()).unwrap();
+        let code = &files[0].contents;
+        let aligned = [
+            format!("sizer.AddTable(alignment: {alignment});\n"),
+            format!("var vector1 = writer.SetVectorAligned(1, items1.Length, {alignment});\n"),
+            format!("writer.SetItemEndAligned(vector1, item, items1.Length, {alignment});\n"),
+            format!("{}L * Pages.Length;\n", 4 + alignment - 1),
+        ];
+        for call in &aligned {
+            assert!(code.contains(call), "{call}: {code}");
+        }
+        assert!(
+            !code.contains("writer.SetVector(") && !code.contains("writer.SetItemEnd("),
+            "{code}"
+        );
+
+        let source = source.replace(" (aligned)", "");
+        let files = compile("book.tafla", &source, Target::CSharp, &Options::default()).unwrap();
+        let code = &files[0].contents;
+        let unaligned = [
+            "var vector1 = writer.SetVector(1, items1.Length);\n",
+            "writer.SetItemEnd(vector1, item);\n",
+            "4L * Pages.Length;\n",
+        ];
+        for call in unaligned {
+            assert!(code.contains(call), "{call}: {code}");
+        }
+        assert!(
+            !code.contains("Aligned") && !code.contains("sizer.AddTable("),
+            "{code}"
+        );
+    }
+}

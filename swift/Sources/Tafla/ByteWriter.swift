@@ -16,6 +16,9 @@ enum Field: Sendable {
     /// are those of the builder's array, which it shares
     case sharedTable(fields: [Field], TableHeader, alignment: Alignment)
     case vector([NestedTable])
+    /// A vector of tables whose items each start at a multiple of
+    /// `alignment` from the start of the table that holds the vector
+    case alignedVector([NestedTable], alignment: Alignment)
     /// A vector of `count` tables recorded in place, `length` bytes long with
     /// its count and the ends of its items, whose items follow it among its
     /// parent's fields, each a `table` field followed by its own
@@ -51,7 +54,7 @@ enum Field: Sendable {
         switch self {
         case .array(let values): values.alignment
         case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
-            .sharedTable(_, _, let alignment):
+            .sharedTable(_, _, let alignment), .alignedVector(_, let alignment):
             alignment
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
         }
@@ -68,6 +71,10 @@ enum Field: Sendable {
         // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
         case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
+        // Before the count, so that the first item, which follows the count
+        // and the ends, is aligned. A vector of no items is only its count.
+        case .alignedVector(let items, let alignment):
+            items.isEmpty ? 0 : alignment.padding(at: offset &+ vectorBytes(count: items.count, width: Int(width)))
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
         }
     }
@@ -102,6 +109,8 @@ enum Field: Sendable {
                 length = overflow ? .max : sum
             }
             return length
+        case .alignedVector(let items, let alignment):
+            return alignedVectorBytes(items, alignment: alignment, width: Int(width))
         case .vectorInPlace(_, let length):
             return length
         case .stringVector(let strings, let utf8Count):
@@ -110,6 +119,27 @@ enum Field: Sendable {
             return 0
         }
     }
+}
+
+/// The bytes of an aligned vector of `items` in a table of `width`-byte
+/// offsets, after the padding before its count: its count, the end of each
+/// item, and each item with the padding after it that aligns the next, which
+/// the last has none of. It saturates, as `Field.byteLength(width:)` does,
+/// which it's kept out of: inlined, its loop made every field's length save
+/// four more registers.
+@inline(never)
+func alignedVectorBytes(_ items: [NestedTable], alignment: Alignment, width: Int) -> UInt64 {
+    // The first item is aligned by the padding before the count, so each
+    // later one is by the padding after the item before it, which that
+    // item's length alone decides
+    var length = vectorBytes(count: items.count, width: width)
+    for index in items.indices {
+        let size = items[index].length
+        let padding = index + 1 < items.count ? alignment.padding(at: size) : 0
+        length = saturating(length, plus: saturating(size, plus: padding))
+    }
+
+    return length
 }
 
 /// The elements of an array field, as the array of their type, which it

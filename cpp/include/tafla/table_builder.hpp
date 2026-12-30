@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -415,9 +416,10 @@ public:
     /// The nested table's arrays are aligned from its own start, so it's
     /// padded to start at a multiple of an alignment, which they need to be
     /// read in place. For a builder, that's the largest alignment of its
-    /// arrays, of scalars and of structs, and of its nested tables, or 1 if
-    /// it has neither. For bytes, it's 4, which suits tables of 8-, 16- and
-    /// 32-bit elements; the overload with an `Alignment` takes another.
+    /// arrays, of scalars and of structs, of its nested tables and of its
+    /// vectors of aligned items, or 1 if it has none. For bytes, it's 4,
+    /// which suits tables of 8-, 16- and 32-bit elements; the overload with
+    /// an `Alignment` takes another.
     ///
     /// Throws a `BuildError` if the builder has fields left to set, or as the
     /// scalars' setters do.
@@ -442,6 +444,25 @@ public:
     /// writing a builder with a header or an allocation fails.
     void set_vector(std::vector<NestedTable> items);
 
+    /// Writes a vector of tables as the overload without an alignment does,
+    /// with each item padded to start at a multiple of `alignment` from this
+    /// table's start, so that a reader borrows the arrays of every item in
+    /// place, as `SPEC.md`'s "Alignment of nested tables" describes. Give it
+    /// the largest alignment of the items: `NestedTable`'s of a builder is
+    /// that of its arrays and of the tables nested in it. The padding
+    /// before an item lies within the end of the item before it, the last
+    /// item has none after it, and a vector of no items has none.
+    /// `Alignment::one` writes what the overload without an alignment
+    /// writes.
+    ///
+    /// The table then has at least that alignment itself, so that a table
+    /// that nests it pads it, and the items stay aligned from the start of
+    /// the bytes.
+    ///
+    /// Throws as the overload without an alignment does, with the padding
+    /// counted in the table's length.
+    void set_vector(std::vector<NestedTable> items, Alignment alignment);
+
     /// Records a table of `fields` fields nested in this one, in place, as a
     /// nested builder would be, but without a builder of its own: `fill` sets
     /// its fields, in order, on the `Item` that it's given, and each is
@@ -460,7 +481,8 @@ public:
     /// Records a vector of `count` tables of `fields` fields each, in place,
     /// as `set_table(fields, fill)` records one: `fill(index, item)` sets the
     /// fields of item `index`, for each in order. Items have this table's
-    /// offset type, and aren't padded, as `set_vector()` doesn't pad them.
+    /// offset type, and aren't padded, as `set_vector(items)` doesn't pad
+    /// them.
     ///
     /// The builder takes memory in proportion to the fields that the items
     /// record, rather than to `count` times the first item's, so a first
@@ -852,7 +874,7 @@ private:
     void clear() noexcept {
         set_ = 0;
         length_ = header_length();
-        one_offset_type_ = true;
+        plain_ = true;
         alignment_ = Alignment::one;
     }
 
@@ -1060,18 +1082,35 @@ private:
     /// if it throws.
     void append_nested(NestedTable&& table, Alignment alignment);
 
+    /// Records a vector of `items`, which are complete, as a field that
+    /// makes the table `length` bytes, with its items at multiples of
+    /// `alignment`. `recorded` is the number of words that the vector and
+    /// its items record. Inlined, so that the vector without an alignment
+    /// is recorded by the code that recorded it before there was one.
+    TAFLA_ALWAYS_INLINE void record_vector(std::vector<NestedTable>& items, std::size_t recorded, std::uint32_t length,
+                                           Alignment alignment);
+
     /// A table, or a vector of tables, whose fields or items `write_fields()`
     /// is writing. `Parent` is what the writer's `start_table()` returns:
     /// a `WriterParent` in a walk of tables of one offset type, and a
-    /// `WriterParentWithOffsetType` in a walk of tables of several.
+    /// `WriterParentWithOffsetType` in a walk of tables of several, which
+    /// is also the walk of vectors of aligned items.
     template <class Parent>
     struct Level {
         /// What a level holds: a table's fields, or a vector's items
         enum class Holds : std::uint32_t { fields, items };
 
+        /// The level already holds `VectorPosition`'s count. Keeping
+        /// just the position leaves room for the alignment alongside it
+        /// in the space of a `WriterParent`.
+        struct VectorItems {
+            std::size_t position;
+            Alignment alignment;
+        };
+
         /// The level of a table of `fields` fields, which started in the
         /// table that `parent` holds
-        static Level table(Parent parent, std::size_t fields) noexcept {
+        static Level table(Parent parent, std::uint32_t fields) noexcept {
             Level level;
             level.parent = parent;
             level.count = fields;
@@ -1080,30 +1119,28 @@ private:
             return level;
         }
 
-        /// The level of a vector of `items` tables at `vector`
-        static Level vector_of(VectorPosition vector, std::size_t items) noexcept {
+        /// The level of a vector at `vector`, whose count came from the
+        /// 32-bit count in its head
+        static Level vector_of(VectorPosition vector, Alignment alignment = Alignment::one) noexcept {
             Level level;
-            level.vector = vector;
-            level.count = items;
+            level.vector = {vector.position_, alignment};
+            level.count = static_cast<std::uint32_t>(vector.count_);
             level.next = 0;
             level.holds = Holds::items;
             return level;
         }
 
-        // Without initializers, so that the stack of levels starts without
-        // writing any
+        // The factories initialize only the levels that the walk uses.
+        // Default initializers would write every slot of the inline stack.
         union {
             /// The table that a table was started in, where it ends
             Parent parent;
-            /// A vector's position, from which its items' ends count
-            VectorPosition vector;
+            VectorItems vector;
         };
-        /// The number of a table's fields or a vector's items
-        std::size_t count;
+        /// The number of fields or items, from `fields_` or `Head::count`
+        std::uint32_t count;
         /// The field or item to write next
         std::uint32_t next;
-        /// 32 bits wide, so that a level has no padding, whose bytes copying
-        /// a level would copy as well
         Holds holds;
     };
 
@@ -1175,7 +1212,8 @@ private:
     }
 
     /// Writes a table in which a table recorded in place has another offset
-    /// type, through a writer that changes its offset type with each
+    /// type, through a writer that changes its offset type with each, or in
+    /// which a vector's items are aligned
     Bytes write_mixed_table() const {
         Writer writer(length_, fields_, sized(), header_version(), offset_type_);
         write_fields<WriterParentWithOffsetType>(writer);
@@ -1191,6 +1229,36 @@ private:
             return writer.start_table(head.count);
         } else {
             return writer.start_table(head.count, head.offset_type);
+        }
+    }
+
+    /// Starts a nonempty vector. The walk of tables of one offset
+    /// type only writes vectors of unaligned items.
+    template <class Parent>
+    TAFLA_ALWAYS_INLINE static Level<Parent> start_vector(Writer& writer, std::size_t index,
+                                                          const Head& head) noexcept {
+        if constexpr (std::same_as<Parent, WriterParent>) {
+            return Level<Parent>::vector_of(writer.set_vector(index, head.count));
+        } else {
+            const auto vector = head.alignment == Alignment::one ? writer.set_vector(index, head.count)
+                                                                 : writer.set_vector(index, head.count, head.alignment);
+
+            return Level<Parent>::vector_of(vector, head.alignment);
+        }
+    }
+
+    /// Writes the end of the item just written, including any padding
+    /// that aligns the next item
+    template <class Parent>
+    TAFLA_ALWAYS_INLINE static void end_item(Writer& writer, const Level<Parent>& level) noexcept {
+        const VectorPosition vector(level.vector.position, level.count);
+        const auto item = level.next - 1;
+        if constexpr (std::same_as<Parent, WriterParent>) {
+            writer.set_item_end(vector, item);
+        } else {
+            // An alignment of one adds no padding, so this walk needs
+            // no separate case for unaligned items.
+            writer.set_item_end(vector, item, level.vector.alignment);
         }
     }
 
@@ -1212,8 +1280,9 @@ private:
     /// the offset type, and Clang, short of registers, kept the writer's
     /// position on the stack, loading it 47 times; in each copy it stays in a
     /// register. Only a table that records tables of another offset type in
-    /// place takes that single walk, in `write_mixed_table()`, whose
-    /// `Parent` holds the offset type that each table's end restores.
+    /// place, or a vector of aligned items, takes that single walk, in
+    /// `write_mixed_table()`, whose `Parent` holds the offset type that each
+    /// table's end restores, and which applies each vector's alignment.
     template <class Parent>
     TAFLA_ALWAYS_INLINE void write_fields(Writer& writer) const;
 
@@ -1243,18 +1312,18 @@ private:
     std::uint32_t version_;
     /// What the header holds before the offsets, `kSized` and `kVersioned`,
     /// in one byte rather than a bool each, which leaves one for
-    /// `one_offset_type_` without growing a builder, and which moving a
+    /// `plain_` without growing a builder, and which moving a
     /// builder copies at once. As bit-fields of a byte, which a move copies
     /// one by one, building the tables of `to_bytes()`'s walk took 1.8% more
     /// instructions.
     std::uint8_t header_;
     /// Whether every table recorded in place has this table's offset type,
-    /// so that `to_bytes()` writes them all through the walk of that type.
-    /// It has a byte of its own, so that `append_nested()` updates it
-    /// without masking the header's flags. A setter that fails after
-    /// recording such a table leaves it unset, which only chooses the walk
-    /// that writes any table.
-    bool one_offset_type_ = true;
+    /// and no vector's items are aligned, so that `to_bytes()` writes them
+    /// all through the walk of that type. It has a byte of its own, so that
+    /// `append_nested()` updates it without masking the header's flags. A
+    /// setter that fails after recording another table leaves it unset,
+    /// which only chooses the walk that writes any table.
+    bool plain_ = true;
     OffsetType offset_type_;
     Alignment alignment_ = Alignment::one;
     /// The longest table that the offset type addresses, `max_value()` of
@@ -1323,7 +1392,7 @@ public:
     [[nodiscard]] Bytes to_bytes() const {
         check_complete();
 
-        if (!one_offset_type_) {
+        if (!plain_) {
             return write_mixed_table();
         }
 
@@ -1601,7 +1670,7 @@ inline detail::TableFields::TableFields(TableFields&& other) noexcept
       length_(other.length_),
       version_(other.version_),
       header_(other.header_),
-      one_offset_type_(other.one_offset_type_),
+      plain_(other.plain_),
       offset_type_(other.offset_type_),
       alignment_(other.alignment_),
       max_length_(other.max_length_) {
@@ -1618,7 +1687,7 @@ inline detail::TableFields& detail::TableFields::operator=(TableFields&& other) 
         length_ = other.length_;
         version_ = other.version_;
         header_ = other.header_;
-        one_offset_type_ = other.one_offset_type_;
+        plain_ = other.plain_;
         offset_type_ = other.offset_type_;
         alignment_ = other.alignment_;
         max_length_ = other.max_length_;
@@ -1659,12 +1728,35 @@ inline void detail::TableFields::set_vector(std::vector<NestedTable> items) {
     const auto slots = detail::vector_bytes(items.size(), width());
     const auto length = check_field(detail::saturating_sum(slots, nested_bytes));
 
+    record_vector(items, recorded, length, Alignment::one);
+}
+
+inline void detail::TableFields::set_vector(std::vector<NestedTable> items, Alignment alignment) {
+    // The count and the ends, and then each item after its padding, as
+    // `TableSizer` counts them. The writer pads the first item before the
+    // count instead, which is the same number of bytes.
+    auto bytes = detail::vector_bytes(items.size(), width());
+    std::size_t recorded = 1;
+    for (const auto& item : items) {
+        item.check_complete();
+        bytes = detail::saturating_sum(bytes, detail::padding(length_ + bytes, alignment));
+        bytes = detail::saturating_sum(bytes, item.byte_length());
+        recorded += item.recorded_words();
+    }
+    const auto length = check_field(bytes);
+
+    record_vector(items, recorded, length, alignment);
+    plain_ &= alignment == Alignment::one;
+}
+
+inline void detail::TableFields::record_vector(std::vector<NestedTable>& items, std::size_t recorded,
+                                               std::uint32_t length, Alignment alignment) {
     // Each item may allocate, or write a builder with a header, so the
     // items recorded before one that fails are removed
     const auto values = values_.size();
     const auto owned = owned_.size();
     values_.reserve(values + recorded);
-    values_.push_back(Field::of(Kind::vector, Alignment::one, static_cast<std::uint32_t>(items.size())));
+    values_.push_back(Field::of(Kind::vector, alignment, static_cast<std::uint32_t>(items.size())));
     try {
         for (auto& item : items) {
             append_nested(std::move(item), Alignment::one);
@@ -1673,7 +1765,7 @@ inline void detail::TableFields::set_vector(std::vector<NestedTable> items) {
         truncate(values, owned);
         throw;
     }
-    set(length, Alignment::one);
+    set(length, alignment);
 }
 
 inline void detail::TableFields::append_nested(NestedTable&& table, Alignment alignment) {
@@ -1684,7 +1776,7 @@ inline void detail::TableFields::append_nested(NestedTable&& table, Alignment al
         reserve_owned(owned->owned_.size());
         values_.push_back(Field::table(alignment, owned->fields_, owned->offset_type_));
         values_.append(owned->values_);
-        one_offset_type_ &= owned->one_offset_type_ && owned->offset_type_ == offset_type_;
+        plain_ &= owned->plain_ && owned->offset_type_ == offset_type_;
         std::move(owned->owned_.begin(), owned->owned_.end(), std::back_inserter(owned_));
         return;
     }
@@ -1694,7 +1786,7 @@ inline void detail::TableFields::append_nested(NestedTable&& table, Alignment al
         reserve_owned((*borrowed)->owned_.size());
         values_.push_back(Field::table(alignment, (*borrowed)->fields_, (*borrowed)->offset_type_));
         values_.append((*borrowed)->values_);
-        one_offset_type_ &= (*borrowed)->one_offset_type_ && (*borrowed)->offset_type_ == offset_type_;
+        plain_ &= (*borrowed)->plain_ && (*borrowed)->offset_type_ == offset_type_;
         owned_.insert(owned_.end(), (*borrowed)->owned_.begin(), (*borrowed)->owned_.end());
         return;
     }
@@ -1735,7 +1827,7 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
             }
             level = outer.pop();
             if (level.holds == ParentLevel::Holds::items) {
-                writer.set_item_end(level.vector, level.next - 1);
+                end_item(writer, level);
             }
             continue;
         }
@@ -1748,7 +1840,7 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
                 level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
             } else {
                 writer.copy_table({static_cast<const std::uint8_t*>((words++)->data), head.count});
-                writer.set_item_end(level.vector, index);
+                end_item(writer, level);
             }
             continue;
         }
@@ -1760,8 +1852,15 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const
                 level = ParentLevel::table(start_table<Parent>(writer, head), head.count);
                 break;
             case Kind::vector:
+                // An empty vector is just its count. No padding or level
+                // is needed, even for a vector of aligned items.
+                if (head.count == 0) {
+                    static_cast<void>(writer.set_vector(index, 0));
+                    break;
+                }
+
                 outer.push(level);
-                level = ParentLevel::vector_of(writer.set_vector(index, head.count), head.count);
+                level = start_vector<Parent>(writer, index, head);
                 break;
             case Kind::struct_array: {
                 // Its bytes, and then its number of structs
