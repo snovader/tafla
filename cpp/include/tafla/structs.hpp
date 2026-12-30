@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -91,18 +92,20 @@ public:
 
     /// Reads every struct, into a vector allocated once
     [[nodiscard]] std::vector<T> to_vector() const {
-        // Assigning to default structs took a fifth of the time of
-        // `push_back()` for 100 structs of 12 bytes, whose loop copies each
-        // struct through the stack and stores the vector's end. The iterators
-        // are input iterators to `std::vector`, which would grow to their
-        // length.
-        if constexpr (std::is_default_constructible_v<T>) {
+        // The range gives the vector its size even though the iterators
+        // alone are input iterators. Construct each struct as it's read.
+        if constexpr (std::move_constructible<T>) {
+            return std::vector<T>(std::from_range, *this);
+        } else if constexpr (std::is_default_constructible_v<T>) {
+            // A caller's struct may allow assignment but no construction
+            // from another struct.
             std::vector<T> structs(size_);
             for (std::size_t index = 0; index < size_; ++index) {
                 structs[index] = (*this)[index];
             }
             return structs;
         } else {
+            // An explicit move constructor also rules out from_range.
             std::vector<T> structs;
             structs.reserve(size_);
             for (std::size_t index = 0; index < size_; ++index) {

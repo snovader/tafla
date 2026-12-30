@@ -7,6 +7,11 @@ reads fields back by offset, with strings and aligned arrays as views of the
 bytes. Every read checks that it stays within the bytes it was given, and
 throws a `tafla::DecodeError` otherwise.
 
+Use a C++23 standard library with range constructors for containers
+(`__cpp_lib_containers_ranges >= 202202L`). These are available in
+[libstdc++ 15.1](https://gcc.gnu.org/onlinedocs/libstdc++/manual/status.html)
+and [libc++ 17](https://libcxx.llvm.org/Status/Cxx23.html) and later.
+
 ```cpp
 #include <tafla/tafla.hpp>
 

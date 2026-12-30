@@ -60,7 +60,7 @@ struct OwnedValue final : Owned {
 /// vector's storage, so the views stay valid.
 struct OwnedStrings {
     explicit OwnedStrings(std::vector<std::string>&& owned)
-        : strings(std::move(owned)), views(strings.begin(), strings.end()) {}
+        : strings(std::move(owned)), views(std::from_range, strings) {}
 
     std::vector<std::string> strings;
     std::vector<std::string_view> views;
