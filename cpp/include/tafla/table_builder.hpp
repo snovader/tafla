@@ -1787,7 +1787,7 @@ inline void detail::TableFields::append_nested(NestedTable&& table, Alignment al
         values_.push_back(Field::table(alignment, (*borrowed)->fields_, (*borrowed)->offset_type_));
         values_.append((*borrowed)->values_);
         plain_ &= (*borrowed)->plain_ && (*borrowed)->offset_type_ == offset_type_;
-        owned_.insert(owned_.end(), (*borrowed)->owned_.begin(), (*borrowed)->owned_.end());
+        owned_.append_range((*borrowed)->owned_);
         return;
     }
 
