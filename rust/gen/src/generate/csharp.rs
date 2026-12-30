@@ -1783,21 +1783,6 @@ impl Generator<'_> {
         }
     }
 
-    /// The array tail of a nested table, which its `AddTo()` and `WriteTo()`
-    /// add and write in one reservation, at positions that the generator
-    /// works out, in the table's own offset type, whether or not a parent's
-    /// differs: the table's bytes are the same wherever it lies. A table
-    /// whose tail is longer than its offset type addresses while its arrays
-    /// are empty has none, since no such table can be written, and the
-    /// positions of its fields wouldn't fit the offsets that hold them: its
-    /// fields are added one by one, and the sizer rejects it.
-    fn array_tail(&self, definition: &Definition) -> Option<ArrayTail> {
-        let limit = definition.offset_type().max_value();
-        self.fixed
-            .array_tail(self.schema, definition, MAX_LAID_OUT)
-            .filter(|tail| tail.length() as u64 <= limit)
-    }
-
     /// A table's `AddTo()`, which adds its fields to its parent's sizer, and
     /// `WriteTo()`, which writes them where its parent's writer is
     fn add_to_and_write_to(&self, writer: &mut CodeWriter, index: usize) {
@@ -1809,7 +1794,7 @@ impl Generator<'_> {
 
         // A table shared by several parents has just one AddTo and WriteTo.
         // Keep the separate child layout if any parent changes offset type.
-        let tail = self.array_tail(definition);
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
 
         // A table that holds vectors of strings takes the cursor of its
         // message's vectors, which encodes them into a scratch or counts them

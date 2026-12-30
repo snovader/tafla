@@ -56,9 +56,11 @@ first commits, for code built from its source before the release.
 - The Swift target's writers of array tables take every offset type. They
   store offsets and counts as wide as the table's own, and their sizer
   checks the length of a table that a parent of another offset type holds
-  against its own, with the error of a table written field by field. They
-  need the `offsets` argument of `ArrayTableWriter`'s stores in this
-  release of the Swift runtime. The bytes are unchanged.
+  against its own, with the error of a table written field by field. As in
+  Go and C#, a table too long even with empty arrays uses the ordinary
+  field setters. The writers need the `offsets` argument of
+  `ArrayTableWriter`'s stores in this release of the Swift runtime. The
+  bytes are unchanged.
 - The Python target writes a nested table of another offset type than a
   parent's in one call too, when it's a table that it writes in one call
   with its parent's offset type: one of fixed fields, with or without a

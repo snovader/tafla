@@ -812,7 +812,7 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        let tail = array_tail(&self.fixed, self.schema, definition);
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
         if let Some(tail) = &tail {
             let checked = self.schema.changes_offsets(index);
             add_array_table(writer, definition, tail, checked);
@@ -1311,22 +1311,6 @@ fn store_fixed(writer: &mut CodeWriter, field: &Field, bytes: &str, at: &str) {
     });
 }
 
-/// The fields of the nested table `definition` that its writer reserves
-/// whole: any fields of fixed size, and then only arrays of numbers. The
-/// table has any offset type, its parent's or another: the offsets and counts
-/// that the generated code and the runtime's `ArrayTableWriter` store are as
-/// wide as its own.
-///
-/// A table whose fields before its arrays end past what its offset type
-/// addresses goes through the sizer and the writer, since their offsets
-/// aren't values of its type to store. It's too long whatever its arrays
-/// hold, which the sizer fails for, so that no writer of it would run.
-fn array_tail(fixed: &FixedSizes, schema: &Schema, definition: &Definition) -> Option<ArrayTail> {
-    fixed
-        .array_tail(schema, definition, MAX_LAID_OUT)
-        .filter(|tail| tail.prefix().fits(MAX_LAID_OUT))
-}
-
 /// The calls that add a nested table of fixed fields and then arrays to its
 /// parent's sizer: its length while its arrays are empty, and then each
 /// array's elements. The sizer adds them up without overflowing.
@@ -1433,7 +1417,7 @@ fn written_at_offsets(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
     let items = (0..schema.definitions.len())
         .filter(|&index| schema.is_item(index) && fixed.table(index).is_some());
     let before_arrays = schema.definitions.iter().flat_map(|definition| {
-        let tail = array_tail(fixed, schema, definition);
+        let tail = fixed.array_tail(schema, definition, MAX_LAID_OUT);
         let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
 
         definition.fields[..fields]

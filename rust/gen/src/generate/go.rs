@@ -423,24 +423,6 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// The fields of the nested table at `index` that its `write()` reserves
-    /// whole: any fields of fixed size, and then only arrays of numbers. The
-    /// lines that write them spell out its offsets and counts at the width of
-    /// its own offset type, whichever its parent's is, since the bytes that
-    /// the parent's writer reserves for it hold nothing of the parent's.
-    ///
-    /// A table that's longer than its offset type addresses while its arrays
-    /// are empty keeps the writer's calls: its sizer fails for every value,
-    /// and the positions of its first array aren't constants of its offsets'
-    /// type, which Go wouldn't compile.
-    fn array_tail(&self, index: usize) -> Option<ArrayTail> {
-        let definition = self.schema.definition(index);
-        let limit = usize::try_from(definition.offset_type().max_value()).unwrap_or(usize::MAX);
-
-        self.fixed
-            .array_tail(self.schema, definition, MAX_LAID_OUT.min(limit))
-    }
-
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
         let definitions = &self.schema.definitions;
         // A schema without definitions imports nothing
@@ -537,7 +519,8 @@ impl<'a> Generator<'a> {
             let (fields, width, offsets) = if self.fixed.table(index).is_some() {
                 let fields = definition.fields.as_slice();
                 (fields, definition.offset_type().size(), fields.len())
-            } else if let Some(tail) = self.array_tail(index) {
+            } else if let Some(tail) = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT)
+            {
                 // The arrays too, whose offsets and counts are written one by
                 // one, after the prefix's, and whose elements the runtime
                 // writes
@@ -1843,7 +1826,7 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({FIELDS} *{name}Fields) size(sizer *tafla.TableSizer) {{"
         ));
-        let tail = self.array_tail(index);
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
         if let Some(tail) = &tail {
             if self.schema.changes_offsets(index) {
                 // Started and ended for the sizer's check of the table's

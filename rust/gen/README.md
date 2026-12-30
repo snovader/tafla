@@ -486,7 +486,9 @@ constant padding, so its writer reserves it once too, for a length that it
 adds up from the arrays', and writes each array's elements with the runtime's
 `PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
 those are, and their padding, for Go, C# and Swift. All three reserve the
-table with its own offset type, even when its parent uses another.
+table with its own offset type, even when its parent uses another. They
+use the ordinary field setters if the table's offsets, fixed fields, padding
+and array counts already exceed that type's limit with every array empty.
 In Go, a message without a header can end in 2 to 32 required strings after
 zero or more fixed fields at any offset width. The writer counts their bytes
 together and writes their offsets, counts and bytes in a loop. The limit

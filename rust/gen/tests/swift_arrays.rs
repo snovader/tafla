@@ -21,18 +21,18 @@ fn the_tables_that_end_in_arrays_match_the_swift_tests_module() {
     assert_no_differences(&compare_tree(&directory, &files));
 }
 
-/// A table of `uint8` offsets whose fields before its array end at 259, past
-/// the 255 that its offsets address: no `UInt8` holds their offsets, so it's
-/// written field by field, which the sizer fails as too long. One that ends
-/// in the same array within its offset type is reserved whole.
+/// Two offsets and a 252-byte block leave one byte for the array's count.
+/// An empty byte array fits exactly. Padding for a float64 array takes the
+/// table to 256 bytes, so the sizer rejects it as it does a longer block.
 #[test]
-fn a_table_whose_fixed_fields_pass_its_offset_type_is_written_field_by_field() {
-    let source = "message Root { past: Past; within: Within; }
-        table Past (offset_type: uint8) { block: Block; values: [uint8]; }
-        table Within (offset_type: uint8) { id: uint8; values: [uint8]; }
-        struct Block { a: Half; b: Half; c: Half; d: Half; }
-        struct Half { a: uint64; b: uint64; c: uint64; d: uint64;
-                      e: uint64; f: uint64; g: uint64; h: uint64; }";
+fn a_table_is_reserved_whole_only_if_it_fits_its_offset_type_with_empty_arrays() {
+    let source = "message Root { past: Past; padded: Padded; within: Within; }
+        table Past (offset_type: uint8) { block: Larger; values: [uint8]; }
+        table Padded (offset_type: uint8) { block: Block; values: [float64]; }
+        table Within (offset_type: uint8) { block: Block; values: [uint8]; }
+        struct Larger { block: Block; extra: uint32; }
+        struct Block { a: Chunk; b: Chunk; c: Chunk; d: Chunk; e: Chunk; f: Chunk; g: Chunk; }
+        struct Chunk { a: uint64; b: uint64; c: uint64; d: uint64; e: uint32; }";
     let files = compile("tails.tafla", source, Target::Swift, &Options::default()).unwrap();
     let code = &files[0].contents;
     let writer_of = |name: &str| {
@@ -49,7 +49,11 @@ fn a_table_whose_fixed_fields_pass_its_offset_type_is_written_field_by_field() {
     assert!(past.contains("writer.setUInt8Array(1, self.values)"));
     assert!(!past.contains("writeArrayTable"));
 
+    let padded = writer_of("Padded");
+    assert!(padded.contains("writer.setFloat64Array(1, self.values)"));
+    assert!(!padded.contains("writeArrayTable"));
+
     let within = writer_of("Within");
-    assert!(within.contains("writer.writeArrayTable(fixed: 3, arrays: arrays)"));
+    assert!(within.contains("writer.writeArrayTable(fixed: 254, arrays: arrays)"));
     assert!(within.contains("table.storeArray(self.values, offsetAt: 1, offsets: UInt8.self)"));
 }
