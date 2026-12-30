@@ -174,11 +174,7 @@ impl Golden {
 }
 
 /// The schema of the Rust suite of packed items
-pub const PACKED_ITEMS: &str = "rust/benchmarks/src/packed_items/packed_items.tafla";
-
-/// The directory of the code of `PACKED_ITEMS` that the Rust target
-/// generates without packing, which the suite times beside the packed code
-pub const UNPACKED_ITEMS: &str = "rust/benchmarks/src/packed_items/unpacked";
+pub const PACKED_ITEMS: &str = "rust/benchmarks/benches/packed_items/packed_items.tafla";
 
 /// A schema of the benchmarks, relative to the repository, and the suites
 /// whose codecs tafla-gen generates from it
@@ -337,13 +333,12 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 7] = [
             },
         ],
     },
-    // Only the Rust that tafla-gen generates packs small vector items into
-    // words. `UNPACKED_ITEMS` is the suite's twin of this code.
+    // The Rust target's unit tests also generate this schema without packing.
     BenchmarkSchema {
         schema: PACKED_ITEMS,
         suites: &[BenchmarkSuite {
             target: "rust",
-            directory: "rust/benchmarks/src/packed_items/generated",
+            directory: "rust/benchmarks/benches/packed_items/generated",
             package: None,
         }],
     },

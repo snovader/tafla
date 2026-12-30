@@ -67,10 +67,10 @@ const MAX_LAID_OUT: usize = 8192;
 /// The extra array copy can outweigh the saving for wider tables.
 const MAX_FIXED_VECTOR_ITEM: usize = 128;
 
-/// The largest vector item to write as packed words: eight of them. Longer
-/// items haven't been measured, and each word of a packed item costs a
-/// shift or two and an OR where a store of the field itself costs neither.
-const MAX_PACKED_ITEM: usize = 32;
+/// LLVM can vectorize the stores across 16-byte items on arm64. For larger
+/// items, packing can break up a single wide copy into shifts and stores,
+/// and costs more on some arm64, x86-64 and WebAssembly workloads.
+const MAX_PACKED_ITEM: usize = 16;
 
 /// Keywords that can't be raw identifiers, which names take a `_` after
 const PATH_KEYWORDS: [&str; 3] = ["crate", "self", "super"];
@@ -87,18 +87,6 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     generate_items(schema, stem, header, options, true)
-}
-
-/// The same code but for its small vector items, which it writes field by
-/// field where [`generate()`] packs them into words, for the benchmark that
-/// compares the two
-pub fn generate_unpacked(
-    schema: &Schema,
-    stem: &str,
-    header: &str,
-    options: &Options,
-) -> Vec<GeneratedFile> {
-    generate_items(schema, stem, header, options, false)
 }
 
 fn generate_items(
@@ -1090,14 +1078,9 @@ impl Generator<'_> {
     /// `MAX_PACKED_ITEM` bytes, that holds only nested tables and fields of
     /// four and eight bytes, of which at least one straddles words.
     ///
-    /// Field by field, such an item is written by stores of one, two, four
-    /// and eight bytes at any position. As words, an item of 16 bytes is
-    /// written by a loop that LLVM vectorizes across items on arm64, with
-    /// Rust 1.88 to 1.101, which it doesn't do for the stores of mixed
-    /// widths. Longer items aren't vectorized either way: their words take
-    /// about half as many stores, each of them aligned in the item, and a
-    /// few more instructions. An item without a nested table has no field
-    /// that straddles words, since its offsets are whole words when it is.
+    /// Without a nested table, the fields and the entire item take whole
+    /// words, so the offsets do too. No field can straddle words, and we can
+    /// skip building the packed stores altogether.
     fn packed_item(&self, index: usize, prefix: &FixedPrefix) -> Option<PackedItem> {
         let size = prefix.end();
         let definition = self.schema.definition(index);
@@ -1106,6 +1089,7 @@ impl Generator<'_> {
             || size > MAX_PACKED_ITEM
             || !size.is_multiple_of(4)
             || prefix.width() == 4
+            || definition.held_tables().next().is_none()
         {
             return None;
         }
@@ -2080,7 +2064,7 @@ impl PackedItem {
             // An offset within the item is below 256, so that only the first
             // byte of its slot isn't zero, whatever the slot's width, and
             // a slot that straddles words leaves nothing in the second
-            let offset = u32::try_from(position).expect("a packed item is of 32 bytes at most");
+            let offset = u32::try_from(position).expect("a packed item's offsets fit in a word");
             self.words[slot / 4].offsets |= offset << (slot % 4 * 8);
         }
 
@@ -2892,7 +2876,40 @@ fn alignment_variant(bytes: u8) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::Path};
+
     use super::*;
+    use crate::common::{PACKED_ITEMS, REPOSITORY, assert_no_differences, compare_tree};
+    use crate::generate::{header, stem};
+
+    /// Generates both writers from the same checked schema. Only tests can
+    /// ask for the field-by-field writer independently of the layout.
+    fn item_writers(file: &str, source: &str) -> (Vec<GeneratedFile>, Vec<GeneratedFile>) {
+        let schema = crate::parse(source).unwrap();
+        let options = Options::default();
+        let stem = stem(file);
+        let header = header(file);
+        let normal = generate(&schema, stem, &header, &options);
+        let unpacked = generate_items(&schema, stem, &header, &options, false);
+        (normal, unpacked)
+    }
+
+    #[test]
+    fn the_benchmark_compares_two_different_writers_of_the_same_items() {
+        let file = Path::new(REPOSITORY).join(PACKED_ITEMS);
+        let source = fs::read_to_string(&file).unwrap();
+        let (normal, unpacked) = item_writers(PACKED_ITEMS, &source);
+        assert_ne!(normal, unpacked);
+
+        assert_no_differences(&compare_tree(&file.with_file_name("unpacked"), &unpacked));
+    }
+
+    #[test]
+    fn items_outside_the_packing_conditions_keep_their_field_writers() {
+        let source = include_str!("../../tests/unpacked_items.tafla");
+        let (normal, unpacked) = item_writers("unpacked_items.tafla", source);
+        assert_eq!(normal, unpacked);
+    }
 
     /// Defaults as literals of their types that read as the same values,
     /// with the digits that clippy's `unreadable_literal` groups grouped

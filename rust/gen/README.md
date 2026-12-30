@@ -1866,6 +1866,11 @@ fields and versions, whose schema,
 `typescript/benchmarks/presence/presence.tafla`, lies beside its generated
 code in `typescript/benchmarks/presence/generated/tafla/`.
 
+The Rust suite in `rust/benchmarks/benches/packed_items/` compares the
+usual writer of `packed_items.tafla` in `generated/` with the same schema
+written field by field in `unpacked/`. The Rust target's unit tests
+generate the second copy. The command below updates both.
+
 After a change to the generator or the schemas, rewrite the golden files,
 the suites' generated code and the expected errors, review their diff, and
 run every language's tests:

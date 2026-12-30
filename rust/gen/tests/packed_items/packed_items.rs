@@ -436,7 +436,7 @@ pub struct Group<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Group<'a> {
-    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
 
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
@@ -462,16 +462,6 @@ impl<'a> Group<'a> {
         let position = reader.field_offset(self.position, 1)?;
         Ok(Measurement::new(self.bytes, position))
     }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn interval(&self) -> Result<Interval<'a>, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 2)?;
-        Ok(Interval::new(self.bytes, position))
-    }
 }
 
 /// The fields of a [`Group`], to write
@@ -479,7 +469,6 @@ impl<'a> Group<'a> {
 pub struct GroupFields {
     pub scale: f64,
     pub measurement: MeasurementFields,
-    pub interval: IntervalFields,
 }
 
 impl GroupFields {
@@ -489,7 +478,7 @@ impl GroupFields {
 
     /// The byte length of a [`Group`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 32;
+    pub const SIZE: usize = 16;
 
     /// Adds a [`Group`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -506,25 +495,17 @@ impl GroupFields {
     /// fields at them
     #[allow(clippy::cast_possible_truncation)]
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        let value6 = self.scale.to_bits();
-        let value18 = u32::from_le_bytes(self.measurement.reading.to_bytes());
+        let value2 = self.scale.to_bits();
 
-        let word = 0x000e_0006_u32;
+        let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = ((value6 as u32) << 16) | 0x0000_0016_u32;
+        let word = (value2 >> 16) as u32;
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        let word = (value6 >> 16) as u32;
+        let word = ((value2 >> 48) as u32) | 0x0002_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
-        let word = ((value6 >> 48) as u32) | 0x0004_0000_u32;
-        bytes[12..16].copy_from_slice(&word.to_le_bytes());
-        let word = value18 << 16;
-        bytes[16..20].copy_from_slice(&word.to_le_bytes());
-        let word = (value18 >> 16) | 0x0602_0000_u32;
-        bytes[20..24].copy_from_slice(&word.to_le_bytes());
-        bytes[24..28].copy_from_slice(&self.interval.first.to_le_bytes());
-        bytes[28..32].copy_from_slice(&self.interval.last.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.measurement.reading.to_bytes());
 
         bytes
     }
@@ -580,6 +561,8 @@ pub struct Measurement<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Measurement<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
         Self { bytes, position }
@@ -590,7 +573,7 @@ impl<'a> Measurement<'a> {
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
     pub fn reading(&self) -> Result<Reading, DecodeError> {
-        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
         let bytes = reader.get_struct(position, Reading::SIZE)?;
 
@@ -611,7 +594,7 @@ impl MeasurementFields {
 
     /// The byte length of a [`Measurement`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 8;
+    pub const SIZE: usize = 6;
 
     /// Adds a [`Measurement`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -627,10 +610,10 @@ impl MeasurementFields {
     /// The bytes of a [`Measurement`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 8] {
+    pub fn to_bytes(&self) -> [u8; 6] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&4_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&self.reading.to_bytes());
+        bytes[0..2].copy_from_slice(&2_u16.to_le_bytes());
+        bytes[2..6].copy_from_slice(&self.reading.to_bytes());
 
         bytes
     }
@@ -722,10 +705,10 @@ impl<'a> Signed<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn y(&self) -> Result<i64, DecodeError> {
+    pub fn y(&self) -> Result<u32, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 1)?;
-        reader.get_i64(position)
+        reader.get_u32(position)
     }
 
     /// # Errors
@@ -743,7 +726,7 @@ impl<'a> Signed<'a> {
 #[derive(Clone, Debug)]
 pub struct SignedFields {
     pub x: i32,
-    pub y: i64,
+    pub y: u32,
     pub tail: TailFields,
 }
 
@@ -754,7 +737,7 @@ impl SignedFields {
 
     /// The byte length of a [`Signed`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 20;
+    pub const SIZE: usize = 16;
 
     /// Adds a [`Signed`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -769,22 +752,19 @@ impl SignedFields {
 
     /// The bytes of a [`Signed`], as its parent holds it: its offsets, and then its
     /// fields at them
-    #[allow(clippy::cast_possible_truncation)]
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 20] {
+    pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
         let value3 = self.x.cast_unsigned();
-        let value7 = self.y.cast_unsigned();
+        let value7 = self.y;
 
-        let word = (value3 << 24) | 0x000f_0703_u32;
+        let word = (value3 << 24) | 0x000b_0703_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) | ((value7 as u32) << 24);
+        let word = (value3 >> 8) | (value7 << 24);
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        let word = (value7 >> 8) as u32;
+        let word = (value7 >> 8) | 0x0100_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
-        let word = ((value7 >> 40) as u32) | 0x0100_0000_u32;
-        bytes[12..16].copy_from_slice(&word.to_le_bytes());
-        bytes[16..20].copy_from_slice(&self.tail.flag.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.tail.flag.to_le_bytes());
 
         bytes
     }
@@ -935,7 +915,7 @@ impl DeepFields {
 
     /// The byte length of a [`Deep`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 32;
+    pub const SIZE: usize = 12;
 
     /// Adds a [`Deep`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -950,25 +930,16 @@ impl DeepFields {
 
     /// The bytes of a [`Deep`], as its parent holds it: its offsets, and then its
     /// fields at them
-    #[allow(clippy::cast_possible_truncation)]
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(&self) -> [u8; 12] {
         let mut bytes = [0; Self::SIZE];
-        let value9 = self.middle.x;
+        let value3 = self.middle.level.0.cast_unsigned();
 
-        let word = 0x0000_0801_u32;
+        let word = (value3 << 24) | 0x0006_0201_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = 0x0000_1000_u32;
+        let word = (value3 >> 8) | 0x0100_0000_u32;
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        let word = (value9 as u32) << 8;
-        bytes[8..12].copy_from_slice(&word.to_le_bytes());
-        let word = (value9 >> 24) as u32;
-        bytes[12..16].copy_from_slice(&word.to_le_bytes());
-        let word = ((value9 >> 56) as u32) | 0x0b07_0300_u32;
-        bytes[16..20].copy_from_slice(&word.to_le_bytes());
-        bytes[20..24].copy_from_slice(&self.middle.triple.p.to_le_bytes());
-        bytes[24..28].copy_from_slice(&self.middle.triple.q.to_le_bytes());
-        bytes[28..32].copy_from_slice(&self.middle.triple.r.to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.middle.tail.flag.to_le_bytes());
 
         bytes
     }
@@ -1024,6 +995,8 @@ pub struct Middle<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Middle<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
         Self { bytes, position }
@@ -1033,28 +1006,28 @@ impl<'a> Middle<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn x(&self) -> Result<u64, DecodeError> {
-        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+    pub fn level(&self) -> Result<Level, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        reader.get_u64(position)
+        reader.get_i32(position).map(Level)
     }
 
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn triple(&self) -> Result<Triple<'a>, DecodeError> {
-        let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
+    pub fn tail(&self) -> Result<Tail<'a>, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 1)?;
-        Ok(Triple::new(self.bytes, position))
+        Ok(Tail::new(self.bytes, position))
     }
 }
 
 /// The fields of a [`Middle`], to write
 #[derive(Clone, Debug)]
 pub struct MiddleFields {
-    pub x: u64,
-    pub triple: TripleFields,
+    pub level: Level,
+    pub tail: TailFields,
 }
 
 impl MiddleFields {
@@ -1064,7 +1037,7 @@ impl MiddleFields {
 
     /// The byte length of a [`Middle`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 31;
+    pub const SIZE: usize = 11;
 
     /// Adds a [`Middle`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -1080,102 +1053,12 @@ impl MiddleFields {
     /// The bytes of a [`Middle`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 31] {
+    pub fn to_bytes(&self) -> [u8; 11] {
         let mut bytes = [0; Self::SIZE];
-        bytes[0..4].copy_from_slice(&8_u32.to_le_bytes());
-        bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
-        bytes[8..16].copy_from_slice(&self.x.to_le_bytes());
-        bytes[16..31].copy_from_slice(&self.triple.to_bytes());
-
-        bytes
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Triple<'a> {
-    bytes: &'a [u8],
-    position: usize,
-}
-
-#[allow(clippy::inline_always)]
-impl<'a> Triple<'a> {
-    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
-
-    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
-    const fn new(bytes: &'a [u8], position: usize) -> Self {
-        Self { bytes, position }
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn p(&self) -> Result<i32, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 0)?;
-        reader.get_i32(position)
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn q(&self) -> Result<f32, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 1)?;
-        reader.get_f32(position)
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn r(&self) -> Result<u32, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 2)?;
-        reader.get_u32(position)
-    }
-}
-
-/// The fields of a [`Triple`], to write
-#[derive(Clone, Debug)]
-pub struct TripleFields {
-    pub p: i32,
-    pub q: f32,
-    pub r: u32,
-}
-
-impl TripleFields {
-    /// The alignment that a parent pads a [`Triple`] to: the largest alignment of its
-    /// arrays and nested tables, or 1
-    pub const ALIGNMENT: Alignment = Alignment::One;
-
-    /// The byte length of a [`Triple`]: its offsets and its fields, whose sizes the
-    /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 15;
-
-    /// Adds a [`Triple`] to its parent's sizer, after the field or vector that holds it
-    #[allow(clippy::unused_self)]
-    pub fn size(&self, sizer: &mut TableSizer) {
-        sizer.add_table_bytes(1, Self::SIZE);
-    }
-
-    /// Writes a [`Triple`] where its parent's writer is, after the field or vector that holds it
-    pub fn write(&self, writer: &mut TableWriter) {
-        writer.copy_table(&self.to_bytes());
-    }
-
-    /// The bytes of a [`Triple`], as its parent holds it: its offsets, and then its
-    /// fields at them
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; 15] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[0] = 3_u8;
-        bytes[1] = 7_u8;
-        bytes[2] = 11_u8;
-        bytes[3..7].copy_from_slice(&self.p.to_le_bytes());
-        bytes[7..11].copy_from_slice(&self.q.to_le_bytes());
-        bytes[11..15].copy_from_slice(&self.r.to_le_bytes());
+        bytes[0] = 2_u8;
+        bytes[1] = 6_u8;
+        bytes[2..6].copy_from_slice(&self.level.0.to_le_bytes());
+        bytes[6..11].copy_from_slice(&self.tail.to_bytes());
 
         bytes
     }
@@ -1200,28 +1083,28 @@ impl<'a> Wide<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn tail(&self) -> Result<Tail<'a>, DecodeError> {
+    pub fn left(&self) -> Result<Measurement<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        Ok(Tail::new(self.bytes, position))
+        Ok(Measurement::new(self.bytes, position))
     }
 
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn branch(&self) -> Result<Branch<'a>, DecodeError> {
+    pub fn right(&self) -> Result<Measurement<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 1)?;
-        Ok(Branch::new(self.bytes, position))
+        Ok(Measurement::new(self.bytes, position))
     }
 }
 
 /// The fields of a [`Wide`], to write
 #[derive(Clone, Debug)]
 pub struct WideFields {
-    pub tail: TailFields,
-    pub branch: BranchFields,
+    pub left: MeasurementFields,
+    pub right: MeasurementFields,
 }
 
 impl WideFields {
@@ -1231,7 +1114,7 @@ impl WideFields {
 
     /// The byte length of a [`Wide`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 32;
+    pub const SIZE: usize = 16;
 
     /// Adds a [`Wide`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -1247,24 +1130,17 @@ impl WideFields {
     /// The bytes of a [`Wide`], as its parent holds it: its offsets, and then its
     /// fields at them
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 32] {
+    pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        let value5 = self.tail.flag;
-        let value13 = self.branch.y.to_bits();
+        let value6 = u32::from_le_bytes(self.left.reading.to_bytes());
 
-        let word = 0x0009_0004_u32;
+        let word = 0x000a_0004_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value5 << 8) | 0x0000_0001_u32;
+        let word = (value6 << 16) | 0x0000_0002_u32;
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        let word = (value5 >> 24) | 0x0800_0400_u32;
+        let word = (value6 >> 16) | 0x0002_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
-        let word = value13 << 8;
-        bytes[12..16].copy_from_slice(&word.to_le_bytes());
-        let word = (value13 >> 24) | 0x0b07_0300_u32;
-        bytes[16..20].copy_from_slice(&word.to_le_bytes());
-        bytes[20..24].copy_from_slice(&self.branch.triple.p.to_le_bytes());
-        bytes[24..28].copy_from_slice(&self.branch.triple.q.to_le_bytes());
-        bytes[28..32].copy_from_slice(&self.branch.triple.r.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.right.reading.to_bytes());
 
         bytes
     }
@@ -1313,83 +1189,6 @@ impl<'a> WideVector<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Branch<'a> {
-    bytes: &'a [u8],
-    position: usize,
-}
-
-#[allow(clippy::inline_always)]
-impl<'a> Branch<'a> {
-    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
-
-    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
-    const fn new(bytes: &'a [u8], position: usize) -> Self {
-        Self { bytes, position }
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn y(&self) -> Result<f32, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 0)?;
-        reader.get_f32(position)
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn triple(&self) -> Result<Triple<'a>, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 1)?;
-        Ok(Triple::new(self.bytes, position))
-    }
-}
-
-/// The fields of a [`Branch`], to write
-#[derive(Clone, Debug)]
-pub struct BranchFields {
-    pub y: f32,
-    pub triple: TripleFields,
-}
-
-impl BranchFields {
-    /// The alignment that a parent pads a [`Branch`] to: the largest alignment of its
-    /// arrays and nested tables, or 1
-    pub const ALIGNMENT: Alignment = Alignment::One;
-
-    /// The byte length of a [`Branch`]: its offsets and its fields, whose sizes the
-    /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 23;
-
-    /// Adds a [`Branch`] to its parent's sizer, after the field or vector that holds it
-    #[allow(clippy::unused_self)]
-    pub fn size(&self, sizer: &mut TableSizer) {
-        sizer.add_table_bytes(1, Self::SIZE);
-    }
-
-    /// Writes a [`Branch`] where its parent's writer is, after the field or vector that holds it
-    pub fn write(&self, writer: &mut TableWriter) {
-        writer.copy_table(&self.to_bytes());
-    }
-
-    /// The bytes of a [`Branch`], as its parent holds it: its offsets, and then its
-    /// fields at them
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; 23] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[0..2].copy_from_slice(&4_u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&8_u16.to_le_bytes());
-        bytes[4..8].copy_from_slice(&self.y.to_le_bytes());
-        bytes[8..23].copy_from_slice(&self.triple.to_bytes());
-
-        bytes
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct Kinds<'a> {
     bytes: &'a [u8],
     position: usize,
@@ -1408,19 +1207,9 @@ impl<'a> Kinds<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn level(&self) -> Result<Level, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 0)?;
-        reader.get_i32(position).map(Level)
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
     pub fn span(&self) -> Result<Span, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 1)?;
+        let position = reader.field_offset(self.position, 0)?;
         let bytes = reader.get_struct(position, Span::SIZE)?;
 
         Span::read(bytes)
@@ -1430,19 +1219,18 @@ impl<'a> Kinds<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn mode(&self) -> Result<ModeTable<'a>, DecodeError> {
+    pub fn measurement(&self) -> Result<Measurement<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 2)?;
-        Ok(ModeTable::new(self.bytes, position))
+        let position = reader.field_offset(self.position, 1)?;
+        Ok(Measurement::new(self.bytes, position))
     }
 }
 
 /// The fields of a [`Kinds`], to write
 #[derive(Clone, Debug)]
 pub struct KindsFields {
-    pub level: Level,
     pub span: Span,
-    pub mode: ModeTableFields,
+    pub measurement: MeasurementFields,
 }
 
 impl KindsFields {
@@ -1452,7 +1240,7 @@ impl KindsFields {
 
     /// The byte length of a [`Kinds`]: its offsets and its fields, whose sizes the
     /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 24;
+    pub const SIZE: usize = 16;
 
     /// Adds a [`Kinds`] to its parent's sizer, after the field or vector that holds it
     #[allow(clippy::unused_self)]
@@ -1469,20 +1257,17 @@ impl KindsFields {
     /// fields at them
     #[allow(clippy::cast_possible_truncation)]
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; 24] {
+    pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        let value3 = self.level.0.cast_unsigned();
-        let value7 = u64::from_le_bytes(self.span.to_bytes());
+        let value2 = u64::from_le_bytes(self.span.to_bytes());
 
-        let word = (value3 << 24) | 0x000f_0703_u32;
+        let word = ((value2 as u32) << 16) | 0x0000_0a02_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) | ((value7 as u32) << 24);
+        let word = (value2 >> 16) as u32;
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        let word = (value7 >> 8) as u32;
+        let word = ((value2 >> 48) as u32) | 0x0002_0000_u32;
         bytes[8..12].copy_from_slice(&word.to_le_bytes());
-        let word = ((value7 >> 40) as u32) | 0x0100_0000_u32;
-        bytes[12..16].copy_from_slice(&word.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.mode.mode.0.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.measurement.reading.to_bytes());
 
         bytes
     }
@@ -1527,70 +1312,6 @@ impl<'a> KindsVector<'a> {
     /// Reads an item within its end
     fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Kinds<'a>, DecodeError> {
         Ok(Kinds::new(bytes?, 0))
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct ModeTable<'a> {
-    bytes: &'a [u8],
-    position: usize,
-}
-
-#[allow(clippy::inline_always)]
-impl<'a> ModeTable<'a> {
-    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
-
-    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
-    const fn new(bytes: &'a [u8], position: usize) -> Self {
-        Self { bytes, position }
-    }
-
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn mode(&self) -> Result<Mode, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        let position = reader.field_offset(self.position, 0)?;
-        reader.get_i64(position).map(Mode)
-    }
-}
-
-/// The fields of a [`ModeTable`], to write
-#[derive(Clone, Debug)]
-pub struct ModeTableFields {
-    pub mode: Mode,
-}
-
-impl ModeTableFields {
-    /// The alignment that a parent pads a [`ModeTable`] to: the largest alignment of its
-    /// arrays and nested tables, or 1
-    pub const ALIGNMENT: Alignment = Alignment::One;
-
-    /// The byte length of a [`ModeTable`]: its offsets and its fields, whose sizes the
-    /// schema fixes, so that its parent writes it whole
-    pub const SIZE: usize = 9;
-
-    /// Adds a [`ModeTable`] to its parent's sizer, after the field or vector that holds it
-    #[allow(clippy::unused_self)]
-    pub fn size(&self, sizer: &mut TableSizer) {
-        sizer.add_table_bytes(1, Self::SIZE);
-    }
-
-    /// Writes a [`ModeTable`] where its parent's writer is, after the field or vector that holds it
-    pub fn write(&self, writer: &mut TableWriter) {
-        writer.copy_table(&self.to_bytes());
-    }
-
-    /// The bytes of a [`ModeTable`], as its parent holds it: its offsets, and then its
-    /// fields at them
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; 9] {
-        let mut bytes = [0; Self::SIZE];
-        bytes[0] = 1_u8;
-        bytes[1..9].copy_from_slice(&self.mode.0.to_le_bytes());
-
-        bytes
     }
 }
 
@@ -1675,64 +1396,36 @@ impl<'a> Revised<'a> {
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn value(&self) -> Result<f32, DecodeError> {
+    pub fn mode(&self) -> Result<ModeTable<'a>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        reader.get_f32(position)
+        Ok(ModeTable::new(self.bytes, position))
     }
 
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
     #[inline(always)]
-    pub fn tail(&self) -> Result<Tail<'a>, DecodeError> {
+    pub fn tail(&self) -> Result<Option<Tail<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        if reader.field_offset(self.position, 0)? - self.position < 2 {
+            return Ok(None);
+        }
+
         let position = reader.field_offset(self.position, 1)?;
-        Ok(Tail::new(self.bytes, position))
-    }
-
-    /// `0` when the table doesn't hold it, as [`Self::has_extra`] tells
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field lies outside the bytes.
-    #[inline(always)]
-    pub fn extra(&self) -> Result<u32, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        if reader.field_offset(self.position, 0)? - self.position < 3 {
-            return Ok(0);
-        }
-
-        let position = reader.field_offset(self.position, 2)?;
         if position == self.position {
-            return Ok(0);
+            return Ok(None);
         }
 
-        reader.get_u32(position)
-    }
-
-    /// Whether the table holds `extra`
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`DecodeError`] if the field's offset lies outside the bytes.
-    pub fn has_extra(&self) -> Result<bool, DecodeError> {
-        let reader = TableReader::new(self.bytes, Self::LAYOUT);
-        if reader.field_offset(self.position, 0)? - self.position < 3 {
-            return Ok(false);
-        }
-
-        let position = reader.field_offset(self.position, 2)?;
-        Ok(position != self.position)
+        Ok(Some(Tail::new(self.bytes, position)))
     }
 }
 
 /// The fields of a [`Revised`], to write
 #[derive(Clone, Debug)]
 pub struct RevisedFields {
-    pub value: f32,
+    pub mode: ModeTableFields,
     pub tail: TailFields,
-    pub extra: u32,
 }
 
 impl RevisedFields {
@@ -1757,17 +1450,19 @@ impl RevisedFields {
 
     /// The bytes of a [`Revised`], as its parent holds it: its offsets, and then its
     /// fields at them
+    #[allow(clippy::cast_possible_truncation)]
     #[must_use]
     pub fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0; Self::SIZE];
-        let value3 = self.value.to_bits();
+        let value3 = self.mode.mode.0.cast_unsigned();
 
-        let word = (value3 << 24) | 0x000c_0703_u32;
+        let word = ((value3 as u32) << 24) | 0x0001_0b02_u32;
         bytes[0..4].copy_from_slice(&word.to_le_bytes());
-        let word = (value3 >> 8) | 0x0100_0000_u32;
+        let word = (value3 >> 8) as u32;
         bytes[4..8].copy_from_slice(&word.to_le_bytes());
-        bytes[8..12].copy_from_slice(&self.tail.flag.to_le_bytes());
-        bytes[12..16].copy_from_slice(&self.extra.to_le_bytes());
+        let word = ((value3 >> 40) as u32) | 0x0100_0000_u32;
+        bytes[8..12].copy_from_slice(&word.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.tail.flag.to_le_bytes());
 
         bytes
     }
@@ -1814,5 +1509,69 @@ impl<'a> RevisedVector<'a> {
     /// Reads an item within its end
     fn item(bytes: Result<&'a [u8], DecodeError>) -> Result<Revised<'a>, DecodeError> {
         Ok(Revised::new(bytes?, 0))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModeTable<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> ModeTable<'a> {
+    const LAYOUT: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
+    const fn new(bytes: &'a [u8], position: usize) -> Self {
+        Self { bytes, position }
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn mode(&self) -> Result<Mode, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.field_offset(self.position, 0)?;
+        reader.get_i64(position).map(Mode)
+    }
+}
+
+/// The fields of a [`ModeTable`], to write
+#[derive(Clone, Debug)]
+pub struct ModeTableFields {
+    pub mode: Mode,
+}
+
+impl ModeTableFields {
+    /// The alignment that a parent pads a [`ModeTable`] to: the largest alignment of its
+    /// arrays and nested tables, or 1
+    pub const ALIGNMENT: Alignment = Alignment::One;
+
+    /// The byte length of a [`ModeTable`]: its offsets and its fields, whose sizes the
+    /// schema fixes, so that its parent writes it whole
+    pub const SIZE: usize = 9;
+
+    /// Adds a [`ModeTable`] to its parent's sizer, after the field or vector that holds it
+    #[allow(clippy::unused_self)]
+    pub fn size(&self, sizer: &mut TableSizer) {
+        sizer.add_table_bytes(1, Self::SIZE);
+    }
+
+    /// Writes a [`ModeTable`] where its parent's writer is, after the field or vector that holds it
+    pub fn write(&self, writer: &mut TableWriter) {
+        writer.copy_table(&self.to_bytes());
+    }
+
+    /// The bytes of a [`ModeTable`], as its parent holds it: its offsets, and then its
+    /// fields at them
+    #[must_use]
+    pub fn to_bytes(&self) -> [u8; 9] {
+        let mut bytes = [0; Self::SIZE];
+        bytes[0] = 1_u8;
+        bytes[1..9].copy_from_slice(&self.mode.0.to_le_bytes());
+
+        bytes
     }
 }

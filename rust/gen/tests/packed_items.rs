@@ -1,9 +1,6 @@
-//! The vector items that the Rust target writes as packed words, which
-//! combine the items' offsets with the fields that straddle them:
-//! `packed_items.tafla` holds an item of each kind of word, and its
-//! generated code writes, for any values, the bytes that `TableBuilder`
-//! writes field by field. `unpacked_items.tafla` holds the items just
-//! outside each condition, whose code stays as it is without packing.
+//! Each vector item in `packed_items.tafla` has a field that crosses a word
+//! boundary. Check the bytes of individual tables and complete vectors
+//! against `TableBuilder` and read back every field by its bits.
 
 mod common;
 
@@ -16,21 +13,17 @@ use std::path::Path;
 
 use common::{REPOSITORY, assert_no_differences, compare_tree};
 use generated::{
-    Batch, BatchFields, BranchFields, DeepFields, GroupFields, IntervalFields, KindsFields, Level,
+    Batch, BatchFields, DeepFields, GroupFields, IntervalFields, KindsFields, Level,
     MeasurementFields, MiddleFields, Mode, ModeTableFields, Reading, RevisedFields, SampleFields,
-    SignedFields, Span, TailFields, TripleFields, Unit, WideFields,
+    SignedFields, Span, TailFields, Unit, WideFields,
 };
 use proptest::{collection::vec, prelude::*};
 use tafla::{BuildError, DecodeError, OffsetType, TableBuilder, TableLayout};
-use tafla_gen::{Options, Target, compile, compile_unpacked_rust};
+use tafla_gen::{Options, Target, compile};
 
 const PACKED: (&str, &str) = (
     "rust/gen/tests/packed_items.tafla",
     include_str!("packed_items.tafla"),
-);
-const UNPACKED: (&str, &str) = (
-    "rust/gen/tests/unpacked_items.tafla",
-    include_str!("unpacked_items.tafla"),
 );
 
 const UINT8: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
@@ -46,60 +39,8 @@ fn the_item_writers_match_the_generated_code() {
     assert_no_differences(&compare_tree(&directory, &files));
 }
 
-/// Every vector's item of the schema is packed: its `to_bytes()` stores
-/// words, which no other table's does
-#[test]
-fn every_item_of_the_schema_is_packed() {
-    let (path, source) = PACKED;
-    let files = compile(path, source, Target::Rust, &Options::default()).unwrap();
-    let code = &files[0].contents;
-
-    let packed: Vec<&str> = code
-        .split("\nimpl ")
-        .filter(|table| table.contains("let word = "))
-        .map(|table| table.split_whitespace().next().unwrap())
-        .collect();
-    assert_eq!(
-        packed,
-        [
-            "SampleFields",
-            "GroupFields",
-            "SignedFields",
-            "DeepFields",
-            "WideFields",
-            "KindsFields",
-            "RevisedFields"
-        ]
-    );
-}
-
-/// An item past 32 bytes, of other than whole words, of offsets of four
-/// bytes, with a field or a struct's field of under four bytes or a struct
-/// of over eight, without a field that straddles words, or that no vector
-/// holds, has the code that the generator writes without packing
-#[test]
-fn items_outside_each_condition_keep_their_code() {
-    let (path, source) = UNPACKED;
-    let options = Options::default();
-    let files = compile(path, source, Target::Rust, &options).unwrap();
-
-    assert_eq!(
-        files,
-        compile_unpacked_rust(path, source, &options).unwrap()
-    );
-    assert!(!files[0].contents.contains("let word = "));
-}
-
-#[test]
-fn without_packing_the_packed_items_are_written_by_field() {
-    let (path, source) = PACKED;
-    let files = compile_unpacked_rust(path, source, &Options::default()).unwrap();
-
-    assert!(!files[0].contents.contains("let word = "));
-}
-
 /// The bytes that every item takes its fields from, from the start
-type Row = [u8; 24];
+type Row = [u8; 12];
 
 fn u32_at(row: &Row, start: usize) -> u32 {
     u32::from_le_bytes(row[start..start + 4].try_into().unwrap())
@@ -124,11 +65,11 @@ fn interval_of(row: &Row, start: usize) -> IntervalFields {
     }
 }
 
-fn triple_of(row: &Row, start: usize) -> TripleFields {
-    TripleFields {
-        p: i32_at(row, start),
-        q: f32_at(row, start + 4),
-        r: u32_at(row, start + 8),
+fn measurement_of(row: &Row, start: usize) -> MeasurementFields {
+    MeasurementFields {
+        reading: Reading {
+            value: f32_at(row, start),
+        },
     }
 }
 
@@ -145,12 +86,7 @@ impl From<&Row> for GroupFields {
     fn from(row: &Row) -> Self {
         Self {
             scale: f64::from_bits(u64_at(row, 0)),
-            measurement: MeasurementFields {
-                reading: Reading {
-                    value: f32_at(row, 8),
-                },
-            },
-            interval: interval_of(row, 12),
+            measurement: measurement_of(row, 8),
         }
     }
 }
@@ -159,9 +95,9 @@ impl From<&Row> for SignedFields {
     fn from(row: &Row) -> Self {
         Self {
             x: i32_at(row, 0),
-            y: u64_at(row, 4).cast_signed(),
+            y: u32_at(row, 4),
             tail: TailFields {
-                flag: u32_at(row, 12),
+                flag: u32_at(row, 8),
             },
         }
     }
@@ -171,8 +107,10 @@ impl From<&Row> for DeepFields {
     fn from(row: &Row) -> Self {
         Self {
             middle: MiddleFields {
-                x: u64_at(row, 0),
-                triple: triple_of(row, 8),
+                level: Level(i32_at(row, 0)),
+                tail: TailFields {
+                    flag: u32_at(row, 4),
+                },
             },
         }
     }
@@ -181,13 +119,8 @@ impl From<&Row> for DeepFields {
 impl From<&Row> for WideFields {
     fn from(row: &Row) -> Self {
         Self {
-            tail: TailFields {
-                flag: u32_at(row, 0),
-            },
-            branch: BranchFields {
-                y: f32_at(row, 4),
-                triple: triple_of(row, 8),
-            },
+            left: measurement_of(row, 0),
+            right: measurement_of(row, 4),
         }
     }
 }
@@ -195,14 +128,11 @@ impl From<&Row> for WideFields {
 impl From<&Row> for KindsFields {
     fn from(row: &Row) -> Self {
         Self {
-            level: Level(i32_at(row, 0)),
             span: Span {
-                start: f32_at(row, 4),
-                unit: Unit(u32_at(row, 8)),
+                start: f32_at(row, 0),
+                unit: Unit(u32_at(row, 4)),
             },
-            mode: ModeTableFields {
-                mode: Mode(u64_at(row, 12).cast_signed()),
-            },
+            measurement: measurement_of(row, 8),
         }
     }
 }
@@ -210,11 +140,12 @@ impl From<&Row> for KindsFields {
 impl From<&Row> for RevisedFields {
     fn from(row: &Row) -> Self {
         Self {
-            value: f32_at(row, 0),
-            tail: TailFields {
-                flag: u32_at(row, 4),
+            mode: ModeTableFields {
+                mode: Mode(u64_at(row, 0).cast_signed()),
             },
-            extra: u32_at(row, 8),
+            tail: TailFields {
+                flag: u32_at(row, 8),
+            },
         }
     }
 }
@@ -234,11 +165,10 @@ fn tail(fields: &TailFields) -> Built {
     Ok(table)
 }
 
-fn triple(fields: &TripleFields) -> Built {
-    let mut table = TableBuilder::new(3, UINT8)?;
-    table.set_i32(fields.p)?;
-    table.set_f32(fields.q)?;
-    table.set_u32(fields.r)?;
+fn measurement(fields: &MeasurementFields) -> Built {
+    let mut table = TableBuilder::new(1, UINT16)?;
+    // A Reading is the bytes of its float32.
+    table.set_f32(fields.reading.value)?;
     Ok(table)
 }
 
@@ -252,14 +182,9 @@ fn sample(row: &Row) -> Built {
 
 fn group(row: &Row) -> Built {
     let fields = GroupFields::from(row);
-    let mut measurement = TableBuilder::new(1, UINT32)?;
-    // A Reading is its float32's bytes
-    measurement.set_f32(fields.measurement.reading.value)?;
-
-    let mut table = TableBuilder::new(3, UINT16)?;
+    let mut table = TableBuilder::new(2, UINT8)?;
     table.set_f64(fields.scale)?;
-    table.set_table(measurement)?;
-    table.set_table(interval(&fields.interval)?)?;
+    table.set_table(measurement(&fields.measurement)?)?;
     Ok(table)
 }
 
@@ -267,16 +192,16 @@ fn signed(row: &Row) -> Built {
     let fields = SignedFields::from(row);
     let mut table = TableBuilder::new(3, UINT8)?;
     table.set_i32(fields.x)?;
-    table.set_i64(fields.y)?;
+    table.set_u32(fields.y)?;
     table.set_table(tail(&fields.tail)?)?;
     Ok(table)
 }
 
 fn deep(row: &Row) -> Built {
     let fields = DeepFields::from(row);
-    let mut middle = TableBuilder::new(2, UINT32)?;
-    middle.set_u64(fields.middle.x)?;
-    middle.set_table(triple(&fields.middle.triple)?)?;
+    let mut middle = TableBuilder::new(2, UINT8)?;
+    middle.set_i32(fields.middle.level.0)?;
+    middle.set_table(tail(&fields.middle.tail)?)?;
 
     let mut table = TableBuilder::new(1, UINT8)?;
     table.set_table(middle)?;
@@ -285,36 +210,29 @@ fn deep(row: &Row) -> Built {
 
 fn wide(row: &Row) -> Built {
     let fields = WideFields::from(row);
-    let mut branch = TableBuilder::new(2, UINT16)?;
-    branch.set_f32(fields.branch.y)?;
-    branch.set_table(triple(&fields.branch.triple)?)?;
-
     let mut table = TableBuilder::new(2, UINT16)?;
-    table.set_table(tail(&fields.tail)?)?;
-    table.set_table(branch)?;
+    table.set_table(measurement(&fields.left)?)?;
+    table.set_table(measurement(&fields.right)?)?;
     Ok(table)
 }
 
 fn kinds(row: &Row) -> Built {
     let fields = KindsFields::from(row);
-    let mut mode = TableBuilder::new(1, UINT8)?;
-    mode.set_i64(fields.mode.mode.0)?;
-
-    let mut table = TableBuilder::new(3, UINT8)?;
-    table.set_i32(fields.level.0)?;
-    // A Span is its float32's bytes and then its enum's uint32's, which the
-    // row holds one after the other
-    table.set_struct(row[4..12].to_vec())?;
-    table.set_table(mode)?;
+    let mut table = TableBuilder::new(2, UINT8)?;
+    // A Span holds the row's first float32 and uint32 in order.
+    table.set_struct(row[..8].to_vec())?;
+    table.set_table(measurement(&fields.measurement)?)?;
     Ok(table)
 }
 
 fn revised(row: &Row) -> Built {
     let fields = RevisedFields::from(row);
-    let mut table = TableBuilder::new(3, UINT8)?;
-    table.set_f32(fields.value)?;
+    let mut mode = TableBuilder::new(1, UINT8)?;
+    mode.set_i64(fields.mode.mode.0)?;
+
+    let mut table = TableBuilder::new(2, UINT8)?;
+    table.set_table(mode)?;
     table.set_table(tail(&fields.tail)?)?;
-    table.set_u32(fields.extra)?;
     Ok(table)
 }
 
@@ -380,12 +298,8 @@ fn read_interval(interval: &generated::Interval) -> Result<(i32, u32), DecodeErr
     Ok((interval.first()?, interval.last()?))
 }
 
-fn read_triple(triple: &generated::Triple) -> Result<(i32, u32, u32), DecodeError> {
-    Ok((triple.p()?, triple.q()?.to_bits(), triple.r()?))
-}
-
-fn triple_bits(fields: &TripleFields) -> (i32, u32, u32) {
-    (fields.p, fields.q.to_bits(), fields.r)
+fn reading_bits(table: &generated::Measurement) -> Result<u32, DecodeError> {
+    Ok(table.reading()?.value.to_bits())
 }
 
 /// Rows of any bytes, and of the bytes that a store of a wrong word or a
@@ -393,8 +307,8 @@ fn triple_bits(fields: &TripleFields) -> (i32, u32, u32) {
 fn rows() -> impl Strategy<Value = Vec<Row>> {
     let row = prop_oneof![
         8 => any::<Row>(),
-        1 => Just([0xff; 24]),
-        1 => Just([0; 24]),
+        1 => Just([0xff; 12]),
+        1 => Just([0; 12]),
     ];
     vec(row, 0..=9)
 }
@@ -435,59 +349,47 @@ proptest! {
         check_items(
             batch.groups()?.iter(),
             &rows,
-            |item| {
-                let reading = item.measurement()?.reading()?;
-                let interval = read_interval(&item.interval()?)?;
-                Ok((item.scale()?.to_bits(), reading.value.to_bits(), interval))
-            },
-            |row| (u64_at(row, 0), u32_at(row, 8), (i32_at(row, 12), u32_at(row, 16))),
+            |item| Ok((item.scale()?.to_bits(), reading_bits(&item.measurement()?)?)),
+            |row| (u64_at(row, 0), u32_at(row, 8)),
         )?;
         check_items(
             batch.signed()?.iter(),
             &rows,
             |item| Ok((item.x()?, item.y()?, item.tail()?.flag()?)),
-            |row| (i32_at(row, 0), u64_at(row, 4).cast_signed(), u32_at(row, 12)),
+            |row| (i32_at(row, 0), u32_at(row, 4), u32_at(row, 8)),
         )?;
         check_items(
             batch.deep()?.iter(),
             &rows,
             |item| {
                 let middle = item.middle()?;
-                Ok((middle.x()?, read_triple(&middle.triple()?)?))
+                Ok((middle.level()?, middle.tail()?.flag()?))
             },
-            |row| (u64_at(row, 0), triple_bits(&triple_of(row, 8))),
+            |row| (Level(i32_at(row, 0)), u32_at(row, 4)),
         )?;
         check_items(
             batch.wide()?.iter(),
             &rows,
-            |item| {
-                let branch = item.branch()?;
-                let triple = read_triple(&branch.triple()?)?;
-                Ok((item.tail()?.flag()?, branch.y()?.to_bits(), triple))
-            },
-            |row| (u32_at(row, 0), u32_at(row, 4), triple_bits(&triple_of(row, 8))),
+            |item| Ok((reading_bits(&item.left()?)?, reading_bits(&item.right()?)?)),
+            |row| (u32_at(row, 0), u32_at(row, 4)),
         )?;
         check_items(
             batch.kinds()?.iter(),
             &rows,
             |item| {
                 let span = item.span()?;
-                let mode = item.mode()?.mode()?;
-                Ok((item.level()?, span.start.to_bits(), span.unit, mode))
+                Ok((span.start.to_bits(), span.unit, reading_bits(&item.measurement()?)?))
             },
-            |row| {
-                let mode = Mode(u64_at(row, 12).cast_signed());
-                (Level(i32_at(row, 0)), u32_at(row, 4), Unit(u32_at(row, 8)), mode)
-            },
+            |row| (u32_at(row, 0), Unit(u32_at(row, 4)), u32_at(row, 8)),
         )?;
         check_items(
             batch.revised()?.iter(),
             &rows,
             |item| {
-                let extra = (item.has_extra()?, item.extra()?);
-                Ok((item.value()?.to_bits(), item.tail()?.flag()?, extra))
+                let flag = item.tail()?.map(|tail| tail.flag()).transpose()?;
+                Ok((item.mode()?.mode()?, flag))
             },
-            |row| (u32_at(row, 0), u32_at(row, 4), (true, u32_at(row, 8))),
+            |row| (Mode(u64_at(row, 0).cast_signed()), Some(u32_at(row, 8))),
         )?;
     }
 }

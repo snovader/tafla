@@ -1,7 +1,5 @@
-// Vector items that the Rust target writes as packed words: tables of narrow
-// offsets, of whole four-byte words up to 32 bytes, whose offsets and those
-// of the tables nested in them leave fields of four and eight bytes that
-// straddle words. Each comment gives the item's bytes.
+// Narrow vector items of 12 or 16 bytes. Each has at least one field
+// crossing a four-byte word boundary.
 
 message Batch {
     samples: [Sample];
@@ -13,8 +11,7 @@ message Batch {
     revised: [Revised];
 }
 
-// 16 bytes: two offsets, the float32 at 2, and Interval at 6, whose
-// integers start words
+// A float32 at 2, then two integers aligned at 8 and 12
 table Sample (offset_type: uint8) {
     value: float32;
     interval: Interval;
@@ -25,16 +22,13 @@ table Interval (offset_type: uint8) {
     last: uint32;
 }
 
-// 32 bytes: three offsets of two bytes, the float64 at 6, over three words,
-// Measurement's offset of four bytes at 14, its struct at 18, and Interval
-// at 22
-table Group (offset_type: uint16) {
+// A float64 at 2 spans three words. The nested offset starts at 10.
+table Group (offset_type: uint8) {
     scale: float64;
     measurement: Measurement;
-    interval: Interval;
 }
 
-table Measurement {
+table Measurement (offset_type: uint16) {
     reading: Reading;
 }
 
@@ -42,11 +36,10 @@ struct Reading {
     value: float32;
 }
 
-// 20 bytes: three offsets, the int32 at 3, the int64 at 7, Tail's offset at
-// 15 and its uint32 at 16
+// Integers at 3 and 7 share a word.
 table Signed (offset_type: uint8) {
     x: int32;
-    y: int64;
+    y: uint32;
     tail: Tail;
 }
 
@@ -54,51 +47,14 @@ table Tail (offset_type: uint8) {
     flag: uint32;
 }
 
-// 32 bytes, two tables deep: one offset, Middle's two of four bytes at 1,
-// its uint64 at 9, and Triple at 17, whose three offsets end a word
+// 12 bytes, with a signed enum at 3 and two levels of nesting
 table Deep (offset_type: uint8) {
     middle: Middle;
 }
 
-table Middle {
-    x: uint64;
-    triple: Triple;
-}
-
-table Triple (offset_type: uint8) {
-    p: int32;
-    q: float32;
-    r: uint32;
-}
-
-// 32 bytes, three tables deep: two offsets of two bytes, Tail at 4, with its
-// uint32 at 5, and Branch at 9, whose second offset straddles words at 11,
-// its float32 at 13 and Triple at 17
-table Wide (offset_type: uint16) {
-    tail: Tail;
-    branch: Branch;
-}
-
-table Branch (offset_type: uint16) {
-    y: float32;
-    triple: Triple;
-}
-
-// 24 bytes: three offsets, the enum of an int32 at 3, the struct of eight
-// bytes at 7, over three words, Mode's offset at 15 and its enum at 16
-table Kinds (offset_type: uint8) {
+table Middle (offset_type: uint8) {
     level: Level;
-    span: Span;
-    mode: ModeTable;
-}
-
-table ModeTable (offset_type: uint8) {
-    mode: Mode;
-}
-
-struct Span {
-    start: float32;
-    unit: Unit;
+    tail: Tail;
 }
 
 enum Level: int32 {
@@ -106,20 +62,39 @@ enum Level: int32 {
     high = 1;
 }
 
+// Two nested tables of six bytes each. Only the struct at 6 straddles words.
+table Wide (offset_type: uint16) {
+    left: Measurement;
+    right: Measurement;
+}
+
+// The eight-byte struct at 2 spans three words.
+table Kinds (offset_type: uint8) {
+    span: Span;
+    measurement: Measurement;
+}
+
+struct Span {
+    start: float32;
+    unit: Unit;
+}
+
 enum Unit: uint32 {
     meter = 0;
     second = 1;
 }
 
+// The signed enum begins at 3 in a nested table.
+table Revised (offset_type: uint8) {
+    mode: ModeTable;
+    tail: Tail (since: 2);
+}
+
+table ModeTable (offset_type: uint8) {
+    mode: Mode;
+}
+
 enum Mode: int64 {
     off = 0;
     on = 1;
-}
-
-// 16 bytes: three offsets, the float32 at 3, Tail's offset at 7 and its
-// uint32 at 8, and the field that revision 2 added at 12
-table Revised (offset_type: uint8) {
-    value: float32;
-    tail: Tail;
-    extra: uint32 (since: 2);
 }

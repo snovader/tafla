@@ -1,0 +1,31 @@
+// The two sizes of packed items. Both lists use uint16 offsets, as in the
+// narrow workload. The difference is in the item and its nested table.
+
+message PairList (offset_type: uint16) {
+    items: [Pair];
+}
+
+// 12 bytes, with a float32 at 2 and a nested table at 6
+table Pair (offset_type: uint8) {
+    first: float32;
+    last: Last;
+}
+
+table Last (offset_type: uint16) {
+    value: float32;
+}
+
+message TripleList (offset_type: uint16) {
+    items: [Triple];
+}
+
+// 16 bytes, the layout of NarrowItem in workloads.tafla
+table Triple (offset_type: uint8) {
+    value: float32;
+    pair: Tail;
+}
+
+table Tail (offset_type: uint8) {
+    first: float32;
+    second: float32;
+}

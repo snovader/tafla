@@ -1,9 +1,9 @@
-// Vector items just outside each condition of the Rust target's packed
-// items, which it writes field by field, as it writes every other table.
-// But for the condition that its comment names, each would be packed.
+// Items for which packing must leave the field-by-field writer unchanged.
 
 message Outside {
-    past32: [Past32];
+    past16: [Past16];
+    four_floats: [FourFloats];
+    five_floats: [FiveFloats];
     odd: [Odd];
     halves: [Halves];
     wide_offsets: [WideOffsets];
@@ -15,16 +15,37 @@ message Outside {
     lone: Lone;
 }
 
-// 36 bytes, past the 32 of a packed item: the float64 at 2 straddles words
-table Past32 (offset_type: uint8) {
+// 20 bytes, the first whole word past the packing limit
+table Past16 (offset_type: uint8) {
     a: float64;
     rest: Rest;
 }
 
 table Rest (offset_type: uint16) {
     b: float64;
-    c: float64;
+}
+
+// Two 32-byte items whose first four floats can be copied together.
+// Packing them splits the copy into shifts and stores.
+table FourFloats (offset_type: uint16) {
+    a: float32;
+    b: float32;
+    c: float32;
     d: float32;
+    child: Child;
+}
+
+table FiveFloats (offset_type: uint8) {
+    a: float32;
+    b: float32;
+    c: float32;
+    d: float32;
+    child: Child;
+    e: float32;
+}
+
+table Child (offset_type: uint16) {
+    value: float32;
 }
 
 // 11 bytes, which aren't whole words
@@ -50,16 +71,14 @@ table Stub (offset_type: uint8) {
     y: uint32;
 }
 
-// 28 bytes, with offsets of four bytes: each Two's float32s straddle words,
-// at 10 and 14, and at 20 and 24
+// 16 bytes with four-byte offsets. The nested float starts at 6.
 table WideOffsets {
-    a: Two;
-    b: Two;
+    inner: Inner;
 }
 
-table Two (offset_type: uint8) {
-    x: float32;
-    y: float32;
+table Inner (offset_type: uint8) {
+    value: float32;
+    child: Child;
 }
 
 // 16 bytes without a nested table, whose fields all start words, as they do
@@ -69,16 +88,14 @@ table Flat (offset_type: uint16) {
     b: float64;
 }
 
-// 20 bytes, with a nested table whose offsets end a word, so that every
-// field starts one
+// 16 bytes with a nested table and both floats aligned to words
 table Aligned (offset_type: uint16) {
     a: float32;
-    pair: Pair;
+    rest: End;
 }
 
-table Pair (offset_type: uint16) {
-    x: float32;
-    y: float32;
+table End {
+    value: float32;
 }
 
 // 24 bytes, with a struct of 12: the float32 at 3, the struct at 7, and
@@ -116,8 +133,8 @@ table Optional (offset_type: uint8) {
     b: float32?;
 }
 
-// Sample's 16 bytes, in a table that no vector holds
+// 12 bytes with a float at 2 in a table that no vector holds
 table Lone (offset_type: uint8) {
     value: float32;
-    two: Two;
+    child: Child;
 }

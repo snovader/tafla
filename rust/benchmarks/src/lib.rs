@@ -8,10 +8,8 @@
 //! strings, and the `report` and `encoding` binaries print the results and
 //! the encoded sizes.
 //! `benches/lists.rs` times how tafla-gen's code writes and reads lists of
-//! strings, which `lists` holds, and `benches/packed_items.rs` how it writes
-//! small vector items as packed words and field by field, which
-//! `packed_items` holds. `results` finds where Criterion keeps each suite's
-//! results.
+//! strings, which `lists` holds. `results` finds where Criterion keeps each
+//! suite's results.
 
 pub mod check;
 pub mod codec;
@@ -19,7 +17,6 @@ pub mod codecs;
 pub mod item_access;
 pub mod lists;
 pub mod narrow_items;
-pub mod packed_items;
 pub mod results;
 pub mod series;
 pub mod sized_items;

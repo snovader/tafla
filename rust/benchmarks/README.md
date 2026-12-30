@@ -1020,42 +1020,36 @@ times.
 
 ## Packed items
 
-`cargo bench -p tafla-benchmarks --bench packed_items` times how the code
-that tafla-gen generates writes a vector of 100 small items of narrow
-offsets, whose fields straddle the four-byte words that their offsets lie
-in. tafla-gen's Rust stores such an item as words that combine the offsets
-with the fields' bits. The suite's schema, `src/packed_items/packed_items.tafla`,
-which only this suite has, holds two such items:
+`cargo bench -p tafla-benchmarks --bench packed_items` compares two ways
+of writing a vector of 100 nested tables with narrow offsets. The generated
+Rust code combines the offsets and the field bits in four-byte words when
+a field crosses a word boundary. Larger items keep their field-by-field
+writes because packing can prevent LLVM from copying adjacent fields
+together.
 
-- an item of **16 bytes**, the item of the workloads' vector of nested
-  tables with narrow offsets: a float32 and a nested table of two float32s,
-  with `uint8` offsets;
-- an item of **32 bytes**, with `uint16` offsets: a float64, a nested table
-  of a struct, with `uint32` offsets, and a nested table of two integers,
-  with `uint8` offsets.
+The schema in `benches/packed_items/packed_items.tafla` covers both sizes
+that pack. Both vectors have `uint16` offsets. The **12-byte** item holds
+a float32 and a nested table of one float32 with `uint16` offsets. The
+**16-byte** item is the comparison's narrow item, a float32 and a nested
+table of two float32s with `uint8` offsets.
 
-tafla-gen generates `src/packed_items/generated/` from the schema, and
-`src/packed_items/unpacked/` from it without packing, which only its tests
-do: the code that it generated before it packed items, which writes each
-offset and each field with a store of its own. The two differ only in the
-items' `to_bytes()`, and one binary times both:
+The suite compiles the schema's usual code in `generated/` beside a
+field-by-field version in `unpacked/` that only tafla-gen's tests generate.
+The two differ only in the items' `to_bytes()`. The benchmark and
+`tests/round_trip.rs` check that they write identical bytes and read
+back the same float bits. The test also checks the bytes against
+`TableBuilder`. Reads use the same getters and serve as a control.
 
-- **tafla-gen packed**, the generated code;
-- **tafla-gen unpacked**, the code without packing;
-- **tafla-gen packed A/A**, the generated code again, an A/A pair that
-  shows the harness's noise.
-
-Each vector is serialized, and deserialized into the suite's items, which
-both ways do with the same getters, so those rows are a control. Before
-timing, each way must read back every item with the same bits, and write the
-bytes that the code without packing writes; `tests/round_trip.rs` checks the
-same, and the bytes against `TableBuilder`'s. The suite times them as the
-comparison does, and its results go to `target/criterion-packed-items`:
+Each group times **tafla-gen packed**, **tafla-gen unpacked** and
+**tafla-gen packed A/A**, a repeat of the packed measurement. Alternate
+which writer runs first with `PACKED_ITEMS_UNPACKED_FIRST=1`. Run several
+rounds after a warm-up and compare the fastest samples.
 
 ```sh
 uptime
-cargo bench -p tafla-benchmarks --bench packed_items
-cargo run -p tafla-benchmarks --bin report -- target/criterion-packed-items
+cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline packed-first
+PACKED_ITEMS_UNPACKED_FIRST=1 cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline unpacked-first
+cargo run -p tafla-benchmarks --bin report -- target/criterion-packed-items --baseline packed-first --baseline unpacked-first
 ```
 
 ## Nested writes

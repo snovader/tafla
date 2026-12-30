@@ -1,6 +1,9 @@
 //! Checks that every codec reads back exactly what it wrote of every workload,
 //! so that the benchmarks can't time a broken codec
 
+#[path = "../benches/packed_items/items.rs"]
+mod packed_items;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -9,9 +12,6 @@ use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Error, Workload};
 use tafla_benchmarks::codecs::{InPlace, LeBytes, Tafla, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemBytes};
-use tafla_benchmarks::packed_items::{
-    self, ITEMS, ItemCodec, Large, Packed, large_items, small_items,
-};
 use tafla_benchmarks::series::{self, SeriesVector};
 use tafla_benchmarks::string_workloads::{StringsShape, string_workloads};
 use tafla_benchmarks::workloads::{
@@ -20,8 +20,7 @@ use tafla_benchmarks::workloads::{
     StructsShape,
 };
 use tafla_benchmarks::{
-    for_each_codec, for_each_item_access, for_each_item_codec, for_each_nested_write, narrow_items,
-    sized_items,
+    for_each_codec, for_each_item_access, for_each_nested_write, narrow_items, sized_items,
 };
 
 #[test]
@@ -101,53 +100,39 @@ fn narrow_item(item: &Item) -> Result<TableBuilder<'static>, BuildError> {
     Ok(table)
 }
 
-/// The suite of packed items: the generated code with packing and without
-/// it reads back the items of 16 and of 32 bytes, in the same bytes
 #[test]
-fn packed_and_unpacked_code_read_back_the_items_in_the_same_bytes() -> Result<(), Error> {
-    let count = u16::try_from(ITEMS)?;
-    let small = small_items(count);
-    let large = large_items(count);
-    for_each_item_codec!(|codec, _name| packed_items::check(codec, &small, &large)?);
+fn both_item_writers_match_the_narrow_workload_and_the_builders_pairs() -> Result<(), Error> {
+    use packed_items::{Packed, PairListShape};
 
-    Ok(())
-}
+    let list = workloads::list(LIST_ITEMS);
+    packed_items::check::<NarrowListShape>(&list)?;
+    check::same_bytes::<NarrowListShape, _, _>(TaflaGen, Packed, &list)?;
 
-/// The items of 32 bytes are those of builders of the tables' offset types,
-/// after a count and 100 ends of four bytes each. The items of 16 bytes are
-/// the items of narrow offsets above.
-#[test]
-fn packed_code_writes_the_builders_items_of_32_bytes() -> Result<(), Error> {
-    let large = large_items(u16::try_from(ITEMS)?);
-    let generated = Packed.serialize_large(&large)?;
+    let pairs = packed_items::pairs(&list);
+    packed_items::check::<PairListShape>(&pairs)?;
+    let generated = <Packed as Workload<PairListShape>>::serialize(Packed, &pairs)?;
 
-    let items = large.iter().map(large_item);
-    let items = items.collect::<Result<Vec<_>, _>>()?;
-    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let items = pairs
+        .into_iter()
+        .map(pair_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    let mut builder = TableBuilder::new(1, layout)?;
     builder.set_vector(items)?;
 
-    assert_eq!(generated.len(), 4 + 4 + 4 * ITEMS + 32 * ITEMS);
+    assert_eq!(generated.len(), 2 + 2 + 2 * LIST_ITEMS + 12 * LIST_ITEMS);
     assert_eq!(generated, builder.to_bytes()?);
     Ok(())
 }
 
-fn large_item(item: &Large) -> Result<TableBuilder<'static>, BuildError> {
-    let mut measurement = TableBuilder::new(1, TableLayout::DEFAULT)?;
-    // The struct of a float32 is the float32's bytes
-    measurement.set_f32(item.value)?;
+fn pair_item([first, second]: [f32; 2]) -> Result<TableBuilder<'static>, BuildError> {
+    let mut last = TableBuilder::new(1, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16))?;
+    last.set_f32(second)?;
 
-    let mut interval =
-        TableBuilder::new(2, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8))?;
-    interval.set_i32(item.first)?;
-    interval.set_u32(item.last)?;
-
-    let mut table =
-        TableBuilder::new(3, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16))?;
-    table.set_f64(item.scale)?;
-    table.set_table(measurement)?;
-    table.set_table(interval)?;
-
-    Ok(table)
+    let mut pair = TableBuilder::new(2, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8))?;
+    pair.set_f32(first)?;
+    pair.set_table(last)?;
+    Ok(pair)
 }
 
 #[test]
