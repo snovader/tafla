@@ -595,15 +595,18 @@ for every item at once, with `addFixedVector()`. The loop is in the generated
 code, rather than in the runtime with a call for each item, so that the JIT
 compiles it for one type of item: a shared loop was slower than writing the
 items field by field once a program wrote vectors of several types.
-Items longer than 1,024 bytes are written field by field, since `HotSpot`
-never compiles a method as long as the `write()` of the widest tables.
+Items longer than 1,024 bytes are written field by field to keep the extra
+`write()` within `HotSpot`'s default compilation limit. With uint32 offsets,
+at most 204 fields fit in that space. Narrow offsets allow more fields, so
+to limit class size and JVM warm-up time the generator also writes an item
+field by field if it or any table nested in it has narrow offsets and more
+than 128 fields.
 `writeItems()` writes each end in the offset type of the table that holds
 the vector, and an item's `write()` each offset in the item's own, so a
 vector is written this way whatever the offset types of its parent, of its
-items and of the tables nested in them are. A table of uint16 offsets holds
-a field in as little as 3 bytes, so a table of more than 222 fields is
-written field by field too, as is a vector's item that vectors in tables of
-two offset types hold, whose one `writeItems()` would write ends of one width.
+items and of the tables nested in them are. If tables of two offset types
+hold vectors of the same item, they write it field by field because its one
+`writeItems()` can only write ends of one width.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -1832,8 +1835,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
   lie on either side of Java's limit, far past the others', and the Java of
   `tests/java_narrow_vectors.tafla`, in the package `narrow_vectors`, whose
-  vectors have ends and items of each offset type, and that items of 222
-  fields are written at once and those of 223 field by field.
+  vectors have ends and items of each offset type. It checks the 128-field
+  limit for narrow tables both as items and nested in them, and that a
+  table of 204 fields with uint32 offsets is still written at once.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly

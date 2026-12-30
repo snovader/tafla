@@ -355,10 +355,10 @@ first commits, for code built from its source before the release.
   table, and `write()` each offset in the table's own. It used to write
   such a vector field by field unless all of them had `uint32` offsets. The
   bytes are the same, and so is the code of a schema whose tables all have
-  `uint32` offsets. An item of more than 222 fields, which only a table of
-  narrower offsets holds within 1,024 bytes, is written field by field, so
-  that `HotSpot` compiles its `write()`, and so is an item that vectors in
-  tables of two offset types hold.
+  `uint32` offsets. To limit class size and JVM warm-up time, the generator
+  writes an item field by field if any table in it, including the item
+  itself, has narrow offsets and more than 128 fields. It also writes an
+  item field by field if tables of two offset types hold vectors of it.
 - The Rust target writes the fields of fixed size of a whole table and of a
   whole message with one function, rather than with a loop in each. The
   generated code is unchanged.

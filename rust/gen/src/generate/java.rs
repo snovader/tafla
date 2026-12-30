@@ -40,17 +40,15 @@ const STYLE: Style = Style {
 };
 
 /// The longest vector item that's written at fixed positions, in bytes.
-/// `HotSpot` never compiles a method of more than 8,000 bytes of bytecode, and
-/// a table's `write()` takes at most 36 for each of its fields, a `bool` of 5
-/// bytes with its offset, so 1,024 bytes of any fields stay within it.
+/// With uint32 offsets, at most 204 fields fit in 1,024 bytes. At up to 36
+/// bytes of bytecode per field, their `write()` stays within `HotSpot`'s
+/// default compilation limit of 8,000 bytes.
 const MAX_FIXED_ITEM: usize = 1024;
 
-/// The most fields of a table that's written at fixed positions: those whose
-/// `write()` stays within the 8,000 bytes of bytecode at 36 a field. A table
-/// of uint32 offsets within [`MAX_FIXED_ITEM`] has no more than 204, so it's
-/// the tables of narrower offsets that this limits, whose `bool` takes 3
-/// bytes or 2 with its offset.
-const MAX_FIXED_FIELDS: usize = 8000 / 36;
+/// Narrow offsets let more fields fit in [`MAX_FIXED_ITEM`]. Limit the
+/// extra `write()` for each such table to keep class size and JVM warm-up
+/// costs down even when the method still fits the bytecode budget.
+const MAX_NARROW_FIELDS: usize = 128;
 
 /// Names that getters and record components can't take, which names take a
 /// `_` after too: the methods of `Object` without parameters, which they would
@@ -98,7 +96,7 @@ impl FixedItems {
                     // one for each, which isn't worth its code for a shape
                     // that no schema here has: it's written field by field.
                     && schema.vector_offset_type(index).is_some()
-                    && has_few_fields(schema, index)
+                    && fits_field_limit(schema, index)
             })
             .collect();
         let written_at = in_vector_items(schema, |index| items[index]);
@@ -163,21 +161,19 @@ enum Reads {
     WithinItem,
 }
 
-/// Whether the table at `index` and the tables nested in it, which are of
-/// fixed size and so nest no deeper than their fields do, each have at most
-/// [`MAX_FIXED_FIELDS`] fields, so that `HotSpot` compiles the `write()` of
-/// each
-fn has_few_fields(schema: &Schema, index: usize) -> bool {
+/// Each table in a fixed-size item has its own `write()`, so check each
+/// narrow table separately, even inside a table with uint32 offsets.
+fn fits_field_limit(schema: &Schema, index: usize) -> bool {
     let definition = schema.definition(index);
+    let fields = &definition.fields;
+    if definition.offset_type() != OffsetType::Uint32 && fields.len() > MAX_NARROW_FIELDS {
+        return false;
+    }
 
-    definition.fields.len() <= MAX_FIXED_FIELDS
-        && definition
-            .fields
-            .iter()
-            .all(|field| match field.field_type {
-                FieldType::Table(nested) => has_few_fields(schema, nested),
-                _ => true,
-            })
+    fields.iter().all(|field| match field.field_type {
+        FieldType::Table(nested) => fits_field_limit(schema, nested),
+        _ => true,
+    })
 }
 
 /// The scalars that the table at `index` writes in place with `VarHandle`s

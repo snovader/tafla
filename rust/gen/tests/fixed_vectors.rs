@@ -201,12 +201,11 @@ fn java_writes_a_vector_at_once_for_narrow_ends_and_items_of_any_offset_type() {
     }
 }
 
-/// `HotSpot` compiles an item's `write()` of up to 8,000 bytes of bytecode,
-/// which 222 fields stay within. 1,024 bytes hold no more than 204 fields
-/// with uint32 offsets, but 341 bools with uint16 offsets, so the number of
-/// fields limits a narrow item, and the tables nested in it.
+/// The 128-field limit applies to a narrow table both as an item and nested
+/// in one. With uint32 offsets all 204 bools that fit in 1,024 bytes are
+/// still written at once.
 #[test]
-fn java_writes_a_vector_at_once_for_items_of_up_to_222_fields_and_longer_ones_by_field() {
+fn java_limits_the_field_count_only_for_narrow_tables_in_vector_items() {
     let bools = |count: usize| -> String {
         let fields = (0..count).map(|index| format!("b{index}: bool;"));
         fields.collect::<Vec<_>>().join(" ")
@@ -215,12 +214,15 @@ fn java_writes_a_vector_at_once_for_items_of_up_to_222_fields_and_longer_ones_by
         "message Rows (offset_type: uint16) {{
             at: [At]; past: [Past]; holds_at: [HoldsAt]; holds_past: [HoldsPast];
         }}
+        message WideRows {{ wide: [Wide]; }}
         table At (offset_type: uint16) {{ {at} }}
         table Past (offset_type: uint16) {{ {past} }}
         table HoldsAt {{ at: At; }}
-        table HoldsPast {{ past: Past; }}",
-        at = bools(222),
-        past = bools(223),
+        table HoldsPast {{ past: Past; }}
+        table Wide {{ {wide} }}",
+        at = bools(128),
+        past = bools(129),
+        wide = bools(204),
     );
 
     let options = Options::default();
@@ -241,6 +243,7 @@ fn java_writes_a_vector_at_once_for_items_of_up_to_222_fields_and_longer_ones_by
     ] {
         assert_eq!(java_writes_at_once(&files, "Rows.java", item), at_once);
     }
+    assert!(java_writes_at_once(&files, "WideRows.java", "Wide"));
 }
 
 /// The bytes of every item: each table takes its fields from the start
