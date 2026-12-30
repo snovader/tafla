@@ -305,7 +305,8 @@ first commits, for code built from its source before the release.
 
 - The C++ target and the header-only runtime now require C++23, up from
   C++20. The CMake target `tafla::tafla` carries that requirement to its
-  users. The format is unchanged.
+  users. Generated writers use `std::to_underlying()` to write enums.
+  Unnamed values still round-trip and the format is unchanged.
 - Building `tafla-gen` from source now requires Rust 1.101 or later, up
   from 1.88. This includes `cargo install` and builds from the PyPI source
   distribution. The prebuilt wheels still run without Rust.

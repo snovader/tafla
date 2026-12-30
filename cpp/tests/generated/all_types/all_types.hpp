@@ -7,6 +7,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -407,8 +408,8 @@ struct Turn {
 
     /** Writes the `SIZE` bytes of a `Turn` at `bytes_` */
     void to_bytes(std::uint8_t* bytes_) const noexcept {
-        ::tafla::store_le(bytes_, static_cast<std::int8_t>(direction));
-        ::tafla::store_le(bytes_ + 1, static_cast<std::uint64_t>(mask));
+        ::tafla::store_le(bytes_, std::to_underlying(direction));
+        ::tafla::store_le(bytes_ + 1, std::to_underlying(mask));
     }
 
     /** Writes `Turn`s one after another, as an array of them holds them */
@@ -461,10 +462,10 @@ struct Mark {
 
     /** Writes the `SIZE` bytes of a `Mark` at `bytes_` */
     void to_bytes(std::uint8_t* bytes_) const noexcept {
-        ::tafla::store_le(bytes_, static_cast<std::uint8_t>(level));
-        ::tafla::store_le(bytes_ + 1, static_cast<std::int16_t>(change));
+        ::tafla::store_le(bytes_, std::to_underlying(level));
+        ::tafla::store_le(bytes_ + 1, std::to_underlying(change));
         ::tafla::store_le(bytes_ + 3, weight);
-        ::tafla::store_le(bytes_ + 7, static_cast<std::int64_t>(extent));
+        ::tafla::store_le(bytes_ + 7, std::to_underlying(extent));
         turn.to_bytes(bytes_ + 15);
     }
 
@@ -2889,23 +2890,23 @@ inline ::tafla::Bytes EnumsFields::serialize() const {
     }
 
     auto writer_ = sizer_.unchecked_writer();
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs(18, marks);
     const auto vector19_ = writer_.set_vector(19, steps.size());
@@ -2944,23 +2945,23 @@ inline std::size_t EnumsFields::serialize_into(std::span<std::uint8_t> bytes_) c
     }
 
     auto writer_ = sizer_.unchecked_writer(bytes_);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs(18, marks);
     const auto vector19_ = writer_.set_vector(19, steps.size());
@@ -3004,23 +3005,23 @@ inline ::tafla::Bytes generic::EnumsFields<T, U>::serialize() const {
     }
 
     auto writer_ = sizer_.writer();
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs<Mark>(18, marks);
     const auto vector19_ = writer_.set_vector(19, std::ranges::size(steps));
@@ -3066,23 +3067,23 @@ inline std::size_t generic::EnumsFields<T, U>::serialize_into(std::span<std::uin
     }
 
     auto writer_ = sizer_.writer(bytes_);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs<Mark>(18, marks);
     const auto vector19_ = writer_.set_vector(19, std::ranges::size(steps));
@@ -3125,7 +3126,7 @@ inline void StepFields::size(::tafla::TableSizer& sizer_) const {
 template <bool Checked>
 inline void StepFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_struct(1, mark);
     writer_.set_string(2, name);
     writer_.end_table(parent_);

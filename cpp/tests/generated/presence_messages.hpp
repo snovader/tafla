@@ -18,6 +18,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/strategy.hpp"
@@ -350,16 +351,16 @@ struct Graded : PresenceMessage<presence::Graded, presence::GradedFields> {
 
     static std::vector<Field> describe(const Fields& fields) {
         return {{fields.grade},
-                described(fields.level, [](presence::Level level) { return Field{integer(level)}; }),
+                described(fields.level, [](presence::Level level) { return Field{std::to_underlying(level)}; }),
                 described(fields.levels, array_field<std::uint8_t>),
-                {integer(fields.floor)}};
+                {std::to_underlying(fields.floor)}};
     }
 
     static std::vector<Field> read(const Reader& graded, Items /*way*/) {
         return {{graded.grade()},
-                scalar_read({integer(graded.level())}, graded.has_level(), {std::uint8_t{2}}),
+                scalar_read({std::to_underlying(graded.level())}, graded.has_level(), {std::uint8_t{2}}),
                 described(graded.levels(), array_field<std::uint8_t>),
-                scalar_read({integer(graded.floor())}, graded.has_floor(), {std::uint8_t{0}})};
+                scalar_read({std::to_underlying(graded.floor())}, graded.has_floor(), {std::uint8_t{0}})};
     }
 };
 

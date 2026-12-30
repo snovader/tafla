@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 // An empty member that takes no bytes. MSVC's ABI ignores the standard
 // attribute, and Clang follows it there, so both take MSVC's own.
@@ -83,7 +84,7 @@ enum class Alignment : std::uint8_t {
 
 /// The alignment in bytes: 1, 2, 4 or 8
 constexpr std::size_t alignment_bytes(Alignment alignment) noexcept {
-    return static_cast<std::size_t>(alignment);
+    return std::to_underlying(alignment);
 }
 
 namespace detail {

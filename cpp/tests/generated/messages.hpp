@@ -345,13 +345,6 @@ inline Field float16_read(float value) {
     return {float16};
 }
 
-/// The integer that stores an enum's value, as C++23's `std::to_underlying()`
-/// gives it
-template <class E>
-constexpr std::underlying_type_t<E> integer(E value) {
-    return static_cast<std::underlying_type_t<E>>(value);
-}
-
 /// The scalars of a struct, as its entry `S` gives them
 template <class S>
 std::vector<Field> scalars_of(const typename S::Struct& value) {

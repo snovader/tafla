@@ -12,8 +12,8 @@
 //! Structs are aggregates read and written at fixed offsets.
 //!
 //! An enum is an `enum class` of its integer type, which holds any value of
-//! that type, named or not, so that its fields read any integer. They're
-//! `static_cast` from and to that type as they're read and written. An array
+//! that type, named or not, so that its fields read any integer. A reader
+//! uses `static_cast` and a writer uses `std::to_underlying()`. An array
 //! of enums is read and written as an array of their integer type, since a
 //! view or a span of integers can't be read as one of enums without a copy.
 //!
@@ -437,8 +437,9 @@ impl Generator<'_> {
     /// `std::optional` holds an optional field to write and a field that a
     /// getter may find missing, but for a scalar, which reads as its default,
     /// and `std::ranges::size()` counts the items of a generic fields
-    /// struct's views. A schema of only enums includes only `<cstdint>`, of
-    /// their integer types.
+    /// struct's views. Writers of enums use `std::to_underlying()` from
+    /// `<utility>`. A schema of only enums includes only `<cstdint>`, of their
+    /// integer types.
     fn includes(&self, writer: &mut CodeWriter, runtime: &str) {
         if self.schema.definitions.is_empty() {
             writer.line("#include <cstdint>");
@@ -461,11 +462,13 @@ impl Generator<'_> {
             "ranges",
             "span",
             "string_view",
+            "utility",
             "vector",
         ] {
             let included = match include {
                 "optional" => any_optional,
                 "ranges" => any_generic,
+                "utility" => !self.schema.enums.is_empty(),
                 _ => true,
             };
             if included {
@@ -1587,7 +1590,7 @@ impl Generator<'_> {
             FieldType::Scalar(scalar) => writer.line(format!(
                 "writer_.set_{}({position}, {});",
                 scalar.name(),
-                as_integer(field, scalar, &get)
+                as_integer(field, &get)
             )),
             FieldType::Array(scalar) => writer.line(format!(
                 "writer_.set_{}_array({position}, {get});",
@@ -2303,12 +2306,11 @@ fn put_fields(writer: &mut CodeWriter, fields: &[Field], positions: &[usize]) {
     }
 }
 
-/// `value`, a scalar field's member, as the integer that stores it: an
-/// enum's with a `static_cast` to its integer type, which the runtime's
-/// setters and `store_le()` take, or as it is for a field of no enum
-fn as_integer(field: &Field, scalar: Scalar, value: &str) -> String {
+/// The runtime's setters and `store_le()` take an enum's underlying integer
+/// and every other scalar as it is.
+fn as_integer(field: &Field, value: &str) -> String {
     if field.enumeration.is_some() {
-        format!("static_cast<{}>({value})", scalar_type(scalar))
+        format!("std::to_underlying({value})")
     } else {
         value.to_owned()
     }
@@ -2320,7 +2322,7 @@ fn as_stored(field: &Field, scalar: Scalar, value: &str) -> String {
     if scalar == Scalar::Float16 {
         format!("::tafla::Float16({value})")
     } else {
-        as_integer(field, scalar, value)
+        as_integer(field, value)
     }
 }
 

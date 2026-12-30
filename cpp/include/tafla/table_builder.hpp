@@ -967,9 +967,9 @@ private:
     /// power of the offset type's enumerator, a shift, where `offset_size()`
     /// compiled to two compare-and-select pairs in each setter
     [[nodiscard]] std::uint64_t width() const noexcept {
-        static_assert(static_cast<int>(OffsetType::uint8) == 0 && static_cast<int>(OffsetType::uint16) == 1 &&
-                      static_cast<int>(OffsetType::uint32) == 2);
-        return std::uint64_t{1} << static_cast<unsigned>(offset_type_);
+        static_assert(std::to_underlying(OffsetType::uint8) == 0 && std::to_underlying(OffsetType::uint16) == 1 &&
+                      std::to_underlying(OffsetType::uint32) == 2);
+        return std::uint64_t{1} << std::to_underlying(offset_type_);
     }
 
     /// The table's length with an array of `count` elements of `size` bytes,

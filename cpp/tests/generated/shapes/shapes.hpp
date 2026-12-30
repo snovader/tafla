@@ -7,6 +7,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -129,8 +130,8 @@ struct Step {
 
     /** Writes the `SIZE` bytes of a `Step` at `bytes_` */
     void to_bytes(std::uint8_t* bytes_) const noexcept {
-        ::tafla::store_le(bytes_, static_cast<std::uint16_t>(state));
-        ::tafla::store_le(bytes_ + 2, static_cast<std::int8_t>(priority));
+        ::tafla::store_le(bytes_, std::to_underlying(state));
+        ::tafla::store_le(bytes_ + 2, std::to_underlying(priority));
         ::tafla::store_le(bytes_ + 3, seconds);
     }
 
@@ -881,7 +882,7 @@ inline ::tafla::Bytes TaskFields::serialize() const {
     sizer_.add_string(name);
 
     auto writer_ = sizer_.unchecked_writer();
-    writer_.set_int8(0, static_cast<std::int8_t>(priority));
+    writer_.set_int8(0, std::to_underlying(priority));
     writer_.set_uint16_array(1, history);
     writer_.set_struct(2, step);
     writer_.set_string(3, name);
@@ -897,7 +898,7 @@ inline std::size_t TaskFields::serialize_into(std::span<std::uint8_t> bytes_) co
     sizer_.add_string(name);
 
     auto writer_ = sizer_.unchecked_writer(bytes_);
-    writer_.set_int8(0, static_cast<std::int8_t>(priority));
+    writer_.set_int8(0, std::to_underlying(priority));
     writer_.set_uint16_array(1, history);
     writer_.set_struct(2, step);
     writer_.set_string(3, name);

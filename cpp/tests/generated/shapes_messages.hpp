@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/strategy.hpp"
@@ -43,7 +44,8 @@ struct Step : StructEntry<shapes::Step> {
     }
 
     static void push_scalars(const Struct& step, std::vector<Field>& scalars) {
-        scalars.insert(scalars.end(), {{integer(step.state)}, {integer(step.priority)}, {step.seconds}});
+        scalars.insert(scalars.end(),
+                       {{std::to_underlying(step.state)}, {std::to_underlying(step.priority)}, {step.seconds}});
     }
 };
 
@@ -190,14 +192,14 @@ struct Task : ShapesMessage<shapes::Task, shapes::TaskFields> {
     }
 
     static std::vector<Field> describe(const Fields& task) {
-        return {{integer(task.priority)},
+        return {{std::to_underlying(task.priority)},
                 {vector_of(task.history)},
                 struct_field<Step>(task.step),
                 string_field(task.name)};
     }
 
     static std::vector<Field> read(const Reader& task, Items /*way*/) {
-        return {{integer(task.priority())},
+        return {{std::to_underlying(task.priority())},
                 {task.history().to_vector()},
                 struct_field<Step>(task.step()),
                 string_field(task.name())};
