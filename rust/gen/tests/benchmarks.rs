@@ -4,8 +4,8 @@
 //! `benchmarks/schemas/`, of the workloads that every comparison suite runs,
 //! the strings suites' table and the lists suites' lists, and of the
 //! TypeScript suite of optional fields and the TypeScript tests of runs of
-//! strings and of names that hide built-ins. `TAFLA_GEN_UPDATE=1` rewrites
-//! the files.
+//! strings, of messages read straight from their bytes and of names that
+//! hide built-ins. `TAFLA_GEN_UPDATE=1` rewrites the files.
 
 mod common;
 

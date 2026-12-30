@@ -3,6 +3,8 @@
 import {
     copyScratchStrings,
     encodeScratchString,
+    readString,
+    readUint32,
     takeStringScratch,
     TableLayout,
     TableReader,
@@ -287,7 +289,24 @@ export class Strings {
      * @throws {DecodeError} If the message can't be read.
      */
     static read(bytes: Uint8Array): StringsFields {
-        return new Strings(bytes).fields();
+        return {
+            s0: readString(bytes, readUint32(bytes, 0)),
+            s1: readString(bytes, readUint32(bytes, 4)),
+            s2: readString(bytes, readUint32(bytes, 8)),
+            s3: readString(bytes, readUint32(bytes, 12)),
+            s4: readString(bytes, readUint32(bytes, 16)),
+            s5: readString(bytes, readUint32(bytes, 20)),
+            s6: readString(bytes, readUint32(bytes, 24)),
+            s7: readString(bytes, readUint32(bytes, 28)),
+            s8: readString(bytes, readUint32(bytes, 32)),
+            s9: readString(bytes, readUint32(bytes, 36)),
+            s10: readString(bytes, readUint32(bytes, 40)),
+            s11: readString(bytes, readUint32(bytes, 44)),
+            s12: readString(bytes, readUint32(bytes, 48)),
+            s13: readString(bytes, readUint32(bytes, 52)),
+            s14: readString(bytes, readUint32(bytes, 56)),
+            s15: readString(bytes, readUint32(bytes, 60))
+        };
     }
 
     s0(): string {

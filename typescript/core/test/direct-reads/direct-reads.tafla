@@ -1,0 +1,44 @@
+// Messages that the generated `read(bytes)` reads straight from the bytes,
+// without a reader. The example schemas have such messages of up to four
+// fields, and these have as many as each kind of field allows: eight of any
+// scalars and strings, and sixteen of strings and of scalars stored as a
+// uint8. rust/gen/tests/benchmarks.rs checks the generated code beside this
+// schema, and direct-reads.test.ts runs it.
+
+/// How urgent something is
+enum Urgency: uint8 {
+    low = 0;
+    high = 1;
+}
+
+/// Eight fields, of scalars of every size and a string
+message Eight {
+    int8: int8;
+    uint16: uint16;
+    int32: int32;
+    uint64: uint64;
+    float16: float16;
+    float32: float32;
+    float64: float64;
+    name: string;
+}
+
+/// Sixteen fields, of strings and of every type stored as a uint8
+message Sixteen {
+    s0: string;
+    uint8: uint8;
+    bool: bool;
+    urgency: Urgency;
+    s1: string;
+    s2: string;
+    s3: string;
+    s4: string;
+    b0: uint8;
+    b1: uint8;
+    b2: bool;
+    b3: Urgency;
+    s5: string;
+    b4: uint8;
+    s6: string;
+    s7: string;
+}
