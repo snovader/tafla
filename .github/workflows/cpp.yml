@@ -89,10 +89,12 @@ jobs:
       # The runner image's default GCC and Clang, which change with the image
       matrix:
         include:
+          # Exercise the run-time AVX2 check natively too, even where GCC
+          # targets x86-64-v3 by default.
           - name: GCC on Linux
             os: ubuntu-latest
             cxx: g++
-            options: ""
+            options: -DCMAKE_CXX_FLAGS=-march=x86-64
           - name: Clang on Linux
             os: ubuntu-latest
             cxx: clang++
@@ -205,17 +207,34 @@ jobs:
         if: matrix.name == 'GCC on Linux'
         run: scripts/check-error-messages.sh
 
-  # A big-endian host, s390x, emulated by QEMU, which reads every array
-  # through its byte-swapping path for real
-  big-endian:
-    name: Test (big-endian)
+  emulated:
+    name: Test (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: cpp
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # A big-endian host, which reads every array through its
+          # byte-swapping path for real
+          - name: big-endian
+            os: ubuntu-latest
+            processor: s390x
+            package: g++-s390x-linux-gnu
+            target: all
+          # The x86-64 runner's own startup code and libraries can require
+          # AVX2. Cross-compile for baseline x86-64 to run on Nehalem too.
+          - name: x86-64 with and without AVX2
+            os: ubuntu-26.04-arm
+            processor: x86_64
+            package: g++-x86-64-linux-gnu
+            options: -DCMAKE_CXX_FLAGS=-march=x86-64
+            target: float16_test
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -223,25 +242,24 @@ jobs:
       - name: Install the cross-compiler and QEMU
         run: >
           sudo apt-get update && sudo apt-get install --yes --no-install-recommends ninja-build ccache
-          g++-s390x-linux-gnu qemu-user
+          ${{ matrix.package }} qemu-user
 
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: big-endian
+          name: ${{ matrix.name }}
 
       - name: Restore the fetched dependencies
         id: dependencies
         uses: ./.github/actions/fetchcontent
 
-      # Statically linked, so that QEMU runs the tests without s390x's shared
-      # libraries
+      # Link statically so QEMU needs no shared libraries of the target.
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Linux
-          -DCMAKE_SYSTEM_PROCESSOR=s390x -DCMAKE_CXX_COMPILER=s390x-linux-gnu-g++
-          -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-s390x
-          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ steps.dependencies.outputs.options }}
+          -DCMAKE_SYSTEM_PROCESSOR=${{ matrix.processor }} -DCMAKE_CXX_COMPILER=${{ matrix.processor }}-linux-gnu-g++
+          -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-${{ matrix.processor }}
+          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ matrix.options }} ${{ steps.dependencies.outputs.options }}
 
       # Once they're fetched, so that a failing build doesn't discard them
       - name: Save the fetched dependencies
@@ -250,17 +268,24 @@ jobs:
           save: true
 
       - name: Build
-        run: cmake --build build
+        run: cmake --build build --target ${{ matrix.target }}
 
       # Before the tests, so that a failing test doesn't discard the build
       - name: Save the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: big-endian
+          name: ${{ matrix.name }}
           save: true
 
       - name: Run tests
+        if: matrix.processor == 's390x'
         run: ctest --test-dir build --output-on-failure --parallel 4
+
+      - name: Run the same float16 tests with and without AVX2
+        if: matrix.processor == 'x86_64'
+        run: |
+          qemu-x86_64 -cpu max build/tests/float16_test
+          qemu-x86_64 -cpu Nehalem build/tests/float16_test
 
   # libFuzzer's targets, built with the sanitizers and run briefly, so that a
   # change that breaks them fails here; cpp/README.md runs them for longer
@@ -430,7 +455,7 @@ jobs:
   # passed, or was skipped because the change doesn't touch C++.
   checks:
     name: C++ checks
-    needs: [changes, formatting, test, big-endian, fuzz, benchmark]
+    needs: [changes, formatting, test, emulated, fuzz, benchmark]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

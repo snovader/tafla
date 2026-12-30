@@ -135,7 +135,7 @@ cases:
   - workflow: cpp.yml
     name: a runtime change
     paths: [cpp/include/tafla/table_reader.hpp]
-    runs: [formatting, test, big-endian, fuzz, benchmark]
+    runs: [formatting, test, emulated, fuzz, benchmark]
 
   - workflow: cpp.yml
     name: a change to the benchmarks' reporter alone

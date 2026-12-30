@@ -471,6 +471,11 @@ cmake -S . -B build-swapped -G Ninja -DTAFLA_FORCE_BYTE_SWAP=ON
 cmake -S . -B build-ssse3 -G Ninja -DCMAKE_CXX_FLAGS=-mssse3
 ```
 
+To test the run-time choice of float16 conversion, CI also runs the same
+GCC Release binary under QEMU with AVX2 (`max`) and without it (`Nehalem`).
+It cross-compiles the test for baseline x86-64 on arm64 and links it
+statically, since the x86-64 runner's own libraries can require AVX2.
+
 ### Tests
 
 The tests in `tests/` are GoogleTest's, with RapidCheck's properties, which
