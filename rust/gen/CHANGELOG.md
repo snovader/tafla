@@ -19,6 +19,9 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- C++ structs can be read and written in constant expressions, including
+  structs nested in other structs. Regenerated code needs the C++ runtime
+  with `constexpr` `load_le()` and `store_le()` for compile-time use.
 - A nested table takes `offset_type: uint8`, `uint16` or `uint32`, with
   `uint32` still the default. Messages and tables of any offset type can
   nest it. The parent writes a vector's count and ends, and each table

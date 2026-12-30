@@ -71,7 +71,7 @@ struct Extent {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads an `Extent` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Extent read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Extent read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -79,7 +79,7 @@ struct Extent {
     }
 
     /** Reads an `Extent` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Extent from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Extent from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .width = ::tafla::load_le<float>(bytes),
             .height = ::tafla::load_le<float>(bytes + 4),
@@ -87,13 +87,13 @@ struct Extent {
     }
 
     /** Writes the `SIZE` bytes of an `Extent` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, width);
         ::tafla::store_le(bytes_ + 4, height);
     }
 
     /** Writes `Extent`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Extent> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Extent> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);

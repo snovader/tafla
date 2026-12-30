@@ -397,9 +397,22 @@ writer's `set_struct()` and `set_structs()` write them, and `StructArray`
 reads an array of them. `set_structs<T>()` also writes a range of any items
 that convert into `T`, converting each as it writes it, with which a
 generated `generic::<Name>Fields` writes a view of the caller's items, a view
-that `tafla::ViewOf` accepts. `load_le()` and `store_le()` read and write a record's
-scalars at fixed offsets, without bounds, at any alignment, a float16 as a
-`Float16`.
+that `tafla::ViewOf` accepts.
+
+`load_le()` and `store_le()` read and write a record's scalars at fixed
+offsets, without bounds, at any alignment, a float16 as a `Float16`. These
+calls and a generated struct's `read()`, `from_bytes()` and `to_bytes()` work
+in constant expressions. So does `array_to_bytes()` when its vector is
+destroyed in the same expression. For example, a `Sample` from
+`schemas/shapes.tafla` can be read at compile time.
+
+```cpp
+constexpr std::array<std::uint8_t, shapes::Sample::SIZE> bytes{
+    0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0x80, 0, 0, 0xc0, 0x3f};
+constexpr auto sample = shapes::Sample::read(bytes);
+static_assert(sample.key == 0x1234'5678 && sample.b == 1.5F);
+static_assert(std::bit_cast<std::uint32_t>(sample.a) == 0x8000'0000U);
+```
 
 ## Development
 

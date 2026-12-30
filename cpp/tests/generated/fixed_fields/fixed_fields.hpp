@@ -53,7 +53,7 @@ struct Vec2 {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads a `Vec2` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Vec2 read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Vec2 read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -61,7 +61,7 @@ struct Vec2 {
     }
 
     /** Reads a `Vec2` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Vec2 from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Vec2 from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .x = ::tafla::load_le<float>(bytes),
             .y = ::tafla::load_le<float>(bytes + 4),
@@ -69,13 +69,13 @@ struct Vec2 {
     }
 
     /** Writes the `SIZE` bytes of a `Vec2` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, x);
         ::tafla::store_le(bytes_ + 4, y);
     }
 
     /** Writes `Vec2`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Vec2> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Vec2> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -104,7 +104,7 @@ struct Quad {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `Quad` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Quad read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Quad read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -112,7 +112,7 @@ struct Quad {
     }
 
     /** Reads a `Quad` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Quad from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Quad from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .a = ::tafla::load_le<double>(bytes),
             .b = ::tafla::load_le<double>(bytes + 8),
@@ -126,7 +126,7 @@ struct Quad {
     }
 
     /** Writes the `SIZE` bytes of a `Quad` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, a);
         ::tafla::store_le(bytes_ + 8, b);
         ::tafla::store_le(bytes_ + 16, c);
@@ -138,7 +138,7 @@ struct Quad {
     }
 
     /** Writes `Quad`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Quad> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Quad> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -163,7 +163,7 @@ struct Block {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `Block` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Block read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Block read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -171,7 +171,7 @@ struct Block {
     }
 
     /** Reads a `Block` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Block from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Block from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .first = Quad::from_bytes(bytes),
             .second = Quad::from_bytes(bytes + 64),
@@ -181,7 +181,7 @@ struct Block {
     }
 
     /** Writes the `SIZE` bytes of a `Block` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         first.to_bytes(bytes_);
         second.to_bytes(bytes_ + 64);
         third.to_bytes(bytes_ + 128);
@@ -189,7 +189,7 @@ struct Block {
     }
 
     /** Writes `Block`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Block> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Block> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
