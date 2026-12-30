@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/at_byte_offset.hpp"
@@ -51,8 +52,8 @@ TEST(GeneratedPresence, ListsEveryMessageAndStruct) {
 /// schema gives them
 TEST(GeneratedPresence, EnumValuesAreTheIntegersThatTheSchemaNames) {
     static_assert(std::is_same_v<std::underlying_type_t<presence::Level>, std::uint8_t>);
-    static_assert(integer(presence::Level::low) == 0);
-    static_assert(integer(presence::Level::high) == 2);
+    static_assert(std::to_underlying(presence::Level::low) == 0);
+    static_assert(std::to_underlying(presence::Level::high) == 2);
 }
 
 /// The generic fields struct writes an optional view of the caller's own

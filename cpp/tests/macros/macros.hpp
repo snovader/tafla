@@ -7,6 +7,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -689,8 +690,8 @@ inline ::tafla::Bytes PlatformFields::serialize() const {
 
     ::tafla::store_le(bytes_, std::uint32_t{8});
     ::tafla::store_le(bytes_ + 4, std::uint32_t{9});
-    ::tafla::store_le(bytes_ + 8, static_cast<std::uint8_t>(host));
-    ::tafla::store_le(bytes_ + 9, static_cast<std::uint8_t>(signal));
+    ::tafla::store_le(bytes_ + 8, std::to_underlying(host));
+    ::tafla::store_le(bytes_ + 9, std::to_underlying(signal));
 
     return table_;
 }
@@ -700,8 +701,8 @@ inline std::size_t PlatformFields::serialize_into(std::span<std::uint8_t> given_
 
     ::tafla::store_le(bytes_, std::uint32_t{8});
     ::tafla::store_le(bytes_ + 4, std::uint32_t{9});
-    ::tafla::store_le(bytes_ + 8, static_cast<std::uint8_t>(host));
-    ::tafla::store_le(bytes_ + 9, static_cast<std::uint8_t>(signal));
+    ::tafla::store_le(bytes_ + 8, std::to_underlying(host));
+    ::tafla::store_le(bytes_ + 9, std::to_underlying(signal));
 
     return 10;
 }

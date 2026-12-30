@@ -8,6 +8,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -2505,7 +2506,7 @@ inline ::tafla::Bytes GradedFields::serialize() const {
     auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, grade);
     if (level.has_value()) {
-        writer_.set_uint8(1, static_cast<std::uint8_t>(*level));
+        writer_.set_uint8(1, std::to_underlying(*level));
     } else {
         writer_.set_absent(1);
     }
@@ -2514,7 +2515,7 @@ inline ::tafla::Bytes GradedFields::serialize() const {
     } else {
         writer_.set_absent(2);
     }
-    writer_.set_uint8(3, static_cast<std::uint8_t>(floor));
+    writer_.set_uint8(3, std::to_underlying(floor));
 
     return writer_.finish();
 }
@@ -2533,7 +2534,7 @@ inline std::size_t GradedFields::serialize_into(std::span<std::uint8_t> bytes_) 
     auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, grade);
     if (level.has_value()) {
-        writer_.set_uint8(1, static_cast<std::uint8_t>(*level));
+        writer_.set_uint8(1, std::to_underlying(*level));
     } else {
         writer_.set_absent(1);
     }
@@ -2542,7 +2543,7 @@ inline std::size_t GradedFields::serialize_into(std::span<std::uint8_t> bytes_) 
     } else {
         writer_.set_absent(2);
     }
-    writer_.set_uint8(3, static_cast<std::uint8_t>(floor));
+    writer_.set_uint8(3, std::to_underlying(floor));
 
     return writer_.finish_into();
 }

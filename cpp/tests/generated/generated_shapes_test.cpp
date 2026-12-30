@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/given_bytes.hpp"
@@ -35,15 +36,15 @@ TEST(GeneratedShapes, ListsEveryMessageAndStruct) {
 /// the schema gives them
 TEST(GeneratedShapes, EnumValuesAreTheIntegersThatTheSchemaNames) {
     static_assert(std::is_same_v<std::underlying_type_t<shapes::Priority>, std::int8_t>);
-    static_assert(integer(shapes::Priority::low) == -1);
-    static_assert(integer(shapes::Priority::normal) == 0);
-    static_assert(integer(shapes::Priority::high) == 1);
+    static_assert(std::to_underlying(shapes::Priority::low) == -1);
+    static_assert(std::to_underlying(shapes::Priority::normal) == 0);
+    static_assert(std::to_underlying(shapes::Priority::high) == 1);
 
     static_assert(std::is_same_v<std::underlying_type_t<shapes::State>, std::uint16_t>);
-    static_assert(integer(shapes::State::waiting) == 0);
-    static_assert(integer(shapes::State::running) == 1);
-    static_assert(integer(shapes::State::done) == 2);
-    static_assert(integer(shapes::State::failed) == 1000);
+    static_assert(std::to_underlying(shapes::State::waiting) == 0);
+    static_assert(std::to_underlying(shapes::State::running) == 1);
+    static_assert(std::to_underlying(shapes::State::done) == 2);
+    static_assert(std::to_underlying(shapes::State::failed) == 1000);
 }
 
 /// An item of the caller's own, which converts into the generated fields
