@@ -1,6 +1,9 @@
 //! Checks that every codec reads back exactly what it wrote of every workload,
 //! so that the benchmarks can't time a broken codec
 
+#[path = "../benches/packed_items/items.rs"]
+mod packed_items;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -95,6 +98,41 @@ fn narrow_item(item: &Item) -> Result<TableBuilder<'static>, BuildError> {
     table.set_table(pair)?;
 
     Ok(table)
+}
+
+#[test]
+fn both_item_writers_match_the_narrow_workload_and_the_builders_pairs() -> Result<(), Error> {
+    use packed_items::{Packed, PairListShape};
+
+    let list = workloads::list(LIST_ITEMS);
+    packed_items::check::<NarrowListShape>(&list)?;
+    check::same_bytes::<NarrowListShape, _, _>(TaflaGen, Packed, &list)?;
+
+    let pairs = packed_items::pairs(&list);
+    packed_items::check::<PairListShape>(&pairs)?;
+    let generated = <Packed as Workload<PairListShape>>::serialize(Packed, &pairs)?;
+
+    let items = pairs
+        .into_iter()
+        .map(pair_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    let mut builder = TableBuilder::new(1, layout)?;
+    builder.set_vector(items)?;
+
+    assert_eq!(generated.len(), 2 + 2 + 2 * LIST_ITEMS + 12 * LIST_ITEMS);
+    assert_eq!(generated, builder.to_bytes()?);
+    Ok(())
+}
+
+fn pair_item([first, second]: [f32; 2]) -> Result<TableBuilder<'static>, BuildError> {
+    let mut last = TableBuilder::new(1, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16))?;
+    last.set_f32(second)?;
+
+    let mut pair = TableBuilder::new(2, TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8))?;
+    pair.set_f32(first)?;
+    pair.set_table(last)?;
+    Ok(pair)
 }
 
 #[test]

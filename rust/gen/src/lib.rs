@@ -11,6 +11,14 @@ mod parser;
 #[cfg(target_family = "wasm")]
 mod wasm;
 
+// Unit tests of private generation options use the same golden files and
+// update command as the integration tests, which import this crate by name.
+#[cfg(test)]
+extern crate self as tafla_gen;
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 pub use diagnostic::{Diagnostic, Span};
 pub use generate::{GeneratedFile, InvalidJavaPackage, JavaPackage, Options, Target};
 pub use model::Schema;

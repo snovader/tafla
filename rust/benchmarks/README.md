@@ -7,7 +7,9 @@ Criterion benchmarks. It runs the workloads of the TypeScript comparison in
 compare, and a comparison of how the crates write and read strings, which
 [Strings](#strings) describes. Its suite of
 [lists of strings](#lists-of-strings) times a vector of strings against a
-vector of tables of one string each. The comparison ends with the
+vector of tables of one string each, and its suite of
+[packed items](#packed-items) how tafla-gen's code writes small vector items
+as words and field by field. The comparison ends with the
 [nested writes](#nested-writes), which time tafla's ways of nesting the
 document's columns and the vector's items, and replace the suite of
 [nested builders](#nested-builders). Run the commands below from `rust/`.
@@ -1015,6 +1017,43 @@ deserialize groups, with a way that read each string with
 `StringVector::iter()`, which the suite doesn't keep: `to_vec()` read lists
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
+
+## Packed items
+
+`cargo bench -p tafla-benchmarks --bench packed_items` compares two ways
+of writing a vector of 100 nested tables with narrow offsets. The generated
+Rust code combines offsets and field bits in four-byte words when a field
+crosses a word boundary. If a field crosses the first boundary, WebAssembly
+builds store the first two words together to save shifts. On x86-64 the
+16-byte item uses the same store. The compiler selects the store width
+when building the generated code. Items larger than 16 bytes keep
+their field-by-field writes because packing can prevent LLVM from copying
+adjacent fields together.
+
+The schema in `benches/packed_items/packed_items.tafla` covers both sizes
+that pack. Both vectors have `uint16` offsets. The **12-byte** item holds
+a float32 and a nested table of one float32 with `uint16` offsets. The
+**16-byte** item is the comparison's narrow item, a float32 and a nested
+table of two float32s with `uint8` offsets.
+
+The suite compiles the schema's usual code in `generated/` beside a
+field-by-field version in `unpacked/` that only tafla-gen's tests generate.
+The two differ only in the items' `to_bytes()`. The benchmark and
+`tests/round_trip.rs` check that they write identical bytes and read
+back the same float bits. The test also checks the bytes against
+`TableBuilder`. Reads use the same getters and serve as a control.
+
+Each group times **tafla-gen packed**, **tafla-gen unpacked** and
+**tafla-gen packed A/A**, a repeat of the packed measurement. Alternate
+which writer runs first with `PACKED_ITEMS_UNPACKED_FIRST=1`. Run several
+rounds after a warm-up and compare the fastest samples.
+
+```sh
+uptime
+cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline packed-first
+PACKED_ITEMS_UNPACKED_FIRST=1 cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline unpacked-first
+cargo run -p tafla-benchmarks --bin report -- target/criterion-packed-items --baseline packed-first --baseline unpacked-first
+```
 
 ## Nested writes
 

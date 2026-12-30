@@ -387,6 +387,15 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- Generated Rust writes a fixed-size vector item of up to 16 bytes with
+  narrow offsets as four-byte words when a field straddles words. This
+  applies to items of whole words that contain nested tables and fields of
+  four or eight bytes. Combining offsets and field bits in each word lets
+  LLVM vectorize writes across 16-byte items on arm64. When a field
+  crosses the first word boundary, one eight-byte store writes both
+  words on WebAssembly, and on x86-64 for 16-byte items.
+  Larger items keep their field-by-field writes.
+  The bytes are unchanged.
 - TypeScript and JavaScript import the runtime's functions for changes of
   offset type and for aligned vectors only where needed, from
   `tafla/generated`, or with `--runtime`, from that one module. The
