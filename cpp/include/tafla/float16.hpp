@@ -4,7 +4,9 @@
 #ifndef TAFLA_FLOAT16_HPP
 #define TAFLA_FLOAT16_HPP
 
+#include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 
 namespace tafla {
@@ -118,6 +120,46 @@ private:
 };
 
 static_assert(sizeof(Float16) == 2 && alignof(Float16) == 2, "a Float16 is the two bytes of its bits");
+
+namespace detail {
+
+/// NEON can shift each lane by a different count. With GCC and Clang on
+/// arm64 the vectorized loop was faster starting at eight floats.
+constexpr bool use_vectorized_float16([[maybe_unused]] std::size_t count) noexcept {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    return count >= 8;
+#else
+    return false;
+#endif
+}
+
+/// Rounds as Float16(value) does, with the same shifts and additions for
+/// every lane. The scalar constructor is faster for a float on its own.
+constexpr Float16 round_float16_element(float value) noexcept {
+    const auto bits = std::bit_cast<std::uint32_t>(value);
+    const auto sign = (bits >> 16) & 0x8000U;
+    const auto magnitude = bits & 0x7fff'ffffU;
+
+    // Below 2^-14, remove the exponent and restore the implicit bit.
+    // From 2^-14 (biased exponent 113), the same subtraction and addition
+    // change the exponent bias from 127 to 15, subtracting 113 - 1.
+    const auto exponent = std::min<std::uint32_t>(magnitude >> 23, 113U);
+    const auto unrounded = magnitude - (exponent << 23) + (1U << 23);
+
+    // Drop 13 bits for normals. For subnormals, round in units of 2^-24
+    // by dropping 126 - exponent bits. At 25 bits (exponent 101) even
+    // the largest 24-bit significand rounds to zero.
+    const auto shift = 126U - std::max<std::uint32_t>(exponent, 101U);
+
+    // Adding one less than half a unit plus the low bit we keep rounds a
+    // tie to even. Clamp overflow to infinity and keep only a NaN's sign.
+    const auto below_half = (1U << (shift - 1)) - 1U;
+    const auto rounded = (unrounded + below_half + ((unrounded >> shift) & 1U)) >> shift;
+    const auto body = magnitude > 0x7f80'0000U ? 0x7e00U : std::min<std::uint32_t>(rounded, 0x7c00U);
+    return Float16::from_bits(static_cast<std::uint16_t>(sign | body));
+}
+
+}  // namespace detail
 
 }  // namespace tafla
 

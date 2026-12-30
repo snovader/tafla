@@ -1034,6 +1034,19 @@ public:
             return;
         }
 
+        if (detail::use_vectorized_float16(values.size())) {
+            for (const float value : values) {
+                detail::store(cursor_, detail::round_float16_element(value));
+                cursor_ += sizeof(Float16);
+            }
+            return;
+        }
+
+#if defined(__clang__) && defined(__aarch64__) && defined(__ARM_NEON)
+        // With at most seven floats left to handle, Apple Clang 21 inlined
+        // seven copies of the scalar conversion, costing 1,232 extra bytes.
+#pragma clang loop unroll(disable)
+#endif
         for (const float value : values) {
             detail::store(cursor_, Float16(value));
             cursor_ += sizeof(Float16);
