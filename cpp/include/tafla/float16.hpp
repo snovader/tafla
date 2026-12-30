@@ -125,7 +125,7 @@ namespace detail {
 
 /// NEON can shift each lane by a different count. With GCC and Clang on
 /// arm64 the vectorized loop was faster starting at eight floats.
-constexpr bool use_vectorized_float16([[maybe_unused]] std::size_t count) noexcept {
+constexpr bool use_neon_float16([[maybe_unused]] std::size_t count) noexcept {
 #if defined(__aarch64__) && defined(__ARM_NEON)
     return count >= 8;
 #else

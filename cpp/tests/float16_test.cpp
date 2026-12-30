@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <span>
 #include <type_traits>
 #include <vector>
@@ -89,12 +90,21 @@ void expect_rounded_array(std::span<const float> values) {
 
     TableSizer sizer(1, TableLayout());
     sizer.add_float16_array(values.size());
-    std::vector<std::uint8_t> bytes(sizer.byte_length() + 1);
-    const auto output = std::span(bytes).subspan(1);
-    auto writer = sizer.writer(output);
-    writer.set_float16_array(0, values);
-    EXPECT_EQ(writer.finish_into(), expected.size());
-    EXPECT_TRUE(std::ranges::equal(output, expected));
+    const auto length = sizer.byte_length();
+    const auto buffer = std::make_unique_for_overwrite<std::uint8_t[]>(length + 2);
+    const std::span bytes(buffer.get(), length + 2);
+    std::ranges::fill(bytes, 0xa5);
+    const auto output = bytes.subspan(1, length);
+    const auto check = [&](auto writer) {
+        writer.set_float16_array(0, values);
+        EXPECT_EQ(writer.finish_into(), expected.size());
+        EXPECT_TRUE(std::ranges::equal(output, expected));
+        EXPECT_EQ(bytes.front(), 0xa5);
+        EXPECT_EQ(bytes.back(), 0xa5);
+    };
+    check(sizer.writer(output));
+    std::ranges::fill(output, 0x5a);
+    check(sizer.unchecked_writer(output));
 }
 
 TEST(Float16, ArraysRoundMixedValuesAtDifferentLengths) {
@@ -116,9 +126,16 @@ TEST(Float16, ArraysRoundMixedValuesAtDifferentLengths) {
                             -0.1F,
                             0.1F};
 
-    for (std::size_t count = 0; count <= values.size(); ++count) {
+    // Repeat the 17 values so that successive blocks start on different
+    // values, with every possible number of floats left after a block.
+    std::array<float, 65> repeated;
+    for (std::size_t i = 0; i < repeated.size(); ++i) {
+        repeated[i] = values[i % values.size()];
+    }
+
+    for (std::size_t count = 0; count <= repeated.size(); ++count) {
         SCOPED_TRACE(count);
-        expect_rounded_array(std::span(values).first(count));
+        expect_rounded_array(std::span(repeated).first(count));
     }
 }
 

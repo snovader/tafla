@@ -26,6 +26,7 @@
 #include "element.hpp"
 #include "errors.hpp"
 #include "float16.hpp"
+#include "float16_blocks.hpp"
 #include "layout.hpp"
 #include "table_length.hpp"
 #include "table_writer.hpp"
@@ -250,7 +251,21 @@ public:
         // the table allocates nothing
         static_cast<void>(check_array(values.size(), sizeof(Float16)));
 
-        if (use_vectorized_float16(values.size())) {
+#if defined(TAFLA_FLOAT16_AVX2)
+        // The builder also initializes its vector. Two blocks paid for
+        // that extra work on the x86-64 hosts we measured.
+        if (values.size() >= 2 * float16_blocks::kSize && float16_blocks::supported()) {
+            std::vector<Float16> converted(values.size());
+            const auto count = float16_blocks::write(std::as_writable_bytes(std::span(converted)), values);
+            for (std::size_t i = count; i < values.size(); ++i) {
+                converted[i] = Float16(values[i]);
+            }
+            set_owned_array(std::move(converted));
+            return;
+        }
+#endif
+
+        if (use_neon_float16(values.size())) {
             // With a function pointer in the view, GCC 16 calls it once per
             // float. With a lambda it vectorizes the conversion.
             const auto rounded =

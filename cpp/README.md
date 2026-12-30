@@ -224,11 +224,20 @@ includes the whole runtime instead.
   `ArrayView<Float16>`. Both writers copy the bits of `Float16`s, including
   NaN payloads. Given `float`s, `TableWriter` rounds them as it writes them,
   and `TableBuilder` rounds them into a vector of its own, so the input may
-  be a temporary. On arm64 with NEON, for eight or more floats, both use
-  integer shifts and additions that GCC and Clang can vectorize. Shorter
-  arrays and other targets use `Float16(value)` for each float. Both paths
-  produce the same bytes. The generated code's fields structs take a
+  be a temporary. The generated code's fields structs take a
   `std::span<const Float16>`.
+
+  GCC and Clang can vectorize the integer shifts and additions that round
+  an array. On arm64 with NEON, both writers use them from eight floats.
+  On x86-64 they round blocks of 16 floats with AVX2. `TableWriter` starts
+  at one block and `TableBuilder` at two, to cover the cost of initializing
+  its vector. A generic x86-64 build checks for AVX2 at run time, once per
+  eligible array. A build targeting AVX2 already, such as with `-mavx2`,
+  skips the check.
+  On x86-64 without AVX2, when optimizing for size, or when the writer's
+  input and output overlap, each float goes through `Float16(value)`, as
+  do short arrays and the floats left after the last block. All produce
+  the same bytes.
 - **`ArrayView::as_span()`** returns a `std::span<const T>` of the elements
   where they're aligned on a little-endian host, as `TableBuilder` aligns
   them within an aligned table. It deliberately reads the table's bytes as
