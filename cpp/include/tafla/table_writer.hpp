@@ -20,6 +20,7 @@
 #include "element.hpp"
 #include "errors.hpp"
 #include "float16.hpp"
+#include "float16_blocks.hpp"
 #include "layout.hpp"
 #include "structs.hpp"
 #include "table_length.hpp"
@@ -1034,7 +1035,18 @@ public:
             return;
         }
 
-        if (detail::use_vectorized_float16(values.size())) {
+#if defined(TAFLA_FLOAT16_AVX2)
+        if (values.size() >= detail::float16_blocks::kSize && detail::float16_blocks::supported()) {
+            const std::span output(cursor_, values.size() * sizeof(Float16));
+            if (!detail::float16_blocks::overlap(output, values)) {
+                const auto count = detail::float16_blocks::write(std::as_writable_bytes(output), values);
+                cursor_ += count * sizeof(Float16);
+                values = values.subspan(count);
+            }
+        }
+#endif
+
+        if (detail::use_neon_float16(values.size())) {
             for (const float value : values) {
                 detail::store(cursor_, detail::round_float16_element(value));
                 cursor_ += sizeof(Float16);

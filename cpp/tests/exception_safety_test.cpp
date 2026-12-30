@@ -172,7 +172,7 @@ const std::vector<Setter> setters{
         parent.set_float16_array(values);
     },
     [](TableBuilder& parent, const Arm& arm) {
-        const std::vector<float> values(17, 0.1F);
+        const std::vector<float> values(47, 0.1F);
         arm();
         parent.set_float16_array(values);
     },

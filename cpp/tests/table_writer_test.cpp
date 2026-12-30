@@ -863,14 +863,17 @@ TEST(TableWriter, WritesFloat16sAsTableBuilderDoes) {
 }
 
 TEST(TableWriter, FailsForMoreFloat16sThanThoseSized) {
-    TableSizer sizer(1, TableLayout());
-    sizer.add_float16_array(1);
-    auto writer = sizer.writer();
-    writer.set_float16_array(0, std::vector<float>{1.0F, 2.0F});
+    for (const auto count : {2U, 16U, 33U}) {
+        SCOPED_TRACE(count);
+        TableSizer sizer(1, TableLayout());
+        sizer.add_float16_array(count - 1);
+        auto writer = sizer.writer();
+        writer.set_float16_array(0, std::vector<float>(count, 1.5F));
 
-    // The offset and count were written before the float16s didn't fit
-    EXPECT_TRUE(
-        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 10)));
+        // The offset and count were written before the float16s didn't fit
+        const auto error = build_error_of([&] { static_cast<void>(writer.finish()); });
+        EXPECT_TRUE(same_details(error, BuildError::not_as_sized(8, sizer.byte_length())));
+    }
 }
 
 TEST(TableWriter, FailsForMoreBoolsThanThoseSized) {
