@@ -92,37 +92,13 @@ struct Bits<8> {
 template <class T>
 using BitsOf = typename Bits<sizeof(T)>::type;
 
-/// Reverses the bytes of an unsigned integer, as C++23's `std::byteswap()` does
-template <std::unsigned_integral U>
-constexpr U byte_swap(U value) noexcept {
-    if constexpr (sizeof(U) == 1) {
-        return value;
-    } else {
-#if defined(__GNUC__) || defined(__clang__)
-        if constexpr (sizeof(U) == 2) {
-            return __builtin_bswap16(value);
-        } else if constexpr (sizeof(U) == 4) {
-            return __builtin_bswap32(value);
-        } else {
-            return __builtin_bswap64(value);
-        }
-#else
-        U swapped = 0;
-        for (std::size_t byte = 0; byte < sizeof(U); ++byte) {
-            swapped = static_cast<U>((swapped << 8) | ((value >> (8 * byte)) & 0xff));
-        }
-        return swapped;
-#endif
-    }
-}
-
 /// Reads the little-endian `T` at `bytes`, which needn't be aligned
 template <class T>
 TAFLA_ALWAYS_INLINE T load(const std::uint8_t* bytes) noexcept {
     BitsOf<T> bits;
     std::memcpy(&bits, bytes, sizeof bits);
     if constexpr (std::endian::native == std::endian::big) {
-        bits = byte_swap(bits);
+        bits = std::byteswap(bits);
     }
 
     return std::bit_cast<T>(bits);
@@ -133,7 +109,7 @@ template <class T>
 TAFLA_ALWAYS_INLINE void store(std::uint8_t* bytes, T value) noexcept {
     auto bits = std::bit_cast<BitsOf<T>>(value);
     if constexpr (std::endian::native == std::endian::big) {
-        bits = byte_swap(bits);
+        bits = std::byteswap(bits);
     }
 
     std::memcpy(bytes, &bits, sizeof bits);
