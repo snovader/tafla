@@ -21,7 +21,6 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 #include "common/at_byte_offset.hpp"
 #include "common/build.hpp"
@@ -63,17 +62,16 @@ RC_GTEST_PROP(GeneratedPresence, AGenericRecordWritesAViewOfTheCallersEntriesAsT
     const auto values = *Record::values();
 
     Record::with_fields(values, [&values](const presence::RecordFields& fields) {
-        const std::vector<presence_messages::RecordValues::Entry> none;
-        const auto& entries = values.entries ? *values.entries : none;
-        const auto view = entries | std::views::transform(Record::entry_fields);
-        using View = std::remove_const_t<decltype(view)>;
+        const auto as_fields = std::views::transform(Record::entry_fields);
+        const auto view = values.entries.transform(as_fields);
+        using View = decltype(view)::value_type;
         const presence::generic::RecordFields<View> generic{
             .id = fields.id,
             .name = fields.name,
             .values = fields.values,
             .origin = fields.origin,
             .flag = fields.flag,
-            .entries = values.entries ? std::optional<View>(view) : std::nullopt,
+            .entries = view,
             .total = fields.total,
             .label = fields.label,
             .extent = fields.extent,
