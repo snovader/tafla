@@ -34,7 +34,7 @@ fi
 # names are mangled, and macOS's start with another underscore.
 functions=$(
     printf '#include "%s"\n' tafla/tafla.hpp all_types/all_types.hpp |
-        "$compiler" -std=c++20 -O1 -freorder-functions -fkeep-inline-functions \
+        "$compiler" -std=c++23 -O1 -freorder-functions -fkeep-inline-functions \
             -Iinclude -Itests/generated -x c++ -S -o - - |
         awk '
             $1 == ".text" || $1 == ".section" { heat = /unlikely|text_cold/ ? "cold" : "hot" }
