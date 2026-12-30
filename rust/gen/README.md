@@ -1409,6 +1409,22 @@ const auto items = rows | std::views::transform(fields_of);
 const auto bytes = shapes::generic::ItemListFields{.items = items}.serialize();
 ```
 
+For data held in columns, `std::views::zip_transform` can supply the items
+as they're written, without an intermediate vector. Keep the columns alive
+through `serialize()`. The view stops at the shortest column, so check the
+lengths first if the columns can differ.
+
+```cpp
+const float values[]{1, 2};
+const float first[]{0.5F, 1.5F};
+const float second[]{1.5F, 2.5F};
+const auto item = [](float value, float a, float b) {
+    return shapes::ItemFields{.value = value, .pair = {.first = a, .second = b}};
+};
+const auto items = std::views::zip_transform(item, values, first, second);
+const auto bytes = shapes::generic::ItemListFields{.items = items}.serialize();
+```
+
 TypeScript's and JavaScript's fields are interfaces, which any object with
 their properties satisfies, so they take the caller's objects as they are.
 
