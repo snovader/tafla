@@ -694,7 +694,7 @@ impl NarrowItemFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.value.to_bits();
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (u64::from(value2) << 16) | 0x0602_0000_0000_0602_u64;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
         } else {

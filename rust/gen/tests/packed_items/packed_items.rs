@@ -298,7 +298,7 @@ impl SampleFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.value.to_bits();
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (u64::from(value2) << 16) | 0x0602_0000_0000_0602_u64;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
         } else {
@@ -504,7 +504,7 @@ impl GroupFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = self.scale.to_bits();
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (value2 << 16) | 0x0000_0000_0000_0a02_u64;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
         } else {
@@ -768,7 +768,7 @@ impl SignedFields {
         let value3 = self.x.cast_unsigned();
         let value7 = self.y;
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (u64::from(value3) << 24) | 0x0000_0000_000b_0703_u64;
             let word = (u64::from(value7) << 56) | word;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
@@ -1282,7 +1282,7 @@ impl KindsFields {
         let mut bytes = [0; Self::SIZE];
         let value2 = u64::from_le_bytes(self.span.to_bytes());
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (value2 << 16) | 0x0000_0000_0000_0a02_u64;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
         } else {
@@ -1482,7 +1482,7 @@ impl RevisedFields {
         let mut bytes = [0; Self::SIZE];
         let value3 = self.mode.mode.0.cast_unsigned();
 
-        if cfg!(target_family = "wasm") {
+        if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {
             let word = (value3 << 24) | 0x0000_0000_0001_0b02_u64;
             bytes[0..8].copy_from_slice(&word.to_le_bytes());
         } else {

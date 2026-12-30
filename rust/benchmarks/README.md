@@ -1024,8 +1024,9 @@ times.
 of writing a vector of 100 nested tables with narrow offsets. The generated
 Rust code combines offsets and field bits in four-byte words when a field
 crosses a word boundary. If a field crosses the first boundary, WebAssembly
-builds store the first two words together to save shifts. The choice is
-made when compiling the generated code. Items larger than 16 bytes keep
+builds store the first two words together to save shifts. On x86-64 the
+16-byte item uses the same store. The compiler selects the store width
+when building the generated code. Items larger than 16 bytes keep
 their field-by-field writes because packing can prevent LLVM from copying
 adjacent fields together.
 

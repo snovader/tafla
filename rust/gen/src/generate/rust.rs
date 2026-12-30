@@ -2145,28 +2145,33 @@ impl PackedItem {
         }
         writer.blank();
 
-        // The generator can run on a different target from its output.
-        let wide_prefix = !self.words[0].parts.is_empty();
-        if wide_prefix {
-            writer.open("if cfg!(target_family = \"wasm\") {");
-            self.write_wasm_prefix(writer);
+        // Select the store width at the consumer's compile time. LLVM
+        // vectorizes the u32 stores across 12-byte items on x86-64 and
+        // across 12- and 16-byte items on arm64.
+        let crosses_first_boundary = !self.words[0].parts.is_empty();
+        if crosses_first_boundary {
+            if self.words.len() == 4 {
+                writer.open(r#"if cfg!(any(target_arch = "x86_64", target_family = "wasm")) {"#);
+            } else {
+                writer.open(r#"if cfg!(target_family = "wasm") {"#);
+            }
+            self.write_wide_prefix(writer);
             writer.close("} else {");
             writer.indent();
         }
 
         for (index, word) in self.words.into_iter().enumerate() {
             word.write(writer, 4 * index);
-            if wide_prefix && index == 1 {
+            if crosses_first_boundary && index == 1 {
                 writer.close("}");
             }
         }
     }
 
     /// A field crossing the first word boundary leaves no room in either
-    /// word for an aligned field. One `i64` store combines the offsets and
-    /// field bits in those eight bytes with fewer shifts on WebAssembly.
-    /// Native targets keep the `u32` stores LLVM vectorizes across items.
-    fn write_wasm_prefix(&self, writer: &mut CodeWriter) {
+    /// word for an aligned field. One `u64` store combines the offsets and
+    /// field bits in those eight bytes with fewer shifts.
+    fn write_wide_prefix(&self, writer: &mut CodeWriter) {
         let low = self.words[0].offsets;
         let high = self.words[1].offsets;
         let offsets = format!(
