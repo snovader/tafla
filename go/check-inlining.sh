@@ -13,8 +13,9 @@
 # and Item embed, into the code that sets its fields; Uint32Offsets and its
 # methods into the readers that find fields with them.
 # TableReader's getters of scalars, arrays and structs inline into the code
-# that reads fields, and Uint32FieldOffset into tafla-gen's getters of a
-# nested table's fields; byteRange into the getters of structs and arrays,
+# that reads fields, and Uint32FieldOffset, Uint16FieldOffset and
+# Uint8FieldOffset into tafla-gen's getters of the fields of a table of each
+# offset type; byteRange into the getters of structs and arrays,
 # readSlot into the read of an array's or a string's count and getSlot into
 # the reads of offsets and the version; endAt, itemsStart and itemInPlace
 # into the loops over a vector's items, so that each item is read without a
@@ -94,6 +95,8 @@ TableReader.Uint32Offsets
 Uint32Offsets.RootOffset
 Uint32Offsets.FieldOffset
 Uint32FieldOffset
+Uint16FieldOffset
+Uint8FieldOffset
 longRest
 readSlot
 TableReader.byteRange

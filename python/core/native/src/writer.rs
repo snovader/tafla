@@ -242,8 +242,12 @@ fn frozen() -> PyErr {
 /// way, each followed by ``set_item_end()``, which writes where it ends. A
 /// vector whose items are aligned starts with ``set_vector_aligned()``
 /// instead, and each item is followed by ``set_item_end_aligned()``, which
-/// pad the items. Each field's offset is written as the writer reaches the
-/// field.
+/// pad the items. A nested table or item of another offset type than its
+/// parent's lies between ``start_table_with_offset_type()`` and
+/// ``end_table_with_offset_type()`` instead, or is written whole by
+/// ``write_table_with_offset_type()`` or
+/// ``write_array_table_with_offset_type()``. Each field's offset is written
+/// as the writer reaches the field.
 ///
 /// An array from a list or tuple of ``int``, ``float`` and ``bool`` values
 /// holds them as they are at one moment, whatever another thread does to the
@@ -1466,6 +1470,69 @@ impl TableWriter {
     ) -> PyResult<()> {
         let values = Self::fixed_values(values)?;
         self.write_arrays(fields.get(), &values)
+    }
+
+    /// Writes a nested table whose fields ``fields`` describes whole, as
+    /// ``write_table()`` does, for a table of the offset type of the layout
+    /// that ``fields`` was created with, which may be another than its
+    /// parent's: in place of ``start_table_with_offset_type()``,
+    /// ``set_fields()`` and ``end_table_with_offset_type()``. It writes the
+    /// bytes that they write, and raises ``BuildError`` as they do, for a
+    /// table longer than its offset type addresses, with that table's
+    /// length and offset type. The writer's offset type is its parent's
+    /// again when it returns.
+    ///
+    /// Raises ``TypeError`` if the layout of ``fields`` has a header, which
+    /// only a message's has. Fields without a layout are a table of this
+    /// table's offset type, as ``write_table()`` writes them, but checked
+    /// against it.
+    ///
+    /// Generated code calls it to write such a table of an offset type of
+    /// its own.
+    #[pyo3(signature = (fields, values, string = None))]
+    fn write_table_with_offset_type(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+        string: Option<&Bound<'_, PyString>>,
+    ) -> PyResult<()> {
+        let fields = fields.get();
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let values = Self::fixed_values(values)?;
+
+        let parent = self.use_offset_type(offset_type);
+        self.write_item(fields, &values, values.len(), string)?;
+        self.restore_offset_type(parent)
+    }
+
+    /// Writes a nested table of the fields that ``fields`` describes and
+    /// the arrays after them, as ``write_array_table()`` does, for a table
+    /// of the offset type of the layout that ``fields`` was created with,
+    /// which may be another than its parent's: in place of
+    /// ``start_table_with_offset_type()``, the fields' setters and
+    /// ``end_table_with_offset_type()``. It writes the bytes that they
+    /// write, and raises what they raise: ``BuildError`` for an offset or
+    /// count that doesn't fit the table's offset type, or for a last array
+    /// that makes the table longer than it addresses, with that table's
+    /// length and offset type. The writer's offset type is its parent's
+    /// again when it returns, and the table's when it raises.
+    ///
+    /// Raises ``TypeError`` if the layout of ``fields`` has a header.
+    ///
+    /// Generated code calls it to write such a table of an offset type of
+    /// its own.
+    fn write_array_table_with_offset_type(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let fields = fields.get();
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let values = Self::fixed_values(values)?;
+
+        let parent = self.use_offset_type(offset_type);
+        self.write_arrays(fields, &values)?;
+        self.restore_offset_type(parent)
     }
 
     /// Writes an array of bools as a ``uint8`` array: 1 for each value

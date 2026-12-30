@@ -371,6 +371,70 @@ public class TableWriterTests
         Assert.Equal(new byte[] { 0, 0, 0, 0 }, table[20..]);
     }
 
+    /// <summary>
+    /// The offset and the count are as wide as the offset type, and the elements follow the count,
+    /// so that the same call ends 3 and then 6 bytes sooner than with uint32 offsets.
+    /// </summary>
+    [Theory]
+    [InlineData(OffsetType.UInt32, new byte[] { 8, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 1, 4, 3, 0xB7, 0xB7 })]
+    [InlineData(OffsetType.UInt16, new byte[] { 8, 0, 0xB7, 0xB7, 0, 0, 0, 0, 2, 0, 2, 1, 4, 3, 0xB7, 0xB7, 0xB7, 0xB7 })]
+    [InlineData(OffsetType.UInt8, new byte[] { 8, 0xB7, 0xB7, 0xB7, 0, 0, 0, 0, 2, 2, 1, 4, 3, 0xB7, 0xB7, 0xB7, 0xB7, 0xB7 })]
+    public void AnArrayWrittenAtAPositionHasAnOffsetAndACountOfItsOffsetType(OffsetType offsetType, byte[] expected)
+    {
+        var table = new byte[20];
+        table.AsSpan().Fill(0xB7);
+
+        var end = TableWriter.WriteArray<ushort>(table, offsetType, slot: 0, position: 4, [0x0102, 0x0304], padding: 4);
+
+        Assert.Equal(8 + offsetType.Size + 4, end);
+        Assert.Equal([.. expected, 0xB7, 0xB7], table);
+
+        // An empty array is its count alone, which the next field follows
+        Assert.Equal(end + offsetType.Size, TableWriter.WriteArray<ushort>(table, offsetType, slot: 0, position: end, []));
+        Assert.Equal(end, table[0]);
+        Assert.All(table.AsSpan(end, offsetType.Size).ToArray(), value => Assert.Equal(0, value));
+    }
+
+    /// <summary>
+    /// With uint32 offsets the overload writes what the one without an offset type writes, which
+    /// generated code calls for such tables.
+    /// </summary>
+    [Fact]
+    public void AnArrayOfUint32OffsetsIsWrittenAsWithoutAnOffsetType()
+    {
+        var expected = new byte[40];
+        var table = new byte[40];
+        double[] values = [1.5, -0.0, double.NaN];
+
+        Assert.Equal(
+            TableWriter.WriteArray<double>(expected, slot: 4, position: 9, values, padding: 3),
+            TableWriter.WriteArray<double>(table, OffsetType.UInt32, slot: 4, position: 9, values, padding: 3)
+        );
+        Assert.Equal(expected, table);
+    }
+
+    [Theory]
+    [InlineData(OffsetType.UInt8, 0, 4, 9, 0)] // The last element ends past the table
+    [InlineData(OffsetType.UInt8, 0, 12, 0, 0)] // The count starts past it
+    [InlineData(OffsetType.UInt16, 0, 11, 0, 0)] // The count ends past it
+    [InlineData(OffsetType.UInt16, 0, 8, 0, 5)] // The padding does
+    [InlineData(OffsetType.UInt8, 12, 4, 0, 0)] // The slot starts past it
+    [InlineData(OffsetType.UInt16, 11, 4, 0, 0)]
+    [InlineData(OffsetType.UInt8, -1, 4, 0, 0)]
+    [InlineData(OffsetType.UInt16, 0, -1, 0, 0)]
+    public void AnArrayOfNarrowOffsetsWrittenOutsideItsTableThrows(OffsetType offsetType, int slot, int position, int count, int padding)
+    {
+        // The table's 12 bytes lie among others, which stay as they are
+        var bytes = new byte[36];
+        bytes.AsSpan().Fill(0xB7);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => TableWriter.WriteArray(bytes.AsSpan(12, 12), offsetType, slot, position, new byte[count], padding)
+        );
+        Assert.All(bytes[..12], value => Assert.Equal(0xB7, value));
+        Assert.All(bytes[24..], value => Assert.Equal(0xB7, value));
+    }
+
     [Theory]
     [InlineData(0, 4, 3, 0)] // The last element ends past the table
     [InlineData(0, 10, 0, 0)] // The count does

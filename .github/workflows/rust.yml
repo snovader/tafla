@@ -115,6 +115,8 @@ jobs:
               - "java/core/src/test/java/io/github/snovader/tafla/test/fixed_vectors/**"
               # The Java of tests/java_item_limit.tafla, which that test checks too
               - "java/core/src/test/java/io/github/snovader/tafla/test/item_limit/**"
+              # The Java of tests/java_narrow_vectors.tafla, which it checks too
+              - "java/core/src/test/java/io/github/snovader/tafla/test/narrow_vectors/**"
               # The C++ tests' own schemas and their generated code, which
               # tests/cpp_schemas.rs checks
               - "cpp/tests/macros.tafla"

@@ -27,18 +27,10 @@ public final class Series {
     /** Writes a {@code Series} with every field */
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.readings().size());
-        for (var item : fields.readings()) {
-            Reading.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.readings().size(), Reading.SIZE);
 
         var writer = sizer.writer();
-        var vector0 = writer.setVector(0, fields.readings().size());
-        var written0 = 0;
-        for (var item : fields.readings()) {
-            Reading.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.readings(), Reading::writeItems);
 
         return writer.bytes();
     }
@@ -56,18 +48,10 @@ public final class Series {
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.readings().size());
-        for (var item : fields.readings()) {
-            Reading.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.readings().size(), Reading.SIZE);
 
         var writer = sizer.writer(bytes);
-        var vector0 = writer.setVector(0, fields.readings().size());
-        var written0 = 0;
-        for (var item : fields.readings()) {
-            Reading.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.readings(), Reading::writeItems);
 
         return writer.byteLength();
     }

@@ -205,6 +205,44 @@ func Uint32FieldOffset(bytes []byte, table, slot int) (int, error) {
 	return 0, outOfRange(slot, 4, len(bytes))
 }
 
+// Uint16FieldOffset is [Uint32FieldOffset] for a table whose offsets are
+// uint16s, which is as small to inline: the position of a field of the table
+// at table in bytes, from its offset at slot. It fails with OutOfRange if the
+// offset doesn't lie within the bytes.
+func Uint16FieldOffset(bytes []byte, table, slot int) (int, error) {
+	if uint(slot) < uint(len(bytes)) {
+		if rest := bytes[slot:]; len(rest) >= 2 {
+			// Only a 32-bit int can overflow, at a position past any bytes
+			position := uint(table) + uint(binary.LittleEndian.Uint16(rest))
+			if intIs64 || position <= math.MaxInt {
+				return int(position), nil
+			}
+
+			return 0, outOfRange(table, uint64(position-uint(table)), len(bytes))
+		}
+	}
+
+	return 0, outOfRange(slot, 2, len(bytes))
+}
+
+// Uint8FieldOffset is [Uint32FieldOffset] for a table whose offsets are
+// uint8s, which is as small to inline: the position of a field of the table
+// at table in bytes, from its offset at slot. It fails with OutOfRange if the
+// offset doesn't lie within the bytes.
+func Uint8FieldOffset(bytes []byte, table, slot int) (int, error) {
+	if uint(slot) < uint(len(bytes)) {
+		// Only a 32-bit int can overflow, at a position past any bytes
+		position := uint(table) + uint(bytes[slot])
+		if intIs64 || position <= math.MaxInt {
+			return int(position), nil
+		}
+
+		return 0, outOfRange(table, uint64(position-uint(table)), len(bytes))
+	}
+
+	return 0, outOfRange(slot, 1, len(bytes))
+}
+
 // GetInt8 reads the int8 at position. It fails with OutOfRange if the value
 // doesn't lie within the bytes.
 func (r TableReader) GetInt8(position int) (int8, error) {

@@ -5,12 +5,20 @@ import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 import io.github.snovader.tafla.TableWriter;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+
 public final class NarrowPair {
     /**
      * The alignment that a parent pads a {@code NarrowPair} to: the largest
      * alignment of its arrays and nested tables, or 1
      */
     public static final int ALIGNMENT = 1;
+
+    // In a vector's items, fields lie at fixed offsets, so they're written in place, little-endian
+    private static final VarHandle FLOAT32 =
+        MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.LITTLE_ENDIAN);
 
     private final TableReader reader;
     private final int position;
@@ -40,6 +48,17 @@ public final class NarrowPair {
         writer.setFloat32(0, fields.first());
         writer.setFloat32(1, fields.second());
         writer.endTable(parent);
+    }
+
+    /**
+     * Writes a {@code NarrowPair} at {@code offset} in {@code bytes}, which must hold it: its
+     * offsets and its fields, at the positions that the schema fixes
+     */
+    static void write(Fields fields, byte[] bytes, int offset) {
+        bytes[offset] = (byte) 2;
+        bytes[offset + 1] = (byte) 6;
+        FLOAT32.set(bytes, offset + 2, fields.first());
+        FLOAT32.set(bytes, offset + 6, fields.second());
     }
 
     public float first() {

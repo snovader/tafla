@@ -9,7 +9,6 @@
 //! annotated with `JSpecify`'s `@Nullable`, as the runtime's API is.
 
 use std::fmt::Write;
-use std::iter;
 
 use super::fixed::FixedSizes;
 use super::inlining::in_vector_items;
@@ -41,10 +40,15 @@ const STYLE: Style = Style {
 };
 
 /// The longest vector item that's written at fixed positions, in bytes.
-/// `HotSpot` never compiles a method of more than 8,000 bytes of bytecode, and
-/// a table's `write()` takes at most 36 for each of its fields, a `bool` of 5
-/// bytes with its offset, so 1,024 bytes of any fields stay within it.
+/// With uint32 offsets, at most 204 fields fit in 1,024 bytes. At up to 36
+/// bytes of bytecode per field, their `write()` stays within `HotSpot`'s
+/// default compilation limit of 8,000 bytes.
 const MAX_FIXED_ITEM: usize = 1024;
+
+/// Narrow offsets let more fields fit in [`MAX_FIXED_ITEM`]. Limit the
+/// extra `write()` for each such table to keep class size and JVM warm-up
+/// costs down even when the method still fits the bytecode budget.
+const MAX_NARROW_FIELDS: usize = 128;
 
 /// Names that getters and record components can't take, which names take a
 /// `_` after too: the methods of `Object` without parameters, which they would
@@ -66,10 +70,11 @@ const MEMBERS: [&str; 12] = [
 ];
 
 /// The tables of fixed size that vectors hold, whose bytes a vector's writer
-/// reserves at once with the ends of its items. `writeItems()` and `write()`
-/// write every end and offset as a uint32, so these are the tables whose
-/// vectors' parents, they and the tables nested in them all have uint32
-/// offsets. Any other item is written field by field.
+/// reserves at once with the ends of its items. `writeItems()` writes each end
+/// in the offset type of the table that holds the vector, and `write()` each
+/// offset in the table's own, whichever they are, so an item's offset type
+/// and those of the tables nested in it may differ from its parent's. Any
+/// other item is written field by field.
 struct FixedItems {
     sizes: FixedSizes,
     /// Whether each definition is such a table, by its index
@@ -86,8 +91,12 @@ impl FixedItems {
             .map(|index| {
                 schema.is_item(index)
                     && sizes.table(index).is_some()
-                    && schema.vector_offset_type(index) == Some(OffsetType::Uint32)
-                    && has_uint32_offsets(schema, index)
+                    // A table's one `writeItems()` writes ends of one width.
+                    // A table in vectors of several offset types would need
+                    // one for each, which isn't worth its code for a shape
+                    // that no schema here has: it's written field by field.
+                    && schema.vector_offset_type(index).is_some()
+                    && fits_field_limit(schema, index)
             })
             .collect();
         let written_at = in_vector_items(schema, |index| items[index]);
@@ -103,6 +112,15 @@ impl FixedItems {
     /// vector holds, and that `writeItems()` writes
     fn is_item(&self, index: usize) -> bool {
         self.items[index]
+    }
+
+    /// The offset type of the ends that the `writeItems()` of the table at
+    /// `index` writes, that of every table that holds a vector of it, or
+    /// `None` for a table without one
+    fn ends(&self, schema: &Schema, index: usize) -> Option<OffsetType> {
+        self.items[index]
+            .then(|| schema.vector_offset_type(index))
+            .flatten()
     }
 }
 
@@ -143,19 +161,57 @@ enum Reads {
     WithinItem,
 }
 
-/// Whether the table at `index` and the tables nested in it, which are of
-/// fixed size and so nest no deeper than their fields do, have uint32 offsets
-fn has_uint32_offsets(schema: &Schema, index: usize) -> bool {
+/// Each table in a fixed-size item has its own `write()`, so check each
+/// narrow table separately, even inside a table with uint32 offsets.
+fn fits_field_limit(schema: &Schema, index: usize) -> bool {
     let definition = schema.definition(index);
+    let fields = &definition.fields;
+    if definition.offset_type() != OffsetType::Uint32 && fields.len() > MAX_NARROW_FIELDS {
+        return false;
+    }
 
-    definition.offset_type() == OffsetType::Uint32
-        && definition
-            .fields
-            .iter()
-            .all(|field| match field.field_type {
-                FieldType::Table(nested) => has_uint32_offsets(schema, nested),
-                _ => true,
-            })
+    fields.iter().all(|field| match field.field_type {
+        FieldType::Table(nested) => fits_field_limit(schema, nested),
+        _ => true,
+    })
+}
+
+/// The scalars that the table at `index` writes in place with `VarHandle`s
+/// when a vector's writer reserved its bytes: its offsets, the ends of a
+/// vector of it, and its own scalars. Those of single bytes need no handle.
+fn scalars_written_at<'a>(
+    schema: &'a Schema,
+    fixed: &FixedItems,
+    index: usize,
+) -> impl Iterator<Item = Scalar> + 'a {
+    let definition = schema.definition(index);
+    let offsets = fixed.written_at[index].then(|| offset_scalar(definition.offset_type()));
+    let ends = fixed.ends(schema, index).map(offset_scalar);
+
+    offsets
+        .into_iter()
+        .chain(ends)
+        .chain(scalars_of(definition))
+}
+
+/// The scalar that an offset, a count or an item's end of an offset type is
+/// written as
+const fn offset_scalar(offset_type: OffsetType) -> Scalar {
+    match offset_type {
+        OffsetType::Uint8 => Scalar::Uint8,
+        OffsetType::Uint16 => Scalar::Uint16,
+        OffsetType::Uint32 => Scalar::Uint32,
+    }
+}
+
+/// Writes an offset or an item's end, which its table's length keeps within
+/// its offset type, little-endian
+fn offset_write(offset_type: OffsetType, at: &str, value: &str) -> String {
+    match offset_type {
+        OffsetType::Uint8 => format!("bytes[{at}] = (byte) {value};"),
+        OffsetType::Uint16 => format!("INT16.set(bytes, {at}, (short) {value});"),
+        OffsetType::Uint32 => format!("INT32.set(bytes, {at}, {value});"),
+    }
 }
 
 pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<GeneratedFile> {
@@ -575,10 +631,13 @@ fn imports(
 
     // A table of fixed size that a vector holds writes a list of its items
     let writes_items = fixed.is_item(index);
-    if written_at || has_list {
+    // A table of single bytes and uint8 offsets writes them without handles
+    let has_handles = written_at
+        && scalars_written_at(schema, fixed, index).any(|scalar| var_handle(scalar).is_some());
+    if has_handles || has_list {
         writer.blank();
     }
-    if written_at {
+    if has_handles {
         handle_imports(writer);
         writer.line("import java.nio.ByteOrder;");
     }
@@ -933,12 +992,10 @@ fn table(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, index: us
     }
     writer.blank();
     if fixed.written_at[index] {
-        // Its offsets are uint32s, and its scalars of any type
-        let scalars = iter::once(Scalar::Uint32).chain(scalars_of(definition));
         var_handles(
             writer,
             "// In a vector's items, fields lie at fixed offsets, so they're written in place, little-endian",
-            scalars,
+            scalars_written_at(schema, fixed, index),
         );
     }
     writer.line("private final TableReader reader;");
@@ -1007,9 +1064,9 @@ fn nested_size_and_write(
         writer.blank();
         write_at(writer, schema, fixed, definition);
     }
-    if fixed.is_item(index) {
+    if let Some(ends) = fixed.ends(schema, index) {
         writer.blank();
-        write_items(writer, definition);
+        write_items(writer, definition, ends);
     }
 }
 
@@ -1031,9 +1088,10 @@ fn write_at(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, defini
         "offsets and its fields, at the positions that the schema fixes".to_owned(),
     ]));
     writer.open("static void write(Fields fields, byte[] bytes, int offset) {");
+    let offset_type = definition.offset_type();
     for (index, position) in prefix.positions().iter().enumerate() {
         let slot = offset_expression("offset", prefix.slot(index));
-        writer.line(format!("INT32.set(bytes, {slot}, {position});"));
+        writer.line(offset_write(offset_type, &slot, &position.to_string()));
     }
     for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
         let value = format!("fields.{}()", identifier(&field.name));
@@ -1058,7 +1116,9 @@ fn write_at(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, defini
 /// it reserved. The loop is here rather than in the runtime, so that the JIT
 /// compiles it for the lists of this item alone. Each end is written with its
 /// item, since a pass of its own over the ends was slower in Go, C# and Swift.
-fn write_items(writer: &mut CodeWriter, definition: &Definition) {
+/// The ends are of the offset type `ends`, that of the table that holds the
+/// vector, whose sizer keeps the last of them within it.
+fn write_items(writer: &mut CodeWriter, definition: &Definition, ends: OffsetType) {
     let name = &definition.name;
 
     writer.lines(&javadoc(&[
@@ -1069,14 +1129,21 @@ fn write_items(writer: &mut CodeWriter, definition: &Definition) {
     ]));
     writer.open("static int writeItems(List<Fields> items, byte[] bytes, int vector) {");
     writer.line("var slot = vector;");
-    // The ends are uint32s, as `FixedItems` selects the vectors
-    let width = OffsetType::Uint32.size();
-    writer.line(format!("var end = (items.size() + 1) * {width};"));
+    let width = ends.size();
+    let (first_end, next_slot) = if width == 1 {
+        ("items.size() + 1".to_owned(), "slot++;".to_owned())
+    } else {
+        (
+            format!("(items.size() + 1) * {width}"),
+            format!("slot += {width};"),
+        )
+    };
+    writer.line(format!("var end = {first_end};"));
     writer.open("for (var item : items) {");
     writer.line("write(item, bytes, vector + end);");
     writer.line("end += SIZE;");
-    writer.line(format!("slot += {width};"));
-    writer.line("INT32.set(bytes, slot, end);");
+    writer.line(next_slot);
+    writer.line(offset_write(ends, "slot", "end"));
     writer.close("}");
     writer.blank();
     writer.line("return vector + end;");

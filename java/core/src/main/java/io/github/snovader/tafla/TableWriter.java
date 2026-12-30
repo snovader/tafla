@@ -706,9 +706,9 @@ public final class TableWriter {
     @FunctionalInterface
     public interface VectorWrite<T> {
         /**
-         * Writes the end of each of {@code items}, counted from {@code vector}, in the layout's
-         * offset type, after the vector's count at {@code vector} in {@code bytes}, and then the
-         * items, one after another.
+         * Writes the end of each of {@code items}, counted from {@code vector}, in the offset type
+         * of the table that holds the vector, after the vector's count at {@code vector} in
+         * {@code bytes}, and then the items, one after another.
          *
          * <p>{@code bytes} are the writer's own, which hold the table as far as it's written, so a
          * write has what {@link TableWriter#bytes()} returns before the table is whole. It writes

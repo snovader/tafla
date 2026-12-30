@@ -27,18 +27,10 @@ public final class NarrowItemList {
     /** Writes a {@code NarrowItemList} with every field */
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.items().size());
-        for (var item : fields.items()) {
-            NarrowItem.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.items().size(), NarrowItem.SIZE);
 
         var writer = sizer.writer();
-        var vector0 = writer.setVector(0, fields.items().size());
-        var written0 = 0;
-        for (var item : fields.items()) {
-            NarrowItem.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.items(), NarrowItem::writeItems);
 
         return writer.bytes();
     }
@@ -56,18 +48,10 @@ public final class NarrowItemList {
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addVector(fields.items().size());
-        for (var item : fields.items()) {
-            NarrowItem.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.items().size(), NarrowItem.SIZE);
 
         var writer = sizer.writer(bytes);
-        var vector0 = writer.setVector(0, fields.items().size());
-        var written0 = 0;
-        for (var item : fields.items()) {
-            NarrowItem.write(writer, item);
-            writer.setItemEnd(vector0, written0++);
-        }
+        writer.setFixedVector(0, fields.items(), NarrowItem::writeItems);
 
         return writer.byteLength();
     }

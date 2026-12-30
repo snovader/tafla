@@ -29,8 +29,9 @@
 //! only such fields, which they take whole, and a message of only such
 //! fields and a string after them, which the generated code writes into the
 //! bytes that `tafla.AppendTable()` returns, without a sizer and a writer.
-//! In the default layout, several required strings can follow the fixed
-//! fields. The writer counts their bytes together and writes them in a loop.
+//! In a message without a header, several required strings can follow the
+//! fixed fields at any offset width. The writer counts their bytes together
+//! and writes them in a loop.
 //! A nested table of only such fields and then arrays of numbers, whose
 //! padding the schema fixes, is reserved whole too, and each array written
 //! where the one before it ends.
@@ -250,6 +251,12 @@ impl FastReads {
     /// A table that needs the outer reader or its position can share
     /// those only when the offset types and bounds agree. Inlined
     /// scalars and structs read from the table's own slice.
+    ///
+    /// A table of another offset type that reads a string, an array or a
+    /// vector is left to its own `Fields()`, which is its own fast path, in
+    /// its own layout and bounds: one call for the table, not one for each
+    /// field. Reading it inline would take a second reader and base in each
+    /// scope that holds one, for that call alone.
     fn inline(self, same_offsets: bool) -> bool {
         self.fields <= MAX_FAST_INLINE && (same_offsets || !self.position)
     }
@@ -285,6 +292,8 @@ impl Plan {
 
 /// The fixed part of a message that `AppendTable` can reserve in one call.
 /// The shared layout already handles a single trailing string at any width.
+/// Several strings are laid out in a loop, at the width of any offset type,
+/// in a message without a header. One with a header keeps the sizer's calls.
 fn whole_length(definition: &Definition, prefix: &FixedPrefix) -> Option<usize> {
     let Kind::Message(layout) = definition.kind else {
         return None;
@@ -295,7 +304,7 @@ fn whole_length(definition: &Definition, prefix: &FixedPrefix) -> Option<usize> 
 
     // Bound the local slice to 512 bytes of string headers on 64-bit hosts.
     let strings = &definition.fields[prefix.positions().len()..];
-    if !layout.is_default()
+    if layout.header_slots() != 0
         || !(2..=32).contains(&strings.len())
         || strings
             .iter()
@@ -414,21 +423,6 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// The fields of the nested table at `index` that its `write()` reserves
-    /// whole: any fields of fixed size, and then only arrays of numbers. The
-    /// lines that write them spell out uint32 offsets and counts in the
-    /// parent's bytes, so a table of another offset type, or one that changes
-    /// its parent's, keeps the writer's calls.
-    fn array_tail(&self, index: usize) -> Option<ArrayTail> {
-        if self.schema.changes_offsets(index) {
-            return None;
-        }
-
-        self.fixed
-            .array_tail(self.schema, self.schema.definition(index), MAX_LAID_OUT)
-            .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
-    }
-
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
         let definitions = &self.schema.definitions;
         // A schema without definitions imports nothing
@@ -525,7 +519,8 @@ impl<'a> Generator<'a> {
             let (fields, width, offsets) = if self.fixed.table(index).is_some() {
                 let fields = definition.fields.as_slice();
                 (fields, definition.offset_type().size(), fields.len())
-            } else if let Some(tail) = self.array_tail(index) {
+            } else if let Some(tail) = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT)
+            {
                 // The arrays too, whose offsets and counts are written one by
                 // one, after the prefix's, and whose elements the runtime
                 // writes
@@ -675,7 +670,7 @@ impl<'a> Generator<'a> {
                 "func ({READER} {name}) {getter}() ({value_type}, error) {{"
             ));
             let offset = field_offset(definition, index);
-            if reads_with_reader(&offset, field.field_type) {
+            if reads_with_reader(field.field_type) {
                 writer.line(reader_line(definition));
             }
             find_field(writer, &offset, &zero_value(field.field_type, &value_type));
@@ -769,8 +764,7 @@ impl<'a> Generator<'a> {
         writer.blank();
         writer.lines(&go_doc(&getter_docs(&getter, field, Some(&docs))));
         writer.open(format!("func ({READER} {name}) {getter}() {results} {{"));
-        let offset = field_offset(definition, index);
-        let reader = reads_with_reader(&offset, field.field_type);
+        let reader = reads_with_reader(field.field_type);
         let checks = definition.presence(index);
         missing_checks(writer, checks, index, definition, reader, &missing, &failed);
         if checks.checks_offset {
@@ -1707,30 +1701,12 @@ impl<'a> Generator<'a> {
                 if fixed > 0 {
                     self.put_fixed(writer, "table", definition, prefix, None);
                 }
-                Self::put_strings(writer, prefix);
+                put_strings(writer, prefix);
             }
         }
 
         writer.blank();
         writer.line("return bytes, nil");
-    }
-
-    /// The offsets and length-prefixed strings after a fixed prefix in the
-    /// default layout, whose offsets and counts are four bytes wide
-    fn put_strings(writer: &mut CodeWriter, prefix: &FixedPrefix) {
-        let slot = match prefix.slot(prefix.positions().len()) {
-            0 => "4*i".to_owned(),
-            start => format!("{start}+4*i"),
-        };
-        writer.line(format!("position := {}", prefix.end()));
-        writer.open("for i, value := range values {");
-        writer.line(format!(
-            "binary.LittleEndian.PutUint32(table[{slot}:], uint32(position))"
-        ));
-        writer.line("binary.LittleEndian.PutUint32(table[position:], uint32(len(value)))");
-        writer.line("position += 4");
-        writer.line("position += copy(table[position:position+len(value)], value)");
-        writer.close("}");
     }
 
     /// A table's `put()`, which writes a nested table of only fields of fixed
@@ -1850,9 +1826,18 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({FIELDS} *{name}Fields) size(sizer *tafla.TableSizer) {{"
         ));
-        let tail = self.array_tail(index);
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
         if let Some(tail) = &tail {
-            size_arrays(writer, definition, tail);
+            if self.schema.changes_offsets(index) {
+                // Started and ended for the sizer's check of the table's
+                // length against its own offset type alone. The start counts
+                // the table's offsets, at their width.
+                writer.line(format!("parent := sizer.{start}"));
+                size_arrays(writer, definition, tail, tail.prefix().slot(fields));
+                writer.line("sizer.EndTable(parent)");
+            } else {
+                size_arrays(writer, definition, tail, 0);
+            }
         } else {
             writer.line(format!("parent := sizer.{start}"));
             self.sizes(writer, definition, "sizer");
@@ -1909,14 +1894,15 @@ impl<'a> Generator<'a> {
         put_offsets(writer, "bytes", definition, prefix);
         self.put_values(writer, "bytes", definition, prefix);
 
-        // The table's offsets and counts are uint32s, which the lines of an
-        // array at a position known only as the table is written spell out,
-        // where `put_slot()` takes a constant
+        // The table's offsets and counts are of its own offset type. The
+        // sizer checked the table's length against it, so each position and
+        // count fits in it.
         let width = prefix.width();
+        let unsigned = format!("uint{}", 8 * width);
         let last = tail.arrays().len() - 1;
         for (index, array) in tail.arrays().iter().enumerate() {
             let member = array_member(definition, array);
-            let count = format!("uint32(len({member}))");
+            let count = format!("{unsigned}(len({member}))");
             let slot = prefix.slot(array.field());
             writer.blank();
 
@@ -1941,10 +1927,14 @@ impl<'a> Generator<'a> {
                 writer.line(format!("clear(bytes[position : position+{padding}])"));
                 writer.line(format!("position += {padding}"));
             }
-            put_slot(writer, "bytes", width, slot, "uint32(position)");
-            writer.line(format!(
-                "binary.LittleEndian.PutUint32(bytes[position:], {count})"
-            ));
+            put_slot(
+                writer,
+                "bytes",
+                width,
+                slot,
+                &format!("{unsigned}(position)"),
+            );
+            put_slot_at(writer, "bytes", width, "position", &count);
             writer.line(format!(
                 "tafla.PutElements(bytes[position+{width}:], {member})"
             ));
@@ -2359,18 +2349,13 @@ fn checked_fields(writer: &mut CodeWriter, name: &str, uses_reader: bool) {
     ));
 }
 
-/// The position of a field and its error. The common uint32 case uses
-/// the inlined read, from the table's own start or the message's header.
+/// The position of a field and its error, which the runtime's function for
+/// the table's offset type reads, from the table's own start or the
+/// message's header. Each inlines, where `TableReader`'s `FieldOffset()` and
+/// `RootOffset()`, which read every offset type, are calls.
 fn field_offset(definition: &Definition, index: usize) -> String {
-    if definition.offset_type() != OffsetType::Uint32 {
-        return if definition.is_table() {
-            format!("reader.FieldOffset({READER}.position, {index})")
-        } else {
-            format!("reader.RootOffset({index})")
-        };
-    }
-
-    let width = OffsetType::Uint32.size();
+    let offsets = definition.offset_type();
+    let width = offsets.size();
     match definition.kind {
         Kind::Table(_) => {
             let slot = if index == 0 {
@@ -2378,21 +2363,20 @@ fn field_offset(definition: &Definition, index: usize) -> String {
             } else {
                 format!("{READER}.position+{}", index * width)
             };
-            format!("tafla.Uint32FieldOffset({READER}.bytes, {READER}.position, {slot})")
+            format!("tafla.{offsets:?}FieldOffset({READER}.bytes, {READER}.position, {slot})")
         }
         Kind::Message(layout) => {
             let slot = (layout.header_slots() + index) * width;
-            format!("tafla.Uint32FieldOffset({READER}.bytes, 0, {slot})")
+            format!("tafla.{offsets:?}FieldOffset({READER}.bytes, 0, {slot})")
         }
         Kind::Struct(_) => unreachable!("structs have no offsets"),
     }
 }
 
-/// Whether reading a field, whose offset `offset` reads, takes a reader: to
-/// read the offset, or the field's value, which every field has but a nested
-/// table
-fn reads_with_reader(offset: &str, field_type: FieldType) -> bool {
-    offset.starts_with("reader.") || !matches!(field_type, FieldType::Table(_))
+/// Whether reading a field takes a reader, for its value, which every field
+/// has but a nested table. Its offset is read without one.
+fn reads_with_reader(field_type: FieldType) -> bool {
+    !matches!(field_type, FieldType::Table(_))
 }
 
 /// The line that creates the reader that a message's or nested table's
@@ -2641,14 +2625,13 @@ fn presence_method(writer: &mut CodeWriter, definition: &Definition, index: usiz
     if let Some(since) = by_version {
         writer.line(format!("return {READER}.version >= {since}, nil"));
     } else {
-        let offset = field_offset(definition, index);
-        let reader = offset.starts_with("reader.");
+        // Only the field's offset is read, which takes no reader
         missing_checks(
             writer,
             checks,
             index,
             definition,
-            reader,
+            false,
             "false, nil",
             "false",
         );
@@ -3438,11 +3421,15 @@ fn put_offsets(
 }
 
 /// The calls that add a nested table of fixed fields and then arrays to its
-/// parent's sizer: its length while its arrays are empty, and then each
-/// array's elements. The sizer adds them up without overflowing, and fails
-/// for a table too long for its offsets as for any other field.
-fn size_arrays(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
-    writer.line(format!("sizer.AddTableBytes(1, {})", tail.length()));
+/// parent's sizer: its length while its arrays are empty, less the `counted`
+/// bytes of it that the sizer has already added, and then each array's
+/// elements. The sizer adds them up without overflowing, and fails for a
+/// table too long for its offsets as for any other field.
+fn size_arrays(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail, counted: usize) {
+    writer.line(format!(
+        "sizer.AddTableBytes(1, {})",
+        tail.length() - counted
+    ));
     for array in tail.arrays() {
         writer.line(format!(
             "sizer.AddTableBytes(len({}), {})",
@@ -3473,6 +3460,58 @@ fn put_slot(writer: &mut CodeWriter, bytes: &str, width: usize, position: usize,
             at(bytes, position)
         )),
     }
+}
+
+/// The lines that write an offset, a count or a length, `value`, in `width`
+/// bytes in the slice `bytes`, as `put_slot()` does, at `position`, the
+/// expression of a position known only as the table is written
+fn put_slot_at(writer: &mut CodeWriter, bytes: &str, width: usize, position: &str, value: &str) {
+    if width == 1 {
+        writer.line(format!("{bytes}[{position}] = {value}"));
+    } else {
+        writer.line(format!(
+            "binary.LittleEndian.PutUint{}({bytes}[{position}:], {value})",
+            8 * width
+        ));
+    }
+}
+
+/// The offsets and length-prefixed strings after a fixed prefix, whose
+/// offsets and counts are as wide as the message's offset type. `AppendTable`
+/// checked the message's length against it, so each position and count fits
+/// in it.
+fn put_strings(writer: &mut CodeWriter, prefix: &FixedPrefix) {
+    let width = prefix.width();
+    let unsigned = format!("uint{}", 8 * width);
+    let index = if width == 1 {
+        "i".to_owned()
+    } else {
+        format!("{width}*i")
+    };
+    let slot = match prefix.slot(prefix.positions().len()) {
+        0 => index,
+        start => format!("{start}+{index}"),
+    };
+
+    writer.line(format!("position := {}", prefix.end()));
+    writer.open("for i, value := range values {");
+    put_slot_at(
+        writer,
+        "table",
+        width,
+        &slot,
+        &format!("{unsigned}(position)"),
+    );
+    put_slot_at(
+        writer,
+        "table",
+        width,
+        "position",
+        &format!("{unsigned}(len(value))"),
+    );
+    writer.line(format!("position += {width}"));
+    writer.line("position += copy(table[position:position+len(value)], value)");
+    writer.close("}");
 }
 
 /// The slice `bytes` from `offset`

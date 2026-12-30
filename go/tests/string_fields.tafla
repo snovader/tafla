@@ -4,3 +4,17 @@ message Label {
     name: string;
     text: string;
 }
+
+/// Three strings after a fixed field, at offsets and counts of a byte each
+message ShortLabel (offset_type: uint8) {
+    id: uint16;
+    name: string;
+    text: string;
+    unit: string;
+}
+
+/// Two strings alone, at offsets and counts of two bytes each
+message Caption (offset_type: uint16) {
+    title: string;
+    body: string;
+}

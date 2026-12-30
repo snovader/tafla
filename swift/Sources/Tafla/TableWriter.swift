@@ -413,15 +413,19 @@ public struct TableWriter: ~Copyable {
     /// of numbers.
     ///
     /// `fixed` is the byte length of the table's offsets and the fields before
-    /// the arrays, and `arrays` that of the arrays: the padding, the 4 bytes
-    /// of the count and the elements of each. Neither may be negative. The
-    /// table's length is checked once, rather than for each field, and the
-    /// caller stores every array with
-    /// ``ArrayTableWriter/storeArray(_:padding:offsetAt:)``, in order.
+    /// the arrays, and `arrays` that of the arrays: the padding, the count,
+    /// as wide as the table's offsets, and the elements of each. Neither may
+    /// be negative. The table's length is checked once, rather than for each
+    /// field, and the caller stores every array with
+    /// ``ArrayTableWriter/storeArray(_:padding:offsetAt:offsets:)``, in order.
     ///
-    /// The table's offsets and its arrays' counts are the `uint32`s that the
+    /// The table's offsets and its arrays' counts are the integers that the
     /// caller and `ArrayTableWriter` store, whatever the writer's offset
-    /// type, so it's for a table of `uint32` offsets.
+    /// type: `uint32`s, or those of the table's own offset type, which each
+    /// array's `offsets` names. Nothing here checks the table's length
+    /// against that type: the sizer does, for the table that holds it when
+    /// that has the same offset type, or between its own
+    /// `TableSizer.startTable(fields:offsetType:)` and `endTable(_:)`.
     ///
     /// It's for generated code, which knows the padding from the schema: an
     /// array's elements end at a multiple of their size from the table's
@@ -694,23 +698,30 @@ public struct ArrayTableWriter: ~Copyable, ~Escapable {
     }
 
     /// Stores the next array after `padding` bytes of 0, fewer than 8, and its
-    /// offset at `slot` in ``fixed``.
+    /// offset at `slot` in ``fixed``. The offset and the array's count are
+    /// stored as `offsets`, the integer of the table's offset type, `UInt8`,
+    /// `UInt16` or `UInt32`, which the sizer checked that the table's length
+    /// fits.
     @inlinable
     @inline(__always)
     @_lifetime(self: copy self)
-    public mutating func storeArray<T: ArrayElement>(_ values: [T], padding: Int = 0, offsetAt slot: Int) {
+    public mutating func storeArray<T: ArrayElement, Offset: ArrayElement & FixedWidthInteger>(
+        _ values: [T], padding: Int = 0, offsetAt slot: Int, offsets: Offset.Type = UInt32.self
+    ) {
         let elements = startArray(
-            count: values.count, size: MemoryLayout<T>.size, padding: padding, offsetAt: slot)
+            count: values.count, size: MemoryLayout<T>.size, padding: padding, offsetAt: slot, offsets: offsets)
         storeElements(of: values, into: elements)
     }
 
-    /// Stores the next array as ``storeArray(_:padding:offsetAt:)`` does,
-    /// each float rounded to a float16.
+    /// Stores the next array as ``storeArray(_:padding:offsetAt:offsets:)``
+    /// does, each float rounded to a float16.
     @inlinable
     @inline(__always)
     @_lifetime(self: copy self)
-    public mutating func storeFloat16Array(_ values: [Float], padding: Int = 0, offsetAt slot: Int) {
-        let elements = startArray(count: values.count, size: 2, padding: padding, offsetAt: slot)
+    public mutating func storeFloat16Array<Offset: ArrayElement & FixedWidthInteger>(
+        _ values: [Float], padding: Int = 0, offsetAt slot: Int, offsets: Offset.Type = UInt32.self
+    ) {
+        let elements = startArray(count: values.count, size: 2, padding: padding, offsetAt: slot, offsets: offsets)
         storeFloat16s(of: values, into: elements)
     }
 
@@ -720,14 +731,15 @@ public struct ArrayTableWriter: ~Copyable, ~Escapable {
     @inlinable
     @inline(__always)
     @_lifetime(self: copy self)
-    mutating func startArray(
-        count: Int, size: Int, padding: Int, offsetAt slot: Int
+    mutating func startArray<Offset: ArrayElement & FixedWidthInteger>(
+        count: Int, size: Int, padding: Int, offsetAt slot: Int, offsets: Offset.Type
     ) -> UnsafeMutableRawBufferPointer {
         precondition(padding >= 0 && padding < 8, "A padding that no element needs")
-        // The count is a uint32, as every offset and count of a nested table
-        // is. An array's byte length fits in an Int, and a sum past `Int.max`
-        // wraps to a negative one, which is past any length once unsigned.
-        let header = padding &+ MemoryLayout<UInt32>.size
+        // The count is as wide as the table's offsets, which its length fits,
+        // so the offset and the count do. An array's byte length fits in an
+        // Int, and a sum past `Int.max` wraps to a negative one, which is
+        // past any length once unsigned.
+        let header = padding &+ MemoryLayout<Offset>.size
         let end = header &+ count &* size
         precondition(UInt(bitPattern: end) <= UInt(bitPattern: length &- position), "An array past its table")
 
@@ -735,8 +747,8 @@ public struct ArrayTableWriter: ~Copyable, ~Escapable {
         // memory has a base
         let start = fixed.base.unsafelyUnwrapped + (fixed.start &+ position)
         start.initializeMemory(as: UInt8.self, repeating: 0, count: padding)
-        fixed.store(UInt32(truncatingIfNeeded: position &+ padding), at: slot)
-        UInt32(truncatingIfNeeded: count).store(to: start + padding)
+        fixed.store(Offset(truncatingIfNeeded: position &+ padding), at: slot)
+        Offset(truncatingIfNeeded: count).store(to: start + padding)
         position &+= end
 
         return UnsafeMutableRawBufferPointer(start: start + header, count: end &- header)

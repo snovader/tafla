@@ -50,7 +50,7 @@ func (Uint8OffsetsVersioned) layout() tafla.TableLayout {
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Id() (uint32, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 1)
 	if err != nil {
 		return 0, err
 	}
@@ -60,7 +60,7 @@ func (t Uint8OffsetsVersioned) Id() (uint32, error) {
 // Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Name() (string, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 2)
 	if err != nil {
 		return "", err
 	}
@@ -70,7 +70,7 @@ func (t Uint8OffsetsVersioned) Name() (string, error) {
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 3)
 	if err != nil {
 		return tafla.ArrayView[uint16]{}, err
 	}
@@ -214,7 +214,7 @@ func (Uint16OffsetsSized) layout() tafla.TableLayout {
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsSized) Id() (uint32, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 2)
 	if err != nil {
 		return 0, err
 	}
@@ -224,7 +224,7 @@ func (t Uint16OffsetsSized) Id() (uint32, error) {
 // Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsSized) Name() (string, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return "", err
 	}
@@ -234,7 +234,7 @@ func (t Uint16OffsetsSized) Name() (string, error) {
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 6)
 	if err != nil {
 		return tafla.ArrayView[uint16]{}, err
 	}
@@ -397,7 +397,7 @@ func (Uint16OffsetsVersioned) layout() tafla.TableLayout {
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Id() (uint32, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 2)
 	if err != nil {
 		return 0, err
 	}
@@ -407,7 +407,7 @@ func (t Uint16OffsetsVersioned) Id() (uint32, error) {
 // Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Name() (string, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return "", err
 	}
@@ -417,7 +417,7 @@ func (t Uint16OffsetsVersioned) Name() (string, error) {
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 6)
 	if err != nil {
 		return tafla.ArrayView[uint16]{}, err
 	}
@@ -721,7 +721,7 @@ func (Batch) layout() tafla.TableLayout {
 // Tag fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Batch) Tag() (uint8, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 2)
 	if err != nil {
 		return 0, err
 	}
@@ -734,7 +734,7 @@ func (t Batch) Tag() (uint8, error) {
 // read if its own bytes are corrupt.
 func (t Batch) Pages() (PageVector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return PageVector{}, err
 	}
@@ -745,7 +745,7 @@ func (t Batch) Pages() (PageVector, error) {
 // Tail fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Batch) Tail() (uint8, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 6)
 	if err != nil {
 		return 0, err
 	}
@@ -815,8 +815,7 @@ func (SmallBatch) layout() tafla.TableLayout {
 
 // First fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t SmallBatch) First() (Page, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return Page{}, err
 	}
@@ -829,7 +828,7 @@ func (t SmallBatch) First() (Page, error) {
 // read if its own bytes are corrupt.
 func (t SmallBatch) Pages() (PageVector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 1)
 	if err != nil {
 		return PageVector{}, err
 	}
@@ -889,7 +888,7 @@ type Page struct {
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Page) Values() (tafla.ArrayView[float64], error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	position, err := reader.FieldOffset(t.position, 0)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return tafla.ArrayView[float64]{}, err
 	}
@@ -900,7 +899,7 @@ func (t Page) Values() (tafla.ArrayView[float64], error) {
 // fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Page) Label() (string, bool, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	first, err := reader.FieldOffset(t.position, 0)
+	first, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return "", false, err
 	}
@@ -908,7 +907,7 @@ func (t Page) Label() (string, bool, error) {
 		return "", false, nil
 	}
 
-	position, err := reader.FieldOffset(t.position, 1)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position+1)
 	if err != nil {
 		return "", false, err
 	}
@@ -930,7 +929,7 @@ func (t Page) Label() (string, bool, error) {
 // its own bytes are corrupt.
 func (t Page) Children() (PageVector, bool, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{}.WithOffsetType(tafla.Uint8))
-	first, err := reader.FieldOffset(t.position, 0)
+	first, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return PageVector{}, false, err
 	}
@@ -938,7 +937,7 @@ func (t Page) Children() (PageVector, bool, error) {
 		return PageVector{}, false, nil
 	}
 
-	position, err := reader.FieldOffset(t.position, 2)
+	position, err := tafla.Uint8FieldOffset(t.bytes, t.position, t.position+2)
 	if err != nil {
 		return PageVector{}, false, err
 	}

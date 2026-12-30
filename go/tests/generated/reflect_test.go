@@ -292,15 +292,29 @@ func sameValues(a, b reflect.Value) bool {
 // layout and with version
 func describe(fields reflect.Value, layout tables.Layout, version uint32) tables.Table {
 	table := tables.Table{Layout: layout, Version: version}
+	aligned := alignedVectors[fields.Type()]
 	for index := range fields.NumField() {
 		if isFloat16(fields.Type(), index) {
 			table.Fields = append(table.Fields, describeFloat16(fields.Field(index)))
 			continue
 		}
-		table.Fields = append(table.Fields, describeField(fields.Field(index)))
+
+		field := describeField(fields.Field(index))
+		if vector, ok := field.(tables.Vector); ok {
+			vector.Alignment = aligned[fields.Type().Field(index).Name]
+			field = vector
+		}
+		table.Fields = append(table.Fields, field)
 	}
 
 	return table
+}
+
+// alignedVectors are the vectors of those schemas that align their items, by
+// the struct of their table's fields and the field's name, with the
+// alignment of the items' table. Every other vector isn't aligned.
+var alignedVectors = map[reflect.Type]map[string]tafla.Alignment{
+	reflect.TypeFor[narrowtails.ArchiveFields](): {"Aligned": tafla.Align4},
 }
 
 // nestedOffsetTypes are the offset types of the nested tables of the
@@ -311,6 +325,11 @@ var nestedOffsetTypes = map[reflect.Type]tafla.OffsetType{
 	reflect.TypeFor[fixedfields.ReadingFields](): tafla.Uint8,
 	reflect.TypeFor[narrowtails.TotalsFields]():  tafla.Uint16,
 	reflect.TypeFor[narrowtails.EntryFields]():   tafla.Uint8,
+	reflect.TypeFor[narrowtails.RunsFields]():    tafla.Uint16,
+	reflect.TypeFor[narrowtails.TallyFields]():   tafla.Uint8,
+	reflect.TypeFor[narrowtails.DrawerFields]():  tafla.Uint8,
+	reflect.TypeFor[narrowtails.PipsFields]():    tafla.Uint8,
+	reflect.TypeFor[narrowtails.StrokesFields](): tafla.Uint16,
 }
 
 // nestedOffsetType returns the offset type of the nested table that the

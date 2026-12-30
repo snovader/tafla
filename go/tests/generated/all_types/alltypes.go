@@ -2137,7 +2137,7 @@ func (NarrowStringVectors) layout() tafla.TableLayout {
 // read if it lies outside the bytes or isn't valid UTF-8.
 func (t NarrowStringVectors) Names() (tafla.StringVector, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return tafla.StringVector{}, err
 	}
@@ -2147,7 +2147,7 @@ func (t NarrowStringVectors) Names() (tafla.StringVector, error) {
 // Count fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t NarrowStringVectors) Count() (uint8, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 2)
 	if err != nil {
 		return 0, err
 	}

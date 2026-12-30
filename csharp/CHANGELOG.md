@@ -35,12 +35,19 @@ commits, for code built from its source before the release.
     `Vector.Tables(OffsetType offsetType)` return the bytes of a headerless
     item of `offsetType`: in place, on to the end of its parent's bytes,
     for the vector's own offset type, and up to the item's end for another.
-  - The writes of several fields in one call stay those of tables of
-    `uint32` offsets whose parents have `uint32` offsets too:
-    `TableWriter.WriteArray()` writes a four-byte offset and count, so a
-    nested table of fixed fields and arrays is reserved whole only there,
-    and a table of another offset type, or nested in one, writes each
-    array with its setter, into the same bytes that `TableBuilder` writes.
+  - `TableWriter.WriteArray<T>(Span<byte> table, OffsetType offsetType,
+    int slot, int position, ReadOnlySpan<T> values, int padding = 0)`
+    writes a numeric array of a nested table that's reserved whole, as the
+    overload without an offset type does, with an offset and a count of
+    `offsetType`. Generated code calls it for a table of `uint8` or
+    `uint16` offsets that ends in arrays, whatever its parents' offset
+    types, so that such a table is reserved whole like one of `uint32`
+    offsets, into the same bytes that `TableBuilder` writes. It doesn't
+    check the table's length: the sizer of a table whose parent has
+    another offset type does, as before, and adds the table's bytes with
+    `AddTableBytes()`, and otherwise the parent's. The overload without an
+    offset type is unchanged, and tables of `uint32` offsets keep calling
+    it.
   - A generated `SerializeTo()` takes its buffer writer's memory for the
     most bytes that the message can take, 3 for each UTF-16 code unit of a
     string. Where that passes what a nested table's own `uint8` or

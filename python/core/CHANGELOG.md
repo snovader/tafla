@@ -49,11 +49,21 @@ repository's first commits, for code built from its source before the release.
     `by_index=True`, `iter_vector_fields()` passes the index of an item
     that its getters must read, rather than the item's position, from which
     a view finds both of its ends.
-  - `TableWriter.write_array_table()`, which has no offset type to take,
-    still writes only a table of its parent's: the code that tafla-gen
-    generates writes a table that ends in arrays of numbers and has
-    another offset type than a parent's field by field, between
-    `start_table_with_offset_type()` and `end_table_with_offset_type()`.
+  - `TableWriter.write_table_with_offset_type(fields, values, string="")`
+    and `write_array_table_with_offset_type(fields, values)` write a nested
+    table or vector item of an offset type of its own whole, as
+    `write_table()` and `write_array_table()` write one of its parent's,
+    from a `FixedFields` that was created with the table's `layout`, which
+    has no header: in place of `start_table_with_offset_type()`, the
+    fields' setters or `set_fields()`, and `end_table_with_offset_type()`.
+    They write the same bytes and raise the same `BuildError`, with the
+    table's own length and offset type, and `TypeError` for fields whose
+    layout has a header. A table or string that's too long doesn't cause
+    the pure-Python writer to convert the preceding fixed fields twice.
+    The code that tafla-gen generates calls them for
+    a table of another offset type than a parent's that is of fixed fields,
+    with or without a string, or ends in arrays of numbers.
+    `write_table()` and `write_array_table()` are unchanged.
 - Aligned vectors of tables, whose items each start at a multiple of an
   alignment from the start of the table that holds the vector, so that
   readers in every language can read the items' arrays in place, as

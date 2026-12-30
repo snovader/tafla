@@ -83,9 +83,10 @@ impl FixedSizes {
     }
 
     /// The fixed fields and arrays of a nested table that a writer can
-    /// reserve in one call, as [`ArrayTail`] describes them, when the table
-    /// is within `max` bytes while the arrays are empty, or `None` for every
-    /// other definition
+    /// reserve in one call, as [`ArrayTail`] describes them. Even with empty
+    /// arrays the table's length, including padding and counts, must fit
+    /// both its own offset type and `max`. Otherwise the sizer rejects every
+    /// value and the generated offsets may be too large for their type.
     pub fn array_tail(
         &self,
         schema: &Schema,
@@ -97,7 +98,7 @@ impl FixedSizes {
         }
 
         ArrayTail::lay_out(definition, self.prefix(schema, definition)?)
-            .filter(|tail| tail.length <= max)
+            .filter(|tail| tail.length <= tail.prefix.limit.min(max))
     }
 
     /// What `whole` makes of each message's prefix, by each definition's

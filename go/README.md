@@ -437,7 +437,13 @@ The tests in `tests/` are:
   `array_tails_test.go` runs the package in `tests/arraytails`, from
   `tests/array_tails.tafla`, whose nested tables end in numeric arrays: with
   every combination of empty and short arrays, and at the length that the
-  offset type's limit rejects.
+  offset type's limit rejects. `narrow_tails_test.go` runs the one in
+  `tests/narrowtails`, from `tests/narrow_tails.tafla`, whose such tables
+  have `uint8`, `uint16` and `uint32` offsets under parents of the same and
+  of another offset type, at 255 and 65,535 bytes and a byte over, and
+  `string_fields_test.go` the one in `tests/stringfields`, from
+  `tests/string_fields.tafla`, whose messages end in several strings, at
+  each offset type's limit.
 - `put_elements_test.go`: `PutElements()` writes the elements of every type
   at any alignment, and nothing after them.
 

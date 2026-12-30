@@ -438,7 +438,12 @@ impl Generator<'_> {
         writer.indent();
         let reader = self.runtime_type("TableReader");
         // The one-argument constructor lets the JIT see the default layout
-        // when it inlines a getter, including the offset width.
+        // when it inlines a getter, including the offset width. A message
+        // of `uint8` or `uint16` offsets gives its layout, and its getters
+        // choose the width of each offset and count as they read it. That
+        // stays: a constant width for them would take a reader for each
+        // offset type in the runtime, or the width as an argument of every
+        // getter, on the path of `uint32` offsets too.
         if layout.is_default() {
             writer.line(format!("_reader = new {reader}(bytes);"));
         } else {
@@ -494,6 +499,11 @@ impl Generator<'_> {
         if own_layout {
             // The vector bounds the bytes before supplying this reader. A
             // table field can keep its parent's bytes and absolute position.
+            // A table of `uint8` or `uint16` offsets makes its reader here
+            // even under parents of its own offset type, since a vector's
+            // view hands it a reader of the default layout. That stays: it
+            // copies the span and the layout's three bytes, and there's no
+            // call to save, as there is in the writer.
             writer.line(format!(
                 "_reader = new {reader}(reader.Bytes, TableLayout);"
             ));
@@ -1726,12 +1736,23 @@ impl Generator<'_> {
     /// Writes a nested table's prefix at fixed positions, then advances by
     /// the actual length of each array. The padding is counted from the
     /// table's own start, so it's the same for a field's table and an item
-    /// of an aligned vector.
+    /// of an aligned vector, whatever the offset type of the table that
+    /// holds it. A table of `uint8` or `uint16` offsets names its offset
+    /// type to `TableWriter.WriteArray`, whose overload without one writes
+    /// four-byte offsets and counts, as tables of `uint32` offsets call it.
     fn write_arrays(&self, writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
         writer.line("var bytes = writer.ReserveTableBytes((int)MaxByteLength());");
         let prefix = tail.prefix();
         Self::write_prefix(writer, definition, prefix);
         let runtime = self.runtime_type("TableWriter");
+        let offsets = definition.offset_type();
+        let narrow = (offsets != OffsetType::Uint32).then(|| {
+            format!(
+                "{}.{}",
+                self.runtime_type("OffsetType"),
+                offset_type_name(offsets)
+            )
+        });
         let first = prefix.end().to_string();
         for (i, array) in tail.arrays().iter().enumerate() {
             let property = member(&definition.fields[array.field()].name, &definition.name);
@@ -1743,12 +1764,13 @@ impl Generator<'_> {
             } else {
                 "position = "
             };
-            let mut args = vec![
-                text("bytes"),
+            let mut args = vec![text("bytes")];
+            args.extend(narrow.as_deref().map(text));
+            args.extend([
                 text(slot.to_string()),
                 text(if i == 0 { first.as_str() } else { "position" }),
                 text(format!("{property}.Span")),
-            ];
+            ]);
             if array.padding() != 0 {
                 args.push(text(format!("padding: {}", array.padding())));
             }
@@ -1772,14 +1794,7 @@ impl Generator<'_> {
 
         // A table shared by several parents has just one AddTo and WriteTo.
         // Keep the separate child layout if any parent changes offset type.
-        let tail = if changes_offsets {
-            None
-        } else {
-            // TableWriter.WriteArray writes a four-byte offset and count.
-            self.fixed
-                .array_tail(self.schema, definition, MAX_LAID_OUT)
-                .filter(|tail| tail.prefix().width() == OffsetType::Uint32.size())
-        };
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
 
         // A table that holds vectors of strings takes the cursor of its
         // message's vectors, which encodes them into a scratch or counts them
@@ -1808,13 +1823,24 @@ impl Generator<'_> {
         writer.line("{");
         writer.indent();
         if let Some(tail) = &tail {
-            writer.line(format!("sizer.AddTableBytes(1, {});", tail.length()));
+            let mut fixed = tail.length();
+            if changes_offsets {
+                // A sizer of its own, as for any table whose offset type
+                // differs from a parent's, which checks the table's length
+                // against its own offset type, and has counted its offsets
+                self.new_sizer(writer, definition);
+                fixed -= tail.prefix().slot(fields);
+            }
+            writer.line(format!("sizer.AddTableBytes(1, {fixed});"));
             for array in tail.arrays() {
                 let property = member(&definition.fields[array.field()].name, name);
                 writer.line(format!(
                     "sizer.AddTableBytes({property}.Length, {});",
                     array.size()
                 ));
+            }
+            if changes_offsets {
+                writer.line("parent.AddTableBytes(1, sizer.GetByteLength());");
             }
         } else if changes_offsets {
             // A sizer of its own checks the child's limit before the parent
@@ -1847,6 +1873,9 @@ impl Generator<'_> {
         if let Some(tail) = &tail {
             self.write_arrays(writer, definition, tail);
         } else {
+            // A table without an array tail has fields at positions that
+            // depend on its values, so the writer writes each, and holds
+            // the table's offset type while it does.
             if changes_offsets {
                 writer.line(format!(
                     "var parent = writer.StartTable({fields}, {name}.TableLayout.OffsetType);"
@@ -1872,6 +1901,9 @@ impl Generator<'_> {
     fn max_byte_length(&self, writer: &mut CodeWriter, index: usize, tail: Option<&ArrayTail>) {
         let definition = self.schema.definition(index);
         let offsets = definition.offset_type();
+        // The check is the limit of the table's own offset type, which a
+        // buffer writer's table has no sizer to make: it holds for a table
+        // with an array tail too, whose room is its exact length.
         let check = self.schema.changes_offsets(index) && offsets != OffsetType::Uint32;
         let name = &definition.name;
         let bytes = if tail.is_some() {
@@ -2562,6 +2594,9 @@ impl Generator<'_> {
         writer.line(
             "/// <exception cref=\"global::System.ArgumentOutOfRangeException\">The vector has no item <paramref name=\"index\"/>.</exception>",
         );
+        // An item of another offset type than its vector's is read within
+        // its end, as SPEC.md requires, rather than in place: the slice is
+        // the format's rule, not a slower route to generalise.
         let (get, items) = match self.schema.item_bounds(index) {
             ItemBounds::InPlace => ("GetInPlace(index)".to_owned(), "ItemsInPlace()".to_owned()),
             ItemBounds::Bounded => ("Get(index)".to_owned(), "Items()".to_owned()),

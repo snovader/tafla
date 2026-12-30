@@ -474,7 +474,10 @@ public struct TableWriter
         var slot = _slots + index * width;
         if (_offsetType == OffsetType.UInt32)
         {
-            // The offset type of most tables, whose slots are written and read without a switch
+            // The offset type of most tables, whose slots are written and read without a switch.
+            // Tables of uint8 and uint16 offsets share the loop after it, which chooses the width at
+            // each slot: a loop for each of them would add its IL to this method, which tables of
+            // uint32 offsets call too, to save a predicted branch a string
             var bytes = _bytes.AsSpan();
             for (var field = 0; field < count; field++)
             {
@@ -748,7 +751,8 @@ public struct TableWriter
     /// </summary>
     /// <remarks>
     /// For tafla-gen, which computes the padding and reserves the whole table before writing
-    /// it. The table must have 32-bit offsets. Each element must be a scalar of the array's wire
+    /// it. The table must have 32-bit offsets: the overload that takes an <see cref="OffsetType"/>
+    /// writes the arrays of any other table. Each element must be a scalar of the array's wire
     /// type, other than a bool. It has only the table's bytes, not a writer, so an array that they
     /// don't hold throws an <see cref="ArgumentOutOfRangeException"/> rather than a
     /// <see cref="BuildException"/>, and its padding, offset and count may already be written.
@@ -770,6 +774,76 @@ public struct TableWriter
         BinaryPrimitives.WriteInt32LittleEndian(table[slot..], position);
         BinaryPrimitives.WriteInt32LittleEndian(table[position..], values.Length);
         position += sizeof(int);
+        var length = checked(values.Length * Unsafe.SizeOf<T>());
+        Elements.Write(values, table.Slice(position, length));
+        return position + length;
+    }
+
+    /// <summary>
+    /// Writes a numeric array as <see cref="WriteArray{T}(Span{byte}, int, int, ReadOnlySpan{T}, int)"/>
+    /// does, in a nested table whose offsets and counts are of <paramref name="offsetType"/>: a table
+    /// of <c>uint8</c> or <c>uint16</c> offsets, whether or not its parent has the same.
+    /// </summary>
+    /// <remarks>
+    /// For tafla-gen, as the other overload is, which tables of <c>uint32</c> offsets keep calling. It
+    /// doesn't check the table's length against <paramref name="offsetType"/>, as
+    /// <see cref="StartTable(int, OffsetType)"/> doesn't: the table's sizer does, or its parent's when
+    /// that has the same offset type, before the table is reserved. An offset or a count that the
+    /// offset type doesn't hold is written without its high bytes, within <paramref name="table"/>.
+    /// A value that isn't one of the offset types writes as <see cref="OffsetType.UInt32"/> does.
+    /// </remarks>
+    /// <returns>The position after the last element, from the table's start.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The slot, padding, count or elements lie outside <paramref name="table"/>.
+    /// </exception>
+    /// <exception cref="OverflowException">The elements take more bytes than an <see cref="int"/> counts.</exception>
+    // A method of its own, rather than an offset type that the other overload takes: tables of uint32
+    // offsets then call what they called before, whose IL counts against the inlining budget of the
+    // generated WriteTo() that inlines it, also where the JIT folds the choice of the width away.
+    // Inlined, since its IL is past what the JIT inlines unasked, as it does the other overload:
+    // generated code names the offset type, so only its case is left, where a call would choose the
+    // width for each array. A WriteTo() of three arrays so compiled to 800 bytes of code rather than
+    // 644 and a 480 to 508-byte copy for each element type, on .NET 10.0 on arm64, without tiering.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int WriteArray<T>(
+        Span<byte> table,
+        OffsetType offsetType,
+        int slot,
+        int position,
+        ReadOnlySpan<T> values,
+        int padding = 0
+    )
+        where T : unmanaged
+    {
+        if (padding != 0)
+        {
+            table.Slice(position, padding).Clear();
+            position += padding;
+        }
+
+        switch (offsetType)
+        {
+            case OffsetType.UInt8:
+                // Slices, as the wider offsets are written into, so that a slot or a count outside the
+                // table throws what they throw
+                table.Slice(slot, sizeof(byte))[0] = (byte)position;
+                table.Slice(position, sizeof(byte))[0] = (byte)values.Length;
+                position += sizeof(byte);
+                break;
+
+            case OffsetType.UInt16:
+                BinaryPrimitives.WriteUInt16LittleEndian(table[slot..], (ushort)position);
+                BinaryPrimitives.WriteUInt16LittleEndian(table[position..], (ushort)values.Length);
+                position += sizeof(ushort);
+                break;
+
+            default:
+                BinaryPrimitives.WriteInt32LittleEndian(table[slot..], position);
+                BinaryPrimitives.WriteInt32LittleEndian(table[position..], values.Length);
+                position += sizeof(int);
+                break;
+        }
+
         var length = checked(values.Length * Unsafe.SizeOf<T>());
         Elements.Write(values, table.Slice(position, length));
         return position + length;

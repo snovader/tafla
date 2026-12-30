@@ -490,6 +490,62 @@ struct TableWriterTests {
         #expect(try written == builder.bytes())
     }
 
+    // A table of uint8 offsets reserved whole in one of uint16 offsets, whose
+    // offsets and counts are a byte each, and whose length the sizer checks
+    // against its own offset type, and one of uint16 offsets, as its
+    // parent's, with a float16 array after 2 bytes of padding
+    @Test func writesATableOfNarrowOffsetsThatEndsInArraysAsTableBuilderWritesIt() throws {
+        let layout = TableLayout(offsetType: .uint16)
+        let ratios: [Float] = [0.5, -0.0, .infinity]
+        func write(keys: [UInt8]) throws(BuildError) -> [UInt8] {
+            var sizer = try TableSizer(fields: 2, layout: layout)
+            sizer.addTable(alignment: .one)
+            let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+            sizer.addStruct(size: 5)
+            sizer.addStruct(size: keys.count)
+            sizer.endTable(parent)
+            sizer.addTable(alignment: .two)
+            sizer.addStruct(size: 8)
+            sizer.addStruct(size: 2 * ratios.count)
+
+            return try sizer.bytes { writer in
+                writer.setTable(0, alignment: .one)
+                do {
+                    var table = writer.writeArrayTable(fixed: 6, arrays: 1 + keys.count)
+                    table.fixed.store(UInt8(2), at: 0)
+                    table.fixed.store(UInt32.max, at: 2)
+                    table.storeArray(keys, offsetAt: 1, offsets: UInt8.self)
+                }
+                writer.setTable(1, alignment: .two)
+                var table = writer.writeArrayTable(fixed: 5, arrays: 3 + 2 * ratios.count)
+                table.fixed.store(UInt16(4), at: 0)
+                table.fixed.store(UInt8(7), at: 4)
+                table.storeFloat16Array(ratios, padding: 1, offsetAt: 2, offsets: UInt16.self)
+            }
+        }
+        func build(keys: [UInt8]) throws(BuildError) -> [UInt8] {
+            var narrow = try TableBuilder(fields: 2, layout: TableLayout(offsetType: .uint8))
+            try narrow.setUInt32(.max)
+            try narrow.setArray(keys)
+            var same = try TableBuilder(fields: 2, layout: layout)
+            try same.setUInt8(7)
+            try same.setFloat16Array(ratios)
+            var builder = try TableBuilder(fields: 2, layout: layout)
+            try builder.setTable(.builder(narrow))
+            try builder.setTable(.builder(same))
+            return try builder.bytes()
+        }
+
+        // No keys, some, and as many as make the table 255 bytes
+        for count in [0, 3, 248] {
+            let keys = (0..<count).map { UInt8(truncatingIfNeeded: $0 &+ 1) }
+            #expect(try write(keys: keys) == build(keys: keys), "\(count) keys")
+        }
+        #expect(throws: BuildError.tooLong(index: 1, length: 256, offsetType: .uint8)) {
+            try write(keys: Array(repeating: 1, count: 249))
+        }
+    }
+
     /// Writes a table of `fixed` bytes before its arrays, reserved whole with
     /// `arrays` bytes of them, and then a scalar, where the sizer added the
     /// table's 20 bytes and the scalar's 4

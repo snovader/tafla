@@ -389,6 +389,11 @@ the schema, so it doesn't check them again. Its contract:
   lies between ``start_table_with_offset_type()`` and
   ``end_table_with_offset_type()``, which takes what the first returned, as
   ``end_table()`` takes what ``start_table()`` returned.
+  ``write_table_with_offset_type()`` and
+  ``write_array_table_with_offset_type()`` write such a table whole, as
+  ``write_table()`` and ``write_array_table()`` write one of its parent's
+  offset type, from a ``FixedFields`` that was created with the table's
+  layout.
 - ``set_fields()`` and ``write_table()`` take the ``FixedFields`` of the
   table's leading fields, and those fields' values in order, with a nested
   table's in place of it. ``write_array_table()`` takes the ``FixedFields``
