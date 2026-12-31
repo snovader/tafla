@@ -1755,10 +1755,18 @@ rustup target add wasm32-unknown-unknown
 cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm
 ```
 
-The build writes `target/wasm32-unknown-unknown/wasm/tafla_gen.wasm`, of
-about 740 KB. It has no imports, so any host runs it with an empty import
-object, without WASI or bindings. The `wasm` profile in the workspace's
-`Cargo.toml` optimizes for size and aborts on a panic.
+The `wasm` profile in the workspace's `Cargo.toml` optimizes for size and
+aborts on a panic. With Rust 1.101.0 the module is about 918 KB, or 305 KB
+gzipped. These commands give both sizes in bytes for your build.
+
+```sh
+module=target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+wc -c < "$module"
+gzip -9n < "$module" | wc -c
+```
+
+The module has no imports, so any host runs it with an empty import object,
+without WASI or bindings.
 
 | Export                                             | Does                                                                |
 | -------------------------------------------------- | ------------------------------------------------------------------- |
