@@ -54,7 +54,6 @@ import {
     writeUint64,
     DecodeError,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer
 } from 'tafla';
@@ -67,6 +66,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     readVersion,
     reserveStringRun,
     reserveStructArray,
@@ -2008,7 +2008,7 @@ export function writePairAt(bytes, offset, fields) {
  * @property {number} count
  */
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRUCTS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** An array of each struct */
 export class Structs {
@@ -2462,7 +2462,7 @@ export function readStructs(bytes) {
  * @property {DataView} mode
  */
 
-const SCALARS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SCALARS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** An array of each struct's scalar */
 export class Scalars {
@@ -2775,8 +2775,9 @@ export function readScalars(bytes) {
  */
 export const RECORD_FORMAT_VERSION = 2;
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: RECORD_FORMAT_VERSION }))();
+const RECORD_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: RECORD_FORMAT_VERSION
+});
 
 /** A versioned message, whose string makes its size vary */
 export class Record {

@@ -33,6 +33,7 @@ import {
     forwardWriter,
     getVectorItemReader,
     holdsScratchStrings,
+    messageLayout,
     readVersion,
     reserveStringRun,
     setItemEndAligned,
@@ -46,11 +47,10 @@ import {
  */
 export const UINT8_OFFSETS_VERSIONED_FORMAT_VERSION = 255;
 
-const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        version: UINT8_OFFSETS_VERSIONED_FORMAT_VERSION,
-        offsetType: 'uint8'
-    }))();
+const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: UINT8_OFFSETS_VERSIONED_FORMAT_VERSION,
+    offsetType: 'uint8'
+});
 
 /** `uint8` offsets, after the largest version they hold */
 export class Uint8OffsetsVersioned {
@@ -235,8 +235,10 @@ export interface Uint8OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, offsetType: 'uint16' }))();
+const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    offsetType: 'uint16'
+});
 
 /** `uint16` offsets, after the table's length */
 export class Uint16OffsetsSized {
@@ -402,11 +404,10 @@ export interface Uint16OffsetsSizedFields {
  */
 export const UINT16_OFFSETS_VERSIONED_FORMAT_VERSION = 65535;
 
-const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        version: UINT16_OFFSETS_VERSIONED_FORMAT_VERSION,
-        offsetType: 'uint16'
-    }))();
+const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: UINT16_OFFSETS_VERSIONED_FORMAT_VERSION,
+    offsetType: 'uint16'
+});
 
 /** `uint16` offsets, after the largest version they hold */
 export class Uint16OffsetsVersioned {
@@ -592,8 +593,9 @@ export interface Uint16OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true }))();
+const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true
+});
 
 /** `uint32` offsets, the default, after the table's length */
 export class Uint32OffsetsSized {
@@ -970,8 +972,10 @@ export interface PageFields {
     children?: readonly PageFields[] | undefined;
 }
 
-const BATCH_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, offsetType: 'uint16' }))();
+const BATCH_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    offsetType: 'uint16'
+});
 
 /** Pages with independently sized offsets, aligned even after a short tag */
 export class Batch {
@@ -1129,8 +1133,9 @@ export interface BatchFields {
     tail: number;
 }
 
-const SMALL_BATCH_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint8' }))();
+const SMALL_BATCH_LAYOUT = /* @__PURE__ */ messageLayout({
+    offsetType: 'uint8'
+});
 
 /** The same page as a field and in a vector of its own offset type */
 export class SmallBatch {

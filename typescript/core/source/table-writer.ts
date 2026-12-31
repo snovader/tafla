@@ -9,7 +9,9 @@ import {
     offsetSizeOf,
     offsetTypeOf,
     padding,
-    TableLayout
+    DEFAULT_LAYOUT,
+    type Layout,
+    type TableLayout
 } from './layout.ts';
 import {
     setSlot,
@@ -61,7 +63,7 @@ const PARENT_SIZES = 8;
  * order writes each where the sizer counted it.
  */
 export class TableSizer {
-    declare private readonly _layout: TableLayout;
+    declare private readonly _layout: Layout;
     declare private readonly _fields: number;
     /** The offset size, the width of offsets, lengths and header slots */
     declare private _size: OffsetSize;
@@ -83,6 +85,8 @@ export class TableSizer {
     declare private _strings: number;
     /* oxlint-enable typescript/prefer-readonly */
 
+    /** Also accepts a message layout checked by tafla-gen. */
+    constructor(fields: number, layout: Layout);
     /**
      * @param fields - The number of fields that the table holds.
      * @param layout - The table's header and offset type, which its readers
@@ -92,7 +96,8 @@ export class TableSizer {
      * @throws {BuildError} If the header alone is longer than the layout
      * addresses.
      */
-    constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
+    constructor(fields: number, layout?: TableLayout);
+    constructor(fields: number, layout: Layout = DEFAULT_LAYOUT) {
         this._scratch = undefined;
         this._strings = -1;
         this._layout = layout;
@@ -311,13 +316,14 @@ export const FLOAT64 = 9;
  */
 const CHECKED = /* @__PURE__ */ Symbol('checked');
 
-/** `TableWriter`'s constructor, as `newTableWriter()` calls it */
-type CheckedTableWriter = new (
-    bytes: Uint8Array,
-    fields: number,
-    layout: TableLayout,
-    checked: typeof CHECKED
-) => TableWriter;
+/** Only `newTableWriter()` can use the constructor's checked overload. */
+type CheckedTableWriter = typeof TableWriter &
+    (new (
+        bytes: Uint8Array,
+        fields: number,
+        layout: Layout,
+        checked: typeof CHECKED
+    ) => TableWriter);
 
 /**
  * Writes a table forward into bytes of exactly its length, which a
@@ -404,7 +410,7 @@ export class TableWriter {
     constructor(
         bytes: Uint8Array,
         fields: number,
-        layout: TableLayout = TableLayout.DEFAULT,
+        layout: Layout = DEFAULT_LAYOUT,
         checked?: typeof CHECKED
     ) {
         if (checked !== CHECKED) {
@@ -562,7 +568,7 @@ export class TableWriter {
  * Writes a table's header at the start of `bytes`: their length when the
  * layout is sized, and then the layout's version when it has one
  */
-function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
+function writeHeader(bytes: Uint8Array, layout: Layout): void {
     const size = layout.offsetSize();
     const version = layout.version();
 
@@ -595,7 +601,7 @@ function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
  */
 export function newTableBytes(
     fields: number,
-    layout: TableLayout,
+    layout: Layout,
     length: number,
     bytes?: Uint8Array
 ): Uint8Array {
@@ -619,7 +625,7 @@ export function newTableBytes(
  *
  * @throws {BuildError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
  */
-function assertAddressable(length: number, layout: TableLayout): void {
+function assertAddressable(length: number, layout: Layout): void {
     if (!(length <= layout.maxLength())) {
         throw tableLengthError(length, layout);
     }
@@ -629,7 +635,7 @@ function assertAddressable(length: number, layout: TableLayout): void {
  * The error of a table too long for its offsets, which is checked once
  * every field is counted, so that it names no field
  */
-function tableLengthError(length: number, layout: TableLayout): BuildError {
+function tableLengthError(length: number, layout: Layout): BuildError {
     return tooLongError(length, layout.offsetType());
 }
 
@@ -649,7 +655,7 @@ function tooLongError(length: number, offsetType: OffsetType): BuildError {
 export function newTableWriter(
     bytes: Uint8Array,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): TableWriter {
     return new (TableWriter as CheckedTableWriter)(
         bytes,
@@ -683,7 +689,7 @@ function tableBytes(bytes: Uint8Array, length: number): Uint8Array {
 function assertWritable(
     bytes: Uint8Array,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): void {
     headerLength(fields, layout);
 
@@ -1004,7 +1010,7 @@ export function stringScratchWriter(sizer: TableSizer): TableWriter {
  */
 export function withStringScratch(
     fields: number,
-    layout: TableLayout,
+    layout: Layout,
     take: number,
     position: number
 ): TableSizer {
@@ -1217,7 +1223,7 @@ export function addTypedArray(
 export function forwardWriter(
     bytes: Uint8Array,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): TableWriter {
     headerLength(fields, layout);
 
@@ -1240,10 +1246,7 @@ export function forwardWriter(
  * `TableSizer.writer()` throws: if the table is too long for the
  * layout's offset type.
  */
-export function finishTable(
-    writer: TableWriter,
-    layout: TableLayout
-): Uint8Array {
+export function finishTable(writer: TableWriter, layout: Layout): Uint8Array {
     const state = stateOf(writer);
     const length = state._position;
     if (!(length <= state._bytes.length)) {

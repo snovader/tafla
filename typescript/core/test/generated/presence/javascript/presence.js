@@ -38,7 +38,6 @@ import {
     DecodeError,
     StringVector,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer
 } from 'tafla';
@@ -51,6 +50,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     readVersion,
     reserveStringRun,
@@ -522,8 +522,10 @@ export const RECORD_FORMAT_VERSION = 2;
  */
 export const RECORD_FIRST_VERSION = 1;
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: RECORD_FORMAT_VERSION }))();
+const RECORD_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: RECORD_FORMAT_VERSION
+});
 
 /** A record in its second version, which reads the first too */
 export class Record {
@@ -1244,8 +1246,10 @@ export class EntryV1Vector {
  */
 export const RECORD_V1_FORMAT_VERSION = 1;
 
-const RECORD_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: RECORD_V1_FORMAT_VERSION }))();
+const RECORD_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: RECORD_V1_FORMAT_VERSION
+});
 
 /** The first version of a record */
 export class RecordV1 {
@@ -1641,7 +1645,7 @@ export function serializeRecordV1Into(fields, bytes) {
  * @property {bigint} [total]
  */
 
-const SAMPLE_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SAMPLE_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A message without a version, whose second revision appends `count` */
 export class Sample {
@@ -1745,7 +1749,7 @@ export function serializeSampleInto(fields, bytes) {
  * @property {number} count
  */
 
-const SAMPLE_V1_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SAMPLE_V1_LAYOUT = /* @__PURE__ */ messageLayout();
 
 export class SampleV1 {
     /** @param {Uint8Array} bytes */
@@ -1835,7 +1839,7 @@ export function readSampleV1(bytes) {
  * @property {number} key
  */
 
-const GRADED_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const GRADED_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * A message of an optional enum, an optional array of it, and an enum that
@@ -2225,8 +2229,10 @@ export const MEASURED_FORMAT_VERSION = 2;
  */
 export const MEASURED_FIRST_VERSION = 1;
 
-const MEASURED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: MEASURED_FORMAT_VERSION }))();
+const MEASURED_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: MEASURED_FORMAT_VERSION
+});
 
 /**
  * A message in its second version, which reads the first too, of an
@@ -2719,8 +2725,10 @@ export function writeDetailV1At(bytes, offset, fields) {
  */
 export const MEASURED_V1_FORMAT_VERSION = 1;
 
-const MEASURED_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: MEASURED_V1_FORMAT_VERSION }))();
+const MEASURED_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: MEASURED_V1_FORMAT_VERSION
+});
 
 /** The first version of a measured message */
 export class MeasuredV1 {
@@ -3053,8 +3061,9 @@ export const WIDE_FORMAT_VERSION = 4294967295;
  */
 export const WIDE_FIRST_VERSION = 1;
 
-const WIDE_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: WIDE_FORMAT_VERSION }))();
+const WIDE_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: WIDE_FORMAT_VERSION
+});
 
 /**
  * A message whose versions lie past the largest 32-bit signed integer, in
@@ -3239,8 +3248,9 @@ export function serializeWideInto(fields, bytes) {
  */
 export const WIDE_V1_FORMAT_VERSION = 2147483647;
 
-const WIDE_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: WIDE_V1_FORMAT_VERSION }))();
+const WIDE_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: WIDE_V1_FORMAT_VERSION
+});
 
 /** The last version of a wide message before `label` and `count` */
 export class WideV1 {
@@ -3378,8 +3388,9 @@ export const INTERVAL_FORMAT_VERSION = 2;
  */
 export const INTERVAL_FIRST_VERSION = 1;
 
-const INTERVAL_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: INTERVAL_FORMAT_VERSION }))();
+const INTERVAL_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: INTERVAL_FORMAT_VERSION
+});
 
 /**
  * A message in its second version, which reads the first too, and whose
@@ -3533,8 +3544,9 @@ export function readInterval(bytes) {
  */
 export const INTERVAL_V1_FORMAT_VERSION = 1;
 
-const INTERVAL_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: INTERVAL_V1_FORMAT_VERSION }))();
+const INTERVAL_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: INTERVAL_V1_FORMAT_VERSION
+});
 
 /** The first version of an interval, with the same fields */
 export class IntervalV1 {

@@ -18,20 +18,21 @@ const TARGETS = [
 const EVERY_EXPORT = 'every export';
 
 /**
- * A reader needs no writer, and a whole-message read needs no generated
- * view. With both targets, reading Point and Document takes about 10% and
- * 29% of the full module. Reading only Document's version takes 3%.
- * Reading a list takes 20% without views, 22% with just views and 23%
- * with both. Keeping even the other layouts takes Sample from 5% to 12%.
+ * A reader needs no writer or layout option checks, and a whole-message
+ * read needs no generated view. With both targets, reading Point and
+ * Document takes about 10% and 24% of the full module. Reading only
+ * Document's version takes 3%. Reading a list takes 15% without views,
+ * 17% with just views and 18% with both. Keeping even the other
+ * layouts takes Sample from 5% to about 8%.
  */
 const MAX_SHARES = new Map([
     ['readPoint', 0.13],
     ['versionOfDocument', 0.05],
-    ['readDocument', 0.32],
-    ['readItemList', 0.21],
-    ['readItemListView', 0.25],
-    ['readItemListBoth', 0.26],
-    ['Sample', 0.08],
+    ['readDocument', 0.27],
+    ['readItemList', 0.18],
+    ['readItemListView', 0.2],
+    ['readItemListBoth', 0.21],
+    ['Sample', 0.07],
     ['Point', 0.43],
     ['Document, versioned', 0.68]
 ]);

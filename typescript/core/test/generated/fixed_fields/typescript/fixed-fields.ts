@@ -33,7 +33,6 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -52,6 +51,7 @@ import {
     getVectorItemBounds16,
     getVectorItemEnd,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     readVersion,
     reserveStringRun,
@@ -820,8 +820,10 @@ export interface FrameFields {
     flags: number;
 }
 
-const TINY_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, offsetType: 'uint8' }))();
+const TINY_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    offsetType: 'uint8'
+});
 
 /**
  * `uint8` offsets after the table's length: only fixed fields, written
@@ -920,12 +922,11 @@ export interface TinyFields {
  */
 export const TAGGED_FORMAT_VERSION = 3;
 
-const TAGGED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        sized: true,
-        version: TAGGED_FORMAT_VERSION,
-        offsetType: 'uint8'
-    }))();
+const TAGGED_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: TAGGED_FORMAT_VERSION,
+    offsetType: 'uint8'
+});
 
 /**
  * `uint8` offsets after the table's length and a version: fixed fields and
@@ -1094,8 +1095,7 @@ export interface TaggedFields {
     label: string;
 }
 
-const HEADER_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint8' }))();
+const HEADER_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint8' });
 
 /** `uint8` offsets: two fixed fields together, and then an array */
 export class Header {
@@ -1228,12 +1228,11 @@ export interface HeaderFields {
  */
 export const PIXEL_FORMAT_VERSION = 2;
 
-const PIXEL_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        sized: true,
-        version: PIXEL_FORMAT_VERSION,
-        offsetType: 'uint16'
-    }))();
+const PIXEL_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: PIXEL_FORMAT_VERSION,
+    offsetType: 'uint16'
+});
 
 /**
  * `uint16` offsets after the table's length and a version: a struct among
@@ -1354,8 +1353,7 @@ export interface PixelFields {
     color: number;
 }
 
-const STRIP_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint16' }))();
+const STRIP_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint16' });
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
 export class Strip {
@@ -1494,8 +1492,9 @@ export interface StripFields {
  */
 export const BOX_FORMAT_VERSION = 1;
 
-const BOX_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: BOX_FORMAT_VERSION }))();
+const BOX_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: BOX_FORMAT_VERSION
+});
 
 /** A version: a struct and a nested table among fixed fields, written whole */
 export class Box {
@@ -1632,7 +1631,7 @@ export interface BoxFields {
     range: RangeFields;
 }
 
-const TRACK_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const TRACK_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * Fixed fields with a struct and a nested table together, and then other
@@ -1820,7 +1819,7 @@ export interface TrackFields {
     name: string;
 }
 
-const LABEL_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const LABEL_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** Only a string, written whole */
 export class Label {
@@ -1943,7 +1942,7 @@ export interface LabelFields {
     text: string;
 }
 
-const SPAN_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SPAN_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** Fixed tables after other fields, alone and in a vector */
 export class Span {
@@ -2133,8 +2132,7 @@ export interface SpanFields {
     ranges: readonly RangeFields[];
 }
 
-const OVERFLOW_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint8' }))();
+const OVERFLOW_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint8' });
 
 /**
  * `uint8` offsets whose fixed fields alone take more than 255 bytes, which
@@ -2476,8 +2474,7 @@ export class ReadingVector {
     }
 }
 
-const SERIES_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint16' }))();
+const SERIES_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint16' });
 
 /**
  * The vector's count and ends are two bytes, each reading's offsets one

@@ -36,7 +36,6 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -54,6 +53,7 @@ import {
     getVectorItemBounds16,
     getVectorItemEnd,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     readVersion,
     reserveStringRun,
@@ -65,7 +65,7 @@ import {
     takeStringScratch
 } from 'tafla/generated';
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const RECORD_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A small table: two float64s, an int64 and a 16-byte string */
 export class Record {
@@ -381,8 +381,10 @@ export interface ColumnsFields {
  */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
-const DOCUMENT_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: DOCUMENT_FORMAT_VERSION }))();
+const DOCUMENT_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: DOCUMENT_FORMAT_VERSION
+});
 
 /**
  * A document: a sized, versioned table of two float64s and a string, with a
@@ -895,7 +897,7 @@ export class ItemVector {
     }
 }
 
-const ITEM_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A table holding a vector of item tables */
 export class ItemList {
@@ -1379,8 +1381,9 @@ export class NarrowItemVector {
     }
 }
 
-const NARROW_ITEM_LIST_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint16' }))();
+const NARROW_ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout({
+    offsetType: 'uint16'
+});
 
 /**
  * The items of `ItemList` in tables of uint8 offsets, in a table of uint16
@@ -1655,7 +1658,7 @@ export class SeriesVector {
     }
 }
 
-const SERIES_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SERIES_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * A table holding a vector of series, whose items follow one another
@@ -1760,8 +1763,7 @@ export interface SeriesListFields {
     series: readonly SeriesFields[];
 }
 
-const ALIGNED_SERIES_LIST_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.DEFAULT)();
+const ALIGNED_SERIES_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * The same series in a vector that pads each item to its alignment, 8, so
@@ -2138,7 +2140,7 @@ export class TripleArray {
     }
 }
 
-const TRIPLES_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const TRIPLES_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A table holding the items as an array of structs */
 export class Triples {

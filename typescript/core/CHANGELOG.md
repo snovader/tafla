@@ -14,6 +14,10 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `messageLayout()` in `tafla/generated` lets bundles of generated readers leave
+  out the checks and build errors of `TableLayout.create()`. The same applies to
+  a reader or builder that uses the default layout. The public factory still
+  validates the options of hand-written layouts.
 - `readVersion(bytes, position, size)` in `tafla/generated` reads a message's
   version directly from its header. Generated version queries can now leave
   `TableLayout` and `TableReader` out of a bundle.

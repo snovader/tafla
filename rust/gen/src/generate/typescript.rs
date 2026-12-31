@@ -388,9 +388,8 @@ struct Generator<'a> {
     /// Which tables hold vectors of strings, which a message's `serializeX()`
     /// encodes into the string scratch as its sizer adds them
     strings: NestedStrings,
-    /// Whether the code imports tafla's runtime, whose `TableLayout.DEFAULT`
-    /// and `TableLayout.create()` have no side effects, so that a message's
-    /// layout can be marked as removable
+    /// Only tafla's runtime supplies private message layouts and promises
+    /// that creating a layout has no side effects.
     standard_runtime: bool,
 }
 
@@ -732,6 +731,9 @@ impl Generator<'_> {
     /// checks for scratch reuse if sizing can call a field's getter.
     fn message_imports(&self, index: usize, public: &mut Vec<String>, generated: &mut Vec<String>) {
         let definition = self.schema.definition(index);
+        if self.standard_runtime {
+            generated.push("messageLayout".to_owned());
+        }
         let strings = has_strings(definition);
         if strings {
             generated.extend(["takeStringScratch", "copyScratchStrings"].map(str::to_owned));
@@ -884,7 +886,9 @@ impl Generator<'_> {
         if has_struct {
             classes.push(("StructWriter", false));
         }
-        if has_message || (0..self.schema.definitions.len()).any(|i| self.needs_layout(i)) {
+        if (has_message && !self.standard_runtime)
+            || (0..self.schema.definitions.len()).any(|i| self.needs_layout(i))
+        {
             classes.push(("TableLayout", false));
         }
         if has_table {
@@ -1009,18 +1013,33 @@ impl Generator<'_> {
         .map(str::to_owned)
     }
 
-    /// A module-level layout can be used without the corresponding view.
-    /// The annotation covers even a property read such as `TableLayout.DEFAULT`.
-    /// Only tafla's own runtime promises that layout construction is pure.
+    /// The schema already checked a message's private layout. Keep the
+    /// public `TableLayout` API for exported constants and custom runtimes.
     fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str, public: bool) {
         let export = if public { "export " } else { "" };
         let initializer = format!("{export}const {} = ", constant(name, "LAYOUT"));
-        let expression = layout_expression(layout, name);
+        let options = layout_options(layout, name);
+        if self.standard_runtime && !public {
+            let expression = call("messageLayout", options.into_iter().collect());
+            writer.statement(
+                &STYLE,
+                &format!("{initializer}/* @__PURE__ */ "),
+                &expression,
+                ";",
+            );
+            return;
+        }
+
+        let expression = match options {
+            None => text("TableLayout.DEFAULT"),
+            Some(options) => call("TableLayout.create", vec![options]),
+        };
         if !self.standard_runtime {
             writer.statement(&STYLE, &initializer, &expression, ";");
             return;
         }
 
+        // The annotation also covers a property read such as TableLayout.DEFAULT.
         let annotated = format!("{initializer}/* @__PURE__ */ (() =>");
         let flat = format!("{annotated} {})();", expression.flat());
         if writer.fits(&STYLE, &flat) {
@@ -5436,7 +5455,7 @@ fn constant(name: &str, member: &str) -> String {
     result
 }
 
-/// The layout of a message or nested table.
+/// A reader for a message, opened with its layout.
 fn message_reader(name: &str) -> Expr {
     call(
         "new TableReader",
@@ -5444,7 +5463,8 @@ fn message_reader(name: &str) -> Expr {
     )
 }
 
-fn layout_expression(layout: Layout, name: &str) -> Expr {
+/// The options of a message or nested table that differ from the default.
+fn layout_options(layout: Layout, name: &str) -> Option<Expr> {
     let mut entries = Vec::new();
     if layout.sized {
         entries.push(("sized".to_owned(), "true".to_owned()));
@@ -5459,11 +5479,7 @@ fn layout_expression(layout: Layout, name: &str) -> Expr {
         ));
     }
 
-    if entries.is_empty() {
-        text("TableLayout.DEFAULT")
-    } else {
-        call("TableLayout.create", vec![Expr::Object(entries)])
-    }
+    (!entries.is_empty()).then_some(Expr::Object(entries))
 }
 
 /// Where a struct's field lies, `offset` bytes into the struct

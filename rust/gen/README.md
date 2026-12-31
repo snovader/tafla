@@ -703,18 +703,25 @@ a vector has none, since each would find the item again, which takes longer
 than finding it once for `get(i)`.
 
 A TypeScript or JavaScript module creates each layout once. The view and
-the functions that need a layout share a module constant. For tafla's own
-runtime, the initializer is marked `/* @__PURE__ */` so a bundler can drop
-even a property read such as `TableLayout.DEFAULT`. With another
-`--runtime` the generator leaves layout creation unmarked, since it can
-have side effects.
+the functions that need a layout share a module constant. For a message,
+tafla-gen checks the options before emitting the call to `messageLayout()`.
+This lets a reader's bundle omit the option checks and build errors of
+`TableLayout.create()`. Exported layouts such as
+`PAGE_LAYOUT` keep the public `TableLayout` API, including `withVersion()`.
+
+For tafla's own runtime, the initializer is marked `/* @__PURE__ */` so a
+bundler can drop an unused layout, even a property read such as
+`TableLayout.DEFAULT`. With a custom `--runtime`, the generator still
+uses that module's `TableLayout.DEFAULT` and `TableLayout.create()` for
+every layout and leaves them unmarked, since they can have side effects.
 
 `yarn package:check` measures minified consumers of `schemas/shapes.tafla`
 against a bundle that keeps every export. With Rolldown 1.6, the shares
 round to the same percentages for both targets. Reading and writing a
-`Sample` takes 5%, a `Point` 38% and a versioned `Document` 62%. Reading
-alone takes 10% for `Point` and 29% for `Document`. For `ItemList`, a
-whole-message read takes 20%, a view 22% and both together 23%.
+`Sample` takes 5%, a `Point` 36% and a versioned `Document` 61%. Reading
+alone takes 10% for `Point` and 24% for `Document`. Reading just the
+version takes 3%. For `ItemList`, a whole-message read takes 15%,
+a view 17% and both together 18%.
 
 ### Enums
 
@@ -1653,8 +1660,8 @@ they share.
   Go imports it as `tafla`, whatever its path's last element.
 
   TypeScript and JavaScript import `tafla` and use `tafla/generated` for
-  version queries, scratch storage, reservations, sizing, forward writes
-  and nested layouts.
+  private message layouts, version queries, scratch storage, reservations,
+  sizing, forward writes and nested layouts.
   With `--runtime` they import every name from that one module,
   so a vendored runtime is a copy of the package's `dist/runtime.js`,
   which exports both entries' names.

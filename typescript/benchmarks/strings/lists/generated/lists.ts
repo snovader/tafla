@@ -11,7 +11,6 @@ import {
     setStringVector,
     setVector,
     StringVector,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -19,13 +18,14 @@ import {
 import {
     finishTable,
     forwardWriter,
+    messageLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
     withStringScratch
 } from 'tafla/generated';
 
-const STRING_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRING_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A list of strings, as a vector of strings */
 export class StringList {
@@ -249,7 +249,7 @@ export class NameVector {
     }
 }
 
-const NAME_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const NAME_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A list of strings, as a vector of tables of one string each */
 export class NameList {

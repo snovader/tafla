@@ -6,7 +6,9 @@ import {
     headerLength,
     nestedHeaderLength,
     padding,
-    TableLayout
+    DEFAULT_LAYOUT,
+    type Layout,
+    type TableLayout
 } from './layout.ts';
 import {
     storeFloat32,
@@ -164,7 +166,7 @@ export class TableBuilder {
      */
     declare private _written: Uint8Array | TableReader | undefined;
 
-    declare private readonly _layout: TableLayout;
+    declare private readonly _layout: Layout;
 
     // What the builder counts of the table whose fields it's recording: its
     // own, or, while a `fill` runs, those of the table that it records in
@@ -213,7 +215,8 @@ export class TableBuilder {
      * @throws {BuildError} If the header alone is longer than the layout
      * addresses.
      */
-    constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
+    constructor(fields: number, layout?: TableLayout);
+    constructor(fields: number, layout: Layout = DEFAULT_LAYOUT) {
         this._layout = layout;
         this._fields = fields;
         this._offset = headerLength(fields, layout);
@@ -1255,11 +1258,7 @@ function tooManyFields(fields: number): BuildError {
     return new BuildError({ kind: 'too-many-fields', fields });
 }
 
-function tooLong(
-    index: number,
-    length: number,
-    layout: TableLayout
-): BuildError {
+function tooLong(index: number, length: number, layout: Layout): BuildError {
     return new BuildError({
         kind: 'too-long',
         index,

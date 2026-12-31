@@ -4,7 +4,6 @@ import {
     addString,
     getString,
     setString,
-    TableLayout,
     TableReader,
     TableSizer
 } from 'tafla';
@@ -14,11 +13,12 @@ import {
     encodeScratchString,
     finishTable,
     forwardWriter,
+    messageLayout,
     reserveStringRun,
     takeStringScratch
 } from 'tafla/generated';
 
-const STRINGS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRINGS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
 export class Strings {

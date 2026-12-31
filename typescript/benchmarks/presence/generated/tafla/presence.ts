@@ -10,7 +10,6 @@ import {
     setString,
     writeFloat64,
     DecodeError,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -23,6 +22,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     readVersion,
     reserveStringRun,
@@ -30,7 +30,7 @@ import {
     takeStringScratch
 } from 'tafla/generated';
 
-const PLAIN_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const PLAIN_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** Four required fields, as every table has them today */
 export class Plain {
@@ -185,7 +185,7 @@ export interface PlainFields {
     y: number;
 }
 
-const OPTIONAL_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const OPTIONAL_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** The same fields, and two optional ones after them */
 export class Optional {
@@ -397,7 +397,7 @@ export interface OptionalFields {
     label?: string | undefined;
 }
 
-const FULL_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const FULL_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** The same fields as `Optional`, all required */
 export class Full {
@@ -591,8 +591,9 @@ export interface FullFields {
  */
 export const EXACT_FORMAT_VERSION = 2;
 
-const EXACT_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: EXACT_FORMAT_VERSION }))();
+const EXACT_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: EXACT_FORMAT_VERSION
+});
 
 /** The same fields and `z`, in a message that reads its own version alone */
 export class Exact {
@@ -799,8 +800,9 @@ export const RANGED_FORMAT_VERSION = 2;
  */
 export const RANGED_FIRST_VERSION = 1;
 
-const RANGED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: RANGED_FORMAT_VERSION }))();
+const RANGED_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: RANGED_FORMAT_VERSION
+});
 
 /**
  * The same fields in a message that reads versions 1 and 2, the second of
@@ -982,8 +984,9 @@ export interface RangedFields {
  */
 export const RANGED_V1_FORMAT_VERSION = 1;
 
-const RANGED_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: RANGED_V1_FORMAT_VERSION }))();
+const RANGED_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: RANGED_V1_FORMAT_VERSION
+});
 
 /** The first version of `Ranged` */
 export class RangedV1 {
@@ -1291,7 +1294,7 @@ export interface PointExactFields {
     z: number;
 }
 
-const HOLDER_EXACT_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const HOLDER_EXACT_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A table of three required fields, nested */
 export class HolderExact {
@@ -1484,7 +1487,7 @@ export interface PointFields {
     z: number;
 }
 
-const HOLDER_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const HOLDER_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A nested table whose second revision appended `z` */
 export class Holder {
@@ -1647,7 +1650,7 @@ export interface PointV1Fields {
     y: number;
 }
 
-const HOLDER_V1_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const HOLDER_V1_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** The first revision of `Holder` */
 export class HolderV1 {

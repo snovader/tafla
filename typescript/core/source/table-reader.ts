@@ -8,7 +8,7 @@ import {
 import { decodeShortAscii, decodeShortUtf8, decodeString } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
 import { outOfRange, DecodeError } from './errors.ts';
-import { TableLayout } from './layout.ts';
+import { DEFAULT_LAYOUT, type Layout, type TableLayout } from './layout.ts';
 import { getSlot } from './scalars.ts';
 import type {
     ElementSize,
@@ -45,7 +45,7 @@ export class TableReader {
     declare private readonly _bytes: Uint8Array;
     declare private readonly _view: DataView;
 
-    declare private readonly _layout: TableLayout;
+    declare private readonly _layout: Layout;
 
     // The layout's values that rootOffset() reads for every field of the root.
     // Reading the header size through the layout instead took a generated
@@ -57,8 +57,11 @@ export class TableReader {
     /** The byte length of the header slots before the root's field offsets */
     declare private readonly _headerSize: number;
 
+    /** Also accepts a message layout checked by tafla-gen. */
+    constructor(bytes: Uint8Array, layout: Layout);
     /** @throws {DecodeError} If the buffer is already detached. */
-    constructor(bytes: Uint8Array, layout: TableLayout = TableLayout.DEFAULT) {
+    constructor(bytes: Uint8Array, layout?: TableLayout);
+    constructor(bytes: Uint8Array, layout: Layout = DEFAULT_LAYOUT) {
         this._bytes = bytes;
         this._view = readerView(bytes);
 

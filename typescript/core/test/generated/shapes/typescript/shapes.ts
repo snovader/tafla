@@ -38,7 +38,6 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -53,6 +52,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     readVersion,
     reserveStringRun,
@@ -82,7 +82,7 @@ export const State = /* @__PURE__ */ globalThis.Object.freeze({
 /** A value of {@link State}: one that it names, or any other `uint16` */
 export type State = number;
 
-const POINT_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const POINT_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A small table of two coordinates, an identifier and a name */
 export class Point {
@@ -400,8 +400,10 @@ export interface ColumnsFields {
  */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
-const DOCUMENT_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: DOCUMENT_FORMAT_VERSION }))();
+const DOCUMENT_LAYOUT = /* @__PURE__ */ messageLayout({
+    sized: true,
+    version: DOCUMENT_FORMAT_VERSION
+});
 
 /**
  * A document, whose header holds its length and version, with a nested
@@ -914,7 +916,7 @@ export class ItemVector {
     }
 }
 
-const ITEM_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A list of items, each a table of its own */
 export class ItemList {
@@ -1259,7 +1261,7 @@ export interface StepFields {
     seconds: number;
 }
 
-const TASK_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const TASK_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A task, whose fields are enums, alone, in an array and in a struct */
 export class Task {

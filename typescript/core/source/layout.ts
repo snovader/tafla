@@ -29,25 +29,15 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
 };
 
 /**
- * The header and offset type of a table. A format creates its layout once
- * and passes it to both the `TableBuilder` that writes the table and the
- * `TableReader` that reads it, so that the two can't disagree. Nested tables
- * have their own offset type and usually no header.
+ * The layout that readers, sizers, writers and builders use. Keeping the public
+ * factories on TableLayout lets a bundle of generated readers omit option
+ * validation and the BuildError for a version too large for its slot.
  *
- * A layout with a version is the layout of that version of the format: its
- * writers write the version, and its readers read tables of any version,
- * so that an application can read a table's version before it chooses how
- * to read the fields. The layouts of a format's versions should differ in
- * the version only, as {@link TableLayout.withVersion} makes them.
+ * The constructors that generated code calls accept a Layout. Keep the
+ * public TableLayout overload last so callers that use ConstructorParameters
+ * can still call withVersion() on the layout.
  */
-export class TableLayout {
-    /** No header slots, and offsets and lengths of the offset type `uint32` */
-    static readonly DEFAULT = /* @__PURE__ */ new TableLayout(
-        false,
-        undefined,
-        'uint32'
-    );
-
+export class Layout {
     declare private readonly _sized: boolean;
     declare private readonly _version: number | undefined;
     declare private readonly _offsetType: OffsetType;
@@ -55,7 +45,7 @@ export class TableLayout {
     declare private readonly _headerSize: number;
     declare private readonly _maxLength: number;
 
-    private constructor(
+    constructor(
         sized: boolean,
         version: number | undefined,
         offsetType: OffsetType
@@ -68,6 +58,92 @@ export class TableLayout {
             ((sized ? 1 : 0) + (version === undefined ? 0 : 1)) *
             this._offsetSize;
         this._maxLength = maxLength(this._offsetSize);
+    }
+
+    isSized(): boolean {
+        return this._sized;
+    }
+
+    /** Whether the header has a slot for a version */
+    isVersioned(): boolean {
+        return this._version !== undefined;
+    }
+
+    /** The version that writers write to the header, when it has a slot */
+    version(): number | undefined {
+        return this._version;
+    }
+
+    offsetType(): OffsetType {
+        return this._offsetType;
+    }
+
+    /** The offset size, the width in bytes of the offset type: 1, 2 or 4 */
+    offsetSize(): OffsetSize {
+        return this._offsetSize;
+    }
+
+    /** The byte length of the header slots before the field offsets */
+    headerSize(): number {
+        return this._headerSize;
+    }
+
+    /**
+     * The longest table that the offset type addresses, in bytes, which is
+     * also the largest number that it holds: 255, 65,535 or 4,294,967,295
+     */
+    maxLength(): number {
+        return this._maxLength;
+    }
+}
+
+// A default argument must not bring TableLayout and its validation
+// back into a bundle that never creates a public layout.
+export const DEFAULT_LAYOUT = /* @__PURE__ */ new Layout(
+    false,
+    undefined,
+    'uint32'
+);
+
+/**
+ * A message's private layout, from options checked by tafla-gen.
+ * An exported layout is a TableLayout, so it also has withVersion().
+ */
+export function messageLayout(options?: TableLayoutOptions): Layout {
+    if (options == null) {
+        return DEFAULT_LAYOUT;
+    }
+
+    const { sized = false, version, offsetType = 'uint32' } = options;
+    return new Layout(sized, version, offsetType);
+}
+
+/**
+ * The header and offset type of a table. A format creates its layout once
+ * and passes it to both the `TableBuilder` that writes the table and the
+ * `TableReader` that reads it, so that the two can't disagree. Nested tables
+ * have their own offset type and usually no header.
+ *
+ * A layout with a version is the layout of that version of the format: its
+ * writers write the version, and its readers read tables of any version,
+ * so that an application can read a table's version before it chooses how
+ * to read the fields. The layouts of a format's versions should differ in
+ * the version only, as {@link TableLayout.withVersion} makes them.
+ */
+export class TableLayout extends Layout {
+    /** No header slots, and offsets and lengths of the offset type `uint32` */
+    static readonly DEFAULT = /* @__PURE__ */ new TableLayout(
+        false,
+        undefined,
+        'uint32'
+    );
+
+    private constructor(
+        sized: boolean,
+        version: number | undefined,
+        offsetType: OffsetType
+    ) {
+        super(sized, version, offsetType);
     }
 
     /**
@@ -113,46 +189,10 @@ export class TableLayout {
      */
     withVersion(version: number): TableLayout {
         return TableLayout.create({
-            sized: this._sized,
+            sized: this.isSized(),
             version,
-            offsetType: this._offsetType
+            offsetType: this.offsetType()
         });
-    }
-
-    isSized(): boolean {
-        return this._sized;
-    }
-
-    /** Whether the header has a slot for a version */
-    isVersioned(): boolean {
-        return this._version !== undefined;
-    }
-
-    /** The version that writers write to the header, when it has a slot */
-    version(): number | undefined {
-        return this._version;
-    }
-
-    offsetType(): OffsetType {
-        return this._offsetType;
-    }
-
-    /** The offset size, the width in bytes of the offset type: 1, 2 or 4 */
-    offsetSize(): OffsetSize {
-        return this._offsetSize;
-    }
-
-    /** The byte length of the header slots before the field offsets */
-    headerSize(): number {
-        return this._headerSize;
-    }
-
-    /**
-     * The longest table that the offset type addresses, in bytes, which is
-     * also the largest number that it holds: 255, 65,535 or 4,294,967,295
-     */
-    maxLength(): number {
-        return this._maxLength;
     }
 }
 
@@ -168,7 +208,7 @@ export class TableLayout {
  * @throws {RangeError} If `fields` isn't a non-negative integer, or the
  * header alone is longer than the layout addresses.
  */
-export function headerLength(fields: number, layout: TableLayout): number {
+export function headerLength(fields: number, layout: Layout): number {
     const length = layout.headerSize() + fields * layout.offsetSize();
 
     if (!(isCount(fields) && length <= layout.maxLength())) {
@@ -179,7 +219,7 @@ export function headerLength(fields: number, layout: TableLayout): number {
 }
 
 /** The error that `headerLength()` throws, for the first check that fails */
-function headerError(fields: number, layout: TableLayout): RangeError {
+function headerError(fields: number, layout: Layout): RangeError {
     return isCount(fields)
         ? headerLengthError(fields, layout)
         : countError(fields);
@@ -193,10 +233,7 @@ function headerError(fields: number, layout: TableLayout): RangeError {
  * @throws {RangeError} If `fields` isn't a non-negative integer, or the
  * offsets alone are longer than the layout addresses.
  */
-export function nestedHeaderLength(
-    fields: number,
-    layout: TableLayout
-): number {
+export function nestedHeaderLength(fields: number, layout: Layout): number {
     assertCount(fields);
     return fittedHeaderLength(0, fields, layout);
 }
@@ -210,7 +247,7 @@ export function nestedHeaderLength(
 function fittedHeaderLength(
     slots: number,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): number {
     const length = slots + fields * layout.offsetSize();
     if (!(length <= layout.maxLength())) {
@@ -220,7 +257,7 @@ function fittedHeaderLength(
     return length;
 }
 
-function headerLengthError(fields: number, layout: TableLayout): BuildError {
+function headerLengthError(fields: number, layout: Layout): BuildError {
     return new BuildError({
         kind: 'header-too-long',
         fields,

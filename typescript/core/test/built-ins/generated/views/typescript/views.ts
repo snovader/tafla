@@ -53,7 +53,6 @@ import {
     writeUint64,
     DecodeError,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -67,6 +66,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     readVersion,
     reserveStringRun,
     reserveStructArray,
@@ -1774,7 +1774,7 @@ export interface PairFields {
     count: number;
 }
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRUCTS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** An array of each struct */
 export class Structs {
@@ -2209,7 +2209,7 @@ export interface StructsFields {
     mode: DataView;
 }
 
-const SCALARS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SCALARS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** An array of each struct's scalar */
 export class Scalars {
@@ -2475,8 +2475,9 @@ export interface ScalarsFields {
  */
 export const RECORD_FORMAT_VERSION = 2;
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: RECORD_FORMAT_VERSION }))();
+const RECORD_LAYOUT = /* @__PURE__ */ messageLayout({
+    version: RECORD_FORMAT_VERSION
+});
 
 /** A versioned message, whose string makes its size vary */
 export class Record {

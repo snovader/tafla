@@ -78,7 +78,6 @@ import {
     writeUint64,
     StringVector,
     StructWriter,
-    TableLayout,
     TableReader,
     TableSizer,
     type TableWriter
@@ -91,6 +90,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    messageLayout,
     newTableBytes,
     reserveStringRun,
     reserveStructArray,
@@ -206,7 +206,7 @@ export const Word = /* @__PURE__ */ globalThis.Object.freeze({
 /** A value of {@link Word}: one that it names, or any other `uint8` */
 export type Word = number;
 
-const SCALARS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SCALARS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * A field of every scalar type, and a bool, and then a float16, which
@@ -455,7 +455,7 @@ export interface ScalarsFields {
     float16: number;
 }
 
-const ARRAYS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const ARRAYS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * An array of every scalar type, and of bools, which are bytes of 0 and 1,
@@ -1062,7 +1062,7 @@ export interface TreeFields {
     children: readonly TreeFields[];
 }
 
-const NESTED_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const NESTED_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** Tables nested in tables, by field and in vectors */
 export class Nested {
@@ -1343,7 +1343,7 @@ export interface KeywordsFields {
     type: string;
 }
 
-const RESERVED_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const RESERVED_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** A message that nests the table of keywords, so that it's written */
 export class Reserved {
@@ -1649,7 +1649,7 @@ export class EntryVector {
     }
 }
 
-const STRING_VECTORS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRING_VECTORS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * Vectors of strings beside other fields, in a nested table and in the
@@ -1815,8 +1815,9 @@ export interface StringVectorsFields {
     entries: readonly EntryFields[];
 }
 
-const NARROW_STRING_VECTORS_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint16' }))();
+const NARROW_STRING_VECTORS_LAYOUT = /* @__PURE__ */ messageLayout({
+    offsetType: 'uint16'
+});
 
 /** A vector of strings in a message of `uint16` offsets, before a scalar */
 export class NarrowStringVectors {
@@ -2931,7 +2932,7 @@ export interface PathFields {
     points: readonly PointFields[];
 }
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRUCTS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /**
  * Structs as fields, in place like scalars, and in arrays, which are aligned
@@ -3685,7 +3686,7 @@ export class StepVector {
     }
 }
 
-const ENUMS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const ENUMS_LAYOUT = /* @__PURE__ */ messageLayout();
 
 /** Enums as fields and in arrays, which are stored as their integer types */
 export class Enums {

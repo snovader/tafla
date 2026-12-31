@@ -104,18 +104,19 @@ const ENTRIES: Record<string, Entry> = {
  * without theirs, which webpack needs, so this can't tell that those are
  * missing.
  *
- * `readUint32` takes about 2%. Each scalar class takes about 14%,
- * and reading and writing strings takes them to 19% and 21%. Keep
- * the limits low enough to detect pulling the string operations into the
- * scalar classes, or the full range of arrays into either entry.
+ * `readUint32` takes about 2%. The scalar reader and writer take about
+ * 10% and 12%, and reading and writing strings takes them to 15% and 19%.
+ * Keep the limits low enough to detect pulling the layout option checks
+ * into the reader, string operations into the scalar classes or the full
+ * range of arrays into either entry.
  */
 const MAX_SHARES = new Map([
     ['SIZEOF_8', 0.001],
     ['readUint32', 0.04],
-    ['TableReader', 0.17],
-    ['TableWriter', 0.18],
-    ['reader with strings', 0.23],
-    ['writer with strings', 0.26],
+    ['TableReader', 0.13],
+    ['TableWriter', 0.16],
+    ['reader with strings', 0.18],
+    ['writer with strings', 0.24],
     [DEFAULT_TABLES, 0.42]
 ]);
 
