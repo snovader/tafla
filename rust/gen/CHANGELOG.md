@@ -404,6 +404,8 @@ first commits, for code built from its source before the release.
   classes, and 3,395 rather than 3,659 with the pure-Python ones. Regenerated
   code needs the release of the Python runtime with
   `TableWriter.write_array_table()`.
+- The README gives the size of the WebAssembly module built with Rust
+  1.101.0 and how to measure it before and after gzip compression.
 - The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
   is built for size, and to abort on a panic rather than unwind, with the
   workspace's new `command` profile, which the wheels, a build from the

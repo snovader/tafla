@@ -40,10 +40,10 @@ opt-level = "z"
 panic = "abort"
 strip = true
 
-# The generator's WebAssembly module, which hosts download and load, so it's
-# built for size, and it aborts on a panic rather than unwinding. "z" made it
-# 262,640 bytes rather than "s"'s 313,683, and 86,639 rather than 99,969
-# gzipped; a compile took 0.28 ms rather than 0.22 ms in Node.
+# Hosts download the generator's WebAssembly module. With Rust 1.101.0, "z"
+# saved 167 KB over "s" (48 KB with gzip -9n). Compiling the five example
+# schemas for all nine targets in Node 24 on an Apple M2 Pro took about
+# 0.64 ms per schema and target with "z" and 0.50 ms with "s".
 [profile.wasm]
 inherits = "release"
 opt-level = "z"
