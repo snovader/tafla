@@ -63,39 +63,25 @@ const PARENT_SIZES = 8;
 export class TableSizer {
     declare private readonly _layout: TableLayout;
     declare private readonly _fields: number;
-    /**
-     * The offset size, the width of offsets, lengths and header slots
-     * @internal
-     */
-    declare _size: OffsetSize;
-    /**
-     * The table's length so far, which is where the next field goes
-     * @internal
-     */
-    declare _position: number;
-    /**
-     * The start of the table being sized, which arrays are aligned from
-     * @internal
-     */
-    _table = 0;
+    /** The offset size, the width of offsets, lengths and header slots */
+    declare private _size: OffsetSize;
+    /** The table's length so far, which is where the next field goes */
+    declare private _position: number;
+    /** The start of the table being sized, which arrays are aligned from */
+    private _table = 0;
+    /* oxlint-disable typescript/prefer-readonly -- the string vector functions update these through stateOf() */
     /**
      * The vectors of strings that the sizer encodes into the string scratch
      * that `withStringScratch()` gave it, or `undefined` if it counts them
-     *
-     * @internal
      */
-    _scratch: ScratchVectors | undefined = undefined;
+    declare private _scratch: ScratchVectors | undefined;
     /**
      * Where the next vector of strings that the sizer encodes goes in the
      * scratch, or -1 once it counts them, as it does once one didn't fit, or
-     * the scratch was taken since. The scratch's take and start lie in
-     * `_scratch`, and the writers find where each vector ends from its count
-     * and ends there, so that the class's field initializer stays within the
-     * 27 bytes of bytecode that Node 24 inlines without counting it.
-     *
-     * @internal
+     * the scratch was taken since.
      */
-    _strings = -1;
+    declare private _strings: number;
+    /* oxlint-enable typescript/prefer-readonly */
 
     /**
      * @param fields - The number of fields that the table holds.
@@ -107,6 +93,8 @@ export class TableSizer {
      * addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
+        this._scratch = undefined;
+        this._strings = -1;
         this._layout = layout;
         this._fields = fields;
         this._size = layout.offsetSize();
@@ -379,47 +367,27 @@ export class TableWriter {
     // took 140 ns of the 290 ns that writing a Point of 60 bytes took, and
     // writing it as bytes took 140 ns in all. A vector of 100 tables of
     // scalars took 5-15% longer, which arrays of structs write faster anyway.
-    /** @internal */
-    declare readonly _bytes: Uint8Array;
-    /**
-     * The offset size, the width of offsets, lengths and header slots
-     * @internal
-     */
-    declare _size: OffsetSize;
-    /** @internal */
-    declare readonly _headerSize: number;
-    /**
-     * Where the next field goes
-     * @internal
-     */
-    declare _position: number;
-    /**
-     * The start of the table being written, which its offsets count from
-     * @internal
-     */
-    _table = 0;
-    /**
-     * The position of that table's first offset, after the root's header
-     * @internal
-     */
-    declare _slots: number;
+    declare private readonly _bytes: Uint8Array;
+    /** The offset size, the width of offsets, lengths and header slots */
+    declare private _size: OffsetSize;
+    declare private readonly _headerSize: number;
+    /** Where the next field goes */
+    declare private _position: number;
+    /** The start of the table being written, which its offsets count from */
+    private _table = 0;
+    /** The position of that table's first offset, after the root's header */
+    declare private _slots: number;
+    /* oxlint-disable typescript/prefer-readonly -- the string vector functions update these through stateOf() */
     /**
      * The vectors of strings that the sizer encoded into the string scratch,
      * which the writer copies, or `undefined` once it encodes every vector
-     *
-     * @internal
      */
-    _scratch: ScratchVectors | undefined = undefined;
-    /**
-     * Where the next vector that the sizer encoded lies in the scratch
-     * @internal
-     */
-    _strings = 0;
-    /**
-     * The number of the sizer's vectors that the writer copied
-     * @internal
-     */
-    _copied = 0;
+    declare private _scratch: ScratchVectors | undefined;
+    /** Where the next vector that the sizer encoded lies in the scratch */
+    declare private _strings: number;
+    /** The number of the sizer's vectors that the writer copied */
+    declare private _copied: number;
+    /* oxlint-enable typescript/prefer-readonly */
 
     /**
      * Writes the header of a table of `fields` fields into `bytes`, which
@@ -445,6 +413,9 @@ export class TableWriter {
 
         const size = layout.offsetSize();
         const headerSize = layout.headerSize();
+        this._scratch = undefined;
+        this._strings = 0;
+        this._copied = 0;
         this._bytes = bytes;
         this._size = size;
         this._headerSize = headerSize;
@@ -573,7 +544,7 @@ export class TableWriter {
     ): void {
         assertFits(this._bytes, this._position + size);
         store(this._bytes, this._position, value);
-        this.setOffset(index);
+        setOffset(stateOf(this), index);
         this._position += size;
     }
 
@@ -584,22 +555,6 @@ export class TableWriter {
      */
     target(): Uint8Array {
         return this._bytes;
-    }
-
-    /** @internal */
-    setOffset(index: number): void {
-        this.setLength(
-            this._slots + index * this._size,
-            this._position - this._table
-        );
-    }
-
-    /**
-     * Writes an offset, length or count at `position`, as `setSlot()` does
-     * @internal
-     */
-    setLength(position: number, value: number): void {
-        setSlot(this._bytes, position, this._size, value);
     }
 }
 
@@ -624,17 +579,19 @@ function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
 
 /**
  * Returns bytes for a table of `fields` fields and `length` bytes. Writes
- * its header, including the version if any. The caller fills its offsets
- * and fields in the returned bytes, either new or the start of `bytes`.
+ * its header, including the version if any. New bytes start at zero. When
+ * given a buffer, returns a view of its first `length` bytes and leaves
+ * everything after the header as it was. The caller writes the offsets,
+ * fields and any padding, including zeros in a reused buffer.
  *
  * A layout without header slots, as the code that tafla-gen generates for
  * most messages has, never calls `writeHeader()`, so V8 leaves it out of
  * the bytecode that it inlines into the generated serializers.
  *
  * @throws {RangeError} If `fields` isn't a non-negative integer, or
- * `length` exceeds the supplied buffer.
+ * `length` exceeds the supplied buffer, before writing any bytes.
  * @throws {BuildError} If the header or the table exceeds the layout's
- * address space.
+ * address space, before writing any bytes.
  */
 export function newTableBytes(
     fields: number,
@@ -805,34 +762,73 @@ function notAsSized(written: number, length: number): BuildError {
     return new BuildError({ kind: 'not-as-sized', written, length });
 }
 
-// The operations below share the sizer's and writer's state. Keeping them
-// off the classes lets a bundler discard each operation independently.
-// Their shared fields are @internal and absent from the declarations.
+// Keep the fields private in the declarations so a subclass can't
+// redeclare them. Only this module's bulk operations share access.
+// Use dot accesses throughout so a bundler can rename the fields.
+interface SizerState {
+    _position: TableSizer['_position'];
+    _size: TableSizer['_size'];
+    _table: TableSizer['_table'];
+    _scratch: TableSizer['_scratch'];
+    _strings: TableSizer['_strings'];
+}
+
+interface WriterState extends SizerState {
+    _bytes: TableWriter['_bytes'];
+    _headerSize: TableWriter['_headerSize'];
+    _slots: TableWriter['_slots'];
+    _copied: TableWriter['_copied'];
+}
+
+function stateOf(writer: TableWriter): WriterState;
+function stateOf(writer: TableSizer | TableWriter): SizerState;
+function stateOf(writer: TableSizer | TableWriter): SizerState {
+    return writer as unknown as SizerState;
+}
+
 /* oxlint-disable eslint/no-underscore-dangle -- access to the state of this module's two classes */
+
+/** Writes the field's offset from the start of its table. */
+function setOffset(state: WriterState, index: number): void {
+    const size = state._size;
+    setSlot(
+        state._bytes,
+        state._slots + index * size,
+        size,
+        state._position - state._table
+    );
+}
+
+/** Writes an offset, length or count in the current table's offset type. */
+function setLength(state: WriterState, position: number, value: number): void {
+    setSlot(state._bytes, position, state._size, value);
+}
 
 /**
  * Writes `length` bytes of zero padding at the position, and moves past
  * them. The bytes needn't be new, so their padding is written rather
  * than left as it was.
  *
- * Most arrays and nested tables need none. For the one to seven bytes
- * that remain, a loop costs less than `fill()` or copying a view of
- * zeros, particularly between the items of an aligned vector. Keep the
- * loop out of the usual case so V8 can inline the zero-length check.
+ * Calling `fill()` even for zero bytes took a fifth of the time to write
+ * a vector of 100 scalar tables in Node 27 and d8. Keep the loop separate
+ * so V8 can inline the zero-length check. For gaps of one to seven bytes
+ * the loop is faster. On Node 26, restoring `fill()` made a 100-item
+ * SeriesList take 16% longer to write. Copying cached zeros between
+ * items made an AlignedSeriesList of the same size take 10% longer.
  */
-function pad(writer: TableWriter, length: number): void {
+function pad(state: WriterState, length: number): void {
     if (length !== 0) {
-        writePadding(writer, length);
+        writePadding(state, length);
     }
 }
 
-function writePadding(writer: TableWriter, length: number): void {
-    const start = writer._position;
+function writePadding(state: WriterState, length: number): void {
+    const start = state._position;
     const end = start + length;
     for (let i = start; i < end; i++) {
-        writer._bytes[i] = 0;
+        state._bytes[i] = 0;
     }
-    writer._position = end;
+    state._position = end;
 }
 
 /**
@@ -854,8 +850,9 @@ export function endTableWithOffsetType(
     writer: TableSizer | TableWriter,
     parent: number
 ): void {
-    const size = writer._size;
-    const length = writer._position - writer._table;
+    const state = stateOf(writer);
+    const size = state._size;
+    const length = state._position - state._table;
     if (!(length <= maxLength(size))) {
         throw tooLongError(length, offsetTypeOf(size));
     }
@@ -863,7 +860,7 @@ export function endTableWithOffsetType(
     // The low three bits, of a token that may be past 2^32
     const parentSize = (parent & (PARENT_SIZES - 1)) as OffsetSize;
     writer.endTable((parent - parentSize) / PARENT_SIZES);
-    writer._size = parentSize;
+    state._size = parentSize;
 }
 
 /**
@@ -895,19 +892,20 @@ export function setVectorAligned(
     count: number,
     alignment: ElementSize
 ): number {
+    const state = stateOf(writer);
     assertCount(count);
     assertAlignment(alignment);
 
     if (count !== 0) {
-        const slots = vectorBytes(count, writer._size);
+        const slots = vectorBytes(count, state._size);
         const length = padding(
-            writer._position - writer._table + slots,
+            state._position - state._table + slots,
             alignment
         );
         // Before the padding is written, so that a vector that doesn't fit
         // leaves the writer and its bytes as they were
-        assertFits(writer._bytes, writer._position + length + slots);
-        pad(writer, length);
+        assertFits(state._bytes, state._position + length + slots);
+        pad(state, length);
     }
 
     return setVector(writer, index, count);
@@ -931,11 +929,12 @@ export function setItemEndAligned(
     count: number,
     alignment: ElementSize
 ): void {
+    const state = stateOf(writer);
     assertAlignment(alignment);
     if (item + 1 < count) {
-        const length = padding(writer._position - writer._table, alignment);
-        assertFits(writer._bytes, writer._position + length);
-        pad(writer, length);
+        const length = padding(state._position - state._table, alignment);
+        assertFits(state._bytes, state._position + length);
+        pad(state, length);
     }
 
     setItemEnd(writer, vector, item);
@@ -956,10 +955,11 @@ export function setItemEndAligned(
  */
 export function stringScratchWriter(sizer: TableSizer): TableWriter {
     const writer = sizer.writer();
-    const scratch = sizer._scratch;
+    const scratch = stateOf(sizer)._scratch;
     if (scratch != null) {
-        writer._scratch = scratch;
-        writer._strings = scratch.start();
+        const state = stateOf(writer);
+        state._scratch = scratch;
+        state._strings = scratch.start();
     }
 
     return writer;
@@ -1009,10 +1009,11 @@ export function withStringScratch(
     position: number
 ): TableSizer {
     const sizer = new TableSizer(fields, layout);
+    const state = stateOf(sizer);
     // `>>> 0` keeps a non-negative integer of up to 32 bits as it is
     if (take !== 0 && position >>> 0 === position) {
-        sizer._scratch = new ScratchVectors(take, position);
-        sizer._strings = position;
+        state._scratch = new ScratchVectors(take, position);
+        state._strings = position;
     }
 
     return sizer;
@@ -1020,7 +1021,8 @@ export function withStringScratch(
 
 /** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
 export function addString(sizer: TableSizer, string: string): void {
-    sizer._position += stringBytes(string, sizer._size);
+    const state = stateOf(sizer);
+    state._position += stringBytes(string, state._size);
 }
 
 /**
@@ -1029,13 +1031,14 @@ export function addString(sizer: TableSizer, string: string): void {
  * @throws {RangeError} If `size` isn't a non-negative integer.
  */
 export function addStruct(sizer: TableSizer, size: number): void {
+    const state = stateOf(sizer);
     if (!(Number.isSafeInteger(size) && size >= 0)) {
         throw new RangeError(
             `A struct's size must be a non-negative integer, not ${size}`
         );
     }
 
-    sizer._position += size;
+    state._position += size;
 }
 
 /**
@@ -1053,13 +1056,14 @@ export function addStructArray(
     size: number,
     alignment: ElementSize
 ): void {
+    const state = stateOf(sizer);
     assertStructArraySize(size);
     assertAlignment(alignment);
     assertCount(count);
 
-    sizer._position += arrayBytes(
-        sizer._position - sizer._table,
-        sizer._size,
+    state._position += arrayBytes(
+        state._position - state._table,
+        state._size,
         count * size,
         alignment
     );
@@ -1072,8 +1076,9 @@ export function addStructArray(
  * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
  */
 export function addTable(sizer: TableSizer, alignment: ElementSize): void {
+    const state = stateOf(sizer);
     assertAlignment(alignment);
-    sizer._position += padding(sizer._position - sizer._table, alignment);
+    state._position += padding(state._position - state._table, alignment);
 }
 
 /**
@@ -1083,8 +1088,9 @@ export function addTable(sizer: TableSizer, alignment: ElementSize): void {
  * @throws {RangeError} If `count` isn't a non-negative integer.
  */
 export function addVector(sizer: TableSizer, count: number): void {
+    const state = stateOf(sizer);
     assertCount(count);
-    sizer._position += vectorBytes(count, sizer._size);
+    state._position += vectorBytes(count, state._size);
 }
 
 /**
@@ -1095,10 +1101,11 @@ export function addStringVector(
     sizer: TableSizer,
     strings: readonly string[]
 ): void {
-    sizer._position +=
-        sizer._strings < 0
-            ? stringVectorBytes(strings, sizer._size)
-            : encodeStringVector(sizer, strings);
+    const state = stateOf(sizer);
+    state._position +=
+        state._strings < 0
+            ? stringVectorBytes(strings, state._size)
+            : encodeStringVector(state, strings);
 }
 
 /**
@@ -1115,8 +1122,9 @@ export function addStringVector(
  * @returns The run's position in the writer's `target()`.
  */
 export function addStringRun(sizer: TableSizer, byteLength: number): number {
-    const start = sizer._position;
-    sizer._position = start + byteLength;
+    const state = stateOf(sizer);
+    const start = state._position;
+    state._position = start + byteLength;
 
     return start;
 }
@@ -1136,7 +1144,8 @@ export function addTableBytes(
     count: number,
     byteLength: number
 ): void {
-    sizer._position += count * byteLength;
+    const state = stateOf(sizer);
+    state._position += count * byteLength;
 }
 
 /**
@@ -1147,27 +1156,26 @@ export function addTableBytes(
  * the strings of whoever took it.
  */
 function encodeStringVector(
-    sizer: TableSizer,
+    state: SizerState,
     strings: readonly string[]
 ): number {
-    const start = sizer._strings;
-    const scratch = sizer._scratch;
+    const start = state._strings;
+    const scratch = state._scratch;
     if (scratch != null && holdsScratchStrings(scratch.take())) {
-        const end = encodeScratchStringVector(start, strings, sizer._size);
+        const end = encodeScratchStringVector(start, strings, state._size);
         if (end >= 0) {
             scratch.add(strings);
-            sizer._strings = end;
+            state._strings = end;
             return end - start;
         }
     }
 
     // The vectors added from now on are counted
-    sizer._strings = -1;
-    return stringVectorBytes(strings, sizer._size);
+    state._strings = -1;
+    return stringVectorBytes(strings, state._size);
 }
 
 // Specialize the element width and alignment together in write-arrays.ts.
-// Arrays of the same width share the resulting sizing function.
 /** @internal */
 /* @inline */
 export function addTypedArray(
@@ -1175,11 +1183,12 @@ export function addTypedArray(
     count: number,
     size: ElementSize
 ): void {
+    const state = stateOf(sizer);
     assertCount(count);
 
-    sizer._position += arrayBytes(
-        sizer._position - sizer._table,
-        sizer._size,
+    state._position += arrayBytes(
+        state._position - state._table,
+        state._size,
         count * size,
         size
     );
@@ -1235,14 +1244,15 @@ export function finishTable(
     writer: TableWriter,
     layout: TableLayout
 ): Uint8Array {
-    const length = writer._position;
-    if (!(length <= writer._bytes.length)) {
-        throw notAsSized(length, writer._bytes.length);
+    const state = stateOf(writer);
+    const length = state._position;
+    if (!(length <= state._bytes.length)) {
+        throw notAsSized(length, state._bytes.length);
     }
     assertAddressable(length, layout);
 
-    const table = writer._bytes.subarray(0, length);
-    if (writer._headerSize !== 0) {
+    const table = state._bytes.subarray(0, length);
+    if (state._headerSize !== 0) {
         writeHeader(table, layout);
     }
 
@@ -1265,11 +1275,12 @@ export function setArray<T extends number | bigint>(
     ) => void,
     elementSize: ElementSize
 ): void {
+    const state = stateOf(writer);
     const count = values.length;
-    const elements = arrayElements(writer, count, elementSize, elementSize);
+    const elements = arrayElements(state, count, elementSize, elementSize);
 
-    write(writer._bytes, elements, values, count);
-    endArray(writer, index, count, elements, count * elementSize);
+    write(state._bytes, elements, values, count);
+    endArray(state, index, count, elements, count * elementSize);
 }
 
 /**
@@ -1283,14 +1294,15 @@ export function setBoolArray(
     index: number,
     values: ArrayLike<boolean>
 ): void {
+    const state = stateOf(writer);
     const count = values.length;
-    const elements = arrayElements(writer, count, SIZEOF_8, SIZEOF_8);
+    const elements = arrayElements(state, count, SIZEOF_8, SIZEOF_8);
 
-    const bytes = writer._bytes;
+    const bytes = state._bytes;
     for (let i = 0; i < count; i++) {
         bytes[elements + i] = values[i] ? 1 : 0;
     }
-    endArray(writer, index, count, elements, count);
+    endArray(state, index, count, elements, count);
 }
 
 /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
@@ -1299,14 +1311,15 @@ export function setString(
     index: number,
     string: string
 ): void {
+    const state = stateOf(writer);
     // Its UTF-8 length is known once it's written, so a string that
     // doesn't fit throws before its offset and length are written
-    const start = writer._position + writer._size;
-    assertFits(writer._bytes, start);
-    const length = encodeInto(string, writer._bytes, start);
-    writer.setOffset(index);
-    writer.setLength(writer._position, length);
-    writer._position = start + length;
+    const start = state._position + state._size;
+    assertFits(state._bytes, start);
+    const length = encodeInto(string, state._bytes, start);
+    setOffset(state, index);
+    setLength(state, state._position, length);
+    state._position = start + length;
 }
 
 /**
@@ -1318,11 +1331,12 @@ export function setStruct(
     index: number,
     bytes: Uint8Array
 ): void {
-    assertFits(writer._bytes, writer._position + bytes.length);
-    writer.setOffset(index);
+    const state = stateOf(writer);
+    assertFits(state._bytes, state._position + bytes.length);
+    setOffset(state, index);
 
-    writer._bytes.set(bytes, writer._position);
-    writer._position += bytes.length;
+    state._bytes.set(bytes, state._position);
+    state._position += bytes.length;
 }
 
 /**
@@ -1340,12 +1354,13 @@ export function setStructArray(
     size: number,
     alignment: ElementSize
 ): void {
+    const state = stateOf(writer);
     const count = structCount(bytes.length, size);
     assertAlignment(alignment);
-    const elements = arrayElements(writer, count, size, alignment);
+    const elements = arrayElements(state, count, size, alignment);
 
-    writer._bytes.set(bytes, elements);
-    endArray(writer, index, count, elements, bytes.length);
+    state._bytes.set(bytes, elements);
+    endArray(state, index, count, elements, bytes.length);
 }
 
 /**
@@ -1358,7 +1373,8 @@ export function setStructArray(
  * can leave it out.
  */
 export function setAbsent(writer: TableWriter, index: number): void {
-    writer.setLength(writer._slots + index * writer._size, 0);
+    const state = stateOf(writer);
+    setLength(state, state._slots + index * state._size, 0);
 }
 
 /**
@@ -1373,9 +1389,10 @@ export function setTable(
     index: number,
     alignment: ElementSize
 ): void {
+    const state = stateOf(writer);
     assertAlignment(alignment);
-    pad(writer, padding(writer._position - writer._table, alignment));
-    writer.setOffset(index);
+    pad(state, padding(state._position - state._table, alignment));
+    setOffset(state, index);
 }
 
 /**
@@ -1391,14 +1408,15 @@ export function setVector(
     index: number,
     count: number
 ): number {
+    const state = stateOf(writer);
     assertCount(count);
-    const vector = writer._position;
-    const end = vector + vectorBytes(count, writer._size);
-    assertFits(writer._bytes, end);
-    writer.setOffset(index);
+    const vector = state._position;
+    const end = vector + vectorBytes(count, state._size);
+    assertFits(state._bytes, end);
+    setOffset(state, index);
 
-    writer.setLength(vector, count);
-    writer._position = end;
+    setLength(state, vector, count);
+    state._position = end;
 
     return vector;
 }
@@ -1409,9 +1427,11 @@ export function setItemEnd(
     vector: number,
     item: number
 ): void {
-    writer.setLength(
-        vector + (item + 1) * writer._size,
-        writer._position - vector
+    const state = stateOf(writer);
+    setLength(
+        state,
+        vector + (item + 1) * state._size,
+        state._position - vector
     );
 }
 
@@ -1434,16 +1454,17 @@ export function setStringVector(
     index: number,
     strings: readonly string[]
 ): void {
-    const size = writer._size;
-    const scratch = writer._scratch;
-    if (scratch != null && copyStringVector(writer, scratch, index, strings)) {
+    const state = stateOf(writer);
+    const size = state._size;
+    const scratch = state._scratch;
+    if (scratch != null && copyStringVector(state, scratch, index, strings)) {
         return;
     }
 
     const count = strings.length;
 
-    const bytes = writer._bytes;
-    const vector = writer._position;
+    const bytes = state._bytes;
+    const vector = state._position;
     let position = vector + vectorBytes(count, size);
     assertFits(bytes, position);
 
@@ -1452,9 +1473,9 @@ export function setStringVector(
         setSlot(bytes, vector + (i + 1) * size, size, position - vector);
     }
 
-    writer.setOffset(index);
-    writer.setLength(vector, count);
-    writer._position = position;
+    setOffset(state, index);
+    setLength(state, vector, count);
+    state._position = position;
 }
 
 // The writer's caller writes the fields that the next four reserve
@@ -1483,9 +1504,10 @@ export function reserveStringRun(
 
 /* @inline */
 function reserveBytes(writer: TableWriter, byteLength: number): number {
-    const start = writer._position;
-    assertFits(writer._bytes, start + byteLength);
-    writer._position = start + byteLength;
+    const state = stateOf(writer);
+    const start = state._position;
+    assertFits(state._bytes, start + byteLength);
+    state._position = start + byteLength;
 
     return start;
 }
@@ -1523,20 +1545,21 @@ export function reserveTableVector(
     count: number,
     byteLength: number
 ): number {
+    const state = stateOf(writer);
     assertCount(count);
-    const size = writer._size;
-    const vector = writer._position;
+    const size = state._size;
+    const vector = state._position;
     const items = vector + vectorBytes(count, size);
-    assertFits(writer._bytes, items + count * byteLength);
-    writer.setOffset(index);
+    assertFits(state._bytes, items + count * byteLength);
+    setOffset(state, index);
 
-    writer.setLength(vector, count);
+    setLength(state, vector, count);
     let end = vectorBytes(count, size);
     for (let item = 1; item <= count; item++) {
         end += byteLength;
-        writer.setLength(vector + item * size, end);
+        setLength(state, vector + item * size, end);
     }
-    writer._position = items + count * byteLength;
+    state._position = items + count * byteLength;
 
     return items;
 }
@@ -1565,9 +1588,10 @@ export function reserveStructArray(
     assertCount(count);
     assertStructArraySize(size);
     assertAlignment(alignment);
-    const elements = arrayElements(writer, count, size, alignment);
+    const state = stateOf(writer);
+    const elements = arrayElements(state, count, size, alignment);
 
-    endArray(writer, index, count, elements, count * size);
+    endArray(state, index, count, elements, count * size);
 
     return elements;
 }
@@ -1587,10 +1611,11 @@ export function reserveStructArray(
  * @internal
  */
 export function copyTable(writer: TableWriter, table: Uint8Array): void {
-    assertFits(writer._bytes, writer._position + table.length);
+    const state = stateOf(writer);
+    assertFits(state._bytes, state._position + table.length);
 
-    writer._bytes.set(table, writer._position);
-    writer._position += table.length;
+    state._bytes.set(table, state._position);
+    state._position += table.length;
 }
 
 /**
@@ -1609,18 +1634,19 @@ export function reserveScalar(
     index: number,
     size: ElementSize
 ): number {
-    const bytes = writer._bytes;
-    const position = writer._position;
+    const state = stateOf(writer);
+    const bytes = state._bytes;
+    const position = state._position;
     assertFits(bytes, position + size);
 
-    const offsetSize = writer._size;
+    const offsetSize = state._size;
     setSlot(
         bytes,
-        writer._slots + index * offsetSize,
+        state._slots + index * offsetSize,
         offsetSize,
-        position - writer._table
+        position - state._table
     );
-    writer._position = position + size;
+    state._position = position + size;
 
     return position;
 }
@@ -1631,14 +1657,14 @@ export function reserveScalar(
  * that elements that throw leave the writer where it was.
  */
 function arrayElements(
-    writer: TableWriter,
+    state: WriterState,
     count: number,
     elementSize: number,
     alignment: ElementSize
 ): number {
-    const start = writer._position + writer._size;
-    const elements = start + padding(start - writer._table, alignment);
-    assertFits(writer._bytes, elements + count * elementSize);
+    const start = state._position + state._size;
+    const elements = start + padding(start - state._table, alignment);
+    assertFits(state._bytes, elements + count * elementSize);
 
     return elements;
 }
@@ -1648,7 +1674,7 @@ function arrayElements(
  * at `elements`, and moves past them
  */
 function endArray(
-    writer: TableWriter,
+    state: WriterState,
     index: number,
     count: number,
     elements: number,
@@ -1656,16 +1682,16 @@ function endArray(
 ): void {
     // The count lies immediately before the elements. Write it at that
     // known position without reloading the writer's position after padding.
-    const position = elements - writer._size;
+    const position = elements - state._size;
     // Keep the usual, already aligned case free of a call to pad().
     // V8 doesn't always inline it in a document with several arrays.
-    if (writer._position !== position) {
-        writePadding(writer, position - writer._position);
+    if (state._position !== position) {
+        writePadding(state, position - state._position);
     }
 
-    writer.setOffset(index);
-    setSlot(writer._bytes, position, writer._size, count);
-    writer._position = elements + byteLength;
+    setOffset(state, index);
+    setSlot(state._bytes, position, state._size, count);
+    state._position = elements + byteLength;
 }
 
 /**
@@ -1681,30 +1707,30 @@ function endArray(
  * @throws {RangeError} If it doesn't fit, before it's written.
  */
 function copyStringVector(
-    writer: TableWriter,
+    state: WriterState,
     scratch: ScratchVectors,
     index: number,
     strings: readonly string[]
 ): boolean {
-    const copied = writer._copied;
+    const copied = state._copied;
     if (
         !holdsScratchStrings(scratch.take()) ||
         !scratch.isArray(copied, strings)
     ) {
-        writer._scratch = undefined;
+        state._scratch = undefined;
         return false;
     }
 
-    const start = writer._strings;
-    const end = scratchStringVectorEnd(start, writer._size);
-    const position = writer._position;
-    assertFits(writer._bytes, position + end - start);
-    writer.setOffset(index);
+    const start = state._strings;
+    const end = scratchStringVectorEnd(start, state._size);
+    const position = state._position;
+    assertFits(state._bytes, position + end - start);
+    setOffset(state, index);
 
-    copyScratchStrings(start, end, writer._bytes, position);
-    writer._strings = end;
-    writer._copied = copied + 1;
-    writer._position = position + end - start;
+    copyScratchStrings(start, end, state._bytes, position);
+    state._strings = end;
+    state._copied = copied + 1;
+    state._position = position + end - start;
     return true;
 }
 /* oxlint-enable eslint/no-underscore-dangle */

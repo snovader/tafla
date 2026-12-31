@@ -135,6 +135,30 @@ it.prop([tables({ minFields: 1 }).filter(changesOffsets).map(nestedAsBytes).filt
     }
 );
 
+it('should let a subclass define its own offset and length setters', () => {
+    class SliceWriter extends TableWriter {
+        setOffset(offset: number): void {
+            this.setUint32(0, offset);
+        }
+
+        setLength(length: number): void {
+            this.setUint32(1, length);
+        }
+    }
+
+    const builder = new TableBuilder(3);
+    builder.setUint32(10);
+    builder.setUint32(20);
+    builder.setString('slice');
+    const expected = builder.bytes();
+
+    const writer = new SliceWriter(new Uint8Array(expected.length), 3);
+    writer.setOffset(10);
+    writer.setLength(20);
+    setString(writer, 2, 'slice');
+    expect(writer.bytes()).toStrictEqual(expected);
+});
+
 it('should count the padding of a struct array, a nested table and a vector as TableBuilder does', () => {
     // A uint8 leaves a uint32[] 3 bytes short of its alignment, and a uint16
     // a nested table of float64s 1 byte short of its own
@@ -784,6 +808,23 @@ describe('indices and item ends outside their table', () => {
         fc.integer({ min: -(2 ** 33), max: 2 ** 33 })
     );
 
+    it('should report the missing padding when the first aligned item is marked last', () => {
+        // A 4-byte offset, 12 bytes for the count and ends, two items
+        // of 5 bytes each and 3 padding bytes between them.
+        const writer = new TableWriter(new Uint8Array(29), 1);
+        const vector = setVectorAligned(writer, 0, 2, 4);
+        for (const value of [1, 2]) {
+            const parent = writer.startTable(1);
+            writer.setUint8(0, value);
+            writer.endTable(parent);
+            setItemEndAligned(writer, vector, 1, 2, 4);
+        }
+
+        expect(() => writer.bytes()).toThrow(
+            new BuildError({ kind: 'not-as-sized', written: 26, length: 29 })
+        );
+    });
+
     it.prop([inPlaceTables(), SLICES, fc.nat(), positions])(
         'should write nothing outside the bytes, whatever the index of a field or the item of an end',
         (table, slice, call, position) => {
@@ -797,15 +838,37 @@ describe('indices and item ends outside their table', () => {
 
             const changed = call % count;
             let current = 0;
+            let mayChangePadding = false;
             const bytes = sliceOf(new Uint8Array(length), slice);
+
+            function replaceIndex(index: number, alignedCount?: number): number {
+                if (current++ !== changed) {
+                    return index;
+                }
+
+                // Only an aligned vector uses the index to decide
+                // whether the writer should pad before the next item.
+                if (alignedCount != null) {
+                    const hadNext = index + 1 < alignedCount;
+                    const hasNext = position + 1 < alignedCount;
+                    mayChangePadding = hadNext !== hasNext;
+                }
+
+                return position;
+            }
+
             try {
-                writeTableInto(table, bytes, index => (current++ === changed ? position : index));
+                writeTableInto(table, bytes, replaceIndex);
             } catch (error) {
-                expect(error).toBeInstanceOf(RangeError);
-                // Changing the last item of an aligned vector can also
-                // change which item gets no padding.
-                if (error instanceof BuildError) {
-                    expect(error.detail.kind).toBe('not-as-sized');
+                if (!(error instanceof RangeError)) {
+                    throw error;
+                }
+
+                if (mayChangePadding && error instanceof BuildError) {
+                    expect(error.constructor).toBe(BuildError);
+                    expect(error.detail).toMatchObject({ kind: 'not-as-sized', length });
+                } else {
+                    expect(error.constructor).toBe(RangeError);
                 }
             }
 
@@ -1163,7 +1226,9 @@ describe('fields that generated code writes into the room reserved for them', ()
         const versioned = TableLayout.create({ version: 9, offsetType: 'uint8' });
         const bytes = new Uint8Array(4).fill(7);
 
-        expect(() => newTableBytes(-1, TableLayout.DEFAULT, 1)).toThrow(RangeError);
+        expect(() => newTableBytes(-1, versioned, 1, bytes)).toThrow(RangeError);
+        expect(() => newTableBytes(256, versioned, 4, bytes)).toThrow(BuildError);
+        expect(() => newTableBytes(1, versioned, 256, bytes)).toThrow(BuildError);
         expect(() => newTableBytes(1, versioned, 5, bytes)).toThrow(
             new RangeError('The table is 5 bytes, longer than the 4 bytes given')
         );

@@ -443,6 +443,9 @@ export function writeTableWithStringScratch(
     return writeFields(writer, table);
 }
 
+/** An aligned vector's count decides whether an item needs trailing padding. */
+type IndexOf = (index: number, alignedCount?: number) => number;
+
 /**
  * Writes into the caller's `bytes`. To exercise out-of-range positions,
  * `indexOf` may substitute another index for any field or vector item.
@@ -450,7 +453,7 @@ export function writeTableWithStringScratch(
 export function writeTableInto(
     table: TableDescription,
     bytes: Uint8Array,
-    indexOf?: (index: number) => number
+    indexOf?: IndexOf
 ): Uint8Array {
     return writeFields(createWriter(table, bytes), table, indexOf);
 }
@@ -752,7 +755,7 @@ function createWriter(table: TableDescription, bytes: Uint8Array): TableWriter {
 function writeFields(
     writer: TableWriter,
     table: TableDescription,
-    indexOf?: (index: number) => number
+    indexOf?: IndexOf
 ): Uint8Array {
     for (const [index, field] of table.fields.entries()) {
         writeField(writer, index, field, table.layout.offsetType, indexOf);
@@ -878,7 +881,7 @@ function writeField(
     position: number,
     field: FieldDescription,
     offsetType: OffsetType,
-    indexOf?: (index: number) => number
+    indexOf?: IndexOf
 ): void {
     const index = indexOf?.(position) ?? position;
     if (isScalarField(field)) {
@@ -946,14 +949,13 @@ function writeField(
                     : setVectorAligned(writer, index, items.length, alignment);
             for (const [i, { table }] of items.entries()) {
                 writeNested(writer, table, offsetType, indexOf);
-                const item = indexOf?.(i) ?? i;
                 if (alignment == null) {
-                    setItemEnd(writer, vector, item);
+                    setItemEnd(writer, vector, indexOf?.(i) ?? i);
                 } else {
                     setItemEndAligned(
                         writer,
                         vector,
-                        item,
+                        indexOf?.(i, items.length) ?? i,
                         items.length,
                         alignment
                     );
@@ -1026,7 +1028,7 @@ function writeNested(
     writer: TableWriter,
     table: TableDescription,
     parentType: OffsetType,
-    indexOf?: (index: number) => number
+    indexOf?: IndexOf
 ): void {
     writeChild(writer, table, parentType, (field, index) =>
         writeField(writer, index, field, table.layout.offsetType, indexOf)

@@ -19,59 +19,113 @@ import {
     type TableWriter
 } from './table-writer.ts';
 
-// The sizer only needs the element width. Signed, unsigned and
-// floating-point arrays of the same width share a single operation.
-
 /**
- * Adds an array of `count` 8-bit elements.
+ * Adds an array of `count` int8s, which needs no padding.
  *
  * @throws {RangeError} If `count` isn't a non-negative integer.
  */
-function add8BitArray(sizer: TableSizer, count: number): void {
+export function addInt8Array(sizer: TableSizer, count: number): void {
     addTypedArray(sizer, count, SIZEOF_8);
 }
 
 /**
- * Adds an array of `count` 16-bit elements.
+ * Adds an array of `count` uint8s, which needs no padding.
  *
  * @throws {RangeError} If `count` isn't a non-negative integer.
  */
-function add16BitArray(sizer: TableSizer, count: number): void {
+export function addUint8Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_8);
+}
+
+/**
+ * Adds an array of `count` bools, a byte each, which needs no padding.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addBoolArray(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_8);
+}
+
+/**
+ * Adds an array of `count` int16s, aligned to 2 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addInt16Array(sizer: TableSizer, count: number): void {
     addTypedArray(sizer, count, SIZEOF_16);
 }
 
 /**
- * Adds an array of `count` 32-bit elements.
+ * Adds an array of `count` uint16s, aligned to 2 bytes.
  *
  * @throws {RangeError} If `count` isn't a non-negative integer.
  */
-function add32BitArray(sizer: TableSizer, count: number): void {
+export function addUint16Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_16);
+}
+
+/**
+ * Adds an array of `count` float16s, aligned to 2 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addFloat16Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_16);
+}
+
+/**
+ * Adds an array of `count` int32s, aligned to 4 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addInt32Array(sizer: TableSizer, count: number): void {
     addTypedArray(sizer, count, SIZEOF_32);
 }
 
 /**
- * Adds an array of `count` 64-bit elements.
+ * Adds an array of `count` uint32s, aligned to 4 bytes.
  *
  * @throws {RangeError} If `count` isn't a non-negative integer.
  */
-function add64BitArray(sizer: TableSizer, count: number): void {
+export function addUint32Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_32);
+}
+
+/**
+ * Adds an array of `count` float32s, aligned to 4 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addFloat32Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_32);
+}
+
+/**
+ * Adds an array of `count` int64s, aligned to 8 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addInt64Array(sizer: TableSizer, count: number): void {
     addTypedArray(sizer, count, SIZEOF_64);
 }
 
-export {
-    add8BitArray as addInt8Array,
-    add8BitArray as addUint8Array,
-    add8BitArray as addBoolArray,
-    add16BitArray as addInt16Array,
-    add16BitArray as addUint16Array,
-    add16BitArray as addFloat16Array,
-    add32BitArray as addInt32Array,
-    add32BitArray as addUint32Array,
-    add32BitArray as addFloat32Array,
-    add64BitArray as addInt64Array,
-    add64BitArray as addUint64Array,
-    add64BitArray as addFloat64Array
-};
+/**
+ * Adds an array of `count` uint64s, aligned to 8 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addUint64Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_64);
+}
+
+/**
+ * Adds an array of `count` float64s, aligned to 8 bytes.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addFloat64Array(sizer: TableSizer, count: number): void {
+    addTypedArray(sizer, count, SIZEOF_64);
+}
 
 export function setInt8Array(
     writer: TableWriter,

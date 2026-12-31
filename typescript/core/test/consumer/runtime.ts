@@ -104,8 +104,8 @@ const ENTRIES: Record<string, Entry> = {
  * without theirs, which webpack needs, so this can't tell that those are
  * missing.
  *
- * `readUint32` takes about 2.5%. The scalar classes take about 14% and
- * 15%, and reading and writing strings takes them to 19% and 22%. Keep
+ * `readUint32` takes about 2%. Each scalar class takes about 14%,
+ * and reading and writing strings takes them to 19% and 21%. Keep
  * the limits low enough to detect pulling the string operations into the
  * scalar classes, or the full range of arrays into either entry.
  */
