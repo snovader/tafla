@@ -1,12 +1,7 @@
-import Tafla
+import Schemas
 
-/// Reads the string of a table's second field, with `TableReader` alone.
-func readString(_ bytes: [UInt8]) throws -> String {
-    let reader = TableReader(bytes.span.bytes)
+// The table of id 1, name "a" and values [2] from LayoutsTests.swift.
+// The app reads it without linking its serializer or TableBuilder.
+let bytes: [UInt8] = [255, 4, 8, 11, 1, 0, 0, 0, 1, 97, 0, 1, 2, 0]
 
-    return try reader.string(at: reader.rootOffset(1))
-}
-
-// An empty table, whose reads fail with a decode error: the check only links
-// the app
-print((try? readString([])) ?? "")
+print(try Uint8OffsetsVersioned(bytes.span.bytes).name)

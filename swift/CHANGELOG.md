@@ -141,6 +141,9 @@ The first release.
   `-internalize-at-link`. An app of the benchmarks' workloads grows by 87 KB on
   macOS, rather than by 168 KB, with tafla-gen's code, and by 110 KB, rather
   than by 146 KB, with `TableBuilder`.
+- The app size example shows how an app that links its generated Swift
+  statically can also leave out unused serializers. This is a setting on
+  the app's own target.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.
