@@ -732,7 +732,7 @@ impl Generator<'_> {
     fn message_imports(&self, index: usize, public: &mut Vec<String>, generated: &mut Vec<String>) {
         let definition = self.schema.definition(index);
         if self.standard_runtime {
-            generated.push("messageLayout".to_owned());
+            generated.extend(["messageLayout", "newTableReader"].map(str::to_owned));
         }
         let strings = has_strings(definition);
         if strings {
@@ -748,6 +748,9 @@ impl Generator<'_> {
         }
 
         generated.extend(["forwardWriter", "finishTable"].map(str::to_owned));
+        if self.standard_runtime {
+            generated.push("newTableSizer".to_owned());
+        }
         if strings {
             generated.extend(
                 ["encodeScratchString", "addStringRun", "reserveStringRun"].map(str::to_owned),
@@ -825,6 +828,23 @@ impl Generator<'_> {
         }
     }
 
+    /// TypeScript declares each message's reader field. JavaScript infers
+    /// it, so it needs the type only for an opener's return value or the
+    /// reader that a nested table or an array of structs takes.
+    fn uses_reader_type(&self) -> bool {
+        self.schema
+            .definitions
+            .iter()
+            .enumerate()
+            .any(|(index, definition)| match definition.kind {
+                Kind::Message(layout) => {
+                    self.typed || (layout.version.is_some() && self.reads.whole[index])
+                }
+                Kind::Table(_) => true,
+                Kind::Struct(_) => self.schema.is_item(index),
+            })
+    }
+
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
         let kinds = |predicate: fn(&Kind) -> bool| {
             self.schema
@@ -834,7 +854,6 @@ impl Generator<'_> {
         };
         let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
         let has_nested = kinds(|kind| matches!(kind, Kind::Table(_)));
-        let has_table = has_message || has_nested;
         let has_struct = kinds(|kind| matches!(kind, Kind::Struct(_)));
         let versioned = kinds(|kind| {
             matches!(
@@ -891,11 +910,13 @@ impl Generator<'_> {
         {
             classes.push(("TableLayout", false));
         }
-        if has_table {
-            classes.push(("TableReader", !has_message));
+        let constructs_reader = has_message && !self.standard_runtime;
+        if constructs_reader || self.uses_reader_type() {
+            classes.push(("TableReader", !constructs_reader));
         }
-        if has_sized || has_nested {
-            classes.push(("TableSizer", !has_sized));
+        let constructs_sizer = has_sized && !self.standard_runtime;
+        if constructs_sizer || has_nested {
+            classes.push(("TableSizer", !constructs_sizer));
         }
         if has_nested {
             classes.push(("TableWriter", true));
@@ -1015,11 +1036,16 @@ impl Generator<'_> {
 
     /// The schema already checked a message's private layout. Keep the
     /// public `TableLayout` API for exported constants and custom runtimes.
-    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str, public: bool) {
-        let export = if public { "export " } else { "" };
+    fn layout(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        let nested = definition.is_table();
+        let layout = definition
+            .layout()
+            .unwrap_or_else(|| Layout::nested(definition.offset_type()));
+        let export = if nested { "export " } else { "" };
         let initializer = format!("{export}const {} = ", constant(name, "LAYOUT"));
         let options = layout_options(layout, name);
-        if self.standard_runtime && !public {
+        if self.standard_runtime && !nested {
             let expression = call("messageLayout", options.into_iter().collect());
             writer.statement(
                 &STYLE,
@@ -1080,7 +1106,7 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        self.layout(writer, layout, name, false);
+        self.layout(writer, definition);
         writer.blank();
         writer.lines(&doc_comment(&schema_docs(&definition.docs)));
         writer.open(format!("export class {name} {{"));
@@ -1159,13 +1185,23 @@ impl Generator<'_> {
         let reader = if whole && layout.version.is_some() {
             call(format!("open{name}"), vec![text("bytes")])
         } else {
-            message_reader(name)
+            self.message_reader(name)
         };
         writer.statement(&STYLE, "this._reader = ", &reader, ";");
         if !whole {
             Self::check_version(writer, name, layout, "this._reader", holds_version);
         }
         writer.close("}");
+    }
+
+    /// Only tafla's own runtime uses a private layout for a message.
+    fn message_reader(&self, name: &str) -> Expr {
+        let open = if self.standard_runtime {
+            "newTableReader"
+        } else {
+            "new TableReader"
+        };
+        call(open, vec![text("bytes"), text(constant(name, "LAYOUT"))])
     }
 
     /// The eager reader and the view must reject the same versions. A
@@ -1186,7 +1222,7 @@ impl Generator<'_> {
             &[("bytes", bytes)],
             "TableReader",
         );
-        writer.statement(&STYLE, "const reader = ", &message_reader(name), ";");
+        writer.statement(&STYLE, "const reader = ", &self.message_reader(name), ";");
         Self::check_version(writer, name, layout, "reader", false);
         writer.blank();
         writer.line("return reader;");
@@ -1299,6 +1335,8 @@ impl Generator<'_> {
                 arguments.extend([text("takeStringScratch(0, 0)"), text("0")]);
             }
             "withStringScratch"
+        } else if self.standard_runtime {
+            "newTableSizer"
         } else {
             "new TableSizer"
         };
@@ -1977,7 +2015,7 @@ impl Generator<'_> {
 
         let at = self.reads.at(index);
         if self.needs_layout(index) {
-            self.layout(writer, Layout::nested(definition.offset_type()), name, true);
+            self.layout(writer, definition);
             writer.blank();
         }
         let alignment = self.schema.table_alignment(index);
@@ -2108,7 +2146,7 @@ impl Generator<'_> {
             let open = if layout.version.is_some() {
                 call(format!("open{name}"), vec![text("bytes")])
             } else {
-                message_reader(name)
+                self.message_reader(name)
             };
             writer.statement(&STYLE, "const reader = ", &open, ";");
             if let Some((field, item, bounded)) = self.only_collection(definition) {
@@ -5453,14 +5491,6 @@ fn constant(name: &str, member: &str) -> String {
     result.push('_');
     result.push_str(member);
     result
-}
-
-/// A reader for a message, opened with its layout.
-fn message_reader(name: &str) -> Expr {
-    call(
-        "new TableReader",
-        vec![text("bytes"), text(constant(name, "LAYOUT"))],
-    )
 }
 
 /// The options of a message or nested table that differ from the default.

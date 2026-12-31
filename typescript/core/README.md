@@ -125,8 +125,9 @@ exports all the names that `tafla-gen --runtime` needs.
 
 - `messageLayout(options)` makes a message's private layout from the options
   already checked by tafla-gen. Without options it returns the shared default.
-  Hand-written code uses `TableLayout.create()`, which checks its options.
-  Exported layouts such as `PAGE_LAYOUT` remain instances of `TableLayout`.
+  `newTableReader(bytes, layout)` and `newTableSizer(fields, layout)` accept
+  that layout. The public constructors take a `TableLayout`, such as the
+  exported `PAGE_LAYOUT` or one checked by `TableLayout.create()`.
 - `readVersion(bytes, position, size)` reads a version slot of `size` bytes at
   position 0, or at `size` after a length slot. It throws `DecodeError` if the
   header doesn't fit in the supplied bytes.

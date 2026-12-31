@@ -33,9 +33,8 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
  * factories on TableLayout lets a bundle of generated readers omit option
  * validation and the BuildError for a version too large for its slot.
  *
- * The constructors that generated code calls accept a Layout. Keep the
- * public TableLayout overload last so callers that use ConstructorParameters
- * can still call withVersion() on the layout.
+ * The public constructors take only TableLayout. Generated code passes
+ * the private layout to newTableReader() and newTableSizer() instead.
  */
 export class Layout {
     declare private readonly _sized: boolean;

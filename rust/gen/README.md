@@ -705,9 +705,10 @@ than finding it once for `get(i)`.
 A TypeScript or JavaScript module creates each layout once. The view and
 the functions that need a layout share a module constant. For a message,
 tafla-gen checks the options before emitting the call to `messageLayout()`.
-This lets a reader's bundle omit the option checks and build errors of
-`TableLayout.create()`. Exported layouts such as
-`PAGE_LAYOUT` keep the public `TableLayout` API, including `withVersion()`.
+`newTableReader()` and `newTableSizer()` accept this private layout, so a
+reader's bundle can omit the option checks and build errors of
+`TableLayout.create()`. A reader that needs an exported nested layout
+such as `PAGE_LAYOUT` keeps the public factory and `withVersion()`.
 
 For tafla's own runtime, the initializer is marked `/* @__PURE__ */` so a
 bundler can drop an unused layout, even a property read such as

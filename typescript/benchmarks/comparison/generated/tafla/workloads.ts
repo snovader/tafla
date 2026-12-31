@@ -36,8 +36,8 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -55,6 +55,8 @@ import {
     holdsScratchStrings,
     messageLayout,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveStructArray,
@@ -72,7 +74,7 @@ export class Record {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RECORD_LAYOUT);
+        this._reader = newTableReader(bytes, RECORD_LAYOUT);
     }
 
     x(): number {
@@ -434,7 +436,7 @@ export class Document {
 }
 
 function openDocument(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, DOCUMENT_LAYOUT);
+    const reader = newTableReader(bytes, DOCUMENT_LAYOUT);
 
     const version = reader.version();
     if (version !== DOCUMENT_FORMAT_VERSION) {
@@ -467,7 +469,7 @@ export function serializeDocument(fields: DocumentFields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(4, DOCUMENT_LAYOUT);
+    const sizer = newTableSizer(4, DOCUMENT_LAYOUT);
     sizer.addFloat64();
     sizer.addFloat64();
     const run2 = addStringRun(sizer, end2);
@@ -506,7 +508,7 @@ function encodeDocument(
     fields: DocumentFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(4, DOCUMENT_LAYOUT);
+    const sizer = newTableSizer(4, DOCUMENT_LAYOUT);
     sizer.addFloat64();
     sizer.addFloat64();
     addString(sizer, fields.name);
@@ -904,7 +906,7 @@ export class ItemList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, ITEM_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, ITEM_LIST_LAYOUT);
     }
 
     items(): ItemVector {
@@ -926,7 +928,7 @@ export class ItemList {
 
 /** Writes an `ItemList` with every field */
 export function serializeItemList(fields: ItemListFields): Uint8Array {
-    const sizer = new TableSizer(1, ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, ITEM_SIZE);
 
@@ -985,7 +987,7 @@ export function serializeItemListInto(
  * any of them is written.
  */
 function encodeItemList(fields: ItemListFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, ITEM_SIZE);
 
@@ -1007,7 +1009,7 @@ function encodeItemList(fields: ItemListFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readItemList(bytes: Uint8Array): ItemListFields {
-    const reader = new TableReader(bytes, ITEM_LIST_LAYOUT);
+    const reader = newTableReader(bytes, ITEM_LIST_LAYOUT);
     const position = reader.rootOffset(0);
     const offsets = getVectorOffsets(reader, position);
     const items = new Array<ItemFields>(offsets.length);
@@ -1393,7 +1395,7 @@ export class NarrowItemList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NARROW_ITEM_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, NARROW_ITEM_LIST_LAYOUT);
     }
 
     items(): NarrowItemVector {
@@ -1417,7 +1419,7 @@ export class NarrowItemList {
 export function serializeNarrowItemList(
     fields: NarrowItemListFields
 ): Uint8Array {
-    const sizer = new TableSizer(1, NARROW_ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, NARROW_ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, NARROW_ITEM_SIZE);
 
@@ -1479,7 +1481,7 @@ function encodeNarrowItemList(
     fields: NarrowItemListFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(1, NARROW_ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, NARROW_ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, NARROW_ITEM_SIZE);
 
@@ -1501,7 +1503,7 @@ function encodeNarrowItemList(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readNarrowItemList(bytes: Uint8Array): NarrowItemListFields {
-    const reader = new TableReader(bytes, NARROW_ITEM_LIST_LAYOUT);
+    const reader = newTableReader(bytes, NARROW_ITEM_LIST_LAYOUT);
     const position = reader.rootOffset(0);
     const count = reader.getVectorLength(position);
     const size = reader.offsetSize();
@@ -1668,7 +1670,7 @@ export class SeriesList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SERIES_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, SERIES_LIST_LAYOUT);
     }
 
     series(): SeriesVector {
@@ -1679,7 +1681,7 @@ export class SeriesList {
 
 /** Writes a `SeriesList` with every field */
 export function serializeSeriesList(fields: SeriesListFields): Uint8Array {
-    const sizer = new TableSizer(1, SERIES_LIST_LAYOUT);
+    const sizer = newTableSizer(1, SERIES_LIST_LAYOUT);
     addVector(sizer, fields.series.length);
     for (const item of fields.series) {
         sizeSeries(sizer, item);
@@ -1742,7 +1744,7 @@ function encodeSeriesList(
     fields: SeriesListFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(1, SERIES_LIST_LAYOUT);
+    const sizer = newTableSizer(1, SERIES_LIST_LAYOUT);
     addVector(sizer, fields.series.length);
     for (const item of fields.series) {
         sizeSeries(sizer, item);
@@ -1773,7 +1775,7 @@ export class AlignedSeriesList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, ALIGNED_SERIES_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, ALIGNED_SERIES_LIST_LAYOUT);
     }
 
     series(): SeriesVector {
@@ -1786,7 +1788,7 @@ export class AlignedSeriesList {
 export function serializeAlignedSeriesList(
     fields: AlignedSeriesListFields
 ): Uint8Array {
-    const sizer = new TableSizer(1, ALIGNED_SERIES_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ALIGNED_SERIES_LIST_LAYOUT);
     addVector(sizer, fields.series.length);
     for (const item of fields.series) {
         addTable(sizer, SERIES_ALIGNMENT);
@@ -1873,7 +1875,7 @@ function encodeAlignedSeriesList(
     fields: AlignedSeriesListFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(1, ALIGNED_SERIES_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ALIGNED_SERIES_LIST_LAYOUT);
     addVector(sizer, fields.series.length);
     for (const item of fields.series) {
         addTable(sizer, SERIES_ALIGNMENT);
@@ -2147,7 +2149,7 @@ export class Triples {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, TRIPLES_LAYOUT);
+        this._reader = newTableReader(bytes, TRIPLES_LAYOUT);
     }
 
     items(): TripleArray {
@@ -2169,7 +2171,7 @@ export class Triples {
 
 /** Writes a `Triples` with every field */
 export function serializeTriples(fields: TriplesFields): Uint8Array {
-    const sizer = new TableSizer(1, TRIPLES_LAYOUT);
+    const sizer = newTableSizer(1, TRIPLES_LAYOUT);
     addStructArray(sizer, fields.items.length, TRIPLE_SIZE, TRIPLE_ALIGNMENT);
 
     const writer = sizer.writer();
@@ -2229,7 +2231,7 @@ export function serializeTriplesInto(
  * any of them is written.
  */
 function encodeTriples(fields: TriplesFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, TRIPLES_LAYOUT);
+    const sizer = newTableSizer(1, TRIPLES_LAYOUT);
     addStructArray(sizer, fields.items.length, TRIPLE_SIZE, TRIPLE_ALIGNMENT);
 
     const writer = sizer.writer(bytes);
@@ -2251,7 +2253,7 @@ function encodeTriples(fields: TriplesFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readTriples(bytes: Uint8Array): TriplesFields {
-    const reader = new TableReader(bytes, TRIPLES_LAYOUT);
+    const reader = newTableReader(bytes, TRIPLES_LAYOUT);
     const position = reader.rootOffset(0);
     const data = getStructArray(reader, position, TRIPLE_SIZE);
     const length = data.length / TRIPLE_SIZE;

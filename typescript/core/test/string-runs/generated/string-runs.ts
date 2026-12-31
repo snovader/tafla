@@ -29,8 +29,8 @@ import {
     writeUtf8,
     DecodeError,
     StringVector,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -44,6 +44,8 @@ import {
     holdsScratchStrings,
     messageLayout,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     stringScratchWriter,
@@ -62,7 +64,7 @@ export class Runs {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RUNS_LAYOUT);
+        this._reader = newTableReader(bytes, RUNS_LAYOUT);
     }
 
     first(): string {
@@ -135,7 +137,7 @@ export function serializeRuns(fields: RunsFields): Uint8Array {
     const end2 = encodeScratchString(end1, string2, 4);
     const end4 = encodeScratchString(end2, string4, 4);
 
-    const sizer = new TableSizer(6, RUNS_LAYOUT);
+    const sizer = newTableSizer(6, RUNS_LAYOUT);
     const run0 = addStringRun(sizer, end2);
     addUint32Array(sizer, fields.keys.length);
     const run4 = addStringRun(sizer, end4 - end2);
@@ -186,7 +188,7 @@ export function serializeRuns(fields: RunsFields): Uint8Array {
  * any of them is written.
  */
 function encodeRuns(fields: RunsFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(6, RUNS_LAYOUT);
+    const sizer = newTableSizer(6, RUNS_LAYOUT);
     addString(sizer, fields.first);
     if (fields.second != null) {
         addString(sizer, fields.second);
@@ -281,7 +283,7 @@ export class NarrowRuns {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NARROW_RUNS_LAYOUT);
+        this._reader = newTableReader(bytes, NARROW_RUNS_LAYOUT);
     }
 
     first(): string {
@@ -354,7 +356,7 @@ export function serializeNarrowRuns(fields: NarrowRunsFields): Uint8Array {
     const end2 = encodeScratchString(end1, string2, 1);
     const end4 = encodeScratchString(end2, string4, 1);
 
-    const sizer = new TableSizer(6, NARROW_RUNS_LAYOUT);
+    const sizer = newTableSizer(6, NARROW_RUNS_LAYOUT);
     const run0 = addStringRun(sizer, end2);
     addUint32Array(sizer, fields.keys.length);
     const run4 = addStringRun(sizer, end4 - end2);
@@ -394,7 +396,7 @@ function encodeNarrowRuns(
     fields: NarrowRunsFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(6, NARROW_RUNS_LAYOUT);
+    const sizer = newTableSizer(6, NARROW_RUNS_LAYOUT);
     addString(sizer, fields.first);
     if (fields.second != null) {
         addString(sizer, fields.second);
@@ -493,7 +495,7 @@ export class ShortRuns {
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SHORT_RUNS_LAYOUT);
+        this._reader = newTableReader(bytes, SHORT_RUNS_LAYOUT);
 
         const version = this._reader.version();
         if (version !== SHORT_RUNS_FORMAT_VERSION) {
@@ -585,7 +587,7 @@ export function serializeShortRuns(fields: ShortRunsFields): Uint8Array {
     const end2 = encodeScratchString(end1, string2, 2);
     const end4 = encodeScratchString(end2, string4, 2);
 
-    const sizer = new TableSizer(6, SHORT_RUNS_LAYOUT);
+    const sizer = newTableSizer(6, SHORT_RUNS_LAYOUT);
     const run0 = addStringRun(sizer, end2);
     addUint32Array(sizer, fields.keys.length);
     const run4 = addStringRun(sizer, end4 - end2);
@@ -631,7 +633,7 @@ function encodeShortRuns(
     fields: ShortRunsFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(6, SHORT_RUNS_LAYOUT);
+    const sizer = newTableSizer(6, SHORT_RUNS_LAYOUT);
     addString(sizer, fields.first);
     if (fields.second != null) {
         addString(sizer, fields.second);
@@ -720,7 +722,7 @@ export class Names {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NAMES_LAYOUT);
+        this._reader = newTableReader(bytes, NAMES_LAYOUT);
     }
 
     given(): string {
@@ -767,7 +769,7 @@ export function serializeNames(fields: NamesFields): Uint8Array {
         end3 = encodeScratchString(end1, string3, 4);
     }
 
-    const sizer = new TableSizer(4, NAMES_LAYOUT);
+    const sizer = newTableSizer(4, NAMES_LAYOUT);
     const run0 = addStringRun(sizer, end1);
     sizer.addUint32();
     const run3 = addStringRun(sizer, end3 - end1);
@@ -808,7 +810,7 @@ export function serializeNames(fields: NamesFields): Uint8Array {
  * any of them is written.
  */
 function encodeNames(fields: NamesFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, NAMES_LAYOUT);
+    const sizer = newTableSizer(4, NAMES_LAYOUT);
     addString(sizer, fields.given);
     addString(sizer, fields.family);
     sizer.addUint32();
@@ -886,7 +888,7 @@ export class Labeled {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, LABELED_LAYOUT);
+        this._reader = newTableReader(bytes, LABELED_LAYOUT);
     }
 
     id(): number {
@@ -1048,7 +1050,7 @@ export class NarrowLabeled {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NARROW_LABELED_LAYOUT);
+        this._reader = newTableReader(bytes, NARROW_LABELED_LAYOUT);
     }
 
     id(): number {
@@ -1173,7 +1175,7 @@ export function serializeNarrowLabeledInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readNarrowLabeled(bytes: Uint8Array): NarrowLabeledFields {
-    const reader = new TableReader(bytes, NARROW_LABELED_LAYOUT);
+    const reader = newTableReader(bytes, NARROW_LABELED_LAYOUT);
     return {
         id: reader.getUint32(reader.rootOffset(0)),
         weight: reader.getFloat64(reader.rootOffset(1)),
@@ -1481,7 +1483,7 @@ export class Nested {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NESTED_LAYOUT);
+        this._reader = newTableReader(bytes, NESTED_LAYOUT);
     }
 
     title(): string {
@@ -1564,7 +1566,7 @@ export function serializeNested(fields: NestedFields): Uint8Array {
  * any of them is written.
  */
 function encodeNested(fields: NestedFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(5, NESTED_LAYOUT);
+    const sizer = newTableSizer(5, NESTED_LAYOUT);
     addString(sizer, fields.title);
     addStringVector(sizer, fields.tags);
     addTable(sizer, PAGE_ALIGNMENT);
@@ -1657,7 +1659,7 @@ export class Shelf {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SHELF_LAYOUT);
+        this._reader = newTableReader(bytes, SHELF_LAYOUT);
     }
 
     pages(): PageVector {
@@ -1737,7 +1739,7 @@ export function serializeShelfInto(
  * any of them is written.
  */
 function encodeShelf(fields: ShelfFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, SHELF_LAYOUT);
+    const sizer = newTableSizer(1, SHELF_LAYOUT);
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
         sizePage(sizer, item);
@@ -1767,7 +1769,7 @@ export class ShortTags {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SHORT_TAGS_LAYOUT);
+        this._reader = newTableReader(bytes, SHORT_TAGS_LAYOUT);
     }
 
     tags(): StringVector {
@@ -1856,7 +1858,7 @@ function encodeShortTags(
     fields: ShortTagsFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(2, SHORT_TAGS_LAYOUT);
+    const sizer = newTableSizer(2, SHORT_TAGS_LAYOUT);
     addStringVector(sizer, fields.tags);
     sizer.addUint32();
 
@@ -1873,7 +1875,7 @@ function encodeShortTags(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readShortTags(bytes: Uint8Array): ShortTagsFields {
-    const reader = new TableReader(bytes, SHORT_TAGS_LAYOUT);
+    const reader = newTableReader(bytes, SHORT_TAGS_LAYOUT);
     return {
         tags: getStrings(reader, reader.rootOffset(0)),
         id: reader.getUint32(reader.rootOffset(1))
@@ -1896,7 +1898,7 @@ export class NarrowTags {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NARROW_TAGS_LAYOUT);
+        this._reader = newTableReader(bytes, NARROW_TAGS_LAYOUT);
     }
 
     tags(): StringVector {
@@ -1976,7 +1978,7 @@ function encodeNarrowTags(
     fields: NarrowTagsFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(1, NARROW_TAGS_LAYOUT);
+    const sizer = newTableSizer(1, NARROW_TAGS_LAYOUT);
     addStringVector(sizer, fields.tags);
 
     const writer = sizer.writer(bytes);
@@ -1991,7 +1993,7 @@ function encodeNarrowTags(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readNarrowTags(bytes: Uint8Array): NarrowTagsFields {
-    const reader = new TableReader(bytes, NARROW_TAGS_LAYOUT);
+    const reader = newTableReader(bytes, NARROW_TAGS_LAYOUT);
     return {
         tags: getStrings(reader, reader.rootOffset(0))
     };

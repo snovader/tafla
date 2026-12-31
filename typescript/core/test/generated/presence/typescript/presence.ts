@@ -37,8 +37,8 @@ import {
     DecodeError,
     StringVector,
     StructWriter,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -52,6 +52,8 @@ import {
     holdsScratchStrings,
     messageLayout,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
@@ -458,7 +460,7 @@ export class Record {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RECORD_LAYOUT);
+        this._reader = newTableReader(bytes, RECORD_LAYOUT);
 
         const version = this._reader.version();
         if (version < RECORD_FIRST_VERSION || version > RECORD_FORMAT_VERSION) {
@@ -604,7 +606,7 @@ export function serializeRecord(fields: RecordFields): Uint8Array {
     }
     const end7 = encodeScratchString(end1, string7, 4);
 
-    const sizer = new TableSizer(9, RECORD_LAYOUT);
+    const sizer = newTableSizer(9, RECORD_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     if (fields.values != null) {
@@ -700,7 +702,7 @@ export function serializeRecord(fields: RecordFields): Uint8Array {
  * any of them is written.
  */
 function encodeRecord(fields: RecordFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(9, RECORD_LAYOUT);
+    const sizer = newTableSizer(9, RECORD_LAYOUT);
     sizer.addUint32();
     if (fields.name != null) {
         addString(sizer, fields.name);
@@ -1107,7 +1109,7 @@ export class RecordV1 {
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RECORD_V1_LAYOUT);
+        this._reader = newTableReader(bytes, RECORD_V1_LAYOUT);
 
         const version = this._reader.version();
         if (version !== RECORD_V1_FORMAT_VERSION) {
@@ -1223,7 +1225,7 @@ export function serializeRecordV1(fields: RecordV1Fields): Uint8Array {
         end1 = encodeScratchString(0, string1, 4);
     }
 
-    const sizer = new TableSizer(7, RECORD_V1_LAYOUT);
+    const sizer = newTableSizer(7, RECORD_V1_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     if (fields.values != null) {
@@ -1307,7 +1309,7 @@ function encodeRecordV1(
     fields: RecordV1Fields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(7, RECORD_V1_LAYOUT);
+    const sizer = newTableSizer(7, RECORD_V1_LAYOUT);
     sizer.addUint32();
     if (fields.name != null) {
         addString(sizer, fields.name);
@@ -1466,7 +1468,7 @@ export class Sample {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SAMPLE_LAYOUT);
+        this._reader = newTableReader(bytes, SAMPLE_LAYOUT);
     }
 
     key(): number {
@@ -1554,7 +1556,7 @@ export class SampleV1 {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SAMPLE_V1_LAYOUT);
+        this._reader = newTableReader(bytes, SAMPLE_V1_LAYOUT);
     }
 
     key(): number {
@@ -1638,7 +1640,7 @@ export class Graded {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, GRADED_LAYOUT);
+        this._reader = newTableReader(bytes, GRADED_LAYOUT);
     }
 
     grade(): number {
@@ -1696,7 +1698,7 @@ export class Graded {
 
 /** Writes a `Graded` with every field */
 export function serializeGraded(fields: GradedFields): Uint8Array {
-    const sizer = new TableSizer(4, GRADED_LAYOUT);
+    const sizer = newTableSizer(4, GRADED_LAYOUT);
     sizer.addUint8();
     if (fields.level != null) {
         sizer.addUint8();
@@ -1772,7 +1774,7 @@ export function serializeGradedInto(
  * any of them is written.
  */
 function encodeGraded(fields: GradedFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, GRADED_LAYOUT);
+    const sizer = newTableSizer(4, GRADED_LAYOUT);
     sizer.addUint8();
     if (fields.level != null) {
         sizer.addUint8();
@@ -1978,7 +1980,7 @@ export class Measured {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, MEASURED_LAYOUT);
+        this._reader = newTableReader(bytes, MEASURED_LAYOUT);
 
         const version = this._reader.version();
         if (
@@ -2233,7 +2235,7 @@ export function serializeMeasuredInto(
  * any of them is written.
  */
 function encodeMeasured(fields: MeasuredFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(8, MEASURED_LAYOUT);
+    const sizer = newTableSizer(8, MEASURED_LAYOUT);
     sizer.addUint32();
     if (fields.ratio != null) {
         sizer.addFloat16();
@@ -2414,7 +2416,7 @@ export class MeasuredV1 {
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, MEASURED_V1_LAYOUT);
+        this._reader = newTableReader(bytes, MEASURED_V1_LAYOUT);
 
         const version = this._reader.version();
         if (version !== MEASURED_V1_FORMAT_VERSION) {
@@ -2636,7 +2638,7 @@ function encodeMeasuredV1(
     fields: MeasuredV1Fields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(6, MEASURED_V1_LAYOUT);
+    const sizer = newTableSizer(6, MEASURED_V1_LAYOUT);
     sizer.addUint32();
     if (fields.ratio != null) {
         sizer.addFloat16();
@@ -2727,7 +2729,7 @@ export class Wide {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, WIDE_LAYOUT);
+        this._reader = newTableReader(bytes, WIDE_LAYOUT);
 
         const version = this._reader.version();
         if (version < WIDE_FIRST_VERSION || version > WIDE_FORMAT_VERSION) {
@@ -2788,7 +2790,7 @@ export function serializeWide(fields: WideFields): Uint8Array {
     }
     const end1 = encodeScratchString(0, string1, 4);
 
-    const sizer = new TableSizer(3, WIDE_LAYOUT);
+    const sizer = newTableSizer(3, WIDE_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     sizer.addUint32();
@@ -2817,7 +2819,7 @@ export function serializeWide(fields: WideFields): Uint8Array {
  * any of them is written.
  */
 function encodeWide(fields: WideFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(3, WIDE_LAYOUT);
+    const sizer = newTableSizer(3, WIDE_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.label);
     sizer.addUint32();
@@ -2908,7 +2910,7 @@ export class WideV1 {
 }
 
 function openWideV1(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, WIDE_V1_LAYOUT);
+    const reader = newTableReader(bytes, WIDE_V1_LAYOUT);
 
     const version = reader.version();
     if (version !== WIDE_V1_FORMAT_VERSION) {
@@ -3042,7 +3044,7 @@ export class Interval {
 }
 
 function openInterval(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, INTERVAL_LAYOUT);
+    const reader = newTableReader(bytes, INTERVAL_LAYOUT);
 
     const version = reader.version();
     if (version < INTERVAL_FIRST_VERSION || version > INTERVAL_FORMAT_VERSION) {
@@ -3173,7 +3175,7 @@ export class IntervalV1 {
 }
 
 function openIntervalV1(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, INTERVAL_V1_LAYOUT);
+    const reader = newTableReader(bytes, INTERVAL_V1_LAYOUT);
 
     const version = reader.version();
     if (version !== INTERVAL_V1_FORMAT_VERSION) {

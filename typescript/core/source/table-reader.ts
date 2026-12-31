@@ -57,8 +57,6 @@ export class TableReader {
     /** The byte length of the header slots before the root's field offsets */
     declare private readonly _headerSize: number;
 
-    /** Also accepts a message layout checked by tafla-gen. */
-    constructor(bytes: Uint8Array, layout: Layout);
     /** @throws {DecodeError} If the buffer is already detached. */
     constructor(bytes: Uint8Array, layout?: TableLayout);
     constructor(bytes: Uint8Array, layout: Layout = DEFAULT_LAYOUT) {
@@ -385,6 +383,14 @@ export class TableReader {
             throw readError(position, size, this._bytes);
         }
     }
+}
+
+/** The reader's constructor also accepts a layout checked by tafla-gen. */
+type MessageReader = new (bytes: Uint8Array, layout: Layout) => TableReader;
+
+/** Opens a message with its schema's layout. */
+export function newTableReader(bytes: Uint8Array, layout: Layout): TableReader {
+    return new (TableReader as MessageReader)(bytes, layout);
 }
 
 /** DataView throws a TypeError when the caller has already transferred the buffer. */

@@ -14,6 +14,7 @@ export {
     getVectorItemBounds32,
     getVectorItemEnd,
     getVectorItemReader,
+    newTableReader,
     readVersion
 } from './table-reader.ts';
 export {
@@ -23,6 +24,7 @@ export {
     finishTable,
     forwardWriter,
     newTableBytes,
+    newTableSizer,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,

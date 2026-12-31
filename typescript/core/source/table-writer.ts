@@ -85,8 +85,6 @@ export class TableSizer {
     declare private _strings: number;
     /* oxlint-enable typescript/prefer-readonly */
 
-    /** Also accepts a message layout checked by tafla-gen. */
-    constructor(fields: number, layout: Layout);
     /**
      * @param fields - The number of fields that the table holds.
      * @param layout - The table's header and offset type, which its readers
@@ -232,6 +230,14 @@ export class TableSizer {
     addFloat64(): void {
         this._position += SIZEOF_64;
     }
+}
+
+/** The sizer's constructor also accepts a layout checked by tafla-gen. */
+type MessageSizer = new (fields: number, layout: Layout) => TableSizer;
+
+/** Sizes a message with its schema's layout. */
+export function newTableSizer(fields: number, layout: Layout): TableSizer {
+    return new (TableSizer as MessageSizer)(fields, layout);
 }
 
 /**
@@ -1014,7 +1020,7 @@ export function withStringScratch(
     take: number,
     position: number
 ): TableSizer {
-    const sizer = new TableSizer(fields, layout);
+    const sizer = newTableSizer(fields, layout);
     const state = stateOf(sizer);
     // `>>> 0` keeps a non-negative integer of up to 32 bits as it is
     if (take !== 0 && position >>> 0 === position) {

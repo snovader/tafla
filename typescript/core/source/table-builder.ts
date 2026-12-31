@@ -24,7 +24,7 @@ import {
     stringVectorBytes,
     vectorBytes
 } from './table-length.ts';
-import { TableReader } from './table-reader.ts';
+import { newTableReader, TableReader } from './table-reader.ts';
 import {
     copyTable,
     endTableWithOffsetType,
@@ -239,7 +239,7 @@ export class TableBuilder {
             return written;
         }
 
-        const reader = new TableReader(written, this._layout);
+        const reader = newTableReader(written, this._layout);
         this._written = reader;
 
         return reader;

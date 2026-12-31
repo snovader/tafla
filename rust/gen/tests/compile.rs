@@ -68,7 +68,8 @@ const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items
 #[test]
 fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
     let entry = "import {\n    endTableWithOffsetType,\n    finishTable,\n    forwardWriter,\n    getTableReader,\n    \
-        getVectorItemReader,\n    messageLayout\n} from 'tafla/generated';\n";
+        getVectorItemReader,\n    messageLayout,\n    newTableReader,\n    newTableSizer\n\
+        } from 'tafla/generated';\n";
 
     for target in ["typescript", "javascript"] {
         let [file] = &generate(
@@ -132,7 +133,8 @@ const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
 #[test]
 fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
     let entry = "import {\n    arrayRoom,\n    finishTable,\n    forwardWriter,\n    \
-        messageLayout,\n    setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
+        messageLayout,\n    newTableReader,\n    newTableSizer,\n    \
+        setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
     let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
 
     for target in ["typescript", "javascript"] {
@@ -197,6 +199,35 @@ fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
                     file.contents
                 );
             }
+        }
+    }
+}
+
+/// An unused `JSDoc` import fails a consumer's `noUnusedLocals` check.
+/// A private TypeScript field always names the reader. JavaScript infers
+/// that field, but still names the reader in functions' signatures.
+#[test]
+fn imports_the_reader_type_only_where_the_module_names_it() {
+    for (schema, js_needs_reader) in [
+        ("message Point { x: float64; }", false),
+        ("message Point (version: 0) { x: float64; }", true),
+        (
+            "message Point (sized, version: 2, since: 1) { x: float64; y: float64 (since: 2); }",
+            false,
+        ),
+        (
+            "message Points { items: [Point]; } struct Point { x: float64; }",
+            true,
+        ),
+    ] {
+        for (target, import, needed) in [
+            ("typescript", "type TableReader", true),
+            ("javascript", "@import { TableReader", js_needs_reader),
+        ] {
+            let [file] = &generate("point.tafla", schema, target, &Options::default())[..] else {
+                panic!("{target} generates one module");
+            };
+            assert_eq!(file.contents.contains(import), needed, "{target}: {schema}");
         }
     }
 }

@@ -10,8 +10,8 @@ import {
     setString,
     writeFloat64,
     DecodeError,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -24,6 +24,8 @@ import {
     holdsScratchStrings,
     messageLayout,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
@@ -37,7 +39,7 @@ export class Plain {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, PLAIN_LAYOUT);
+        this._reader = newTableReader(bytes, PLAIN_LAYOUT);
     }
 
     x(): number {
@@ -83,7 +85,7 @@ export function serializePlain(fields: PlainFields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(4, PLAIN_LAYOUT);
+    const sizer = newTableSizer(4, PLAIN_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -114,7 +116,7 @@ export function serializePlain(fields: PlainFields): Uint8Array {
  * any of them is written.
  */
 function encodePlain(fields: PlainFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, PLAIN_LAYOUT);
+    const sizer = newTableSizer(4, PLAIN_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -192,7 +194,7 @@ export class Optional {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, OPTIONAL_LAYOUT);
+        this._reader = newTableReader(bytes, OPTIONAL_LAYOUT);
     }
 
     x(): number {
@@ -255,7 +257,7 @@ export function serializeOptional(fields: OptionalFields): Uint8Array {
         end5 = encodeScratchString(end2, string5, 4);
     }
 
-    const sizer = new TableSizer(6, OPTIONAL_LAYOUT);
+    const sizer = newTableSizer(6, OPTIONAL_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -309,7 +311,7 @@ function encodeOptional(
     fields: OptionalFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(6, OPTIONAL_LAYOUT);
+    const sizer = newTableSizer(6, OPTIONAL_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -404,7 +406,7 @@ export class Full {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, FULL_LAYOUT);
+        this._reader = newTableReader(bytes, FULL_LAYOUT);
     }
 
     x(): number {
@@ -464,7 +466,7 @@ export function serializeFull(fields: FullFields): Uint8Array {
     const end2 = encodeScratchString(0, string2, 4);
     const end5 = encodeScratchString(end2, string5, 4);
 
-    const sizer = new TableSizer(6, FULL_LAYOUT);
+    const sizer = newTableSizer(6, FULL_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -504,7 +506,7 @@ export function serializeFull(fields: FullFields): Uint8Array {
  * any of them is written.
  */
 function encodeFull(fields: FullFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(6, FULL_LAYOUT);
+    const sizer = newTableSizer(6, FULL_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -646,7 +648,7 @@ export class Exact {
 }
 
 function openExact(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, EXACT_LAYOUT);
+    const reader = newTableReader(bytes, EXACT_LAYOUT);
 
     const version = reader.version();
     if (version !== EXACT_FORMAT_VERSION) {
@@ -678,7 +680,7 @@ export function serializeExact(fields: ExactFields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(5, EXACT_LAYOUT);
+    const sizer = newTableSizer(5, EXACT_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -711,7 +713,7 @@ export function serializeExact(fields: ExactFields): Uint8Array {
  * any of them is written.
  */
 function encodeExact(fields: ExactFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(5, EXACT_LAYOUT);
+    const sizer = newTableSizer(5, EXACT_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -817,7 +819,7 @@ export class Ranged {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RANGED_LAYOUT);
+        this._reader = newTableReader(bytes, RANGED_LAYOUT);
 
         const version = this._reader.version();
         if (version < RANGED_FIRST_VERSION || version > RANGED_FORMAT_VERSION) {
@@ -884,7 +886,7 @@ export function serializeRanged(fields: RangedFields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(5, RANGED_LAYOUT);
+    const sizer = newTableSizer(5, RANGED_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -917,7 +919,7 @@ export function serializeRanged(fields: RangedFields): Uint8Array {
  * any of them is written.
  */
 function encodeRanged(fields: RangedFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(5, RANGED_LAYOUT);
+    const sizer = newTableSizer(5, RANGED_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -1033,7 +1035,7 @@ export class RangedV1 {
 }
 
 function openRangedV1(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, RANGED_V1_LAYOUT);
+    const reader = newTableReader(bytes, RANGED_V1_LAYOUT);
 
     const version = reader.version();
     if (version !== RANGED_V1_FORMAT_VERSION) {
@@ -1065,7 +1067,7 @@ export function serializeRangedV1(fields: RangedV1Fields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(4, RANGED_V1_LAYOUT);
+    const sizer = newTableSizer(4, RANGED_V1_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     const run2 = addStringRun(sizer, end2);
@@ -1099,7 +1101,7 @@ function encodeRangedV1(
     fields: RangedV1Fields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(4, RANGED_V1_LAYOUT);
+    const sizer = newTableSizer(4, RANGED_V1_LAYOUT);
     sizer.addFloat64();
     sizer.addUint32();
     addString(sizer, fields.name);
@@ -1301,7 +1303,7 @@ export class HolderExact {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, HOLDER_EXACT_LAYOUT);
+        this._reader = newTableReader(bytes, HOLDER_EXACT_LAYOUT);
     }
 
     point(): PointExact {
@@ -1364,7 +1366,7 @@ export function serializeHolderExactInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readHolderExact(bytes: Uint8Array): HolderExactFields {
-    const reader = new TableReader(bytes, HOLDER_EXACT_LAYOUT);
+    const reader = newTableReader(bytes, HOLDER_EXACT_LAYOUT);
     return {
         point: readPointExact(reader, reader.rootOffset(0))
     };
@@ -1494,7 +1496,7 @@ export class Holder {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, HOLDER_LAYOUT);
+        this._reader = newTableReader(bytes, HOLDER_LAYOUT);
     }
 
     point(): Point {
@@ -1657,7 +1659,7 @@ export class HolderV1 {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, HOLDER_V1_LAYOUT);
+        this._reader = newTableReader(bytes, HOLDER_V1_LAYOUT);
     }
 
     point(): PointV1 {
@@ -1720,7 +1722,7 @@ export function serializeHolderV1Into(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readHolderV1(bytes: Uint8Array): HolderV1Fields {
-    const reader = new TableReader(bytes, HOLDER_V1_LAYOUT);
+    const reader = newTableReader(bytes, HOLDER_V1_LAYOUT);
     return {
         point: readPointV1(reader, reader.rootOffset(0))
     };

@@ -33,8 +33,8 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -53,6 +53,8 @@ import {
     holdsScratchStrings,
     messageLayout,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
@@ -833,7 +835,7 @@ export class Tiny {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, TINY_LAYOUT);
+        this._reader = newTableReader(bytes, TINY_LAYOUT);
     }
 
     id(): number {
@@ -903,7 +905,7 @@ export function serializeTinyInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readTiny(bytes: Uint8Array): TinyFields {
-    const reader = new TableReader(bytes, TINY_LAYOUT);
+    const reader = newTableReader(bytes, TINY_LAYOUT);
     return {
         id: reader.getUint16(reader.rootOffset(0)),
         kind: reader.getUint8(reader.rootOffset(1))
@@ -970,7 +972,7 @@ export class Tagged {
 }
 
 function openTagged(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, TAGGED_LAYOUT);
+    const reader = newTableReader(bytes, TAGGED_LAYOUT);
 
     const version = reader.version();
     if (version !== TAGGED_FORMAT_VERSION) {
@@ -1102,7 +1104,7 @@ export class Header {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, HEADER_LAYOUT);
+        this._reader = newTableReader(bytes, HEADER_LAYOUT);
     }
 
     kind(): number {
@@ -1136,7 +1138,7 @@ export class Header {
 
 /** Writes a `Header` with every field */
 export function serializeHeader(fields: HeaderFields): Uint8Array {
-    const sizer = new TableSizer(3, HEADER_LAYOUT);
+    const sizer = newTableSizer(3, HEADER_LAYOUT);
     sizer.addUint8();
     sizer.addUint16();
     addUint8Array(sizer, fields.values.length);
@@ -1188,7 +1190,7 @@ export function serializeHeaderInto(
  * any of them is written.
  */
 function encodeHeader(fields: HeaderFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(3, HEADER_LAYOUT);
+    const sizer = newTableSizer(3, HEADER_LAYOUT);
     sizer.addUint8();
     sizer.addUint16();
     addUint8Array(sizer, fields.values.length);
@@ -1207,7 +1209,7 @@ function encodeHeader(fields: HeaderFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readHeader(bytes: Uint8Array): HeaderFields {
-    const reader = new TableReader(bytes, HEADER_LAYOUT);
+    const reader = newTableReader(bytes, HEADER_LAYOUT);
     return {
         kind: reader.getUint8(reader.rootOffset(0)),
         length: reader.getUint16(reader.rootOffset(1)),
@@ -1270,7 +1272,7 @@ export class Pixel {
 }
 
 function openPixel(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, PIXEL_LAYOUT);
+    const reader = newTableReader(bytes, PIXEL_LAYOUT);
 
     const version = reader.version();
     if (version !== PIXEL_FORMAT_VERSION) {
@@ -1360,7 +1362,7 @@ export class Strip {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, STRIP_LAYOUT);
+        this._reader = newTableReader(bytes, STRIP_LAYOUT);
     }
 
     id(): number {
@@ -1400,7 +1402,7 @@ export class Strip {
 
 /** Writes a `Strip` with every field */
 export function serializeStrip(fields: StripFields): Uint8Array {
-    const sizer = new TableSizer(3, STRIP_LAYOUT);
+    const sizer = newTableSizer(3, STRIP_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
     addUint16Array(sizer, fields.values.length);
@@ -1452,7 +1454,7 @@ export function serializeStripInto(
  * any of them is written.
  */
 function encodeStrip(fields: StripFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(3, STRIP_LAYOUT);
+    const sizer = newTableSizer(3, STRIP_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
     addUint16Array(sizer, fields.values.length);
@@ -1471,7 +1473,7 @@ function encodeStrip(fields: StripFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readStrip(bytes: Uint8Array): StripFields {
-    const reader = new TableReader(bytes, STRIP_LAYOUT);
+    const reader = newTableReader(bytes, STRIP_LAYOUT);
     return {
         id: reader.getUint32(reader.rootOffset(0)),
         origin: readVec2(reader.bytes(), reader.rootOffset(1)),
@@ -1535,7 +1537,7 @@ export class Box {
 }
 
 function openBox(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, BOX_LAYOUT);
+    const reader = newTableReader(bytes, BOX_LAYOUT);
 
     const version = reader.version();
     if (version !== BOX_FORMAT_VERSION) {
@@ -1641,7 +1643,7 @@ export class Track {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, TRACK_LAYOUT);
+        this._reader = newTableReader(bytes, TRACK_LAYOUT);
     }
 
     id(): number {
@@ -1700,7 +1702,7 @@ export function serializeTrack(fields: TrackFields): Uint8Array {
     }
     const end4 = encodeScratchString(0, string4, 4);
 
-    const sizer = new TableSizer(5, TRACK_LAYOUT);
+    const sizer = newTableSizer(5, TRACK_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
     addTable(sizer, FRAME_ALIGNMENT);
@@ -1738,7 +1740,7 @@ export function serializeTrack(fields: TrackFields): Uint8Array {
  * any of them is written.
  */
 function encodeTrack(fields: TrackFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(5, TRACK_LAYOUT);
+    const sizer = newTableSizer(5, TRACK_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
     addTable(sizer, FRAME_ALIGNMENT);
@@ -1800,7 +1802,7 @@ export function serializeTrackInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readTrack(bytes: Uint8Array): TrackFields {
-    const reader = new TableReader(bytes, TRACK_LAYOUT);
+    const reader = newTableReader(bytes, TRACK_LAYOUT);
     return {
         id: reader.getUint32(reader.rootOffset(0)),
         origin: readVec2(reader.bytes(), reader.rootOffset(1)),
@@ -1826,7 +1828,7 @@ export class Label {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, LABEL_LAYOUT);
+        this._reader = newTableReader(bytes, LABEL_LAYOUT);
     }
 
     text(): string {
@@ -1949,7 +1951,7 @@ export class Span {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SPAN_LAYOUT);
+        this._reader = newTableReader(bytes, SPAN_LAYOUT);
     }
 
     name(): string {
@@ -1996,7 +1998,7 @@ export function serializeSpan(fields: SpanFields): Uint8Array {
     }
     const end0 = encodeScratchString(0, string0, 4);
 
-    const sizer = new TableSizer(4, SPAN_LAYOUT);
+    const sizer = newTableSizer(4, SPAN_LAYOUT);
     const run0 = addStringRun(sizer, end0);
     addTable(sizer, RANGE_ALIGNMENT);
     sizeRange(sizer, fields.range);
@@ -2041,7 +2043,7 @@ export function serializeSpan(fields: SpanFields): Uint8Array {
  * any of them is written.
  */
 function encodeSpan(fields: SpanFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, SPAN_LAYOUT);
+    const sizer = newTableSizer(4, SPAN_LAYOUT);
     addString(sizer, fields.name);
     addTable(sizer, RANGE_ALIGNMENT);
     sizeRange(sizer, fields.range);
@@ -2115,7 +2117,7 @@ export function serializeSpanInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readSpan(bytes: Uint8Array): SpanFields {
-    const reader = new TableReader(bytes, SPAN_LAYOUT);
+    const reader = newTableReader(bytes, SPAN_LAYOUT);
     return {
         name: getString(reader, reader.rootOffset(0)),
         range: readRange_InPlace(reader, reader.rootOffset(1)),
@@ -2142,7 +2144,7 @@ export class Overflow {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, OVERFLOW_LAYOUT);
+        this._reader = newTableReader(bytes, OVERFLOW_LAYOUT);
     }
 
     id(): number {
@@ -2170,7 +2172,7 @@ export class Overflow {
 
 /** Writes an `Overflow` with every field */
 export function serializeOverflow(fields: OverflowFields): Uint8Array {
-    const sizer = new TableSizer(2, OVERFLOW_LAYOUT);
+    const sizer = newTableSizer(2, OVERFLOW_LAYOUT);
     sizer.addUint8();
     addStruct(sizer, BLOCK_SIZE);
 
@@ -2219,7 +2221,7 @@ export function serializeOverflowInto(
  * any of them is written.
  */
 function encodeOverflow(fields: OverflowFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(2, OVERFLOW_LAYOUT);
+    const sizer = newTableSizer(2, OVERFLOW_LAYOUT);
     sizer.addUint8();
     addStruct(sizer, BLOCK_SIZE);
 
@@ -2236,7 +2238,7 @@ function encodeOverflow(fields: OverflowFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readOverflow(bytes: Uint8Array): OverflowFields {
-    const reader = new TableReader(bytes, OVERFLOW_LAYOUT);
+    const reader = newTableReader(bytes, OVERFLOW_LAYOUT);
     return {
         id: reader.getUint8(reader.rootOffset(0)),
         block: readBlock(reader.bytes(), reader.rootOffset(1))
@@ -2484,7 +2486,7 @@ export class Series {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SERIES_LAYOUT);
+        this._reader = newTableReader(bytes, SERIES_LAYOUT);
     }
 
     readings(): ReadingVector {
@@ -2506,7 +2508,7 @@ export class Series {
 
 /** Writes a `Series` with every field */
 export function serializeSeries(fields: SeriesFields): Uint8Array {
-    const sizer = new TableSizer(1, SERIES_LAYOUT);
+    const sizer = newTableSizer(1, SERIES_LAYOUT);
     addVector(sizer, fields.readings.length);
     addTableBytes(sizer, fields.readings.length, READING_SIZE);
 
@@ -2565,7 +2567,7 @@ export function serializeSeriesInto(
  * any of them is written.
  */
 function encodeSeries(fields: SeriesFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, SERIES_LAYOUT);
+    const sizer = newTableSizer(1, SERIES_LAYOUT);
     addVector(sizer, fields.readings.length);
     addTableBytes(sizer, fields.readings.length, READING_SIZE);
 
@@ -2587,7 +2589,7 @@ function encodeSeries(fields: SeriesFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readSeries(bytes: Uint8Array): SeriesFields {
-    const reader = new TableReader(bytes, SERIES_LAYOUT);
+    const reader = newTableReader(bytes, SERIES_LAYOUT);
     const position = reader.rootOffset(0);
     const count = reader.getVectorLength(position);
     const size = reader.offsetSize();
