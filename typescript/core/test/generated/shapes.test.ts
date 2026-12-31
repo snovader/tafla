@@ -53,6 +53,14 @@ describe.each(TARGETS)('%s', target => {
 
         expect(() => shapes.readPoint(bytes)).toThrow(DecodeError);
         expect(() => shapes.readItemList(bytes)).toThrow(DecodeError);
+        expect(() => shapes.versionOfDocument(bytes)).toThrow(DecodeError);
+        expect(() => shapes.versionOfDocument(bytes)).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position: 0, byteLength: 0, available: 0 },
+                message: 'Cannot read from a detached buffer',
+                cause: expect.any(TypeError)
+            })
+        );
     });
 
     describe('bytes of the caller', () => {

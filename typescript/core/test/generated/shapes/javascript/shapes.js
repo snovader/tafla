@@ -54,6 +54,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
@@ -541,7 +542,7 @@ function openDocument(bytes) {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfDocument(bytes) {
-    return new TableReader(bytes, DOCUMENT_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /**

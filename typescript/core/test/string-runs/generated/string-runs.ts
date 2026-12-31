@@ -44,6 +44,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     stringScratchWriter,
     stringVectorRoom,
@@ -557,7 +558,7 @@ export class ShortRuns {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfShortRuns(bytes: Uint8Array): number {
-    return new TableReader(bytes, SHORT_RUNS_LAYOUT).version();
+    return readVersion(bytes, 0, 2);
 }
 
 /** Writes a `ShortRuns` with every field */

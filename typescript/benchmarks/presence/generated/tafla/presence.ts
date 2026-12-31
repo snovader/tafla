@@ -24,6 +24,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     takeStringScratch
@@ -665,7 +666,7 @@ function openExact(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfExact(bytes: Uint8Array): number {
-    return new TableReader(bytes, EXACT_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes an `Exact` with every field */
@@ -870,7 +871,7 @@ export class Ranged {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRanged(bytes: Uint8Array): number {
-    return new TableReader(bytes, RANGED_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `Ranged` with every field */
@@ -1050,7 +1051,7 @@ function openRangedV1(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRangedV1(bytes: Uint8Array): number {
-    return new TableReader(bytes, RANGED_V1_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `RangedV1` with every field */

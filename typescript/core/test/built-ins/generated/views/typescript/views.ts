@@ -67,6 +67,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    readVersion,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,
@@ -2537,7 +2538,7 @@ function openRecord(bytes: globalThis.Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecord(bytes: globalThis.Uint8Array): number {
-    return new TableReader(bytes, RECORD_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `Record` with every field */

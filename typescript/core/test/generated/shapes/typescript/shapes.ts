@@ -54,6 +54,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
@@ -471,7 +472,7 @@ function openDocument(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfDocument(bytes: Uint8Array): number {
-    return new TableReader(bytes, DOCUMENT_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /** Writes a `Document` with every field */

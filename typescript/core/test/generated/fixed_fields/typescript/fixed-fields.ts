@@ -53,6 +53,7 @@ import {
     getVectorItemEnd,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
@@ -989,7 +990,7 @@ function openTagged(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfTagged(bytes: Uint8Array): number {
-    return new TableReader(bytes, TAGGED_LAYOUT).version();
+    return readVersion(bytes, 1, 1);
 }
 
 /** Writes a `Tagged` with every field */
@@ -1291,7 +1292,7 @@ function openPixel(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfPixel(bytes: Uint8Array): number {
-    return new TableReader(bytes, PIXEL_LAYOUT).version();
+    return readVersion(bytes, 2, 2);
 }
 
 /** Writes a `Pixel` with every field */
@@ -1556,7 +1557,7 @@ function openBox(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfBox(bytes: Uint8Array): number {
-    return new TableReader(bytes, BOX_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `Box` with every field */

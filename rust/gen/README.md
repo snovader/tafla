@@ -651,6 +651,10 @@ required scalars and strings in the default layout it reads offsets and
 values from the bytes without creating a runtime reader either. A struct
 read defaults to offset zero.
 
+`versionOfDocument(bytes)` reads just the version slot, even for a
+version that `Document` can't read. An application can import it alone
+to choose a reader without bundling the readers for every version.
+
 When a fixed table's offset type differs from its parent's, pass its
 end as the third argument to its reader, as in `readPair(reader, position,
 end)`. Omit the end only where the schema lets the table read to the end of
@@ -1649,7 +1653,8 @@ they share.
   Go imports it as `tafla`, whatever its path's last element.
 
   TypeScript and JavaScript import `tafla` and use `tafla/generated` for
-  scratch storage, reservations, sizing, forward writes and nested layouts.
+  version queries, scratch storage, reservations, sizing, forward writes
+  and nested layouts.
   With `--runtime` they import every name from that one module,
   so a vendored runtime is a copy of the package's `dist/runtime.js`,
   which exports both entries' names.

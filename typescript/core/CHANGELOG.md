@@ -14,6 +14,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `readVersion(bytes, position, size)` in `tafla/generated` reads a message's
+  version directly from its header. Generated version queries can now leave
+  `TableLayout` and `TableReader` out of a bundle.
 - Nested offset types: a nested table without a header can have another offset
   type than its parent, as `SPEC.md` describes under "Reading nested tables".
   - `TableSizer.startTable(fields, offsetType)` and
