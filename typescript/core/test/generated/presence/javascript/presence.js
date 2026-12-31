@@ -48,13 +48,13 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
@@ -522,7 +522,7 @@ export const RECORD_FORMAT_VERSION = 2;
  */
 export const RECORD_FIRST_VERSION = 1;
 
-const RECORD_LAYOUT = /* @__PURE__ */ messageLayout({
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: RECORD_FORMAT_VERSION
 });
@@ -1246,7 +1246,7 @@ export class EntryV1Vector {
  */
 export const RECORD_V1_FORMAT_VERSION = 1;
 
-const RECORD_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+const RECORD_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: RECORD_V1_FORMAT_VERSION
 });
@@ -1645,7 +1645,7 @@ export function serializeRecordV1Into(fields, bytes) {
  * @property {bigint} [total]
  */
 
-const SAMPLE_LAYOUT = /* @__PURE__ */ messageLayout();
+const SAMPLE_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A message without a version, whose second revision appends `count` */
 export class Sample {
@@ -1749,7 +1749,7 @@ export function serializeSampleInto(fields, bytes) {
  * @property {number} count
  */
 
-const SAMPLE_V1_LAYOUT = /* @__PURE__ */ messageLayout();
+const SAMPLE_V1_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 export class SampleV1 {
     /** @param {Uint8Array} bytes */
@@ -1839,7 +1839,7 @@ export function readSampleV1(bytes) {
  * @property {number} key
  */
 
-const GRADED_LAYOUT = /* @__PURE__ */ messageLayout();
+const GRADED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * A message of an optional enum, an optional array of it, and an enum that
@@ -2229,7 +2229,7 @@ export const MEASURED_FORMAT_VERSION = 2;
  */
 export const MEASURED_FIRST_VERSION = 1;
 
-const MEASURED_LAYOUT = /* @__PURE__ */ messageLayout({
+const MEASURED_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: MEASURED_FORMAT_VERSION
 });
@@ -2725,7 +2725,7 @@ export function writeDetailV1At(bytes, offset, fields) {
  */
 export const MEASURED_V1_FORMAT_VERSION = 1;
 
-const MEASURED_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+const MEASURED_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: MEASURED_V1_FORMAT_VERSION
 });
@@ -3061,7 +3061,7 @@ export const WIDE_FORMAT_VERSION = 4294967295;
  */
 export const WIDE_FIRST_VERSION = 1;
 
-const WIDE_LAYOUT = /* @__PURE__ */ messageLayout({
+const WIDE_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: WIDE_FORMAT_VERSION
 });
 
@@ -3248,7 +3248,7 @@ export function serializeWideInto(fields, bytes) {
  */
 export const WIDE_V1_FORMAT_VERSION = 2147483647;
 
-const WIDE_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+const WIDE_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: WIDE_V1_FORMAT_VERSION
 });
 
@@ -3388,7 +3388,7 @@ export const INTERVAL_FORMAT_VERSION = 2;
  */
 export const INTERVAL_FIRST_VERSION = 1;
 
-const INTERVAL_LAYOUT = /* @__PURE__ */ messageLayout({
+const INTERVAL_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: INTERVAL_FORMAT_VERSION
 });
 
@@ -3544,7 +3544,7 @@ export function readInterval(bytes) {
  */
 export const INTERVAL_V1_FORMAT_VERSION = 1;
 
-const INTERVAL_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+const INTERVAL_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: INTERVAL_V1_FORMAT_VERSION
 });
 

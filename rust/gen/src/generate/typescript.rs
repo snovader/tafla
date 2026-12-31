@@ -657,6 +657,10 @@ impl Generator<'_> {
         }
 
         for (index, definition) in self.schema.definitions.iter().enumerate() {
+            if self.standard_runtime && (definition.layout().is_some() || self.needs_layout(index))
+            {
+                generated.push("schemaLayout".to_owned());
+            }
             if self.schema.is_item(index) {
                 if definition.is_struct() {
                     public.push("getStructArray".to_owned());
@@ -732,7 +736,7 @@ impl Generator<'_> {
     fn message_imports(&self, index: usize, public: &mut Vec<String>, generated: &mut Vec<String>) {
         let definition = self.schema.definition(index);
         if self.standard_runtime {
-            generated.extend(["messageLayout", "newTableReader"].map(str::to_owned));
+            generated.push("newTableReader".to_owned());
         }
         let strings = has_strings(definition);
         if strings {
@@ -1034,29 +1038,48 @@ impl Generator<'_> {
         .map(str::to_owned)
     }
 
-    /// The schema already checked a message's private layout. Keep the
-    /// public `TableLayout` API for exported constants and custom runtimes.
+    /// Keep a nested reader independent of the exported `TableLayout`.
+    /// A custom runtime supplies only the public layout.
+    fn nested_layout(&self, name: &str) -> String {
+        if self.standard_runtime {
+            format!("layoutOf{name}")
+        } else {
+            constant(name, "LAYOUT")
+        }
+    }
+
+    /// The schema already checked the options. Give the reader its own
+    /// removable constant so that only callers of the exported layout
+    /// keep the public factory and its build errors.
     fn layout(&self, writer: &mut CodeWriter, definition: &Definition) {
         let name = &definition.name;
         let nested = definition.is_table();
         let layout = definition
             .layout()
             .unwrap_or_else(|| Layout::nested(definition.offset_type()));
-        let export = if nested { "export " } else { "" };
-        let initializer = format!("{export}const {} = ", constant(name, "LAYOUT"));
-        let options = layout_options(layout, name);
-        if self.standard_runtime && !nested {
-            let expression = call("messageLayout", options.into_iter().collect());
+        let options = || layout_options(layout, name);
+        if self.standard_runtime {
+            let local = if nested {
+                self.nested_layout(name)
+            } else {
+                constant(name, "LAYOUT")
+            };
+            let expression = call("schemaLayout", options().into_iter().collect());
             writer.statement(
                 &STYLE,
-                &format!("{initializer}/* @__PURE__ */ "),
+                &format!("const {local} = /* @__PURE__ */ "),
                 &expression,
                 ";",
             );
-            return;
+            if !nested {
+                return;
+            }
+            writer.blank();
         }
 
-        let expression = match options {
+        let export = if nested { "export " } else { "" };
+        let initializer = format!("{export}const {} = ", constant(name, "LAYOUT"));
+        let expression = match options() {
             None => text("TableLayout.DEFAULT"),
             Some(options) => call("TableLayout.create", vec![options]),
         };
@@ -2463,7 +2486,7 @@ impl Generator<'_> {
             };
             vec![text(reader), offset, end]
         } else {
-            let layout = text(constant(name, "LAYOUT"));
+            let layout = text(self.nested_layout(name));
             vec![
                 call("getTableReader", vec![text(reader), offset, layout]),
                 text("0"),
@@ -3605,7 +3628,7 @@ impl Generator<'_> {
         } else {
             let mut args = arguments();
             args.insert(0, text(reader));
-            args.push(text(constant(table, "LAYOUT")));
+            args.push(text(self.nested_layout(table)));
             let reader = call("getVectorItemReader", args);
             call(format!("new {table}"), vec![reader, text("0")])
         };

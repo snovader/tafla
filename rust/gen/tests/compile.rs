@@ -68,7 +68,7 @@ const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items
 #[test]
 fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
     let entry = "import {\n    endTableWithOffsetType,\n    finishTable,\n    forwardWriter,\n    getTableReader,\n    \
-        getVectorItemReader,\n    messageLayout,\n    newTableReader,\n    newTableSizer\n\
+        getVectorItemReader,\n    newTableReader,\n    newTableSizer,\n    schemaLayout\n\
         } from 'tafla/generated';\n";
 
     for target in ["typescript", "javascript"] {
@@ -133,7 +133,7 @@ const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
 #[test]
 fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
     let entry = "import {\n    arrayRoom,\n    finishTable,\n    forwardWriter,\n    \
-        messageLayout,\n    newTableReader,\n    newTableSizer,\n    \
+        newTableReader,\n    newTableSizer,\n    schemaLayout,\n    \
         setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
     let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
 
@@ -238,8 +238,8 @@ fn imports_the_reader_type_only_where_the_module_names_it() {
 fn marks_a_layout_removable_only_with_taflas_runtime() {
     let schema = "message Point { x: float64; }\nmessage Line (sized) { y: float64; }\n";
     let removable = [
-        "const POINT_LAYOUT = /* @__PURE__ */ messageLayout();\n",
-        "const LINE_LAYOUT = /* @__PURE__ */ messageLayout({ sized: true });\n",
+        "const POINT_LAYOUT = /* @__PURE__ */ schemaLayout();\n",
+        "const LINE_LAYOUT = /* @__PURE__ */ schemaLayout({ sized: true });\n",
     ];
     let created = [
         "const POINT_LAYOUT = TableLayout.DEFAULT;\n",

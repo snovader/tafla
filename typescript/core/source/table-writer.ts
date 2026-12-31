@@ -233,11 +233,11 @@ export class TableSizer {
 }
 
 /** The sizer's constructor also accepts a layout checked by tafla-gen. */
-type MessageSizer = new (fields: number, layout: Layout) => TableSizer;
+type SchemaSizer = new (fields: number, layout: Layout) => TableSizer;
 
 /** Sizes a message with its schema's layout. */
 export function newTableSizer(fields: number, layout: Layout): TableSizer {
-    return new (TableSizer as MessageSizer)(fields, layout);
+    return new (TableSizer as SchemaSizer)(fields, layout);
 }
 
 /**

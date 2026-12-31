@@ -88,12 +88,12 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
     reserveStringRun,
     reserveStructArray,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
@@ -233,7 +233,7 @@ export const Word = /* @__PURE__ */ globalThis.Object.freeze({
  * @typedef {number} Word
  */
 
-const SCALARS_LAYOUT = /* @__PURE__ */ messageLayout();
+const SCALARS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * A field of every scalar type, and a bool, and then a float16, which
@@ -504,7 +504,7 @@ export function readScalars(bytes) {
  * @property {number} float16
  */
 
-const ARRAYS_LAYOUT = /* @__PURE__ */ messageLayout();
+const ARRAYS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * An array of every scalar type, and of bools, which are bytes of 0 and 1,
@@ -1248,7 +1248,7 @@ export function roomTree(fields) {
  * @property {readonly TreeFields[]} children
  */
 
-const NESTED_LAYOUT = /* @__PURE__ */ messageLayout();
+const NESTED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Tables nested in tables, by field and in vectors */
 export class Nested {
@@ -1563,7 +1563,7 @@ export function roomKeywords(fields) {
  * @property {string} type
  */
 
-const RESERVED_LAYOUT = /* @__PURE__ */ messageLayout();
+const RESERVED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A message that nests the table of keywords, so that it's written */
 export class Reserved {
@@ -1929,7 +1929,7 @@ export class EntryVector {
     }
 }
 
-const STRING_VECTORS_LAYOUT = /* @__PURE__ */ messageLayout();
+const STRING_VECTORS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Vectors of strings beside other fields, in a nested table and in the
@@ -2100,7 +2100,7 @@ function encodeStringVectors(fields, bytes) {
  * @property {readonly EntryFields[]} entries
  */
 
-const NARROW_STRING_VECTORS_LAYOUT = /* @__PURE__ */ messageLayout({
+const NARROW_STRING_VECTORS_LAYOUT = /* @__PURE__ */ schemaLayout({
     offsetType: 'uint16'
 });
 
@@ -3365,7 +3365,7 @@ export function roomPath(fields) {
  * @property {readonly PointFields[]} points
  */
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ messageLayout();
+const STRUCTS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Structs as fields, in place like scalars, and in arrays, which are aligned
@@ -4230,7 +4230,7 @@ export class StepVector {
     }
 }
 
-const ENUMS_LAYOUT = /* @__PURE__ */ messageLayout();
+const ENUMS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Enums as fields and in arrays, which are stored as their integer types */
 export class Enums {

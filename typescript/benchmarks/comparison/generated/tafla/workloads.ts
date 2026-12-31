@@ -53,7 +53,6 @@ import {
     getVectorItemBounds16,
     getVectorItemEnd,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
@@ -62,12 +61,13 @@ import {
     reserveStructArray,
     reserveTableBytes,
     reserveTableVector,
+    schemaLayout,
     setItemEndAligned,
     setVectorAligned,
     takeStringScratch
 } from 'tafla/generated';
 
-const RECORD_LAYOUT = /* @__PURE__ */ messageLayout();
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A small table: two float64s, an int64 and a 16-byte string */
 export class Record {
@@ -383,7 +383,7 @@ export interface ColumnsFields {
  */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
-const DOCUMENT_LAYOUT = /* @__PURE__ */ messageLayout({
+const DOCUMENT_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: DOCUMENT_FORMAT_VERSION
 });
@@ -899,7 +899,7 @@ export class ItemVector {
     }
 }
 
-const ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const ITEM_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A table holding a vector of item tables */
 export class ItemList {
@@ -1383,7 +1383,7 @@ export class NarrowItemVector {
     }
 }
 
-const NARROW_ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout({
+const NARROW_ITEM_LIST_LAYOUT = /* @__PURE__ */ schemaLayout({
     offsetType: 'uint16'
 });
 
@@ -1660,7 +1660,7 @@ export class SeriesVector {
     }
 }
 
-const SERIES_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const SERIES_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * A table holding a vector of series, whose items follow one another
@@ -1765,7 +1765,7 @@ export interface SeriesListFields {
     series: readonly SeriesFields[];
 }
 
-const ALIGNED_SERIES_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const ALIGNED_SERIES_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * The same series in a vector that pads each item to its alignment, 8, so
@@ -2142,7 +2142,7 @@ export class TripleArray {
     }
 }
 
-const TRIPLES_LAYOUT = /* @__PURE__ */ messageLayout();
+const TRIPLES_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A table holding the items as an array of structs */
 export class Triples {

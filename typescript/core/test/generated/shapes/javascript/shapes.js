@@ -50,7 +50,6 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
@@ -58,6 +57,7 @@ import {
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
@@ -88,7 +88,7 @@ export const State = /* @__PURE__ */ globalThis.Object.freeze({
  * @typedef {number} State
  */
 
-const POINT_LAYOUT = /* @__PURE__ */ messageLayout();
+const POINT_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A small table of two coordinates, an identifier and a name */
 export class Point {
@@ -457,7 +457,7 @@ export function roomColumns(fields) {
  */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
-const DOCUMENT_LAYOUT = /* @__PURE__ */ messageLayout({
+const DOCUMENT_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: DOCUMENT_FORMAT_VERSION
 });
@@ -1041,7 +1041,7 @@ export class ItemVector {
     }
 }
 
-const ITEM_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const ITEM_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of items, each a table of its own */
 export class ItemList {
@@ -1450,7 +1450,7 @@ export function writeStepAt(bytes, offset, fields) {
  * @property {number} seconds
  */
 
-const TASK_LAYOUT = /* @__PURE__ */ messageLayout();
+const TASK_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A task, whose fields are enums, alone, in an array and in a struct */
 export class Task {

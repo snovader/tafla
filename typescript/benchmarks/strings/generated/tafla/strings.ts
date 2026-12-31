@@ -7,14 +7,14 @@ import {
     encodeScratchString,
     finishTable,
     forwardWriter,
-    messageLayout,
     newTableReader,
     newTableSizer,
     reserveStringRun,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
-const STRINGS_LAYOUT = /* @__PURE__ */ messageLayout();
+const STRINGS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
 export class Strings {

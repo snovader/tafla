@@ -22,17 +22,17 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
-const PLAIN_LAYOUT = /* @__PURE__ */ messageLayout();
+const PLAIN_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Four required fields, as every table has them today */
 export class Plain {
@@ -187,7 +187,7 @@ export interface PlainFields {
     y: number;
 }
 
-const OPTIONAL_LAYOUT = /* @__PURE__ */ messageLayout();
+const OPTIONAL_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** The same fields, and two optional ones after them */
 export class Optional {
@@ -399,7 +399,7 @@ export interface OptionalFields {
     label?: string | undefined;
 }
 
-const FULL_LAYOUT = /* @__PURE__ */ messageLayout();
+const FULL_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** The same fields as `Optional`, all required */
 export class Full {
@@ -593,7 +593,7 @@ export interface FullFields {
  */
 export const EXACT_FORMAT_VERSION = 2;
 
-const EXACT_LAYOUT = /* @__PURE__ */ messageLayout({
+const EXACT_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: EXACT_FORMAT_VERSION
 });
 
@@ -802,7 +802,7 @@ export const RANGED_FORMAT_VERSION = 2;
  */
 export const RANGED_FIRST_VERSION = 1;
 
-const RANGED_LAYOUT = /* @__PURE__ */ messageLayout({
+const RANGED_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: RANGED_FORMAT_VERSION
 });
 
@@ -986,7 +986,7 @@ export interface RangedFields {
  */
 export const RANGED_V1_FORMAT_VERSION = 1;
 
-const RANGED_V1_LAYOUT = /* @__PURE__ */ messageLayout({
+const RANGED_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: RANGED_V1_FORMAT_VERSION
 });
 
@@ -1296,7 +1296,7 @@ export interface PointExactFields {
     z: number;
 }
 
-const HOLDER_EXACT_LAYOUT = /* @__PURE__ */ messageLayout();
+const HOLDER_EXACT_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A table of three required fields, nested */
 export class HolderExact {
@@ -1489,7 +1489,7 @@ export interface PointFields {
     z: number;
 }
 
-const HOLDER_LAYOUT = /* @__PURE__ */ messageLayout();
+const HOLDER_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A nested table whose second revision appended `z` */
 export class Holder {
@@ -1652,7 +1652,7 @@ export interface PointV1Fields {
     y: number;
 }
 
-const HOLDER_V1_LAYOUT = /* @__PURE__ */ messageLayout();
+const HOLDER_V1_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** The first revision of `Holder` */
 export class HolderV1 {

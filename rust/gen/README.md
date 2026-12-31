@@ -702,13 +702,17 @@ the view's own members, `length`, `get` or `fields`, takes a `_`. The view of
 a vector has none, since each would find the item again, which takes longer
 than finding it once for `get(i)`.
 
-A TypeScript or JavaScript module creates each layout once. The view and
-the functions that need a layout share a module constant. For a message,
-tafla-gen checks the options before emitting the call to `messageLayout()`.
-`newTableReader()` and `newTableSizer()` accept this private layout, so a
-reader's bundle can omit the option checks and build errors of
-`TableLayout.create()`. A reader that needs an exported nested layout
-such as `PAGE_LAYOUT` keeps the public factory and `withVersion()`.
+In TypeScript and JavaScript, the view and the functions that need a layout
+share a private module constant. tafla-gen checks the options before
+emitting the call to `schemaLayout()`. The helpers that open a reader or
+construct a sizer accept this layout, so a reader's bundle can omit the
+option checks and build errors of `TableLayout.create()`.
+
+A nested table that needs its own reader also exports a `TableLayout`.
+For example, importing `Batch` alone lets a bundler drop `PAGE_LAYOUT`
+even though `Batch` reads pages with a different offset type. Importing
+both keeps two layouts for `Page`, one for the reader and one with the
+public API, including `withVersion()`.
 
 For tafla's own runtime, the initializer is marked `/* @__PURE__ */` so a
 bundler can drop an unused layout, even a property read such as
@@ -1661,7 +1665,7 @@ they share.
   Go imports it as `tafla`, whatever its path's last element.
 
   TypeScript and JavaScript import `tafla` and use `tafla/generated` for
-  private message layouts, version queries, scratch storage, reservations,
+  private layouts, version queries, scratch storage, reservations,
   sizing, forward writes and nested layouts.
   With `--runtime` they import every name from that one module,
   so a vendored runtime is a copy of the package's `dist/runtime.js`,

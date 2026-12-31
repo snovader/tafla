@@ -386,11 +386,11 @@ export class TableReader {
 }
 
 /** The reader's constructor also accepts a layout checked by tafla-gen. */
-type MessageReader = new (bytes: Uint8Array, layout: Layout) => TableReader;
+type SchemaReader = new (bytes: Uint8Array, layout: Layout) => TableReader;
 
-/** Opens a message with its schema's layout. */
+/** Opens a message or nested table with its schema's layout. */
 export function newTableReader(bytes: Uint8Array, layout: Layout): TableReader {
-    return new (TableReader as MessageReader)(bytes, layout);
+    return new (TableReader as SchemaReader)(bytes, layout);
 }
 
 /** DataView throws a TypeError when the caller has already transferred the buffer. */
@@ -489,11 +489,11 @@ export function readVersion(
 export function getTableReader(
     reader: TableReader,
     position: number,
-    layout: TableLayout
+    layout: Layout
 ): TableReader {
     const bytes = getStruct(reader, position, reader.bytes().length - position);
 
-    return new TableReader(bytes, layout);
+    return newTableReader(bytes, layout);
 }
 
 /**
@@ -665,7 +665,7 @@ export function getVectorItemReader(
     position: number,
     count: number,
     index: number,
-    layout: TableLayout
+    layout: Layout
 ): TableReader {
     const { start, end } = getVectorItemBounds(
         reader,
@@ -675,7 +675,7 @@ export function getVectorItemReader(
         layout.headerSize() === 0 ? layout.offsetSize() : undefined
     );
 
-    return new TableReader(reader.bytes().subarray(start, end), layout);
+    return newTableReader(reader.bytes().subarray(start, end), layout);
 }
 
 /**

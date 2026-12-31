@@ -33,8 +33,8 @@ const OFFSET_SIZES: Readonly<Record<OffsetType, OffsetSize>> = {
  * factories on TableLayout lets a bundle of generated readers omit option
  * validation and the BuildError for a version too large for its slot.
  *
- * The public constructors take only TableLayout. Generated code passes
- * the private layout to newTableReader() and newTableSizer() instead.
+ * The public constructors take only TableLayout. The helpers in
+ * tafla/generated also take the private layout checked by tafla-gen.
  */
 export class Layout {
     declare private readonly _sized: boolean;
@@ -105,10 +105,10 @@ export const DEFAULT_LAYOUT = /* @__PURE__ */ new Layout(
 );
 
 /**
- * A message's private layout, from options checked by tafla-gen.
- * An exported layout is a TableLayout, so it also has withVersion().
+ * A private layout for a message or nested table, from options checked by
+ * tafla-gen. The exported TableLayout also supports withVersion().
  */
-export function messageLayout(options?: TableLayoutOptions): Layout {
+export function schemaLayout(options?: TableLayoutOptions): Layout {
     if (options == null) {
         return DEFAULT_LAYOUT;
     }

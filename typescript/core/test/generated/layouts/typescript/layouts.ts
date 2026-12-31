@@ -33,11 +33,11 @@ import {
     forwardWriter,
     getVectorItemReader,
     holdsScratchStrings,
-    messageLayout,
     newTableReader,
     newTableSizer,
     readVersion,
     reserveStringRun,
+    schemaLayout,
     setItemEndAligned,
     setVectorAligned,
     takeStringScratch
@@ -49,7 +49,7 @@ import {
  */
 export const UINT8_OFFSETS_VERSIONED_FORMAT_VERSION = 255;
 
-const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ messageLayout({
+const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: UINT8_OFFSETS_VERSIONED_FORMAT_VERSION,
     offsetType: 'uint8'
 });
@@ -237,7 +237,7 @@ export interface Uint8OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ messageLayout({
+const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     offsetType: 'uint16'
 });
@@ -406,7 +406,7 @@ export interface Uint16OffsetsSizedFields {
  */
 export const UINT16_OFFSETS_VERSIONED_FORMAT_VERSION = 65535;
 
-const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ messageLayout({
+const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: UINT16_OFFSETS_VERSIONED_FORMAT_VERSION,
     offsetType: 'uint16'
 });
@@ -595,7 +595,7 @@ export interface Uint16OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ messageLayout({
+const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true
 });
 
@@ -805,12 +805,14 @@ export class PageVector {
                 this._position,
                 this._length,
                 index,
-                PAGE_LAYOUT
+                layoutOfPage
             ),
             0
         );
     }
 }
+
+const layoutOfPage = /* @__PURE__ */ schemaLayout({ offsetType: 'uint8' });
 
 export const PAGE_LAYOUT = /* @__PURE__ */ (() =>
     TableLayout.create({ offsetType: 'uint8' }))();
@@ -974,7 +976,7 @@ export interface PageFields {
     children?: readonly PageFields[] | undefined;
 }
 
-const BATCH_LAYOUT = /* @__PURE__ */ messageLayout({
+const BATCH_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     offsetType: 'uint16'
 });
@@ -1135,7 +1137,7 @@ export interface BatchFields {
     tail: number;
 }
 
-const SMALL_BATCH_LAYOUT = /* @__PURE__ */ messageLayout({
+const SMALL_BATCH_LAYOUT = /* @__PURE__ */ schemaLayout({
     offsetType: 'uint8'
 });
 

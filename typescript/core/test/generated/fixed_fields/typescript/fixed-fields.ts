@@ -51,7 +51,6 @@ import {
     getVectorItemBounds16,
     getVectorItemEnd,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
@@ -59,6 +58,7 @@ import {
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
@@ -822,7 +822,7 @@ export interface FrameFields {
     flags: number;
 }
 
-const TINY_LAYOUT = /* @__PURE__ */ messageLayout({
+const TINY_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     offsetType: 'uint8'
 });
@@ -924,7 +924,7 @@ export interface TinyFields {
  */
 export const TAGGED_FORMAT_VERSION = 3;
 
-const TAGGED_LAYOUT = /* @__PURE__ */ messageLayout({
+const TAGGED_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: TAGGED_FORMAT_VERSION,
     offsetType: 'uint8'
@@ -1097,7 +1097,7 @@ export interface TaggedFields {
     label: string;
 }
 
-const HEADER_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint8' });
+const HEADER_LAYOUT = /* @__PURE__ */ schemaLayout({ offsetType: 'uint8' });
 
 /** `uint8` offsets: two fixed fields together, and then an array */
 export class Header {
@@ -1230,7 +1230,7 @@ export interface HeaderFields {
  */
 export const PIXEL_FORMAT_VERSION = 2;
 
-const PIXEL_LAYOUT = /* @__PURE__ */ messageLayout({
+const PIXEL_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     version: PIXEL_FORMAT_VERSION,
     offsetType: 'uint16'
@@ -1355,7 +1355,7 @@ export interface PixelFields {
     color: number;
 }
 
-const STRIP_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint16' });
+const STRIP_LAYOUT = /* @__PURE__ */ schemaLayout({ offsetType: 'uint16' });
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
 export class Strip {
@@ -1494,7 +1494,7 @@ export interface StripFields {
  */
 export const BOX_FORMAT_VERSION = 1;
 
-const BOX_LAYOUT = /* @__PURE__ */ messageLayout({
+const BOX_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: BOX_FORMAT_VERSION
 });
 
@@ -1633,7 +1633,7 @@ export interface BoxFields {
     range: RangeFields;
 }
 
-const TRACK_LAYOUT = /* @__PURE__ */ messageLayout();
+const TRACK_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Fixed fields with a struct and a nested table together, and then other
@@ -1821,7 +1821,7 @@ export interface TrackFields {
     name: string;
 }
 
-const LABEL_LAYOUT = /* @__PURE__ */ messageLayout();
+const LABEL_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Only a string, written whole */
 export class Label {
@@ -1944,7 +1944,7 @@ export interface LabelFields {
     text: string;
 }
 
-const SPAN_LAYOUT = /* @__PURE__ */ messageLayout();
+const SPAN_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Fixed tables after other fields, alone and in a vector */
 export class Span {
@@ -2134,7 +2134,7 @@ export interface SpanFields {
     ranges: readonly RangeFields[];
 }
 
-const OVERFLOW_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint8' });
+const OVERFLOW_LAYOUT = /* @__PURE__ */ schemaLayout({ offsetType: 'uint8' });
 
 /**
  * `uint8` offsets whose fixed fields alone take more than 255 bytes, which
@@ -2476,7 +2476,7 @@ export class ReadingVector {
     }
 }
 
-const SERIES_LAYOUT = /* @__PURE__ */ messageLayout({ offsetType: 'uint16' });
+const SERIES_LAYOUT = /* @__PURE__ */ schemaLayout({ offsetType: 'uint16' });
 
 /**
  * The vector's count and ends are two bytes, each reading's offsets one

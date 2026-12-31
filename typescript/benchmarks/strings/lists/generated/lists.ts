@@ -18,16 +18,16 @@ import {
 import {
     finishTable,
     forwardWriter,
-    messageLayout,
     newTableReader,
     newTableSizer,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
     withStringScratch
 } from 'tafla/generated';
 
-const STRING_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const STRING_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of strings, as a vector of strings */
 export class StringList {
@@ -251,7 +251,7 @@ export class NameVector {
     }
 }
 
-const NAME_LIST_LAYOUT = /* @__PURE__ */ messageLayout();
+const NAME_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of strings, as a vector of tables of one string each */
 export class NameList {

@@ -354,11 +354,11 @@ first commits, for code built from its source before the release.
   version queries read the version slot without constructing a
   `TableReader`. Regenerating a versioned message needs the matching
   runtime in this release, which exports `readVersion` from `tafla/generated`.
-- TypeScript and JavaScript now call `messageLayout()` from `tafla/generated`
-  for private message layouts and mark the call itself as removable. A
-  reader's bundle can leave out the public factory and its option checks.
-  Regenerated messages need the matching runtime. Exported layouts and
-  layouts from a custom runtime still use `TableLayout`.
+- TypeScript and JavaScript now call `schemaLayout()` from `tafla/generated`
+  for private layouts of messages and nested tables. A reader's bundle can
+  leave out the public factory and its option checks even when the module
+  exports a nested layout. Exported layouts and layouts from a custom
+  runtime still use `TableLayout`. Regenerated code needs the matching runtime.
 - TypeScript and JavaScript reserve function endings independently of the
   other declarations. For example, `serializeRowInto` always writes a
   `Row` into a buffer and `serializeRowInto_` writes a `RowInto` to new

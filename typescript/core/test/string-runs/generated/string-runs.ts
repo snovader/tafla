@@ -42,19 +42,19 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableBytes,
     newTableReader,
     newTableSizer,
     readVersion,
     reserveStringRun,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
     withStringScratch
 } from 'tafla/generated';
 
-const RUNS_LAYOUT = /* @__PURE__ */ messageLayout();
+const RUNS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Two runs of strings, each before an array whose padding depends on the
@@ -270,7 +270,7 @@ export interface RunsFields {
     values: ArrayLike<number> | Float64Array;
 }
 
-const NARROW_RUNS_LAYOUT = /* @__PURE__ */ messageLayout({
+const NARROW_RUNS_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     offsetType: 'uint8'
 });
@@ -484,7 +484,7 @@ export interface NarrowRunsFields {
  */
 export const SHORT_RUNS_FORMAT_VERSION = 3;
 
-const SHORT_RUNS_LAYOUT = /* @__PURE__ */ messageLayout({
+const SHORT_RUNS_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: SHORT_RUNS_FORMAT_VERSION,
     offsetType: 'uint16'
 });
@@ -715,7 +715,7 @@ export interface ShortRunsFields {
     values: ArrayLike<number> | Float64Array;
 }
 
-const NAMES_LAYOUT = /* @__PURE__ */ messageLayout();
+const NAMES_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Only strings and a scalar, whose sizes take nothing else of the fields */
 export class Names {
@@ -881,7 +881,7 @@ export interface NamesFields {
     title?: string | undefined;
 }
 
-const LABELED_LAYOUT = /* @__PURE__ */ messageLayout();
+const LABELED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** Fields of fixed size and a string after them, written whole */
 export class Labeled {
@@ -1038,7 +1038,7 @@ export interface LabeledFields {
     label: string;
 }
 
-const NARROW_LABELED_LAYOUT = /* @__PURE__ */ messageLayout({
+const NARROW_LABELED_LAYOUT = /* @__PURE__ */ schemaLayout({
     offsetType: 'uint8'
 });
 
@@ -1472,7 +1472,7 @@ export class PageVector {
     }
 }
 
-const NESTED_LAYOUT = /* @__PURE__ */ messageLayout();
+const NESTED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Vectors of strings, the message's own, in a nested table and in a vector
@@ -1649,7 +1649,7 @@ export interface NestedFields {
     id: number;
 }
 
-const SHELF_LAYOUT = /* @__PURE__ */ messageLayout();
+const SHELF_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * Vectors of strings only in tables, for which `serializeShelf()` takes the
@@ -1760,7 +1760,7 @@ export interface ShelfFields {
     pages: readonly PageFields[];
 }
 
-const SHORT_TAGS_LAYOUT = /* @__PURE__ */ messageLayout({
+const SHORT_TAGS_LAYOUT = /* @__PURE__ */ schemaLayout({
     offsetType: 'uint16'
 });
 
@@ -1888,7 +1888,7 @@ export interface ShortTagsFields {
     id: number;
 }
 
-const NARROW_TAGS_LAYOUT = /* @__PURE__ */ messageLayout({
+const NARROW_TAGS_LAYOUT = /* @__PURE__ */ schemaLayout({
     sized: true,
     offsetType: 'uint8'
 });

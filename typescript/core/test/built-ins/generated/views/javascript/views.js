@@ -64,13 +64,13 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
-    messageLayout,
     newTableReader,
     newTableSizer,
     readVersion,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
@@ -2008,7 +2008,7 @@ export function writePairAt(bytes, offset, fields) {
  * @property {number} count
  */
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ messageLayout();
+const STRUCTS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** An array of each struct */
 export class Structs {
@@ -2462,7 +2462,7 @@ export function readStructs(bytes) {
  * @property {DataView} mode
  */
 
-const SCALARS_LAYOUT = /* @__PURE__ */ messageLayout();
+const SCALARS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** An array of each struct's scalar */
 export class Scalars {
@@ -2775,7 +2775,7 @@ export function readScalars(bytes) {
  */
 export const RECORD_FORMAT_VERSION = 2;
 
-const RECORD_LAYOUT = /* @__PURE__ */ messageLayout({
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
     version: RECORD_FORMAT_VERSION
 });
 
