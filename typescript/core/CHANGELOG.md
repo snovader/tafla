@@ -14,6 +14,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `schemaLayout()`, `newTableReader()` and `newTableSizer()` in
+  `tafla/generated` let generated readers, including readers of nested tables,
+  leave the checks and build errors of `TableLayout.create()` out of a bundle.
+  The same applies to a reader or builder that uses the default layout. The
+  public constructors still take a `TableLayout`.
 - `readVersion(bytes, position, size)` in `tafla/generated` reads a message's
   version directly from its header. Generated version queries can now leave
   `TableLayout` and `TableReader` out of a bundle.

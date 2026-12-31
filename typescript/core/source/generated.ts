@@ -1,7 +1,8 @@
-// The operations that tafla-gen uses for version queries, nested layouts,
+// The operations that tafla-gen uses for layouts, version queries,
 // aligned vectors, scratch storage and writes whose sizes follow from the
 // schema. They can change with the generator. See the generated examples
 // for their contracts.
+export { schemaLayout } from './layout.ts';
 export {
     fieldOffset8,
     fieldOffset16,
@@ -13,6 +14,7 @@ export {
     getVectorItemBounds32,
     getVectorItemEnd,
     getVectorItemReader,
+    newTableReader,
     readVersion
 } from './table-reader.ts';
 export {
@@ -22,6 +24,7 @@ export {
     finishTable,
     forwardWriter,
     newTableBytes,
+    newTableSizer,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,

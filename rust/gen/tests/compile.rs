@@ -68,7 +68,8 @@ const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items
 #[test]
 fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
     let entry = "import {\n    endTableWithOffsetType,\n    finishTable,\n    forwardWriter,\n    getTableReader,\n    \
-        getVectorItemReader\n} from 'tafla/generated';\n";
+        getVectorItemReader,\n    newTableReader,\n    newTableSizer,\n    schemaLayout\n\
+        } from 'tafla/generated';\n";
 
     for target in ["typescript", "javascript"] {
         let [file] = &generate(
@@ -122,7 +123,7 @@ fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_en
 }
 
 /// A vector whose items are padded for their arrays, of tables of their
-/// parent's offset type, so that only the vector's writes need the entry
+/// parent's offset type, so that the reads need no nested layout
 const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
     table Page { values: [float64]; id: uint8; }\n";
 
@@ -132,6 +133,7 @@ const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
 #[test]
 fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
     let entry = "import {\n    arrayRoom,\n    finishTable,\n    forwardWriter,\n    \
+        newTableReader,\n    newTableSizer,\n    schemaLayout,\n    \
         setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
     let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
 
@@ -201,14 +203,50 @@ fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
     }
 }
 
-/// A bundler may drop a layout marked as removable, with its class, so the
-/// generated code marks only tafla's, which has no side effects
+/// An unused `JSDoc` import fails a consumer's `noUnusedLocals` check.
+/// A private TypeScript field always names the reader. JavaScript infers
+/// that field, but still names the reader in functions' signatures.
+#[test]
+fn imports_the_reader_type_only_where_the_module_names_it() {
+    for (schema, js_needs_reader) in [
+        ("message Point { x: float64; }", false),
+        ("message Point (version: 0) { x: float64; }", true),
+        (
+            "message Point (sized, version: 2, since: 1) { x: float64; y: float64 (since: 2); }",
+            false,
+        ),
+        (
+            "message Points { items: [Point]; } struct Point { x: float64; }",
+            true,
+        ),
+    ] {
+        for (target, import, needed) in [
+            ("typescript", "type TableReader", true),
+            ("javascript", "@import { TableReader", js_needs_reader),
+        ] {
+            let [file] = &generate("point.tafla", schema, target, &Options::default())[..] else {
+                panic!("{target} generates one module");
+            };
+            assert_eq!(file.contents.contains(import), needed, "{target}: {schema}");
+        }
+    }
+}
+
+/// Only tafla's runtime supplies private layouts and promises that their
+/// initializers have no side effects. Keep custom runtimes' public calls.
 #[test]
 fn marks_a_layout_removable_only_with_taflas_runtime() {
-    let removable = "const POINT_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
-    let created = "const POINT_LAYOUT = TableLayout.DEFAULT;\n";
+    let schema = "message Point { x: float64; }\nmessage Line (sized) { y: float64; }\n";
+    let removable = [
+        "const POINT_LAYOUT = /* @__PURE__ */ schemaLayout();\n",
+        "const LINE_LAYOUT = /* @__PURE__ */ schemaLayout({ sized: true });\n",
+    ];
+    let created = [
+        "const POINT_LAYOUT = TableLayout.DEFAULT;\n",
+        "const LINE_LAYOUT = TableLayout.create({ sized: true });\n",
+    ];
 
-    for (target, runtime, layout) in [
+    for (target, runtime, layouts) in [
         ("typescript", None, removable),
         ("javascript", None, removable),
         ("typescript", Some("tafla"), removable),
@@ -220,9 +258,9 @@ fn marks_a_layout_removable_only_with_taflas_runtime() {
             package: None,
         };
 
-        for file in generate("point.tafla", SCHEMA, target, &options) {
+        for file in generate("point.tafla", schema, target, &options) {
             assert!(
-                file.contents.contains(layout),
+                layouts.iter().all(|layout| file.contents.contains(layout)),
                 "{target}, {runtime:?}: {}",
                 file.contents
             );

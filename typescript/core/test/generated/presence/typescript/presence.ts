@@ -37,9 +37,8 @@ import {
     DecodeError,
     StringVector,
     StructWriter,
-    TableLayout,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -52,9 +51,12 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
@@ -443,8 +445,10 @@ export const RECORD_FORMAT_VERSION = 2;
  */
 export const RECORD_FIRST_VERSION = 1;
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: RECORD_FORMAT_VERSION }))();
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    version: RECORD_FORMAT_VERSION
+});
 
 /** A record in its second version, which reads the first too */
 export class Record {
@@ -456,7 +460,7 @@ export class Record {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RECORD_LAYOUT);
+        this._reader = newTableReader(bytes, RECORD_LAYOUT);
 
         const version = this._reader.version();
         if (version < RECORD_FIRST_VERSION || version > RECORD_FORMAT_VERSION) {
@@ -602,7 +606,7 @@ export function serializeRecord(fields: RecordFields): Uint8Array {
     }
     const end7 = encodeScratchString(end1, string7, 4);
 
-    const sizer = new TableSizer(9, RECORD_LAYOUT);
+    const sizer = newTableSizer(9, RECORD_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     if (fields.values != null) {
@@ -698,7 +702,7 @@ export function serializeRecord(fields: RecordFields): Uint8Array {
  * any of them is written.
  */
 function encodeRecord(fields: RecordFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(9, RECORD_LAYOUT);
+    const sizer = newTableSizer(9, RECORD_LAYOUT);
     sizer.addUint32();
     if (fields.name != null) {
         addString(sizer, fields.name);
@@ -1094,8 +1098,10 @@ export class EntryV1Vector {
  */
 export const RECORD_V1_FORMAT_VERSION = 1;
 
-const RECORD_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: RECORD_V1_FORMAT_VERSION }))();
+const RECORD_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    version: RECORD_V1_FORMAT_VERSION
+});
 
 /** The first version of a record */
 export class RecordV1 {
@@ -1103,7 +1109,7 @@ export class RecordV1 {
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, RECORD_V1_LAYOUT);
+        this._reader = newTableReader(bytes, RECORD_V1_LAYOUT);
 
         const version = this._reader.version();
         if (version !== RECORD_V1_FORMAT_VERSION) {
@@ -1219,7 +1225,7 @@ export function serializeRecordV1(fields: RecordV1Fields): Uint8Array {
         end1 = encodeScratchString(0, string1, 4);
     }
 
-    const sizer = new TableSizer(7, RECORD_V1_LAYOUT);
+    const sizer = newTableSizer(7, RECORD_V1_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     if (fields.values != null) {
@@ -1303,7 +1309,7 @@ function encodeRecordV1(
     fields: RecordV1Fields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(7, RECORD_V1_LAYOUT);
+    const sizer = newTableSizer(7, RECORD_V1_LAYOUT);
     sizer.addUint32();
     if (fields.name != null) {
         addString(sizer, fields.name);
@@ -1455,14 +1461,14 @@ export interface RecordV1Fields {
     total?: bigint | undefined;
 }
 
-const SAMPLE_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SAMPLE_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A message without a version, whose second revision appends `count` */
 export class Sample {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SAMPLE_LAYOUT);
+        this._reader = newTableReader(bytes, SAMPLE_LAYOUT);
     }
 
     key(): number {
@@ -1544,13 +1550,13 @@ export interface SampleFields {
     count: number;
 }
 
-const SAMPLE_V1_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SAMPLE_V1_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 export class SampleV1 {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SAMPLE_V1_LAYOUT);
+        this._reader = newTableReader(bytes, SAMPLE_V1_LAYOUT);
     }
 
     key(): number {
@@ -1623,7 +1629,7 @@ export interface SampleV1Fields {
     key: number;
 }
 
-const GRADED_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const GRADED_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /**
  * A message of an optional enum, an optional array of it, and an enum that
@@ -1634,7 +1640,7 @@ export class Graded {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, GRADED_LAYOUT);
+        this._reader = newTableReader(bytes, GRADED_LAYOUT);
     }
 
     grade(): number {
@@ -1692,7 +1698,7 @@ export class Graded {
 
 /** Writes a `Graded` with every field */
 export function serializeGraded(fields: GradedFields): Uint8Array {
-    const sizer = new TableSizer(4, GRADED_LAYOUT);
+    const sizer = newTableSizer(4, GRADED_LAYOUT);
     sizer.addUint8();
     if (fields.level != null) {
         sizer.addUint8();
@@ -1768,7 +1774,7 @@ export function serializeGradedInto(
  * any of them is written.
  */
 function encodeGraded(fields: GradedFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, GRADED_LAYOUT);
+    const sizer = newTableSizer(4, GRADED_LAYOUT);
     sizer.addUint8();
     if (fields.level != null) {
         sizer.addUint8();
@@ -1955,8 +1961,10 @@ export const MEASURED_FORMAT_VERSION = 2;
  */
 export const MEASURED_FIRST_VERSION = 1;
 
-const MEASURED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: MEASURED_FORMAT_VERSION }))();
+const MEASURED_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    version: MEASURED_FORMAT_VERSION
+});
 
 /**
  * A message in its second version, which reads the first too, of an
@@ -1972,7 +1980,7 @@ export class Measured {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, MEASURED_LAYOUT);
+        this._reader = newTableReader(bytes, MEASURED_LAYOUT);
 
         const version = this._reader.version();
         if (
@@ -2227,7 +2235,7 @@ export function serializeMeasuredInto(
  * any of them is written.
  */
 function encodeMeasured(fields: MeasuredFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(8, MEASURED_LAYOUT);
+    const sizer = newTableSizer(8, MEASURED_LAYOUT);
     sizer.addUint32();
     if (fields.ratio != null) {
         sizer.addFloat16();
@@ -2397,8 +2405,10 @@ export interface DetailV1Fields {
  */
 export const MEASURED_V1_FORMAT_VERSION = 1;
 
-const MEASURED_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: MEASURED_V1_FORMAT_VERSION }))();
+const MEASURED_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    version: MEASURED_V1_FORMAT_VERSION
+});
 
 /** The first version of a measured message */
 export class MeasuredV1 {
@@ -2406,7 +2416,7 @@ export class MeasuredV1 {
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, MEASURED_V1_LAYOUT);
+        this._reader = newTableReader(bytes, MEASURED_V1_LAYOUT);
 
         const version = this._reader.version();
         if (version !== MEASURED_V1_FORMAT_VERSION) {
@@ -2628,7 +2638,7 @@ function encodeMeasuredV1(
     fields: MeasuredV1Fields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(6, MEASURED_V1_LAYOUT);
+    const sizer = newTableSizer(6, MEASURED_V1_LAYOUT);
     sizer.addUint32();
     if (fields.ratio != null) {
         sizer.addFloat16();
@@ -2701,8 +2711,9 @@ export const WIDE_FORMAT_VERSION = 4294967295;
  */
 export const WIDE_FIRST_VERSION = 1;
 
-const WIDE_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: WIDE_FORMAT_VERSION }))();
+const WIDE_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: WIDE_FORMAT_VERSION
+});
 
 /**
  * A message whose versions lie past the largest 32-bit signed integer, in
@@ -2718,7 +2729,7 @@ export class Wide {
      * `FIRST_VERSION` or after `FORMAT_VERSION`.
      */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, WIDE_LAYOUT);
+        this._reader = newTableReader(bytes, WIDE_LAYOUT);
 
         const version = this._reader.version();
         if (version < WIDE_FIRST_VERSION || version > WIDE_FORMAT_VERSION) {
@@ -2779,7 +2790,7 @@ export function serializeWide(fields: WideFields): Uint8Array {
     }
     const end1 = encodeScratchString(0, string1, 4);
 
-    const sizer = new TableSizer(3, WIDE_LAYOUT);
+    const sizer = newTableSizer(3, WIDE_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     sizer.addUint32();
@@ -2808,7 +2819,7 @@ export function serializeWide(fields: WideFields): Uint8Array {
  * any of them is written.
  */
 function encodeWide(fields: WideFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(3, WIDE_LAYOUT);
+    const sizer = newTableSizer(3, WIDE_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.label);
     sizer.addUint32();
@@ -2868,8 +2879,9 @@ export interface WideFields {
  */
 export const WIDE_V1_FORMAT_VERSION = 2147483647;
 
-const WIDE_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: WIDE_V1_FORMAT_VERSION }))();
+const WIDE_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: WIDE_V1_FORMAT_VERSION
+});
 
 /** The last version of a wide message before `label` and `count` */
 export class WideV1 {
@@ -2898,7 +2910,7 @@ export class WideV1 {
 }
 
 function openWideV1(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, WIDE_V1_LAYOUT);
+    const reader = newTableReader(bytes, WIDE_V1_LAYOUT);
 
     const version = reader.version();
     if (version !== WIDE_V1_FORMAT_VERSION) {
@@ -2988,8 +3000,9 @@ export const INTERVAL_FORMAT_VERSION = 2;
  */
 export const INTERVAL_FIRST_VERSION = 1;
 
-const INTERVAL_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: INTERVAL_FORMAT_VERSION }))();
+const INTERVAL_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: INTERVAL_FORMAT_VERSION
+});
 
 /**
  * A message in its second version, which reads the first too, and whose
@@ -3031,7 +3044,7 @@ export class Interval {
 }
 
 function openInterval(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, INTERVAL_LAYOUT);
+    const reader = newTableReader(bytes, INTERVAL_LAYOUT);
 
     const version = reader.version();
     if (version < INTERVAL_FIRST_VERSION || version > INTERVAL_FORMAT_VERSION) {
@@ -3125,8 +3138,9 @@ export interface IntervalFields {
  */
 export const INTERVAL_V1_FORMAT_VERSION = 1;
 
-const INTERVAL_V1_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: INTERVAL_V1_FORMAT_VERSION }))();
+const INTERVAL_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: INTERVAL_V1_FORMAT_VERSION
+});
 
 /** The first version of an interval, with the same fields */
 export class IntervalV1 {
@@ -3161,7 +3175,7 @@ export class IntervalV1 {
 }
 
 function openIntervalV1(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, INTERVAL_V1_LAYOUT);
+    const reader = newTableReader(bytes, INTERVAL_V1_LAYOUT);
 
     const version = reader.version();
     if (version !== INTERVAL_V1_FORMAT_VERSION) {

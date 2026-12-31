@@ -38,9 +38,8 @@ import {
     writeUtf8,
     DecodeError,
     StructWriter,
-    TableLayout,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -54,10 +53,13 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveTableBytes,
     reserveTableVector,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
@@ -82,14 +84,14 @@ export const State = /* @__PURE__ */ globalThis.Object.freeze({
 /** A value of {@link State}: one that it names, or any other `uint16` */
 export type State = number;
 
-const POINT_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const POINT_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A small table of two coordinates, an identifier and a name */
 export class Point {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, POINT_LAYOUT);
+        this._reader = newTableReader(bytes, POINT_LAYOUT);
     }
 
     x(): number {
@@ -400,8 +402,10 @@ export interface ColumnsFields {
  */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
-const DOCUMENT_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, version: DOCUMENT_FORMAT_VERSION }))();
+const DOCUMENT_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    version: DOCUMENT_FORMAT_VERSION
+});
 
 /**
  * A document, whose header holds its length and version, with a nested
@@ -451,7 +455,7 @@ export class Document {
 }
 
 function openDocument(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, DOCUMENT_LAYOUT);
+    const reader = newTableReader(bytes, DOCUMENT_LAYOUT);
 
     const version = reader.version();
     if (version !== DOCUMENT_FORMAT_VERSION) {
@@ -484,7 +488,7 @@ export function serializeDocument(fields: DocumentFields): Uint8Array {
     }
     const end2 = encodeScratchString(0, string2, 4);
 
-    const sizer = new TableSizer(4, DOCUMENT_LAYOUT);
+    const sizer = newTableSizer(4, DOCUMENT_LAYOUT);
     sizer.addFloat64();
     sizer.addFloat64();
     const run2 = addStringRun(sizer, end2);
@@ -523,7 +527,7 @@ function encodeDocument(
     fields: DocumentFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(4, DOCUMENT_LAYOUT);
+    const sizer = newTableSizer(4, DOCUMENT_LAYOUT);
     sizer.addFloat64();
     sizer.addFloat64();
     addString(sizer, fields.name);
@@ -914,14 +918,14 @@ export class ItemVector {
     }
 }
 
-const ITEM_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const ITEM_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of items, each a table of its own */
 export class ItemList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, ITEM_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, ITEM_LIST_LAYOUT);
     }
 
     items(): ItemVector {
@@ -943,7 +947,7 @@ export class ItemList {
 
 /** Writes an `ItemList` with every field */
 export function serializeItemList(fields: ItemListFields): Uint8Array {
-    const sizer = new TableSizer(1, ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, ITEM_SIZE);
 
@@ -1002,7 +1006,7 @@ export function serializeItemListInto(
  * any of them is written.
  */
 function encodeItemList(fields: ItemListFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, ITEM_LIST_LAYOUT);
+    const sizer = newTableSizer(1, ITEM_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     addTableBytes(sizer, fields.items.length, ITEM_SIZE);
 
@@ -1024,7 +1028,7 @@ function encodeItemList(fields: ItemListFields, bytes: Uint8Array): Uint8Array {
  * @throws {DecodeError} If the message can't be read.
  */
 export function readItemList(bytes: Uint8Array): ItemListFields {
-    const reader = new TableReader(bytes, ITEM_LIST_LAYOUT);
+    const reader = newTableReader(bytes, ITEM_LIST_LAYOUT);
     const position = reader.rootOffset(0);
     const offsets = getVectorOffsets(reader, position);
     const items = new Array<ItemFields>(offsets.length);
@@ -1259,14 +1263,14 @@ export interface StepFields {
     seconds: number;
 }
 
-const TASK_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const TASK_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A task, whose fields are enums, alone, in an array and in a struct */
 export class Task {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, TASK_LAYOUT);
+        this._reader = newTableReader(bytes, TASK_LAYOUT);
     }
 
     priority(): Priority {
@@ -1320,7 +1324,7 @@ export function serializeTask(fields: TaskFields): Uint8Array {
     }
     const end3 = encodeScratchString(0, string3, 4);
 
-    const sizer = new TableSizer(4, TASK_LAYOUT);
+    const sizer = newTableSizer(4, TASK_LAYOUT);
     sizer.addInt8();
     addUint16Array(sizer, fields.history.length);
     addStruct(sizer, STEP_SIZE);
@@ -1354,7 +1358,7 @@ export function serializeTask(fields: TaskFields): Uint8Array {
  * any of them is written.
  */
 function encodeTask(fields: TaskFields, bytes?: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(4, TASK_LAYOUT);
+    const sizer = newTableSizer(4, TASK_LAYOUT);
     sizer.addInt8();
     addUint16Array(sizer, fields.history.length);
     addStruct(sizer, STEP_SIZE);
@@ -1410,7 +1414,7 @@ export function serializeTaskInto(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readTask(bytes: Uint8Array): TaskFields {
-    const reader = new TableReader(bytes, TASK_LAYOUT);
+    const reader = newTableReader(bytes, TASK_LAYOUT);
     return {
         priority: reader.getInt8(reader.rootOffset(0)),
         history: getUint16Array(reader, reader.rootOffset(1)),

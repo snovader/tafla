@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
-import { BuildError, DecodeError } from 'tafla';
+import { BuildError, DecodeError, TableLayout } from 'tafla';
 import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { readFields, IN_ORDER } from './kinds.ts';
 import { messageNamed } from './messages.ts';
@@ -15,6 +15,14 @@ const UINT16_OFFSETS_SIZED = messageNamed('layouts.Uint16OffsetsSized');
 
 describe('TypeScript', () => {
     const layouts = SCHEMAS.layouts.TypeScript;
+
+    it('should export a TableLayout that checks versions against the offset type of Page', () => {
+        const layout = layouts.PAGE_LAYOUT;
+        expect(layout).toBeInstanceOf(TableLayout);
+        expect(layout.withVersion(255).version()).toBe(255);
+        expect(() => layout.withVersion(256)).toThrow(BuildError);
+        expect(layout.isVersioned()).toBe(false);
+    });
 
     it('should find array elements after counts of each offset size', () => {
         const fields = { id: 0, name: '', values: [9, 0xffff] };

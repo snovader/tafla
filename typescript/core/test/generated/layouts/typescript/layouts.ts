@@ -19,8 +19,8 @@ import {
     setVector,
     DecodeError,
     TableLayout,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -33,8 +33,11 @@ import {
     forwardWriter,
     getVectorItemReader,
     holdsScratchStrings,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
+    schemaLayout,
     setItemEndAligned,
     setVectorAligned,
     takeStringScratch
@@ -46,11 +49,10 @@ import {
  */
 export const UINT8_OFFSETS_VERSIONED_FORMAT_VERSION = 255;
 
-const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        version: UINT8_OFFSETS_VERSIONED_FORMAT_VERSION,
-        offsetType: 'uint8'
-    }))();
+const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: UINT8_OFFSETS_VERSIONED_FORMAT_VERSION,
+    offsetType: 'uint8'
+});
 
 /** `uint8` offsets, after the largest version they hold */
 export class Uint8OffsetsVersioned {
@@ -97,7 +99,7 @@ export class Uint8OffsetsVersioned {
 }
 
 function openUint8OffsetsVersioned(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, UINT8_OFFSETS_VERSIONED_LAYOUT);
+    const reader = newTableReader(bytes, UINT8_OFFSETS_VERSIONED_LAYOUT);
 
     const version = reader.version();
     if (version !== UINT8_OFFSETS_VERSIONED_FORMAT_VERSION) {
@@ -132,7 +134,7 @@ export function serializeUint8OffsetsVersioned(
     }
     const end1 = encodeScratchString(0, string1, 1);
 
-    const sizer = new TableSizer(3, UINT8_OFFSETS_VERSIONED_LAYOUT);
+    const sizer = newTableSizer(3, UINT8_OFFSETS_VERSIONED_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     addUint16Array(sizer, fields.values.length);
@@ -165,7 +167,7 @@ function encodeUint8OffsetsVersioned(
     fields: Uint8OffsetsVersionedFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(3, UINT8_OFFSETS_VERSIONED_LAYOUT);
+    const sizer = newTableSizer(3, UINT8_OFFSETS_VERSIONED_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
     addUint16Array(sizer, fields.values.length);
@@ -235,15 +237,17 @@ export interface Uint8OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, offsetType: 'uint16' }))();
+const UINT16_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    offsetType: 'uint16'
+});
 
 /** `uint16` offsets, after the table's length */
 export class Uint16OffsetsSized {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, UINT16_OFFSETS_SIZED_LAYOUT);
+        this._reader = newTableReader(bytes, UINT16_OFFSETS_SIZED_LAYOUT);
     }
 
     id(): number {
@@ -292,7 +296,7 @@ export function serializeUint16OffsetsSized(
     }
     const end1 = encodeScratchString(0, string1, 2);
 
-    const sizer = new TableSizer(3, UINT16_OFFSETS_SIZED_LAYOUT);
+    const sizer = newTableSizer(3, UINT16_OFFSETS_SIZED_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     addUint16Array(sizer, fields.values.length);
@@ -326,7 +330,7 @@ function encodeUint16OffsetsSized(
     fields: Uint16OffsetsSizedFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(3, UINT16_OFFSETS_SIZED_LAYOUT);
+    const sizer = newTableSizer(3, UINT16_OFFSETS_SIZED_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
     addUint16Array(sizer, fields.values.length);
@@ -381,7 +385,7 @@ export function serializeUint16OffsetsSizedInto(
 export function readUint16OffsetsSized(
     bytes: Uint8Array
 ): Uint16OffsetsSizedFields {
-    const reader = new TableReader(bytes, UINT16_OFFSETS_SIZED_LAYOUT);
+    const reader = newTableReader(bytes, UINT16_OFFSETS_SIZED_LAYOUT);
     return {
         id: reader.getUint32(reader.rootOffset(0)),
         name: getString(reader, reader.rootOffset(1)),
@@ -402,11 +406,10 @@ export interface Uint16OffsetsSizedFields {
  */
 export const UINT16_OFFSETS_VERSIONED_FORMAT_VERSION = 65535;
 
-const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({
-        version: UINT16_OFFSETS_VERSIONED_FORMAT_VERSION,
-        offsetType: 'uint16'
-    }))();
+const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: UINT16_OFFSETS_VERSIONED_FORMAT_VERSION,
+    offsetType: 'uint16'
+});
 
 /** `uint16` offsets, after the largest version they hold */
 export class Uint16OffsetsVersioned {
@@ -453,7 +456,7 @@ export class Uint16OffsetsVersioned {
 }
 
 function openUint16OffsetsVersioned(bytes: Uint8Array): TableReader {
-    const reader = new TableReader(bytes, UINT16_OFFSETS_VERSIONED_LAYOUT);
+    const reader = newTableReader(bytes, UINT16_OFFSETS_VERSIONED_LAYOUT);
 
     const version = reader.version();
     if (version !== UINT16_OFFSETS_VERSIONED_FORMAT_VERSION) {
@@ -488,7 +491,7 @@ export function serializeUint16OffsetsVersioned(
     }
     const end1 = encodeScratchString(0, string1, 2);
 
-    const sizer = new TableSizer(3, UINT16_OFFSETS_VERSIONED_LAYOUT);
+    const sizer = newTableSizer(3, UINT16_OFFSETS_VERSIONED_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     addUint16Array(sizer, fields.values.length);
@@ -522,7 +525,7 @@ function encodeUint16OffsetsVersioned(
     fields: Uint16OffsetsVersionedFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(3, UINT16_OFFSETS_VERSIONED_LAYOUT);
+    const sizer = newTableSizer(3, UINT16_OFFSETS_VERSIONED_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
     addUint16Array(sizer, fields.values.length);
@@ -592,15 +595,16 @@ export interface Uint16OffsetsVersionedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true }))();
+const UINT32_OFFSETS_SIZED_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true
+});
 
 /** `uint32` offsets, the default, after the table's length */
 export class Uint32OffsetsSized {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, UINT32_OFFSETS_SIZED_LAYOUT);
+        this._reader = newTableReader(bytes, UINT32_OFFSETS_SIZED_LAYOUT);
     }
 
     id(): number {
@@ -649,7 +653,7 @@ export function serializeUint32OffsetsSized(
     }
     const end1 = encodeScratchString(0, string1, 4);
 
-    const sizer = new TableSizer(3, UINT32_OFFSETS_SIZED_LAYOUT);
+    const sizer = newTableSizer(3, UINT32_OFFSETS_SIZED_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     addUint16Array(sizer, fields.values.length);
@@ -685,7 +689,7 @@ function encodeUint32OffsetsSized(
     fields: Uint32OffsetsSizedFields,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(3, UINT32_OFFSETS_SIZED_LAYOUT);
+    const sizer = newTableSizer(3, UINT32_OFFSETS_SIZED_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
     addUint16Array(sizer, fields.values.length);
@@ -740,7 +744,7 @@ export function serializeUint32OffsetsSizedInto(
 export function readUint32OffsetsSized(
     bytes: Uint8Array
 ): Uint32OffsetsSizedFields {
-    const reader = new TableReader(bytes, UINT32_OFFSETS_SIZED_LAYOUT);
+    const reader = newTableReader(bytes, UINT32_OFFSETS_SIZED_LAYOUT);
     return {
         id: reader.getUint32(reader.rootOffset(0)),
         name: getString(reader, reader.rootOffset(1)),
@@ -801,12 +805,14 @@ export class PageVector {
                 this._position,
                 this._length,
                 index,
-                PAGE_LAYOUT
+                layoutOfPage
             ),
             0
         );
     }
 }
+
+const layoutOfPage = /* @__PURE__ */ schemaLayout({ offsetType: 'uint8' });
 
 export const PAGE_LAYOUT = /* @__PURE__ */ (() =>
     TableLayout.create({ offsetType: 'uint8' }))();
@@ -970,15 +976,17 @@ export interface PageFields {
     children?: readonly PageFields[] | undefined;
 }
 
-const BATCH_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ sized: true, offsetType: 'uint16' }))();
+const BATCH_LAYOUT = /* @__PURE__ */ schemaLayout({
+    sized: true,
+    offsetType: 'uint16'
+});
 
 /** Pages with independently sized offsets, aligned even after a short tag */
 export class Batch {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, BATCH_LAYOUT);
+        this._reader = newTableReader(bytes, BATCH_LAYOUT);
     }
 
     tag(): number {
@@ -999,7 +1007,7 @@ export class Batch {
 
 /** Writes a `Batch` with every field */
 export function serializeBatch(fields: BatchFields): Uint8Array {
-    const sizer = new TableSizer(3, BATCH_LAYOUT);
+    const sizer = newTableSizer(3, BATCH_LAYOUT);
     sizer.addUint8();
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
@@ -1090,7 +1098,7 @@ export function serializeBatchInto(
  * any of them is written.
  */
 function encodeBatch(fields: BatchFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(3, BATCH_LAYOUT);
+    const sizer = newTableSizer(3, BATCH_LAYOUT);
     sizer.addUint8();
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
@@ -1129,15 +1137,16 @@ export interface BatchFields {
     tail: number;
 }
 
-const SMALL_BATCH_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ offsetType: 'uint8' }))();
+const SMALL_BATCH_LAYOUT = /* @__PURE__ */ schemaLayout({
+    offsetType: 'uint8'
+});
 
 /** The same page as a field and in a vector of its own offset type */
 export class SmallBatch {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, SMALL_BATCH_LAYOUT);
+        this._reader = newTableReader(bytes, SMALL_BATCH_LAYOUT);
     }
 
     first(): Page {
@@ -1153,7 +1162,7 @@ export class SmallBatch {
 
 /** Writes a `SmallBatch` with every field */
 export function serializeSmallBatch(fields: SmallBatchFields): Uint8Array {
-    const sizer = new TableSizer(2, SMALL_BATCH_LAYOUT);
+    const sizer = newTableSizer(2, SMALL_BATCH_LAYOUT);
     addTable(sizer, PAGE_ALIGNMENT);
     sizePage_InPlace(sizer, fields.first);
     addVector(sizer, fields.pages.length);
@@ -1224,7 +1233,7 @@ function encodeSmallBatch(
     fields: SmallBatchFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(2, SMALL_BATCH_LAYOUT);
+    const sizer = newTableSizer(2, SMALL_BATCH_LAYOUT);
     addTable(sizer, PAGE_ALIGNMENT);
     sizePage_InPlace(sizer, fields.first);
     addVector(sizer, fields.pages.length);

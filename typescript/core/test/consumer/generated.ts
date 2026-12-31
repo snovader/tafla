@@ -2,7 +2,8 @@
 // with the package's build, as a consumer's bundler would, checks that a
 // consumer importing one operation leaves out the other messages and the
 // enums, and that the code it keeps writes and reads its tables, with and
-// without the `@__PURE__` annotations of the generated code.
+// without the `@__PURE__` annotations of the generated code. Also checks
+// the cost of the public nested layout in `schemas/layouts.tafla`.
 // `yarn package:check` runs it, and prints the bundles' sizes.
 import { readFileSync } from 'node:fs';
 import { SUITE_DIRECTORY } from '../conformance/files.ts';
@@ -18,20 +19,21 @@ const TARGETS = [
 const EVERY_EXPORT = 'every export';
 
 /**
- * A reader needs no writer, and a whole-message read needs no generated
- * view. With both targets, reading Point and Document takes about 10% and
- * 29% of the full module. Reading only Document's version takes 3%.
- * Reading a list takes 20% without views, 22% with just views and 23%
- * with both. Keeping even the other layouts takes Sample from 5% to 12%.
+ * A reader needs no writer or layout option checks, and a whole-message
+ * read needs no generated view. With both targets, reading Point and
+ * Document takes about 10% and 24% of the full module. Reading only
+ * Document's version takes 3%. Reading a list takes 15% without views,
+ * 17% with just views and 18% with both. Keeping even the other
+ * layouts takes Sample from 5% to about 8%.
  */
 const MAX_SHARES = new Map([
     ['readPoint', 0.13],
     ['versionOfDocument', 0.05],
-    ['readDocument', 0.32],
-    ['readItemList', 0.21],
-    ['readItemListView', 0.25],
-    ['readItemListBoth', 0.26],
-    ['Sample', 0.08],
+    ['readDocument', 0.27],
+    ['readItemList', 0.18],
+    ['readItemListView', 0.2],
+    ['readItemListBoth', 0.21],
+    ['Sample', 0.07],
     ['Point', 0.43],
     ['Document, versioned', 0.68]
 ]);
@@ -186,6 +188,8 @@ const rows: Row[] = [];
 const consumer = Consumer.create();
 
 try {
+    await checkNestedLayout(consumer);
+
     for (const target of TARGETS) {
         const golden = new URL(
             `../generated/shapes/${target.golden}`,
@@ -219,6 +223,33 @@ try {
 }
 
 console.table(rows);
+
+/**
+ * Batch reads pages with 8-bit offsets inside a message with 16-bit
+ * offsets. With Rolldown, importing just the reader takes about 83% of
+ * the bytes of importing it with the public layout. Sharing PAGE_LAYOUT
+ * with the reader would put the two bundles within a few bytes.
+ */
+async function checkNestedLayout(consumer: Consumer): Promise<void> {
+    const golden = new URL(
+        '../generated/layouts/typescript/layouts.ts',
+        import.meta.url
+    );
+    consumer.write('layouts.ts', readFileSync(golden, 'utf8'));
+    consumer.write('batch.js', "export { Batch } from './layouts.ts';\n");
+    consumer.write(
+        'both.js',
+        "export { Batch, PAGE_LAYOUT } from './layouts.ts';\n"
+    );
+
+    const reader = await consumer.bundle('batch.js');
+    const both = await consumer.bundle('both.js');
+    if (reader.bytes > 0.9 * both.bytes) {
+        throw new Error(
+            `Batch takes ${reader.bytes} bytes alone and ${both.bytes} with PAGE_LAYOUT`
+        );
+    }
+}
 
 /**
  * Bundles each entry of the consumer's shapes module at `shapes`, and runs

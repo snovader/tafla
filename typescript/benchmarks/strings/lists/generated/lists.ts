@@ -11,28 +11,30 @@ import {
     setStringVector,
     setVector,
     StringVector,
-    TableLayout,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
     finishTable,
     forwardWriter,
+    newTableReader,
+    newTableSizer,
+    schemaLayout,
     stringScratchWriter,
     stringVectorRoom,
     takeStringScratch,
     withStringScratch
 } from 'tafla/generated';
 
-const STRING_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRING_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of strings, as a vector of strings */
 export class StringList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, STRING_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, STRING_LIST_LAYOUT);
     }
 
     items(): StringVector {
@@ -112,7 +114,7 @@ function encodeStringList(
     fields: StringListFields,
     bytes: Uint8Array
 ): Uint8Array {
-    const sizer = new TableSizer(1, STRING_LIST_LAYOUT);
+    const sizer = newTableSizer(1, STRING_LIST_LAYOUT);
     addStringVector(sizer, fields.items);
 
     const writer = sizer.writer(bytes);
@@ -127,7 +129,7 @@ function encodeStringList(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readStringList(bytes: Uint8Array): StringListFields {
-    const reader = new TableReader(bytes, STRING_LIST_LAYOUT);
+    const reader = newTableReader(bytes, STRING_LIST_LAYOUT);
     return {
         items: getStrings(reader, reader.rootOffset(0))
     };
@@ -249,14 +251,14 @@ export class NameVector {
     }
 }
 
-const NAME_LIST_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const NAME_LIST_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** A list of strings, as a vector of tables of one string each */
 export class NameList {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, NAME_LIST_LAYOUT);
+        this._reader = newTableReader(bytes, NAME_LIST_LAYOUT);
     }
 
     items(): NameVector {
@@ -267,7 +269,7 @@ export class NameList {
 
 /** Writes a `NameList` with every field */
 export function serializeNameList(fields: NameListFields): Uint8Array {
-    const sizer = new TableSizer(1, NAME_LIST_LAYOUT);
+    const sizer = newTableSizer(1, NAME_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     for (const item of fields.items) {
         sizeName(sizer, item);
@@ -329,7 +331,7 @@ export function serializeNameListInto(
  * any of them is written.
  */
 function encodeNameList(fields: NameListFields, bytes: Uint8Array): Uint8Array {
-    const sizer = new TableSizer(1, NAME_LIST_LAYOUT);
+    const sizer = newTableSizer(1, NAME_LIST_LAYOUT);
     addVector(sizer, fields.items.length);
     for (const item of fields.items) {
         sizeName(sizer, item);

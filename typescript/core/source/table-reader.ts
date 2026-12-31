@@ -8,7 +8,7 @@ import {
 import { decodeShortAscii, decodeShortUtf8, decodeString } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
 import { outOfRange, DecodeError } from './errors.ts';
-import { TableLayout } from './layout.ts';
+import { DEFAULT_LAYOUT, type Layout, type TableLayout } from './layout.ts';
 import { getSlot } from './scalars.ts';
 import type {
     ElementSize,
@@ -45,7 +45,7 @@ export class TableReader {
     declare private readonly _bytes: Uint8Array;
     declare private readonly _view: DataView;
 
-    declare private readonly _layout: TableLayout;
+    declare private readonly _layout: Layout;
 
     // The layout's values that rootOffset() reads for every field of the root.
     // Reading the header size through the layout instead took a generated
@@ -58,7 +58,8 @@ export class TableReader {
     declare private readonly _headerSize: number;
 
     /** @throws {DecodeError} If the buffer is already detached. */
-    constructor(bytes: Uint8Array, layout: TableLayout = TableLayout.DEFAULT) {
+    constructor(bytes: Uint8Array, layout?: TableLayout);
+    constructor(bytes: Uint8Array, layout: Layout = DEFAULT_LAYOUT) {
         this._bytes = bytes;
         this._view = readerView(bytes);
 
@@ -384,6 +385,14 @@ export class TableReader {
     }
 }
 
+/** The reader's constructor also accepts a layout checked by tafla-gen. */
+type SchemaReader = new (bytes: Uint8Array, layout: Layout) => TableReader;
+
+/** Opens a message or nested table with its schema's layout. */
+export function newTableReader(bytes: Uint8Array, layout: Layout): TableReader {
+    return new (TableReader as SchemaReader)(bytes, layout);
+}
+
 /** DataView throws a TypeError when the caller has already transferred the buffer. */
 function readerView(bytes: Uint8Array): DataView {
     try {
@@ -480,11 +489,11 @@ export function readVersion(
 export function getTableReader(
     reader: TableReader,
     position: number,
-    layout: TableLayout
+    layout: Layout
 ): TableReader {
     const bytes = getStruct(reader, position, reader.bytes().length - position);
 
-    return new TableReader(bytes, layout);
+    return newTableReader(bytes, layout);
 }
 
 /**
@@ -656,7 +665,7 @@ export function getVectorItemReader(
     position: number,
     count: number,
     index: number,
-    layout: TableLayout
+    layout: Layout
 ): TableReader {
     const { start, end } = getVectorItemBounds(
         reader,
@@ -666,7 +675,7 @@ export function getVectorItemReader(
         layout.headerSize() === 0 ? layout.offsetSize() : undefined
     );
 
-    return new TableReader(reader.bytes().subarray(start, end), layout);
+    return newTableReader(reader.bytes().subarray(start, end), layout);
 }
 
 /**

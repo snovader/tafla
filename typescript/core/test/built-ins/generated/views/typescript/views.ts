@@ -53,9 +53,8 @@ import {
     writeUint64,
     DecodeError,
     StructWriter,
-    TableLayout,
-    TableReader,
-    TableSizer,
+    type TableReader,
+    type TableSizer,
     type TableWriter
 } from 'tafla';
 import {
@@ -67,10 +66,13 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    newTableReader,
+    newTableSizer,
     readVersion,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,
+    schemaLayout,
     takeStringScratch
 } from 'tafla/generated';
 
@@ -1774,14 +1776,14 @@ export interface PairFields {
     count: number;
 }
 
-const STRUCTS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const STRUCTS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** An array of each struct */
 export class Structs {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: globalThis.Uint8Array) {
-        this._reader = new TableReader(bytes, STRUCTS_LAYOUT);
+        this._reader = newTableReader(bytes, STRUCTS_LAYOUT);
     }
 
     uint8(): Uint8Array {
@@ -1851,7 +1853,7 @@ export class Structs {
 
 /** Writes a `Structs` with every field */
 export function serializeStructs(fields: StructsFields): globalThis.Uint8Array {
-    const sizer = new TableSizer(9, STRUCTS_LAYOUT);
+    const sizer = newTableSizer(9, STRUCTS_LAYOUT);
     addStructArray(sizer, fields.uint8.length, UINT8_SIZE, UINT8_ALIGNMENT);
     addStructArray(sizer, fields.uint16.length, UINT16_SIZE, UINT16_ALIGNMENT);
     addStructArray(sizer, fields.uint32.length, UINT32_SIZE, UINT32_ALIGNMENT);
@@ -2070,7 +2072,7 @@ function encodeStructs(
     fields: StructsFields,
     bytes: globalThis.Uint8Array
 ): globalThis.Uint8Array {
-    const sizer = new TableSizer(9, STRUCTS_LAYOUT);
+    const sizer = newTableSizer(9, STRUCTS_LAYOUT);
     addStructArray(sizer, fields.uint8.length, UINT8_SIZE, UINT8_ALIGNMENT);
     addStructArray(sizer, fields.uint16.length, UINT16_SIZE, UINT16_ALIGNMENT);
     addStructArray(sizer, fields.uint32.length, UINT32_SIZE, UINT32_ALIGNMENT);
@@ -2182,7 +2184,7 @@ function encodeStructs(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readStructs(bytes: globalThis.Uint8Array): StructsFields {
-    const reader = new TableReader(bytes, STRUCTS_LAYOUT);
+    const reader = newTableReader(bytes, STRUCTS_LAYOUT);
     return {
         uint8: collectUint8Array(reader, reader.rootOffset(0)),
         uint16: collectUint16Array(reader, reader.rootOffset(1)),
@@ -2209,14 +2211,14 @@ export interface StructsFields {
     mode: DataView;
 }
 
-const SCALARS_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+const SCALARS_LAYOUT = /* @__PURE__ */ schemaLayout();
 
 /** An array of each struct's scalar */
 export class Scalars {
     declare private readonly _reader: TableReader;
 
     constructor(bytes: globalThis.Uint8Array) {
-        this._reader = new TableReader(bytes, SCALARS_LAYOUT);
+        this._reader = newTableReader(bytes, SCALARS_LAYOUT);
     }
 
     uint8(): globalThis.Uint8Array {
@@ -2328,7 +2330,7 @@ export class Scalars {
 
 /** Writes a `Scalars` with every field */
 export function serializeScalars(fields: ScalarsFields): globalThis.Uint8Array {
-    const sizer = new TableSizer(9, SCALARS_LAYOUT);
+    const sizer = newTableSizer(9, SCALARS_LAYOUT);
     addUint8Array(sizer, fields.uint8.length);
     addUint16Array(sizer, fields.uint16.length);
     addUint32Array(sizer, fields.uint32.length);
@@ -2411,7 +2413,7 @@ function encodeScalars(
     fields: ScalarsFields,
     bytes: globalThis.Uint8Array
 ): globalThis.Uint8Array {
-    const sizer = new TableSizer(9, SCALARS_LAYOUT);
+    const sizer = newTableSizer(9, SCALARS_LAYOUT);
     addUint8Array(sizer, fields.uint8.length);
     addUint16Array(sizer, fields.uint16.length);
     addUint32Array(sizer, fields.uint32.length);
@@ -2442,7 +2444,7 @@ function encodeScalars(
  * @throws {DecodeError} If the message can't be read.
  */
 export function readScalars(bytes: globalThis.Uint8Array): ScalarsFields {
-    const reader = new TableReader(bytes, SCALARS_LAYOUT);
+    const reader = newTableReader(bytes, SCALARS_LAYOUT);
     return {
         uint8: getUint8Array(reader, reader.rootOffset(0)),
         uint16: getUint16Array(reader, reader.rootOffset(1)),
@@ -2475,8 +2477,9 @@ export interface ScalarsFields {
  */
 export const RECORD_FORMAT_VERSION = 2;
 
-const RECORD_LAYOUT = /* @__PURE__ */ (() =>
-    TableLayout.create({ version: RECORD_FORMAT_VERSION }))();
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: RECORD_FORMAT_VERSION
+});
 
 /** A versioned message, whose string makes its size vary */
 export class Record {
@@ -2517,7 +2520,7 @@ export class Record {
 }
 
 function openRecord(bytes: globalThis.Uint8Array): TableReader {
-    const reader = new TableReader(bytes, RECORD_LAYOUT);
+    const reader = newTableReader(bytes, RECORD_LAYOUT);
 
     const version = reader.version();
     if (version !== RECORD_FORMAT_VERSION) {
@@ -2550,7 +2553,7 @@ export function serializeRecord(fields: RecordFields): globalThis.Uint8Array {
     }
     const end1 = encodeScratchString(0, string1, 4);
 
-    const sizer = new TableSizer(3, RECORD_LAYOUT);
+    const sizer = newTableSizer(3, RECORD_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
     addTable(sizer, PAIR_ALIGNMENT);
@@ -2587,7 +2590,7 @@ function encodeRecord(
     fields: RecordFields,
     bytes?: globalThis.Uint8Array
 ): globalThis.Uint8Array {
-    const sizer = new TableSizer(3, RECORD_LAYOUT);
+    const sizer = newTableSizer(3, RECORD_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
     addTable(sizer, PAIR_ALIGNMENT);

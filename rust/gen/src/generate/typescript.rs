@@ -388,9 +388,8 @@ struct Generator<'a> {
     /// Which tables hold vectors of strings, which a message's `serializeX()`
     /// encodes into the string scratch as its sizer adds them
     strings: NestedStrings,
-    /// Whether the code imports tafla's runtime, whose `TableLayout.DEFAULT`
-    /// and `TableLayout.create()` have no side effects, so that a message's
-    /// layout can be marked as removable
+    /// Only tafla's runtime supplies private message layouts and promises
+    /// that creating a layout has no side effects.
     standard_runtime: bool,
 }
 
@@ -658,6 +657,10 @@ impl Generator<'_> {
         }
 
         for (index, definition) in self.schema.definitions.iter().enumerate() {
+            if self.standard_runtime && (definition.layout().is_some() || self.needs_layout(index))
+            {
+                generated.push("schemaLayout".to_owned());
+            }
             if self.schema.is_item(index) {
                 if definition.is_struct() {
                     public.push("getStructArray".to_owned());
@@ -732,6 +735,9 @@ impl Generator<'_> {
     /// checks for scratch reuse if sizing can call a field's getter.
     fn message_imports(&self, index: usize, public: &mut Vec<String>, generated: &mut Vec<String>) {
         let definition = self.schema.definition(index);
+        if self.standard_runtime {
+            generated.push("newTableReader".to_owned());
+        }
         let strings = has_strings(definition);
         if strings {
             generated.extend(["takeStringScratch", "copyScratchStrings"].map(str::to_owned));
@@ -746,6 +752,9 @@ impl Generator<'_> {
         }
 
         generated.extend(["forwardWriter", "finishTable"].map(str::to_owned));
+        if self.standard_runtime {
+            generated.push("newTableSizer".to_owned());
+        }
         if strings {
             generated.extend(
                 ["encodeScratchString", "addStringRun", "reserveStringRun"].map(str::to_owned),
@@ -823,6 +832,23 @@ impl Generator<'_> {
         }
     }
 
+    /// TypeScript declares each message's reader field. JavaScript infers
+    /// it, so it needs the type only for an opener's return value or the
+    /// reader that a nested table or an array of structs takes.
+    fn uses_reader_type(&self) -> bool {
+        self.schema
+            .definitions
+            .iter()
+            .enumerate()
+            .any(|(index, definition)| match definition.kind {
+                Kind::Message(layout) => {
+                    self.typed || (layout.version.is_some() && self.reads.whole[index])
+                }
+                Kind::Table(_) => true,
+                Kind::Struct(_) => self.schema.is_item(index),
+            })
+    }
+
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
         let kinds = |predicate: fn(&Kind) -> bool| {
             self.schema
@@ -832,7 +858,6 @@ impl Generator<'_> {
         };
         let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
         let has_nested = kinds(|kind| matches!(kind, Kind::Table(_)));
-        let has_table = has_message || has_nested;
         let has_struct = kinds(|kind| matches!(kind, Kind::Struct(_)));
         let versioned = kinds(|kind| {
             matches!(
@@ -884,14 +909,18 @@ impl Generator<'_> {
         if has_struct {
             classes.push(("StructWriter", false));
         }
-        if has_message || (0..self.schema.definitions.len()).any(|i| self.needs_layout(i)) {
+        if (has_message && !self.standard_runtime)
+            || (0..self.schema.definitions.len()).any(|i| self.needs_layout(i))
+        {
             classes.push(("TableLayout", false));
         }
-        if has_table {
-            classes.push(("TableReader", !has_message));
+        let constructs_reader = has_message && !self.standard_runtime;
+        if constructs_reader || self.uses_reader_type() {
+            classes.push(("TableReader", !constructs_reader));
         }
-        if has_sized || has_nested {
-            classes.push(("TableSizer", !has_sized));
+        let constructs_sizer = has_sized && !self.standard_runtime;
+        if constructs_sizer || has_nested {
+            classes.push(("TableSizer", !constructs_sizer));
         }
         if has_nested {
             classes.push(("TableWriter", true));
@@ -1009,18 +1038,57 @@ impl Generator<'_> {
         .map(str::to_owned)
     }
 
-    /// A module-level layout can be used without the corresponding view.
-    /// The annotation covers even a property read such as `TableLayout.DEFAULT`.
-    /// Only tafla's own runtime promises that layout construction is pure.
-    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str, public: bool) {
-        let export = if public { "export " } else { "" };
+    /// Keep a nested reader independent of the exported `TableLayout`.
+    /// A custom runtime supplies only the public layout.
+    fn nested_layout(&self, name: &str) -> String {
+        if self.standard_runtime {
+            format!("layoutOf{name}")
+        } else {
+            constant(name, "LAYOUT")
+        }
+    }
+
+    /// The schema already checked the options. Give the reader its own
+    /// removable constant so that only callers of the exported layout
+    /// keep the public factory and its build errors.
+    fn layout(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        let nested = definition.is_table();
+        let layout = definition
+            .layout()
+            .unwrap_or_else(|| Layout::nested(definition.offset_type()));
+        let options = || layout_options(layout, name);
+        if self.standard_runtime {
+            let local = if nested {
+                self.nested_layout(name)
+            } else {
+                constant(name, "LAYOUT")
+            };
+            let expression = call("schemaLayout", options().into_iter().collect());
+            writer.statement(
+                &STYLE,
+                &format!("const {local} = /* @__PURE__ */ "),
+                &expression,
+                ";",
+            );
+            if !nested {
+                return;
+            }
+            writer.blank();
+        }
+
+        let export = if nested { "export " } else { "" };
         let initializer = format!("{export}const {} = ", constant(name, "LAYOUT"));
-        let expression = layout_expression(layout, name);
+        let expression = match options() {
+            None => text("TableLayout.DEFAULT"),
+            Some(options) => call("TableLayout.create", vec![options]),
+        };
         if !self.standard_runtime {
             writer.statement(&STYLE, &initializer, &expression, ";");
             return;
         }
 
+        // The annotation also covers a property read such as TableLayout.DEFAULT.
         let annotated = format!("{initializer}/* @__PURE__ */ (() =>");
         let flat = format!("{annotated} {})();", expression.flat());
         if writer.fits(&STYLE, &flat) {
@@ -1061,7 +1129,7 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        self.layout(writer, layout, name, false);
+        self.layout(writer, definition);
         writer.blank();
         writer.lines(&doc_comment(&schema_docs(&definition.docs)));
         writer.open(format!("export class {name} {{"));
@@ -1140,13 +1208,23 @@ impl Generator<'_> {
         let reader = if whole && layout.version.is_some() {
             call(format!("open{name}"), vec![text("bytes")])
         } else {
-            message_reader(name)
+            self.message_reader(name)
         };
         writer.statement(&STYLE, "this._reader = ", &reader, ";");
         if !whole {
             Self::check_version(writer, name, layout, "this._reader", holds_version);
         }
         writer.close("}");
+    }
+
+    /// Only tafla's own runtime uses a private layout for a message.
+    fn message_reader(&self, name: &str) -> Expr {
+        let open = if self.standard_runtime {
+            "newTableReader"
+        } else {
+            "new TableReader"
+        };
+        call(open, vec![text("bytes"), text(constant(name, "LAYOUT"))])
     }
 
     /// The eager reader and the view must reject the same versions. A
@@ -1167,7 +1245,7 @@ impl Generator<'_> {
             &[("bytes", bytes)],
             "TableReader",
         );
-        writer.statement(&STYLE, "const reader = ", &message_reader(name), ";");
+        writer.statement(&STYLE, "const reader = ", &self.message_reader(name), ";");
         Self::check_version(writer, name, layout, "reader", false);
         writer.blank();
         writer.line("return reader;");
@@ -1280,6 +1358,8 @@ impl Generator<'_> {
                 arguments.extend([text("takeStringScratch(0, 0)"), text("0")]);
             }
             "withStringScratch"
+        } else if self.standard_runtime {
+            "newTableSizer"
         } else {
             "new TableSizer"
         };
@@ -1958,7 +2038,7 @@ impl Generator<'_> {
 
         let at = self.reads.at(index);
         if self.needs_layout(index) {
-            self.layout(writer, Layout::nested(definition.offset_type()), name, true);
+            self.layout(writer, definition);
             writer.blank();
         }
         let alignment = self.schema.table_alignment(index);
@@ -2089,7 +2169,7 @@ impl Generator<'_> {
             let open = if layout.version.is_some() {
                 call(format!("open{name}"), vec![text("bytes")])
             } else {
-                message_reader(name)
+                self.message_reader(name)
             };
             writer.statement(&STYLE, "const reader = ", &open, ";");
             if let Some((field, item, bounded)) = self.only_collection(definition) {
@@ -2406,7 +2486,7 @@ impl Generator<'_> {
             };
             vec![text(reader), offset, end]
         } else {
-            let layout = text(constant(name, "LAYOUT"));
+            let layout = text(self.nested_layout(name));
             vec![
                 call("getTableReader", vec![text(reader), offset, layout]),
                 text("0"),
@@ -3548,7 +3628,7 @@ impl Generator<'_> {
         } else {
             let mut args = arguments();
             args.insert(0, text(reader));
-            args.push(text(constant(table, "LAYOUT")));
+            args.push(text(self.nested_layout(table)));
             let reader = call("getVectorItemReader", args);
             call(format!("new {table}"), vec![reader, text("0")])
         };
@@ -5436,15 +5516,8 @@ fn constant(name: &str, member: &str) -> String {
     result
 }
 
-/// The layout of a message or nested table.
-fn message_reader(name: &str) -> Expr {
-    call(
-        "new TableReader",
-        vec![text("bytes"), text(constant(name, "LAYOUT"))],
-    )
-}
-
-fn layout_expression(layout: Layout, name: &str) -> Expr {
+/// The options of a message or nested table that differ from the default.
+fn layout_options(layout: Layout, name: &str) -> Option<Expr> {
     let mut entries = Vec::new();
     if layout.sized {
         entries.push(("sized".to_owned(), "true".to_owned()));
@@ -5459,11 +5532,7 @@ fn layout_expression(layout: Layout, name: &str) -> Expr {
         ));
     }
 
-    if entries.is_empty() {
-        text("TableLayout.DEFAULT")
-    } else {
-        call("TableLayout.create", vec![Expr::Object(entries)])
-    }
+    (!entries.is_empty()).then_some(Expr::Object(entries))
 }
 
 /// Where a struct's field lies, `offset` bytes into the struct
