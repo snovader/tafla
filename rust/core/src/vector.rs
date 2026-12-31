@@ -280,6 +280,9 @@ impl<'a> Vector<'a> {
     }
 }
 
+// At Cargo's release defaults, `#[inline]` on `iter()` alone left
+// `for item in items` and `for item in &items` calling `into_iter()`
+// across crates.
 impl<'a> IntoIterator for Vector<'a> {
     type Item = Result<&'a [u8], DecodeError>;
     type IntoIter = Items<'a>;

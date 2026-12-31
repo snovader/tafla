@@ -245,6 +245,7 @@ fn string(vector: Vector<'_>, start: usize, end: usize) -> Result<&str, DecodeEr
     decode_str(bytes, vector.position_of(start))
 }
 
+// As with `Vector`, both `into_iter()` methods need their own hint.
 impl<'a> IntoIterator for StringVector<'a> {
     type Item = Result<&'a str, DecodeError>;
     type IntoIter = Strings<'a>;
