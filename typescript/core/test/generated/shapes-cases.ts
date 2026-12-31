@@ -158,19 +158,19 @@ export function serialize(target: Target, shapesCase: ShapesCase): Uint8Array {
 
     switch (shapesCase.type) {
         case 'Point':
-            return shapes.Point.serialize(shapesCase.fields);
+            return shapes.serializePoint(shapesCase.fields);
 
         case 'Document':
-            return shapes.Document.serialize(shapesCase.fields);
+            return shapes.serializeDocument(shapesCase.fields);
 
         case 'ItemList':
-            return shapes.ItemList.serialize(shapesCase.fields);
+            return shapes.serializeItemList(shapesCase.fields);
 
         case 'Sample':
-            return shapes.Sample.serialize(shapesCase.fields);
+            return shapes.serializeSample(shapesCase.fields);
 
         case 'Task':
-            return shapes.Task.serialize(shapesCase.fields);
+            return shapes.serializeTask(shapesCase.fields);
     }
 }
 
@@ -185,7 +185,7 @@ export function read(
     if (message != null) {
         return readFields(
             message.shape,
-            new (message.classIn(target))(bytes),
+            new (message.exportsIn(target).View)(bytes),
             IN_ORDER
         );
     }
@@ -196,7 +196,7 @@ export function read(
     }
     return readFields(
         struct.shape,
-        new (struct.classIn(target))(bytes),
+        new (struct.exportsIn(target).View)(bytes),
         IN_ORDER
     );
 }

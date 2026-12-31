@@ -95,9 +95,9 @@ function ordersOf(message: Message, byteLength: number): Order[] {
  * error fails the test.
  */
 function readAll(message: Message, target: Target, bytes: Uint8Array): unknown {
-    const Message = message.classIn(target);
-    const direct = readOrDecodeError(() => Message.read?.(bytes));
-    const reader = readOrDecodeError(() => new Message(bytes));
+    const codec = message.exportsIn(target);
+    const direct = readOrDecodeError(() => codec.read?.(bytes));
+    const reader = readOrDecodeError(() => new codec.View(bytes));
 
     // Compare both outcomes even if the constructor rejected the header.
     if (message.shape.whole) {
@@ -267,21 +267,21 @@ function itemsOf<T>(length: number, item: (index: number) => T): T[] {
 
 describe.each(TARGETS)('%s', target => {
     describe.each(heldIn(MESSAGES, target))('$name', message => {
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
         const fields = fieldsThatFit(message);
 
         example(
             'should write and read the versions of its schema, and none where it has none',
             () => {
-                expect(Message.FORMAT_VERSION).toBe(message.version);
-                expect(Message.FIRST_VERSION).toBe(message.firstVersion);
+                expect(codec.formatVersion).toBe(message.version);
+                expect(codec.firstVersion).toBe(message.firstVersion);
             }
         );
 
         it.prop([fields])('should write the bytes that TableBuilder writes', values => {
             const byHand = buildTable(describeMessage(message, values)).bytes();
 
-            expect(Message.serialize(values)).toStrictEqual(byHand);
+            expect(codec.serialize(values)).toStrictEqual(byHand);
         });
 
         it.prop([fieldsOf(message.shape, LONG)])(
@@ -291,15 +291,15 @@ describe.each(TARGETS)('%s', target => {
                     buildTable(describeMessage(message, values)).bytes()
                 );
 
-                expect(outcomeOf(() => Message.serialize(values))).toStrictEqual(byHand);
+                expect(outcomeOf(() => codec.serialize(values))).toStrictEqual(byHand);
             }
         );
 
         it.prop([fields, SLICES])(
             'should read back its fields, wherever its bytes lie, with the items of its views in order and from the last',
             (values, slice) => {
-                const bytes = sliceOf(Message.serialize(values), slice);
-                const reader = new Message(bytes);
+                const bytes = sliceOf(codec.serialize(values), slice);
+                const reader = new codec.View(bytes);
 
                 for (const order of ordersOf(message, bytes.length)) {
                     expect(readFields(message.shape, reader, order)).toEqual(values);
@@ -310,13 +310,13 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fields, SLICES])(
             'should read every field in one call with read() and fields(), in each table and view that the generator reads whole and in no other, as its getters read them, wherever its bytes lie',
             (values, slice) => {
-                const bytes = sliceOf(Message.serialize(values), slice);
+                const bytes = sliceOf(codec.serialize(values), slice);
 
-                const reader = new Message(bytes);
+                const reader = new codec.View(bytes);
                 const expected = message.shape.whole
                     ? (reader as { fields(): object }).fields()
                     : undefined;
-                expect(Message.read?.(bytes)).toEqual(expected);
+                expect(codec.read?.(bytes)).toEqual(expected);
 
                 for (const { path, whole, getters } of wholeReadsIn(message.shape, reader)) {
                     expect(whole, path).toEqual(getters);
@@ -327,7 +327,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fields, CORRUPTED, BYTE_OFFSETS])(
             'should read corrupted bytes as values or throw DecodeError, the same wherever they lie',
             (values, corruptions, byteOffset) => {
-                let bytes = Message.serialize(values);
+                let bytes = codec.serialize(values);
                 for (const corruption of corruptions) {
                     bytes = corrupt(bytes, corruptionOf(corruption, bytes.length));
                 }
@@ -346,9 +346,9 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fields, fc.nat({ max: 64 }), fc.nat({ max: 0xff })])(
             'should write into the start of longer bytes of any content what serialize() writes, and return the view of them that holds it',
             (values, extra, fill) => {
-                const expected = Message.serialize(values);
+                const expected = codec.serialize(values);
                 const bytes = new Uint8Array(expected.length + extra).fill(fill);
-                const written = Message.serializeInto(values, bytes);
+                const written = codec.serializeInto(values, bytes);
 
                 expect(written).toStrictEqual(expected);
                 expect(written.buffer).toBe(bytes.buffer);
@@ -362,10 +362,10 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fields, fc.nat(), fc.nat({ max: 0xff })])(
             'should throw RangeError for bytes shorter than its table, and write none of them',
             (values, cut, fill) => {
-                const length = Message.serialize(values).length;
+                const length = codec.serialize(values).length;
                 const bytes = new Uint8Array(length - 1 - (cut % length)).fill(fill);
 
-                expect(() => Message.serializeInto(values, bytes)).toThrow(
+                expect(() => codec.serializeInto(values, bytes)).toThrow(
                     new RangeError(
                         `The table is ${length} bytes, longer than the ${bytes.length} bytes given`
                     )
@@ -379,14 +379,14 @@ describe.each(TARGETS)('%s', target => {
 
     describe.each(runs)('$name of $field', run => {
         const message = messageNamed(run.name);
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
 
         example.each(run.lengths)(
             'should write a run of %i items, below 128 bytes or from them, as TableBuilder does, and read it back',
             length => {
                 const values = run.fieldsOf(length);
-                const bytes = Message.serialize(values);
-                const reader = new Message(bytes);
+                const bytes = codec.serialize(values);
+                const reader = new codec.View(bytes);
 
                 expect(bytes).toStrictEqual(buildTable(describeMessage(message, values)).bytes());
                 expect(readFields(message.shape, reader, IN_ORDER)).toEqual(values);
@@ -399,7 +399,7 @@ describe.each(TARGETS)('%s', target => {
 
     describe('presence.Measured', () => {
         const message = messageNamed('presence.Measured');
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
 
         example(
             'should read the fields that version 2 added as missing from bytes corrupted to version 1',
@@ -419,9 +419,9 @@ describe.each(TARGETS)('%s', target => {
                     at: 862_242_451,
                     bytes: [0, 0, 0, 1]
                 };
-                const serialized = Message.serialize(values);
+                const serialized = codec.serialize(values);
                 const bytes = corrupt(serialized, corruptionOf(corruption, serialized.length));
-                const reader = new Message(bytes);
+                const reader = new codec.View(bytes);
                 const expected = {
                     ...values,
                     ratio: undefined,
@@ -437,7 +437,7 @@ describe.each(TARGETS)('%s', target => {
     });
 
     describe.each(heldIn(VERSIONED, target))('$name', message => {
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
         const fields = fieldsThatFit(message);
 
         it.prop([fields, versionsOf(message)])(
@@ -445,16 +445,18 @@ describe.each(TARGETS)('%s', target => {
             (values, version) => {
                 const bytes = buildTable(describeMessage(message, values, version)).bytes();
 
-                expect(Message.versionOf(bytes)).toBe(version);
+                expect(codec.versionOf(bytes)).toBe(version);
                 if (version === message.version) {
-                    expect(readFields(message.shape, new Message(bytes), IN_ORDER)).toEqual(values);
+                    expect(readFields(message.shape, new codec.View(bytes), IN_ORDER)).toEqual(
+                        values
+                    );
                 } else if (readsVersion(message, version)) {
                     expect(() =>
-                        readFields(message.shape, new Message(bytes), IN_ORDER)
+                        readFields(message.shape, new codec.View(bytes), IN_ORDER)
                     ).not.toThrow();
                 } else {
-                    expect(() => new Message(bytes)).toThrow(DecodeError);
-                    expect(() => new Message(bytes)).toThrow(
+                    expect(() => new codec.View(bytes)).toThrow(DecodeError);
+                    expect(() => new codec.View(bytes)).toThrow(
                         expect.objectContaining({ detail: rejectionOf(message, version) })
                     );
                 }
@@ -476,9 +478,9 @@ describe.each(TARGETS)('%s', target => {
             'should throw DecodeError for the version of bytes without a whole header',
             (values, cut) => {
                 const header = headerSizeOf(message.layout);
-                const bytes = Message.serialize(values).slice(0, cut % header);
+                const bytes = codec.serialize(values).slice(0, cut % header);
 
-                expect(() => Message.versionOf(bytes)).toThrow(DecodeError);
+                expect(() => codec.versionOf(bytes)).toThrow(DecodeError);
             }
         );
     });
@@ -486,12 +488,12 @@ describe.each(TARGETS)('%s', target => {
     const withViews = heldIn(MESSAGES, target).filter(({ shape }) => holdsViews(shape));
 
     describe.each(withViews)('$name', message => {
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
 
         it.prop([fieldsThatFit(message), OUTSIDE_INDICES, OUTSIDE_STRUCT_INDICES])(
             'should throw for an item outside a view: RangeError from a vector, and DecodeError from each getter of an array of structs',
             (values, outside, outsideStructs) => {
-                const reader = new Message(Message.serialize(values));
+                const reader = new codec.View(codec.serialize(values));
 
                 for (const { path, kind, view } of viewsIn(message.shape, reader)) {
                     if (typeof kind === 'object' && kind.kind === 'structs') {

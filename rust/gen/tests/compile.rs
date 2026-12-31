@@ -67,7 +67,7 @@ const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items
 /// and another runtime's from its one module, among its other functions
 #[test]
 fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
-    let entry = "import {\n    endTableWithOffsetType,\n    getTableReader,\n    \
+    let entry = "import {\n    endTableWithOffsetType,\n    finishTable,\n    forwardWriter,\n    getTableReader,\n    \
         getVectorItemReader\n} from 'tafla/generated';\n";
 
     for target in ["typescript", "javascript"] {
@@ -111,7 +111,10 @@ fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_en
             panic!("{target} generates one module");
         };
         assert!(
-            !file.contents.contains("tafla/generated") && !file.contents.contains("OffsetType"),
+            file.contents.contains("newTableBytes")
+                && !file.contents.contains("OffsetType")
+                && !file.contents.contains("getTableReader")
+                && !file.contents.contains("getVectorItemReader"),
             "{target}: {}",
             file.contents
         );
@@ -128,7 +131,8 @@ const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
 /// one module, and a schema without such a vector imports neither
 #[test]
 fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
-    let entry = "import { setItemEndAligned, setVectorAligned } from 'tafla/generated';\n";
+    let entry = "import {\n    arrayRoom,\n    finishTable,\n    forwardWriter,\n    \
+        setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
     let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
 
     for target in ["typescript", "javascript"] {
@@ -138,7 +142,7 @@ fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
         };
         assert!(file.contents.contains(entry), "{target}: {}", file.contents);
         assert!(
-            file.contents.contains("sizer.addTable(Page.ALIGNMENT);\n")
+            file.contents.contains("addTable(sizer, PAGE_ALIGNMENT);\n")
                 && file.contents.contains("setVectorAligned(")
                 && file.contents.contains("setItemEndAligned("),
             "{target}: {}",
@@ -166,7 +170,9 @@ fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
             panic!("{target} generates one module");
         };
         assert!(
-            !file.contents.contains("tafla/generated") && !file.contents.contains("Aligned"),
+            file.contents.contains("setVector(")
+                && file.contents.contains("setItemEnd(")
+                && !file.contents.contains("Aligned"),
             "{target}: {}",
             file.contents
         );
@@ -199,8 +205,8 @@ fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
 /// generated code marks only tafla's, which has no side effects
 #[test]
 fn marks_a_layout_removable_only_with_taflas_runtime() {
-    let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
-    let created = "#LAYOUT = TableLayout.DEFAULT;\n";
+    let removable = "const POINT_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
+    let created = "const POINT_LAYOUT = TableLayout.DEFAULT;\n";
 
     for (target, runtime, layout) in [
         ("typescript", None, removable),
@@ -1152,7 +1158,11 @@ const LAYING_OUT: [&str; 6] = ["typescript", "javascript", "rust", "go", "cpp", 
 fn written_whole(target: &str, code: &str, name: &str, fields: usize) -> bool {
     match target {
         "typescript" | "javascript" => {
-            !code.contains(&format!("new TableSizer({fields}, {name}.#LAYOUT)"))
+            let (_, serializer) = code
+                .split_once(&format!("export function serialize{name}("))
+                .unwrap();
+            let (body, _) = serializer.split_once("\n}").unwrap();
+            body.contains("newTableBytes(")
         }
         "rust" => !code.contains(&format!("TableSizer::new({fields}, {name}::LAYOUT)")),
         "go" => code.contains(&format!(
@@ -1173,8 +1183,7 @@ fn written_whole(target: &str, code: &str, name: &str, fields: usize) -> bool {
 /// prose
 fn whole_table_lengths(target: &str, code: &str) -> Option<Vec<u64>> {
     let marker = match target {
-        "typescript" => "static readonly SIZE = ",
-        "javascript" => "static SIZE = ",
+        "typescript" | "javascript" => "_SIZE = ",
         "rust" => "pub const SIZE: usize = ",
         "cpp" => "static constexpr std::size_t SIZE = ",
         "csharp" => "which hold its ",
@@ -1250,7 +1259,7 @@ fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
             28,
             pairs(28, 1),
             vec![
-                "const room = 8 + T28.room(fields.f0);".to_owned(),
+                "const room = 8 + roomT28(fields.f0);".to_owned(),
                 format!("return {};", length_in_pairs(28)),
             ],
         ),

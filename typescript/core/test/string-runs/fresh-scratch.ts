@@ -1,7 +1,9 @@
 import { parentPort } from 'node:worker_threads';
 import {
-    Nested,
-    Shelf,
+    serializeNested,
+    serializeNestedInto,
+    serializeShelf,
+    serializeShelfInto,
     type NestedFields,
     type PageFields
 } from './generated/string-runs.ts';
@@ -9,8 +11,8 @@ import {
 // Run in a worker, whose modules are its own, so that the string scratch
 // starts as short as it does in a new process, and grows while a message's
 // vectors of strings are encoded into it, after its own strings. Posts what
-// `serialize()` and `serializeInto()` write, in that order, for each of the
-// messages.
+// the two serializers of each message write, first into new bytes, then
+// into the caller's.
 
 /** Pages whose words make the scratch longer, each page in turn */
 const pages: PageFields[] = Array.from({ length: 12 }, (_, i) => ({
@@ -31,10 +33,10 @@ const nested: NestedFields = {
 const room = (): Uint8Array => new Uint8Array(400_000);
 
 const written = [
-    Nested.serialize(nested),
-    Nested.serializeInto(nested, room()),
-    Shelf.serialize({ pages }),
-    Shelf.serializeInto({ pages }, room())
+    serializeNested(nested),
+    serializeNestedInto(nested, room()),
+    serializeShelf({ pages }),
+    serializeShelfInto({ pages }, room())
 ];
 // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A worker's port, which has no origin
 parentPort?.postMessage(written);

@@ -23,7 +23,7 @@ describe.each(TARGETS)('%s', target => {
     it.prop([ENUMS_FIELDS])(
         'should read an array of enums in place, as an array of their integer type',
         fields => {
-            const bytes = allTypes.Enums.serialize(fields);
+            const bytes = allTypes.serializeEnums(fields);
             const enums = new allTypes.Enums(bytes);
 
             expect(enums.units()).toBeInstanceOf(Uint16Array);
@@ -36,7 +36,7 @@ describe.each(TARGETS)('%s', target => {
     it.prop([ENUMS_FIELDS])(
         'should read named and unnamed integers from an array of enums by index',
         fields => {
-            const enums = new allTypes.Enums(allTypes.Enums.serialize(fields));
+            const enums = new allTypes.Enums(allTypes.serializeEnums(fields));
             const units = enums.unitsView();
             const masks = enums.masksView();
 
@@ -52,7 +52,7 @@ describe.each(TARGETS)('%s', target => {
     it.prop([ENUMS_FIELDS, SCALAR_VALUES.uint8])(
         'should read any byte of an enum of uint8 as its value',
         (fields, byte) => {
-            const bytes = allTypes.Enums.serialize(fields);
+            const bytes = allTypes.serializeEnums(fields);
             bytes[new TableReader(bytes).rootOffset(0)] = byte;
 
             expect(new allTypes.Enums(bytes).level()).toBe(byte);
@@ -71,7 +71,7 @@ describe.each(TARGETS)('%s', target => {
 
         const read = readFields(
             MARK.shape,
-            new allTypes.Mark(allTypes.Mark.serialize(mark)),
+            new allTypes.Mark(allTypes.serializeMark(mark)),
             IN_ORDER
         );
 

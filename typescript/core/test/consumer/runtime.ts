@@ -35,21 +35,37 @@ interface Entry {
 const EVERY_EXPORT = 'every export';
 const DEFAULT_TABLES = 'reader, sizer and writer';
 const NESTED_OFFSET_TYPES = 'with nested offset types';
-const CLASSES = 'TableLayout, TableReader, TableSizer, TableWriter';
+const TABLES = [
+    'TableLayout, TableReader, TableSizer, TableWriter',
+    'addFloat64Array, addTable, addUint8Array, addVector',
+    'getFloat64Array, getString, setFloat64Array, setItemEnd, setVector'
+].join(', ');
+const NESTED = [
+    'endTableWithOffsetType, fieldOffset8, getVectorItemBounds32',
+    'getVectorItemEnd, setItemEndAligned, setVectorAligned'
+].join(', ');
 
 const ENTRIES: Record<string, Entry> = {
     SIZEOF_8: { exports: '{ SIZEOF_8 }', check: checkConstant },
     readUint32: { exports: '{ readUint32 }', check: checkReadUint32 },
-    TableReader: { exports: '{ TableReader }', check: checkReader },
-    TableWriter: { exports: '{ TableWriter }', check: checkWriter },
+    TableReader: { exports: '{ TableReader }', check: checkScalarReader },
+    TableWriter: { exports: '{ TableWriter }', check: checkScalarWriter },
+    'reader with strings': {
+        exports: '{ TableReader, getString }',
+        check: checkReader
+    },
+    'writer with strings': {
+        exports: '{ TableWriter, setString, setStringVector }',
+        check: checkWriter
+    },
     TableBuilder: { exports: '{ TableBuilder }', check: checkBuilder },
     [DEFAULT_TABLES]: {
-        exports: `{ ${CLASSES} }`,
+        exports: `{ ${TABLES} }`,
         check: checkReader
     },
     [NESTED_OFFSET_TYPES]: {
-        exports: `{ ${CLASSES} }`,
-        generated: '*',
+        exports: `{ ${TABLES} }`,
+        generated: `{ ${NESTED} }`,
         check: checkGeneratedEntry
     },
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
@@ -61,11 +77,12 @@ const ENTRIES: Record<string, Entry> = {
     // A minifier that renames properties renames the fields that the
     // package's classes keep private to TypeScript, as `_bytes`, wherever
     // they're read and written by name. Every access to them, such as
-    // `TableWriter.reserveScalar()`'s to another writer's, must be renamed
+    // `setItemEnd()`'s to its writer's, must be renamed
     // alike, which a name in brackets isn't.
     'every export, _ properties renamed': {
         exports: '*',
-        check: checkEveryExport,
+        generated: '*',
+        check: checkBothEntries,
         minify: {
             compress: true,
             mangle: true,
@@ -87,14 +104,19 @@ const ENTRIES: Record<string, Entry> = {
  * without theirs, which webpack needs, so this can't tell that those are
  * missing.
  *
- * `readUint32` takes about 2.5%, up to 10% if the default layout and string
- * setup stay in the bundle. `TableReader` takes about 33%, up to 64% if it
- * keeps `TableWriter` and all its writes.
+ * `readUint32` takes about 2.5%. The scalar classes take about 14% and
+ * 15%, and reading and writing strings takes them to 19% and 22%. Keep
+ * the limits low enough to detect pulling the string operations into the
+ * scalar classes, or the full range of arrays into either entry.
  */
 const MAX_SHARES = new Map([
     ['SIZEOF_8', 0.001],
     ['readUint32', 0.04],
-    ['TableReader', 0.5]
+    ['TableReader', 0.17],
+    ['TableWriter', 0.18],
+    ['reader with strings', 0.23],
+    ['writer with strings', 0.26],
+    [DEFAULT_TABLES, 0.42]
 ]);
 
 /** The values of the table that the checks write and read */
@@ -141,7 +163,7 @@ for (const [name, maxShare] of MAX_SHARES) {
     );
 }
 
-// A bundle of the classes alone leaves out the functions of
+// A bundle for tables of the same offset type leaves out the functions of
 // `tafla/generated`, for nested tables of another offset type and for
 // aligned vectors. Exporting their names alone accounts for less than 1% of
 // the larger bundle.
@@ -205,38 +227,53 @@ function checkReadUint32({ readUint32 }: Exports): void {
     assertThrows(() => readUint32!(bytes, 2), 'DecodeError', 'out-of-range');
 }
 
+/** Reading or writing one scalar needs no bulk operations. */
+function checkScalarReader({ TableReader }: Exports): void {
+    const reader = new TableReader!(nestedTable());
+    assert.equal(reader.getUint32(reader.rootOffset(0)), NUMBER);
+    assertThrows(() => reader.getUint32(-1), 'DecodeError', 'out-of-range');
+}
+
+function checkScalarWriter({ TableWriter }: Exports): void {
+    const writer = new TableWriter!(new Uint8Array(8), 1);
+    writer.setUint32(0, NUMBER);
+    assert.deepEqual(writer.bytes(), Uint8Array.of(4, 0, 0, 0, 4, 3, 2, 1));
+}
+
 /** Reads the nested table that the build wrote, and a truncated one */
-function checkReader({ TableReader }: Exports): void {
+function checkReader(bundle: Exports): void {
+    const { TableReader } = bundle;
     const bytes = nestedTable();
     const reader = new TableReader!(bytes);
     const nested = reader.rootOffset(2);
 
     assert.equal(reader.getUint32(reader.rootOffset(0)), NUMBER);
-    assert.equal(reader.getString(reader.rootOffset(1)), STRING);
+    assert.equal(bundle.getString!(reader, reader.rootOffset(1)), STRING);
     assert.equal(
         reader.getUint32(reader.fieldOffset(nested, 0)),
         NESTED_NUMBER
     );
     assertThrows(
-        () => reader.getString(reader.rootOffset(1) - 2),
+        () => bundle.getString!(reader, reader.rootOffset(1) - 2),
         'DecodeError',
         'out-of-range'
     );
 }
 
 /** Writes the strings table forward, without the builder or the sizer */
-function checkWriter({ TableWriter }: Exports): void {
+function checkWriter(bundle: Exports): void {
+    const { TableWriter } = bundle;
     const expected = stringsTable();
     const writer = new TableWriter!(new Uint8Array(expected.length), 3);
     writer.setUint32(0, NUMBER);
-    writer.setString(1, STRING);
-    writer.setStringVector(2, STRINGS);
+    bundle.setString!(writer, 1, STRING);
+    bundle.setStringVector!(writer, 2, STRINGS);
 
     assert.deepEqual(writer.bytes(), expected);
 
     // A string longer than the bytes throws before it's written
     const short = new TableWriter!(new Uint8Array(8), 1);
-    assertThrows(() => short.setString(0, STRING), 'RangeError');
+    assertThrows(() => bundle.setString!(short, 0, STRING), 'RangeError');
 }
 
 /**
@@ -245,7 +282,7 @@ function checkWriter({ TableWriter }: Exports): void {
  */
 function checkNestedOffsetTypes(bundle: Exports): void {
     const sizer = new bundle.TableSizer!(1);
-    sizer.addVector(2);
+    bundle.addVector!(sizer, 2);
     for (let i = 0; i < 2; i++) {
         const parent = sizer.startTable(1, 'uint8');
         sizer.addUint32();
@@ -253,12 +290,12 @@ function checkNestedOffsetTypes(bundle: Exports): void {
     }
 
     const writer = sizer.writer();
-    const vector = writer.setVector(0, 2);
+    const vector = bundle.setVector!(writer, 0, 2);
     for (let i = 0; i < 2; i++) {
         const parent = writer.startTable(1, 'uint8');
         writer.setUint32(0, i + 1);
         bundle.endTableWithOffsetType!(writer, parent);
-        writer.setItemEnd(vector, i);
+        bundle.setItemEnd!(writer, vector, i);
     }
 
     const reader = new bundle.TableReader!(writer.bytes());
@@ -280,9 +317,9 @@ function checkNestedOffsetTypes(bundle: Exports): void {
 
     // A table of 256 bytes is one too long for uint8 offsets
     const long = new bundle.TableSizer!(1);
-    long.addTable(1);
+    bundle.addTable!(long, 1);
     const parent = long.startTable(1, 'uint8');
-    long.addUint8Array(254);
+    bundle.addUint8Array!(long, 254);
     assertThrows(
         () => bundle.endTableWithOffsetType!(long, parent),
         'BuildError',
@@ -300,11 +337,11 @@ function checkAlignedVector(bundle: Exports): void {
     const values = [1.5, -2];
     const sizer = new bundle.TableSizer!(2);
     sizer.addUint8();
-    sizer.addVector(values.length);
+    bundle.addVector!(sizer, values.length);
     for (let i = 0; i < values.length; i++) {
-        sizer.addTable(8);
+        bundle.addTable!(sizer, 8);
         const parent = sizer.startTable(2);
-        sizer.addFloat64Array(1);
+        bundle.addFloat64Array!(sizer, 1);
         sizer.addUint8();
         sizer.endTable(parent);
     }
@@ -314,7 +351,7 @@ function checkAlignedVector(bundle: Exports): void {
     const vector = bundle.setVectorAligned!(writer, 1, values.length, 8);
     for (const [i, value] of values.entries()) {
         const parent = writer.startTable(2);
-        writer.setFloat64Array(0, [value]);
+        bundle.setFloat64Array!(writer, 0, [value]);
         writer.setUint8(1, i);
         writer.endTable(parent);
         bundle.setItemEndAligned!(writer, vector, i, values.length, 8);
@@ -327,7 +364,10 @@ function checkAlignedVector(bundle: Exports): void {
     let start = position + (count + 1) * reader.offsetSize();
     for (let i = 0; i < count; i++) {
         const end = bundle.getVectorItemEnd!(reader, position, i, start);
-        const array = reader.getFloat64Array(reader.fieldOffset(start, 0));
+        const array = bundle.getFloat64Array!(
+            reader,
+            reader.fieldOffset(start, 0)
+        );
 
         assert.equal(start % 8, 0);
         assert.deepEqual([...array], [values[i]]);
@@ -339,7 +379,7 @@ function checkAlignedVector(bundle: Exports): void {
     assert.equal(bytes.length % 8, 1);
 }
 
-/** Checks every export of `tafla/generated`, with the classes of `tafla` */
+/** Checks the nested operations from `tafla/generated` with the public classes */
 function checkGeneratedEntry(bundle: Exports): void {
     checkNestedOffsetTypes(bundle);
     checkAlignedVector(bundle);
@@ -349,6 +389,7 @@ function checkGeneratedEntry(bundle: Exports): void {
 function checkBothEntries(bundle: Exports): void {
     checkEveryExport(bundle);
     checkGeneratedEntry(bundle);
+    checkStringScratch(bundle);
 }
 
 /**
@@ -370,18 +411,19 @@ function checkBuilder({ TableBuilder: Builder }: Exports): void {
     assertThrows(() => incomplete.bytes(), 'BuildError', 'incomplete');
 }
 
-/**
- * Writes the strings table through a sizer that encodes its vector into the
- * string scratch, which its writer copies, and reads it back, besides the
- * checks of each other entry. A vector changed after the sizer encoded it is
- * written as the sizer encoded it, which only a writer that copies it does.
- */
 function checkEveryExport(bundle: Exports): void {
     checkReadUint32(bundle);
     checkReader(bundle);
     checkWriter(bundle);
     checkBuilder(bundle);
+}
 
+/**
+ * Writes the strings table through a sizer that encodes its vector into the
+ * string scratch, which its writer copies, and reads it back. A vector changed after the sizer encoded it is
+ * written as the sizer encoded it, which only a writer that copies it does.
+ */
+function checkStringScratch(bundle: Exports): void {
     const strings = [...STRINGS];
     // Each string's count and the vector's, of 4 bytes
     const take = bundle.takeStringScratch!(
@@ -390,25 +432,25 @@ function checkEveryExport(bundle: Exports): void {
     );
     assert.ok(take > 0, "takeStringScratch() didn't take the scratch");
 
-    const sizer = bundle.TableSizer!.withStringScratch(
+    const sizer = bundle.withStringScratch!(
         3,
         bundle.TableLayout!.DEFAULT,
         take,
         0
     );
     sizer.addUint32();
-    sizer.addString(STRING);
-    sizer.addStringVector(strings);
-    const writer = sizer.stringScratchWriter();
+    bundle.addString!(sizer, STRING);
+    bundle.addStringVector!(sizer, strings);
+    const writer = bundle.stringScratchWriter!(sizer);
     strings[0] = 'z';
     writer.setUint32(0, NUMBER);
-    writer.setString(1, STRING);
-    writer.setStringVector(2, strings);
+    bundle.setString!(writer, 1, STRING);
+    bundle.setStringVector!(writer, 2, strings);
     const bytes = writer.bytes();
     assert.deepEqual(bytes, stringsTable());
 
     const reader = new bundle.TableReader!(bytes);
-    assert.deepEqual(reader.getStrings(reader.rootOffset(2)), STRINGS);
+    assert.deepEqual(bundle.getStrings!(reader, reader.rootOffset(2)), STRINGS);
 }
 
 /**

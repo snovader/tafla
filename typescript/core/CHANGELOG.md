@@ -218,6 +218,14 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- **Breaking.** Bulk reads, sizing and writes are named exports. Pass the
+  reader, sizer or writer first, as in `getString(reader, position)`,
+  `addFloat32Array(sizer, count)` and `setFloat32Array(writer, index, values)`.
+  Scalar and offset methods and the checked `TableBuilder` API stay on their
+  classes. Bundlers can leave out operations the caller never imports.
+- **Breaking.** Import the string scratch, room, reservation and forward writing
+  helpers from `tafla/generated`. Regenerate TypeScript and JavaScript with the
+  matching tafla-gen. Both entries share the same classes and scratch storage.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

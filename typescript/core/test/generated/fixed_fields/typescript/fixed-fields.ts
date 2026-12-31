@@ -2,16 +2,27 @@
 
 import * as views from 'tafla';
 import {
-    arrayRoom,
-    copyScratchStrings,
-    encodeScratchString,
-    encodeScratchUtf8,
-    holdsScratchStrings,
+    addFloat32Array,
+    addString,
+    addStruct,
+    addTable,
+    addUint8Array,
+    addUint16Array,
+    addVector,
+    getFloat32Array,
+    getString,
+    getUint8Array,
+    getUint16Array,
     readFloat32,
     readFloat64,
     readString,
     readUint32,
-    takeStringScratch,
+    setFloat32Array,
+    setString,
+    setStruct,
+    setTable,
+    setUint8Array,
+    setUint16Array,
     utf8Length,
     viewOf,
     writeFloat32,
@@ -25,23 +36,37 @@ import {
     TableLayout,
     TableReader,
     TableSizer,
-    TableWriter
+    type TableWriter
 } from 'tafla';
 import {
+    addStringRun,
+    addTableBytes,
+    arrayRoom,
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
     fieldOffset8,
     fieldOffset32,
+    finishTable,
+    forwardWriter,
     getVectorItemBounds16,
-    getVectorItemEnd
+    getVectorItemEnd,
+    holdsScratchStrings,
+    newTableBytes,
+    reserveStringRun,
+    reserveTableBytes,
+    reserveTableVector,
+    takeStringScratch
 } from 'tafla/generated';
+
+/** The byte length of a `Vec2` */
+export const VEC2_SIZE = 8;
+
+/** The alignment of an array of `Vec2`: its largest scalar's size */
+export const VEC2_ALIGNMENT = 4;
 
 /** Two coordinates */
 export class Vec2 {
-    /** The byte length of a `Vec2` */
-    static readonly SIZE = 8;
-
-    /** The alignment of an array of `Vec2`: its largest scalar's size */
-    static readonly ALIGNMENT = 4;
-
     declare private readonly _x: number;
     declare private readonly _y: number;
 
@@ -56,78 +81,6 @@ export class Vec2 {
         this._y = readFloat32(bytes, offset + 4);
     }
 
-    /**
-     * Reads the fields of a `Vec2` at `offset` in `bytes`,
-     * without creating a `Vec2`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Vec2` does.
-     */
-    static read(bytes: Uint8Array, offset = 0): Vec2Fields {
-        return {
-            x: readFloat32(bytes, offset),
-            y: readFloat32(bytes, offset + 4)
-        };
-    }
-
-    /** Writes a `Vec2` */
-    static serialize(fields: Vec2Fields): Uint8Array {
-        const bytes = new Uint8Array(Vec2.SIZE);
-        Vec2.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Vec2`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly Vec2Fields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Vec2.SIZE);
-
-        if (items.length > 8) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Vec2.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Vec2.writeAt(bytes, offset, fields);
-                offset += Vec2.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Vec2` at the writer's position */
-    static write(writer: StructWriter, fields: Vec2Fields): void {
-        writer.setFloat32(fields.x);
-        writer.setFloat32(fields.y);
-    }
-
-    /**
-     * Writes a `Vec2` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Vec2` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: Vec2Fields
-    ): void {
-        writeFloat32(bytes, offset, fields.x);
-        writeFloat32(bytes, offset + 4, fields.y);
-    }
-
-    /**
-     * Writes a `Vec2` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Vec2` does.
-     */
-    static writeView(view: DataView, offset: number, fields: Vec2Fields): void {
-        view.setFloat32(offset, fields.x, true);
-        view.setFloat32(offset + 4, fields.y, true);
-    }
-
     x(): number {
         return this._x;
     }
@@ -137,20 +90,96 @@ export class Vec2 {
     }
 }
 
+/**
+ * Reads the fields of a `Vec2` at `offset` in `bytes`,
+ * without creating a `Vec2`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Vec2` does.
+ */
+export function readVec2(bytes: Uint8Array, offset = 0): Vec2Fields {
+    return {
+        x: readFloat32(bytes, offset),
+        y: readFloat32(bytes, offset + 4)
+    };
+}
+
+/** Writes a `Vec2` */
+export function serializeVec2(fields: Vec2Fields): Uint8Array {
+    const bytes = new Uint8Array(VEC2_SIZE);
+    writeVec2At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Vec2`s one after another, as an array of them holds them */
+export function serializeVec2Array(items: readonly Vec2Fields[]): Uint8Array {
+    const bytes = new Uint8Array(items.length * VEC2_SIZE);
+
+    if (items.length > 8) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeVec2(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeVec2At(bytes, offset, fields);
+            offset += VEC2_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Vec2` at the writer's position */
+export function writeVec2(writer: StructWriter, fields: Vec2Fields): void {
+    writer.setFloat32(fields.x);
+    writer.setFloat32(fields.y);
+}
+
+/**
+ * Writes a `Vec2` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Vec2` does.
+ */
+export function writeVec2At(
+    bytes: Uint8Array,
+    offset: number,
+    fields: Vec2Fields
+): void {
+    writeFloat32(bytes, offset, fields.x);
+    writeFloat32(bytes, offset + 4, fields.y);
+}
+
+/**
+ * Writes a `Vec2` at `offset` in `view`, as `writeVec2At()` writes it
+ * into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Vec2` does.
+ */
+export function writeVec2View(
+    view: DataView,
+    offset: number,
+    fields: Vec2Fields
+): void {
+    view.setFloat32(offset, fields.x, true);
+    view.setFloat32(offset + 4, fields.y, true);
+}
+
 /** The fields of a `Vec2`, to write */
 export interface Vec2Fields {
     x: number;
     y: number;
 }
 
+/** The byte length of a `Quad` */
+export const QUAD_SIZE = 64;
+
+/** The alignment of an array of `Quad`: its largest scalar's size */
+export const QUAD_ALIGNMENT = 8;
+
 /** Eight coordinates, the bytes of a large struct */
 export class Quad {
-    /** The byte length of a `Quad` */
-    static readonly SIZE = 64;
-
-    /** The alignment of an array of `Quad`: its largest scalar's size */
-    static readonly ALIGNMENT = 8;
-
     declare private readonly _a: number;
     declare private readonly _b: number;
     declare private readonly _c: number;
@@ -175,85 +204,6 @@ export class Quad {
         this._f = readFloat64(bytes, offset + 40);
         this._g = readFloat64(bytes, offset + 48);
         this._h = readFloat64(bytes, offset + 56);
-    }
-
-    /**
-     * Reads the fields of a `Quad` at `offset` in `bytes`,
-     * without creating a `Quad`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Quad` does.
-     */
-    static read(bytes: Uint8Array, offset = 0): QuadFields {
-        return {
-            a: readFloat64(bytes, offset),
-            b: readFloat64(bytes, offset + 8),
-            c: readFloat64(bytes, offset + 16),
-            d: readFloat64(bytes, offset + 24),
-            e: readFloat64(bytes, offset + 32),
-            f: readFloat64(bytes, offset + 40),
-            g: readFloat64(bytes, offset + 48),
-            h: readFloat64(bytes, offset + 56)
-        };
-    }
-
-    /** Writes a `Quad` */
-    static serialize(fields: QuadFields): Uint8Array {
-        const bytes = new Uint8Array(Quad.SIZE);
-        Quad.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Quad`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly QuadFields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Quad.SIZE);
-
-        if (items.length > 1) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Quad.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Quad.writeAt(bytes, offset, fields);
-                offset += Quad.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Quad` at the writer's position */
-    static write(writer: StructWriter, fields: QuadFields): void {
-        writer.setFloat64(fields.a);
-        writer.setFloat64(fields.b);
-        writer.setFloat64(fields.c);
-        writer.setFloat64(fields.d);
-        writer.setFloat64(fields.e);
-        writer.setFloat64(fields.f);
-        writer.setFloat64(fields.g);
-        writer.setFloat64(fields.h);
-    }
-
-    /**
-     * Writes a `Quad` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Quad` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: QuadFields
-    ): void {
-        writeFloat64(bytes, offset, fields.a);
-        writeFloat64(bytes, offset + 8, fields.b);
-        writeFloat64(bytes, offset + 16, fields.c);
-        writeFloat64(bytes, offset + 24, fields.d);
-        writeFloat64(bytes, offset + 32, fields.e);
-        writeFloat64(bytes, offset + 40, fields.f);
-        writeFloat64(bytes, offset + 48, fields.g);
-        writeFloat64(bytes, offset + 56, fields.h);
     }
 
     a(): number {
@@ -289,6 +239,85 @@ export class Quad {
     }
 }
 
+/**
+ * Reads the fields of a `Quad` at `offset` in `bytes`,
+ * without creating a `Quad`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Quad` does.
+ */
+export function readQuad(bytes: Uint8Array, offset = 0): QuadFields {
+    return {
+        a: readFloat64(bytes, offset),
+        b: readFloat64(bytes, offset + 8),
+        c: readFloat64(bytes, offset + 16),
+        d: readFloat64(bytes, offset + 24),
+        e: readFloat64(bytes, offset + 32),
+        f: readFloat64(bytes, offset + 40),
+        g: readFloat64(bytes, offset + 48),
+        h: readFloat64(bytes, offset + 56)
+    };
+}
+
+/** Writes a `Quad` */
+export function serializeQuad(fields: QuadFields): Uint8Array {
+    const bytes = new Uint8Array(QUAD_SIZE);
+    writeQuadAt(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Quad`s one after another, as an array of them holds them */
+export function serializeQuadArray(items: readonly QuadFields[]): Uint8Array {
+    const bytes = new Uint8Array(items.length * QUAD_SIZE);
+
+    if (items.length > 1) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeQuad(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeQuadAt(bytes, offset, fields);
+            offset += QUAD_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Quad` at the writer's position */
+export function writeQuad(writer: StructWriter, fields: QuadFields): void {
+    writer.setFloat64(fields.a);
+    writer.setFloat64(fields.b);
+    writer.setFloat64(fields.c);
+    writer.setFloat64(fields.d);
+    writer.setFloat64(fields.e);
+    writer.setFloat64(fields.f);
+    writer.setFloat64(fields.g);
+    writer.setFloat64(fields.h);
+}
+
+/**
+ * Writes a `Quad` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Quad` does.
+ */
+export function writeQuadAt(
+    bytes: Uint8Array,
+    offset: number,
+    fields: QuadFields
+): void {
+    writeFloat64(bytes, offset, fields.a);
+    writeFloat64(bytes, offset + 8, fields.b);
+    writeFloat64(bytes, offset + 16, fields.c);
+    writeFloat64(bytes, offset + 24, fields.d);
+    writeFloat64(bytes, offset + 32, fields.e);
+    writeFloat64(bytes, offset + 40, fields.f);
+    writeFloat64(bytes, offset + 48, fields.g);
+    writeFloat64(bytes, offset + 56, fields.h);
+}
+
 /** The fields of a `Quad`, to write */
 export interface QuadFields {
     a: number;
@@ -301,14 +330,14 @@ export interface QuadFields {
     h: number;
 }
 
+/** The byte length of a `Block` */
+export const BLOCK_SIZE = 256;
+
+/** The alignment of an array of `Block`: its largest scalar's size */
+export const BLOCK_ALIGNMENT = 8;
+
 /** 256 bytes, longer than a table of `uint8` offsets */
 export class Block {
-    /** The byte length of a `Block` */
-    static readonly SIZE = 256;
-
-    /** The alignment of an array of `Block`: its largest scalar's size */
-    static readonly ALIGNMENT = 8;
-
     declare private readonly _first: Quad;
     declare private readonly _second: Quad;
     declare private readonly _third: Quad;
@@ -325,65 +354,6 @@ export class Block {
         this._second = new Quad(bytes, offset + 64);
         this._third = new Quad(bytes, offset + 128);
         this._fourth = new Quad(bytes, offset + 192);
-    }
-
-    /**
-     * Reads the fields of a `Block` at `offset` in `bytes`,
-     * without creating a `Block`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Block` does.
-     */
-    static read(bytes: Uint8Array, offset = 0): BlockFields {
-        return {
-            first: Quad.read(bytes, offset),
-            second: Quad.read(bytes, offset + 64),
-            third: Quad.read(bytes, offset + 128),
-            fourth: Quad.read(bytes, offset + 192)
-        };
-    }
-
-    /** Writes a `Block` */
-    static serialize(fields: BlockFields): Uint8Array {
-        const bytes = new Uint8Array(Block.SIZE);
-        Block.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Block`s one after another, as an array of them holds them */
-    static serializeArray(items: readonly BlockFields[]): Uint8Array {
-        const bytes = new Uint8Array(items.length * Block.SIZE);
-
-        const writer = new StructWriter(bytes);
-        for (const fields of items) {
-            Block.write(writer, fields);
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Block` at the writer's position */
-    static write(writer: StructWriter, fields: BlockFields): void {
-        Quad.write(writer, fields.first);
-        Quad.write(writer, fields.second);
-        Quad.write(writer, fields.third);
-        Quad.write(writer, fields.fourth);
-    }
-
-    /**
-     * Writes a `Block` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Block` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: BlockFields
-    ): void {
-        Quad.writeAt(bytes, offset, fields.first);
-        Quad.writeAt(bytes, offset + 64, fields.second);
-        Quad.writeAt(bytes, offset + 128, fields.third);
-        Quad.writeAt(bytes, offset + 192, fields.fourth);
     }
 
     first(): Quad {
@@ -403,6 +373,65 @@ export class Block {
     }
 }
 
+/**
+ * Reads the fields of a `Block` at `offset` in `bytes`,
+ * without creating a `Block`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Block` does.
+ */
+export function readBlock(bytes: Uint8Array, offset = 0): BlockFields {
+    return {
+        first: readQuad(bytes, offset),
+        second: readQuad(bytes, offset + 64),
+        third: readQuad(bytes, offset + 128),
+        fourth: readQuad(bytes, offset + 192)
+    };
+}
+
+/** Writes a `Block` */
+export function serializeBlock(fields: BlockFields): Uint8Array {
+    const bytes = new Uint8Array(BLOCK_SIZE);
+    writeBlockAt(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Block`s one after another, as an array of them holds them */
+export function serializeBlockArray(items: readonly BlockFields[]): Uint8Array {
+    const bytes = new Uint8Array(items.length * BLOCK_SIZE);
+
+    const writer = new StructWriter(bytes);
+    for (const fields of items) {
+        writeBlock(writer, fields);
+    }
+
+    return bytes;
+}
+
+/** Writes a `Block` at the writer's position */
+export function writeBlock(writer: StructWriter, fields: BlockFields): void {
+    writeQuad(writer, fields.first);
+    writeQuad(writer, fields.second);
+    writeQuad(writer, fields.third);
+    writeQuad(writer, fields.fourth);
+}
+
+/**
+ * Writes a `Block` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Block` does.
+ */
+export function writeBlockAt(
+    bytes: Uint8Array,
+    offset: number,
+    fields: BlockFields
+): void {
+    writeQuadAt(bytes, offset, fields.first);
+    writeQuadAt(bytes, offset + 64, fields.second);
+    writeQuadAt(bytes, offset + 128, fields.third);
+    writeQuadAt(bytes, offset + 192, fields.fourth);
+}
+
 /** The fields of a `Block`, to write */
 export interface BlockFields {
     first: QuadFields;
@@ -411,20 +440,20 @@ export interface BlockFields {
     fourth: QuadFields;
 }
 
+/**
+ * The alignment that a parent pads a `Range` to: the largest
+ * alignment of its arrays and nested tables, or 1
+ */
+export const RANGE_ALIGNMENT = 1;
+
+/**
+ * The byte length of a `Range`: its offsets and its fields, whose sizes
+ * the schema fixes, so that its parent writes it whole
+ */
+export const RANGE_SIZE = 16;
+
 /** A table of only scalars, which nests whole */
 export class Range {
-    /**
-     * The alignment that a parent pads a `Range` to: the largest
-     * alignment of its arrays and nested tables, or 1
-     */
-    static readonly ALIGNMENT = 1;
-
-    /**
-     * The byte length of a `Range`: its offsets and its fields, whose sizes
-     * the schema fixes, so that its parent writes it whole
-     */
-    static readonly SIZE = 16;
-
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
     declare private readonly _end: number | undefined;
@@ -434,112 +463,6 @@ export class Range {
         this._reader = reader;
         this._position = position;
         this._end = end;
-    }
-
-    /**
-     * Reads every field of the table at `position`, as `fields()` does,
-     * without creating a `Range`
-     */
-    static read(
-        reader: TableReader,
-        position: number,
-        end?: number
-    ): RangeFields {
-        if (end == null) {
-            return readRangeInPlace(reader, position);
-        }
-
-        return readRangeWithin(reader, position, end);
-    }
-
-    /**
-     * Adds a `Range` to its parent's sizer, after the field or
-     * vector that holds it
-     */
-    static size(sizer: TableSizer, _fields: RangeFields): void {
-        sizer.addTableBytes(1, Range.SIZE);
-    }
-
-    /**
-     * Writes a `Range` where its parent's writer is, after the
-     * field that holds it
-     */
-    static write(writer: TableWriter, fields: RangeFields): void {
-        Range.writeAt(
-            writer.target(),
-            writer.reserveTableBytes(Range.SIZE),
-            fields
-        );
-    }
-
-    /**
-     * Writes a `Range` at `offset` in `bytes`, as its parent holds it: its
-     * offsets, and then its fields at them
-     *
-     * @throws {RangeError} If `bytes` end before the `Range` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: RangeFields
-    ): void {
-        bytes[offset] = 8;
-        bytes[offset + 1] = 0;
-        bytes[offset + 2] = 0;
-        bytes[offset + 3] = 0;
-        bytes[offset + 4] = 12;
-        bytes[offset + 5] = 0;
-        bytes[offset + 6] = 0;
-        bytes[offset + 7] = 0;
-
-        writeUint32(bytes, offset + 8, fields.start);
-        writeUint32(bytes, offset + 12, fields.end);
-    }
-
-    /**
-     * Writes a `Range` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Range` does.
-     */
-    static writeView(
-        view: DataView,
-        offset: number,
-        fields: RangeFields
-    ): void {
-        view.setUint32(offset, 8, true);
-        view.setUint32(offset + 4, 12, true);
-        view.setUint32(offset + 8, fields.start, true);
-        view.setUint32(offset + 12, fields.end, true);
-    }
-
-    /**
-     * Writes `Range`s one after another at `offset` in `bytes`, as a vector
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Range` does.
-     */
-    static writeItemsAt(
-        bytes: Uint8Array,
-        offset: number,
-        items: readonly RangeFields[]
-    ): void {
-        const count = items.length;
-        const length = count * Range.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Range.writeAt(bytes, offset + i * Range.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Range.writeView(view, i * Range.SIZE, items[i]);
-        }
     }
 
     private _offset(offset: number, size?: number): number {
@@ -585,7 +508,113 @@ export class Range {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): RangeFields {
-        return Range.read(this._reader, this._position, this._end);
+        return readRange(this._reader, this._position, this._end);
+    }
+}
+
+/**
+ * Reads every field of the table at `position`, as `fields()` does,
+ * without creating a `Range`
+ */
+export function readRange(
+    reader: TableReader,
+    position: number,
+    end?: number
+): RangeFields {
+    if (end == null) {
+        return readRangeInPlace(reader, position);
+    }
+
+    return readRangeWithin(reader, position, end);
+}
+
+/**
+ * Adds a `Range` to its parent's sizer, after the field or
+ * vector that holds it
+ */
+export function sizeRange(sizer: TableSizer, _fields: RangeFields): void {
+    addTableBytes(sizer, 1, RANGE_SIZE);
+}
+
+/**
+ * Writes a `Range` where its parent's writer is, after the
+ * field that holds it
+ */
+export function writeRange(writer: TableWriter, fields: RangeFields): void {
+    writeRangeAt(
+        writer.target(),
+        reserveTableBytes(writer, RANGE_SIZE),
+        fields
+    );
+}
+
+/**
+ * Writes a `Range` at `offset` in `bytes`, as its parent holds it: its
+ * offsets, and then its fields at them
+ *
+ * @throws {RangeError} If `bytes` end before the `Range` does.
+ */
+export function writeRangeAt(
+    bytes: Uint8Array,
+    offset: number,
+    fields: RangeFields
+): void {
+    bytes[offset] = 8;
+    bytes[offset + 1] = 0;
+    bytes[offset + 2] = 0;
+    bytes[offset + 3] = 0;
+    bytes[offset + 4] = 12;
+    bytes[offset + 5] = 0;
+    bytes[offset + 6] = 0;
+    bytes[offset + 7] = 0;
+
+    writeUint32(bytes, offset + 8, fields.start);
+    writeUint32(bytes, offset + 12, fields.end);
+}
+
+/**
+ * Writes a `Range` at `offset` in `view`, as `writeRangeAt()` writes it
+ * into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Range` does.
+ */
+export function writeRangeView(
+    view: DataView,
+    offset: number,
+    fields: RangeFields
+): void {
+    view.setUint32(offset, 8, true);
+    view.setUint32(offset + 4, 12, true);
+    view.setUint32(offset + 8, fields.start, true);
+    view.setUint32(offset + 12, fields.end, true);
+}
+
+/**
+ * Writes `Range`s one after another at `offset` in `bytes`, as a vector
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Range` does.
+ */
+export function writeRangeItemsAt(
+    bytes: Uint8Array,
+    offset: number,
+    items: readonly RangeFields[]
+): void {
+    const count = items.length;
+    const length = count * RANGE_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeRangeAt(bytes, offset + i * RANGE_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeRangeView(view, i * RANGE_SIZE, items[i]);
     }
 }
 
@@ -643,13 +672,10 @@ export class RangeVector {
      * @throws {DecodeError} If the item lies outside the bytes.
      */
     get(index: number): Range {
+        const reader = this._reader;
         return new Range(
-            this._reader,
-            this._reader.getVectorItemOffset(
-                this._position,
-                this._length,
-                index
-            )
+            reader,
+            reader.getVectorItemOffset(this._position, this._length, index)
         );
     }
 
@@ -676,22 +702,22 @@ export class RangeVector {
 }
 
 /**
+ * The alignment that a parent pads a `Frame` to: the largest
+ * alignment of its arrays and nested tables, or 1
+ */
+export const FRAME_ALIGNMENT = 1;
+
+/**
+ * The byte length of a `Frame`: its offsets and its fields, whose sizes
+ * the schema fixes, so that its parent writes it whole
+ */
+export const FRAME_SIZE = 38;
+
+/**
  * A table of a struct, a table of fixed fields and a scalar, which nests
  * whole too
  */
 export class Frame {
-    /**
-     * The alignment that a parent pads a `Frame` to: the largest
-     * alignment of its arrays and nested tables, or 1
-     */
-    static readonly ALIGNMENT = 1;
-
-    /**
-     * The byte length of a `Frame`: its offsets and its fields, whose sizes
-     * the schema fixes, so that its parent writes it whole
-     */
-    static readonly SIZE = 38;
-
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
 
@@ -701,85 +727,19 @@ export class Frame {
         this._position = position;
     }
 
-    /**
-     * Reads every field of the table at `position`, as `fields()` does,
-     * without creating a `Frame`
-     */
-    static read(reader: TableReader, position: number): FrameFields {
-        return {
-            origin: Vec2.read(reader.bytes(), reader.fieldOffset(position, 0)),
-            range: readRangeInPlace(reader, reader.fieldOffset(position, 1)),
-            flags: reader.getUint16(reader.fieldOffset(position, 2))
-        };
-    }
-
-    /**
-     * Adds a `Frame` to its parent's sizer, after the field or
-     * vector that holds it
-     */
-    static size(sizer: TableSizer, _fields: FrameFields): void {
-        sizer.addTableBytes(1, Frame.SIZE);
-    }
-
-    /**
-     * Writes a `Frame` where its parent's writer is, after the
-     * field that holds it
-     */
-    static write(writer: TableWriter, fields: FrameFields): void {
-        Frame.writeAt(
-            writer.target(),
-            writer.reserveTableBytes(Frame.SIZE),
-            fields
-        );
-    }
-
-    /**
-     * Writes a `Frame` at `offset` in `bytes`, as its parent holds it: its
-     * offsets, and then its fields at them
-     *
-     * @throws {RangeError} If `bytes` end before the `Frame` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: FrameFields
-    ): void {
-        bytes[offset] = 12;
-        bytes[offset + 1] = 0;
-        bytes[offset + 2] = 0;
-        bytes[offset + 3] = 0;
-        bytes[offset + 4] = 20;
-        bytes[offset + 5] = 0;
-        bytes[offset + 6] = 0;
-        bytes[offset + 7] = 0;
-        bytes[offset + 8] = 36;
-        bytes[offset + 9] = 0;
-        bytes[offset + 10] = 0;
-        bytes[offset + 11] = 0;
-
-        Vec2.writeAt(bytes, offset + 12, fields.origin);
-        Range.writeAt(bytes, offset + 20, fields.range);
-        writeUint16(bytes, offset + 36, fields.flags);
-    }
-
     origin(): Vec2 {
-        return new Vec2(
-            this._reader.bytes(),
-            this._reader.fieldOffset(this._position, 0)
-        );
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.fieldOffset(this._position, 0));
     }
 
     range(): Range {
-        return new Range(
-            this._reader,
-            this._reader.fieldOffset(this._position, 1)
-        );
+        const reader = this._reader;
+        return new Range(reader, reader.fieldOffset(this._position, 1));
     }
 
     flags(): number {
-        return this._reader.getUint16(
-            this._reader.fieldOffset(this._position, 2)
-        );
+        const reader = this._reader;
+        return reader.getUint16(reader.fieldOffset(this._position, 2));
     }
 
     /**
@@ -787,8 +747,69 @@ export class Frame {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): FrameFields {
-        return Frame.read(this._reader, this._position);
+        return readFrame(this._reader, this._position);
     }
+}
+
+/**
+ * Reads every field of the table at `position`, as `fields()` does,
+ * without creating a `Frame`
+ */
+export function readFrame(reader: TableReader, position: number): FrameFields {
+    return {
+        origin: readVec2(reader.bytes(), reader.fieldOffset(position, 0)),
+        range: readRangeInPlace(reader, reader.fieldOffset(position, 1)),
+        flags: reader.getUint16(reader.fieldOffset(position, 2))
+    };
+}
+
+/**
+ * Adds a `Frame` to its parent's sizer, after the field or
+ * vector that holds it
+ */
+export function sizeFrame(sizer: TableSizer, _fields: FrameFields): void {
+    addTableBytes(sizer, 1, FRAME_SIZE);
+}
+
+/**
+ * Writes a `Frame` where its parent's writer is, after the
+ * field that holds it
+ */
+export function writeFrame(writer: TableWriter, fields: FrameFields): void {
+    writeFrameAt(
+        writer.target(),
+        reserveTableBytes(writer, FRAME_SIZE),
+        fields
+    );
+}
+
+/**
+ * Writes a `Frame` at `offset` in `bytes`, as its parent holds it: its
+ * offsets, and then its fields at them
+ *
+ * @throws {RangeError} If `bytes` end before the `Frame` does.
+ */
+export function writeFrameAt(
+    bytes: Uint8Array,
+    offset: number,
+    fields: FrameFields
+): void {
+    bytes[offset] = 12;
+    bytes[offset + 1] = 0;
+    bytes[offset + 2] = 0;
+    bytes[offset + 3] = 0;
+    bytes[offset + 4] = 20;
+    bytes[offset + 5] = 0;
+    bytes[offset + 6] = 0;
+    bytes[offset + 7] = 0;
+    bytes[offset + 8] = 36;
+    bytes[offset + 9] = 0;
+    bytes[offset + 10] = 0;
+    bytes[offset + 11] = 0;
+
+    writeVec2At(bytes, offset + 12, fields.origin);
+    writeRangeAt(bytes, offset + 20, fields.range);
+    writeUint16(bytes, offset + 36, fields.flags);
 }
 
 /** The fields of a `Frame`, to write */
@@ -798,70 +819,28 @@ export interface FrameFields {
     flags: number;
 }
 
+const TINY_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ sized: true, offsetType: 'uint8' }))();
+
 /**
  * `uint8` offsets after the table's length: only fixed fields, written
  * whole
  */
 export class Tiny {
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Tiny.#LAYOUT);
-    }
-
-    /** Writes a `Tiny` with every field */
-    static serialize(fields: TinyFields): Uint8Array {
-        const table = TableWriter.tableBytes(2, Tiny.#LAYOUT, 6);
-
-        table[1] = 3;
-        table[2] = 5;
-
-        writeUint16(table, 3, fields.id);
-        writeUint8(table, 5, fields.kind);
-
-        return table;
-    }
-
-    /**
-     * Writes a `Tiny` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: TinyFields, bytes: Uint8Array): Uint8Array {
-        const table = TableWriter.tableBytes(2, Tiny.#LAYOUT, 6, bytes);
-
-        table[1] = 3;
-        table[2] = 5;
-
-        writeUint16(table, 3, fields.id);
-        writeUint8(table, 5, fields.kind);
-
-        return table;
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): TinyFields {
-        return new Tiny(bytes).fields();
+        this._reader = new TableReader(bytes, TINY_LAYOUT);
     }
 
     id(): number {
-        return this._reader.getUint16(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint16(reader.rootOffset(0));
     }
 
     kind(): number {
-        return this._reader.getUint8(this._reader.rootOffset(1));
+        const reader = this._reader;
+        return reader.getUint8(reader.rootOffset(1));
     }
 
     /**
@@ -869,11 +848,63 @@ export class Tiny {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): TinyFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint16(this._reader.rootOffset(0)),
-            kind: this._reader.getUint8(this._reader.rootOffset(1))
+            id: reader.getUint16(reader.rootOffset(0)),
+            kind: reader.getUint8(reader.rootOffset(1))
         };
     }
+}
+
+/** Writes a `Tiny` with every field */
+export function serializeTiny(fields: TinyFields): Uint8Array {
+    const table = newTableBytes(2, TINY_LAYOUT, 6);
+
+    table[1] = 3;
+    table[2] = 5;
+
+    writeUint16(table, 3, fields.id);
+    writeUint8(table, 5, fields.kind);
+
+    return table;
+}
+
+/**
+ * Writes a `Tiny` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeTinyInto(
+    fields: TinyFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const table = newTableBytes(2, TINY_LAYOUT, 6, bytes);
+
+    table[1] = 3;
+    table[2] = 5;
+
+    writeUint16(table, 3, fields.id);
+    writeUint8(table, 5, fields.kind);
+
+    return table;
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readTiny(bytes: Uint8Array): TinyFields {
+    const reader = new TableReader(bytes, TINY_LAYOUT);
+    return {
+        id: reader.getUint16(reader.rootOffset(0)),
+        kind: reader.getUint8(reader.rootOffset(1))
+    };
 }
 
 /** The fields of a `Tiny`, to write */
@@ -883,157 +914,43 @@ export interface TinyFields {
 }
 
 /**
+ * The version of the format, which the header carries and the
+ * constructor checks
+ */
+export const TAGGED_FORMAT_VERSION = 3;
+
+const TAGGED_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({
+        sized: true,
+        version: TAGGED_FORMAT_VERSION,
+        offsetType: 'uint8'
+    }))();
+
+/**
  * `uint8` offsets after the table's length and a version: fixed fields and
  * a string after them, written whole
  */
 export class Tagged {
-    /**
-     * The version of the format, which the header carries and the
-     * constructor checks
-     */
-    static readonly FORMAT_VERSION = 3;
-
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({
-            sized: true,
-            version: Tagged.FORMAT_VERSION,
-            offsetType: 'uint8'
-        }))();
-
     declare private readonly _reader: TableReader;
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Tagged.#LAYOUT);
-
-        const version = this._reader.version();
-        if (version !== Tagged.FORMAT_VERSION) {
-            throw new DecodeError({
-                kind: 'unsupported-version',
-                version,
-                supported: Tagged.FORMAT_VERSION
-            });
-        }
-    }
-
-    /**
-     * Returns the format version in the header of `bytes`, without checking
-     * it, so that an application can choose the reader of that version
-     *
-     * @throws {DecodeError} If the header doesn't fit in `bytes`.
-     */
-    static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Tagged.#LAYOUT).version();
-    }
-
-    /** Writes a `Tagged` with every field */
-    static serialize(fields: TaggedFields): Uint8Array {
-        const string2 = fields.label;
-        if (takeStringScratch(string2.length, 0) === 0) {
-            return Tagged.#serializeSized(fields);
-        }
-        const length2 = encodeScratchUtf8(0, string2);
-
-        const table = TableWriter.tableBytes(3, Tagged.#LAYOUT, 18 + length2);
-        copyScratchStrings(0, length2, table, 18);
-
-        table[2] = 5;
-        table[3] = 9;
-        table[4] = 17;
-
-        writeUint32(table, 5, fields.id);
-        Vec2.writeAt(table, 9, fields.position);
-        table[17] = length2;
-
-        return table;
-    }
-
-    /**
-     * Writes a `Tagged` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: TaggedFields): Uint8Array {
-        const string2 = fields.label;
-        const table = TableWriter.tableBytes(
-            3,
-            Tagged.#LAYOUT,
-            18 + utf8Length(string2)
-        );
-
-        table[2] = 5;
-        table[3] = 9;
-        table[4] = 17;
-
-        writeUint32(table, 5, fields.id);
-        Vec2.writeAt(table, 9, fields.position);
-        const length2 = writeUtf8(table, 18, string2);
-        table[17] = length2;
-
-        return table;
-    }
-
-    /**
-     * Writes a `Tagged` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for 3 bytes of UTF-8
-     * for each UTF-16 code unit of its string, and 4 to spare, have it
-     * encoded once, straight into them, rather than counted first.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: TaggedFields, bytes: Uint8Array): Uint8Array {
-        const string2 = fields.label;
-        const room = 22 + 3 * string2.length;
-        const forward = room <= bytes.length && room <= 255;
-        const length2 = forward
-            ? writeUtf8(bytes, 18, string2)
-            : utf8Length(string2);
-        const table = TableWriter.tableBytes(
-            3,
-            Tagged.#LAYOUT,
-            18 + length2,
-            bytes
-        );
-
-        table[2] = 5;
-        table[3] = 9;
-        table[4] = 17;
-
-        writeUint32(table, 5, fields.id);
-        Vec2.writeAt(table, 9, fields.position);
-        if (!forward) {
-            writeUtf8(table, 18, string2);
-        }
-        table[17] = length2;
-
-        return table;
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): TaggedFields {
-        return new Tagged(bytes).fields();
+        this._reader = openTagged(bytes);
     }
 
     id(): number {
-        return this._reader.getUint32(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint32(reader.rootOffset(0));
     }
 
     position(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(1));
     }
 
     label(): string {
-        return this._reader.getString(this._reader.rootOffset(2));
+        const reader = this._reader;
+        return getString(reader, reader.rootOffset(2));
     }
 
     /**
@@ -1041,15 +958,132 @@ export class Tagged {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): TaggedFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint32(this._reader.rootOffset(0)),
-            position: Vec2.read(
-                this._reader.bytes(),
-                this._reader.rootOffset(1)
-            ),
-            label: this._reader.getString(this._reader.rootOffset(2))
+            id: reader.getUint32(reader.rootOffset(0)),
+            position: readVec2(reader.bytes(), reader.rootOffset(1)),
+            label: getString(reader, reader.rootOffset(2))
         };
     }
+}
+
+function openTagged(bytes: Uint8Array): TableReader {
+    const reader = new TableReader(bytes, TAGGED_LAYOUT);
+
+    const version = reader.version();
+    if (version !== TAGGED_FORMAT_VERSION) {
+        throw new DecodeError({
+            kind: 'unsupported-version',
+            version,
+            supported: TAGGED_FORMAT_VERSION
+        });
+    }
+
+    return reader;
+}
+
+/**
+ * Returns the format version in the header of `bytes`, without checking
+ * it, so that an application can choose the reader of that version
+ *
+ * @throws {DecodeError} If the header doesn't fit in `bytes`.
+ */
+export function versionOfTagged(bytes: Uint8Array): number {
+    return new TableReader(bytes, TAGGED_LAYOUT).version();
+}
+
+/** Writes a `Tagged` with every field */
+export function serializeTagged(fields: TaggedFields): Uint8Array {
+    const string2 = fields.label;
+    if (takeStringScratch(string2.length, 0) === 0) {
+        return encodeTagged(fields);
+    }
+    const length2 = encodeScratchUtf8(0, string2);
+
+    const table = newTableBytes(3, TAGGED_LAYOUT, 18 + length2);
+    copyScratchStrings(0, length2, table, 18);
+
+    table[2] = 5;
+    table[3] = 9;
+    table[4] = 17;
+
+    writeUint32(table, 5, fields.id);
+    writeVec2At(table, 9, fields.position);
+    table[17] = length2;
+
+    return table;
+}
+
+/**
+ * Writes a `Tagged` when its string may not fit in the scratch. Counts
+ * the string's UTF-8 before encoding it, reading the fields again.
+ */
+function encodeTagged(fields: TaggedFields): Uint8Array {
+    const string2 = fields.label;
+    const table = newTableBytes(3, TAGGED_LAYOUT, 18 + utf8Length(string2));
+
+    table[2] = 5;
+    table[3] = 9;
+    table[4] = 17;
+
+    writeUint32(table, 5, fields.id);
+    writeVec2At(table, 9, fields.position);
+    const length2 = writeUtf8(table, 18, string2);
+    table[17] = length2;
+
+    return table;
+}
+
+/**
+ * Writes a `Tagged` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for 3 bytes of UTF-8
+ * for each UTF-16 code unit of its string, and 4 to spare, have it
+ * encoded once, straight into them, rather than counted first.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeTaggedInto(
+    fields: TaggedFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const string2 = fields.label;
+    const room = 22 + 3 * string2.length;
+    const forward = room <= bytes.length && room <= 255;
+    const length2 = forward
+        ? writeUtf8(bytes, 18, string2)
+        : utf8Length(string2);
+    const table = newTableBytes(3, TAGGED_LAYOUT, 18 + length2, bytes);
+
+    table[2] = 5;
+    table[3] = 9;
+    table[4] = 17;
+
+    writeUint32(table, 5, fields.id);
+    writeVec2At(table, 9, fields.position);
+    if (!forward) {
+        writeUtf8(table, 18, string2);
+    }
+    table[17] = length2;
+
+    return table;
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readTagged(bytes: Uint8Array): TaggedFields {
+    const reader = openTagged(bytes);
+    return {
+        id: reader.getUint32(reader.rootOffset(0)),
+        position: readVec2(reader.bytes(), reader.rootOffset(1)),
+        label: getString(reader, reader.rootOffset(2))
+    };
 }
 
 /** The fields of a `Tagged`, to write */
@@ -1059,106 +1093,30 @@ export interface TaggedFields {
     label: string;
 }
 
+const HEADER_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ offsetType: 'uint8' }))();
+
 /** `uint8` offsets: two fixed fields together, and then an array */
 export class Header {
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ offsetType: 'uint8' }))();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Header.#LAYOUT);
-    }
-
-    /** Writes a `Header` with every field */
-    static serialize(fields: HeaderFields): Uint8Array {
-        const sizer = new TableSizer(3, Header.#LAYOUT);
-        sizer.addUint8();
-        sizer.addUint16();
-        sizer.addUint8Array(fields.values.length);
-
-        const writer = sizer.writer();
-        writer.setUint8(0, fields.kind);
-        writer.setUint16(1, fields.length);
-        writer.setUint8Array(2, fields.values);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Header` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first. The getters of its fields may be read more than once, as
-     * many times as the bytes' length takes, so they're to return the same
-     * values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: HeaderFields, bytes: Uint8Array): Uint8Array {
-        const room = 11 + arrayRoom(fields.values.length, 1);
-        if (!(room <= bytes.length && room <= 255)) {
-            return Header.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 3, Header.#LAYOUT);
-        writer.setUint8(0, fields.kind);
-        writer.setUint16(1, fields.length);
-        writer.setUint8Array(2, fields.values);
-
-        return writer.finish(Header.#LAYOUT);
-    }
-
-    /**
-     * Writes a `Header` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: HeaderFields,
-        bytes: Uint8Array
-    ): Uint8Array {
-        const sizer = new TableSizer(3, Header.#LAYOUT);
-        sizer.addUint8();
-        sizer.addUint16();
-        sizer.addUint8Array(fields.values.length);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint8(0, fields.kind);
-        writer.setUint16(1, fields.length);
-        writer.setUint8Array(2, fields.values);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): HeaderFields {
-        return new Header(bytes).fields();
+        this._reader = new TableReader(bytes, HEADER_LAYOUT);
     }
 
     kind(): number {
-        return this._reader.getUint8(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint8(reader.rootOffset(0));
     }
 
     length(): number {
-        return this._reader.getUint16(this._reader.rootOffset(1));
+        const reader = this._reader;
+        return reader.getUint16(reader.rootOffset(1));
     }
 
     values(): Uint8Array {
-        return this._reader.getUint8Array(this._reader.rootOffset(2));
+        const reader = this._reader;
+        return getUint8Array(reader, reader.rootOffset(2));
     }
 
     /**
@@ -1166,12 +1124,94 @@ export class Header {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): HeaderFields {
+        const reader = this._reader;
         return {
-            kind: this._reader.getUint8(this._reader.rootOffset(0)),
-            length: this._reader.getUint16(this._reader.rootOffset(1)),
-            values: this._reader.getUint8Array(this._reader.rootOffset(2))
+            kind: reader.getUint8(reader.rootOffset(0)),
+            length: reader.getUint16(reader.rootOffset(1)),
+            values: getUint8Array(reader, reader.rootOffset(2))
         };
     }
+}
+
+/** Writes a `Header` with every field */
+export function serializeHeader(fields: HeaderFields): Uint8Array {
+    const sizer = new TableSizer(3, HEADER_LAYOUT);
+    sizer.addUint8();
+    sizer.addUint16();
+    addUint8Array(sizer, fields.values.length);
+
+    const writer = sizer.writer();
+    writer.setUint8(0, fields.kind);
+    writer.setUint16(1, fields.length);
+    setUint8Array(writer, 2, fields.values);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Header` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first. The getters of its fields may be read more than once, as
+ * many times as the bytes' length takes, so they're to return the same
+ * values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeHeaderInto(
+    fields: HeaderFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room = 11 + arrayRoom(fields.values.length, 1);
+    if (!(room <= bytes.length && room <= 255)) {
+        return encodeHeader(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 3, HEADER_LAYOUT);
+    writer.setUint8(0, fields.kind);
+    writer.setUint16(1, fields.length);
+    setUint8Array(writer, 2, fields.values);
+
+    return finishTable(writer, HEADER_LAYOUT);
+}
+
+/**
+ * Writes a `Header` when `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeHeader(fields: HeaderFields, bytes: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(3, HEADER_LAYOUT);
+    sizer.addUint8();
+    sizer.addUint16();
+    addUint8Array(sizer, fields.values.length);
+
+    const writer = sizer.writer(bytes);
+    writer.setUint8(0, fields.kind);
+    writer.setUint16(1, fields.length);
+    setUint8Array(writer, 2, fields.values);
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readHeader(bytes: Uint8Array): HeaderFields {
+    const reader = new TableReader(bytes, HEADER_LAYOUT);
+    return {
+        kind: reader.getUint8(reader.rootOffset(0)),
+        length: reader.getUint16(reader.rootOffset(1)),
+        values: getUint8Array(reader, reader.rootOffset(2))
+    };
 }
 
 /** The fields of a `Header`, to write */
@@ -1182,101 +1222,38 @@ export interface HeaderFields {
 }
 
 /**
+ * The version of the format, which the header carries and the
+ * constructor checks
+ */
+export const PIXEL_FORMAT_VERSION = 2;
+
+const PIXEL_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({
+        sized: true,
+        version: PIXEL_FORMAT_VERSION,
+        offsetType: 'uint16'
+    }))();
+
+/**
  * `uint16` offsets after the table's length and a version: a struct among
  * fixed fields, written whole
  */
 export class Pixel {
-    /**
-     * The version of the format, which the header carries and the
-     * constructor checks
-     */
-    static readonly FORMAT_VERSION = 2;
-
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({
-            sized: true,
-            version: Pixel.FORMAT_VERSION,
-            offsetType: 'uint16'
-        }))();
-
     declare private readonly _reader: TableReader;
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Pixel.#LAYOUT);
-
-        const version = this._reader.version();
-        if (version !== Pixel.FORMAT_VERSION) {
-            throw new DecodeError({
-                kind: 'unsupported-version',
-                version,
-                supported: Pixel.FORMAT_VERSION
-            });
-        }
-    }
-
-    /**
-     * Returns the format version in the header of `bytes`, without checking
-     * it, so that an application can choose the reader of that version
-     *
-     * @throws {DecodeError} If the header doesn't fit in `bytes`.
-     */
-    static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Pixel.#LAYOUT).version();
-    }
-
-    /** Writes a `Pixel` with every field */
-    static serialize(fields: PixelFields): Uint8Array {
-        const table = TableWriter.tableBytes(2, Pixel.#LAYOUT, 20);
-
-        table[4] = 8;
-        table[6] = 16;
-
-        Vec2.writeAt(table, 8, fields.position);
-        writeUint32(table, 16, fields.color);
-
-        return table;
-    }
-
-    /**
-     * Writes a `Pixel` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: PixelFields, bytes: Uint8Array): Uint8Array {
-        const table = TableWriter.tableBytes(2, Pixel.#LAYOUT, 20, bytes);
-
-        table[4] = 8;
-        table[5] = 0;
-        table[6] = 16;
-        table[7] = 0;
-
-        Vec2.writeAt(table, 8, fields.position);
-        writeUint32(table, 16, fields.color);
-
-        return table;
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): PixelFields {
-        return new Pixel(bytes).fields();
+        this._reader = openPixel(bytes);
     }
 
     position(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(0));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(0));
     }
 
     color(): number {
-        return this._reader.getUint32(this._reader.rootOffset(1));
+        const reader = this._reader;
+        return reader.getUint32(reader.rootOffset(1));
     }
 
     /**
@@ -1284,14 +1261,90 @@ export class Pixel {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): PixelFields {
+        const reader = this._reader;
         return {
-            position: Vec2.read(
-                this._reader.bytes(),
-                this._reader.rootOffset(0)
-            ),
-            color: this._reader.getUint32(this._reader.rootOffset(1))
+            position: readVec2(reader.bytes(), reader.rootOffset(0)),
+            color: reader.getUint32(reader.rootOffset(1))
         };
     }
+}
+
+function openPixel(bytes: Uint8Array): TableReader {
+    const reader = new TableReader(bytes, PIXEL_LAYOUT);
+
+    const version = reader.version();
+    if (version !== PIXEL_FORMAT_VERSION) {
+        throw new DecodeError({
+            kind: 'unsupported-version',
+            version,
+            supported: PIXEL_FORMAT_VERSION
+        });
+    }
+
+    return reader;
+}
+
+/**
+ * Returns the format version in the header of `bytes`, without checking
+ * it, so that an application can choose the reader of that version
+ *
+ * @throws {DecodeError} If the header doesn't fit in `bytes`.
+ */
+export function versionOfPixel(bytes: Uint8Array): number {
+    return new TableReader(bytes, PIXEL_LAYOUT).version();
+}
+
+/** Writes a `Pixel` with every field */
+export function serializePixel(fields: PixelFields): Uint8Array {
+    const table = newTableBytes(2, PIXEL_LAYOUT, 20);
+
+    table[4] = 8;
+    table[6] = 16;
+
+    writeVec2At(table, 8, fields.position);
+    writeUint32(table, 16, fields.color);
+
+    return table;
+}
+
+/**
+ * Writes a `Pixel` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializePixelInto(
+    fields: PixelFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const table = newTableBytes(2, PIXEL_LAYOUT, 20, bytes);
+
+    table[4] = 8;
+    table[5] = 0;
+    table[6] = 16;
+    table[7] = 0;
+
+    writeVec2At(table, 8, fields.position);
+    writeUint32(table, 16, fields.color);
+
+    return table;
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readPixel(bytes: Uint8Array): PixelFields {
+    const reader = openPixel(bytes);
+    return {
+        position: readVec2(reader.bytes(), reader.rootOffset(0)),
+        color: reader.getUint32(reader.rootOffset(1))
+    };
 }
 
 /** The fields of a `Pixel`, to write */
@@ -1300,111 +1353,36 @@ export interface PixelFields {
     color: number;
 }
 
+const STRIP_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ offsetType: 'uint16' }))();
+
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
 export class Strip {
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ offsetType: 'uint16' }))();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Strip.#LAYOUT);
-    }
-
-    /** Writes a `Strip` with every field */
-    static serialize(fields: StripFields): Uint8Array {
-        const sizer = new TableSizer(3, Strip.#LAYOUT);
-        sizer.addUint32();
-        sizer.addStruct(Vec2.SIZE);
-        sizer.addUint16Array(fields.values.length);
-
-        const writer = sizer.writer();
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setUint16Array(2, fields.values);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Strip` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first. The getters of its fields may be read more than once, as
-     * many times as the bytes' length takes, so they're to return the same
-     * values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: StripFields, bytes: Uint8Array): Uint8Array {
-        const room = 25 + arrayRoom(fields.values.length, 2);
-        if (!(room <= bytes.length && room <= 65535)) {
-            return Strip.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 3, Strip.#LAYOUT);
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setUint16Array(2, fields.values);
-
-        return writer.finish(Strip.#LAYOUT);
-    }
-
-    /**
-     * Writes a `Strip` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: StripFields,
-        bytes: Uint8Array
-    ): Uint8Array {
-        const sizer = new TableSizer(3, Strip.#LAYOUT);
-        sizer.addUint32();
-        sizer.addStruct(Vec2.SIZE);
-        sizer.addUint16Array(fields.values.length);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setUint16Array(2, fields.values);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): StripFields {
-        return new Strip(bytes).fields();
+        this._reader = new TableReader(bytes, STRIP_LAYOUT);
     }
 
     id(): number {
-        return this._reader.getUint32(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint32(reader.rootOffset(0));
     }
 
     origin(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(1));
     }
 
     values(): Uint16Array {
-        return this._reader.getUint16Array(this._reader.rootOffset(2));
+        const reader = this._reader;
+        return getUint16Array(reader, reader.rootOffset(2));
     }
 
     /** Views the elements of `values()` without copying them */
     valuesView(): views.Uint16View {
-        return new views.Uint16View(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new views.Uint16View(reader, reader.rootOffset(2));
     }
 
     /**
@@ -1412,12 +1390,94 @@ export class Strip {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): StripFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint32(this._reader.rootOffset(0)),
-            origin: Vec2.read(this._reader.bytes(), this._reader.rootOffset(1)),
-            values: this._reader.getUint16Array(this._reader.rootOffset(2))
+            id: reader.getUint32(reader.rootOffset(0)),
+            origin: readVec2(reader.bytes(), reader.rootOffset(1)),
+            values: getUint16Array(reader, reader.rootOffset(2))
         };
     }
+}
+
+/** Writes a `Strip` with every field */
+export function serializeStrip(fields: StripFields): Uint8Array {
+    const sizer = new TableSizer(3, STRIP_LAYOUT);
+    sizer.addUint32();
+    addStruct(sizer, VEC2_SIZE);
+    addUint16Array(sizer, fields.values.length);
+
+    const writer = sizer.writer();
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setUint16Array(writer, 2, fields.values);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Strip` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first. The getters of its fields may be read more than once, as
+ * many times as the bytes' length takes, so they're to return the same
+ * values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeStripInto(
+    fields: StripFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room = 25 + arrayRoom(fields.values.length, 2);
+    if (!(room <= bytes.length && room <= 65535)) {
+        return encodeStrip(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 3, STRIP_LAYOUT);
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setUint16Array(writer, 2, fields.values);
+
+    return finishTable(writer, STRIP_LAYOUT);
+}
+
+/**
+ * Writes a `Strip` when `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeStrip(fields: StripFields, bytes: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(3, STRIP_LAYOUT);
+    sizer.addUint32();
+    addStruct(sizer, VEC2_SIZE);
+    addUint16Array(sizer, fields.values.length);
+
+    const writer = sizer.writer(bytes);
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setUint16Array(writer, 2, fields.values);
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readStrip(bytes: Uint8Array): StripFields {
+    const reader = new TableReader(bytes, STRIP_LAYOUT);
+    return {
+        id: reader.getUint32(reader.rootOffset(0)),
+        origin: readVec2(reader.bytes(), reader.rootOffset(1)),
+        values: getUint16Array(reader, reader.rootOffset(2))
+    };
 }
 
 /** The fields of a `Strip`, to write */
@@ -1427,110 +1487,37 @@ export interface StripFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
+/**
+ * The version of the format, which the header carries and the
+ * constructor checks
+ */
+export const BOX_FORMAT_VERSION = 1;
+
+const BOX_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ version: BOX_FORMAT_VERSION }))();
+
 /** A version: a struct and a nested table among fixed fields, written whole */
 export class Box {
-    /**
-     * The version of the format, which the header carries and the
-     * constructor checks
-     */
-    static readonly FORMAT_VERSION = 1;
-
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ version: Box.FORMAT_VERSION }))();
-
     declare private readonly _reader: TableReader;
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Box.#LAYOUT);
-
-        const version = this._reader.version();
-        if (version !== Box.FORMAT_VERSION) {
-            throw new DecodeError({
-                kind: 'unsupported-version',
-                version,
-                supported: Box.FORMAT_VERSION
-            });
-        }
-    }
-
-    /**
-     * Returns the format version in the header of `bytes`, without checking
-     * it, so that an application can choose the reader of that version
-     *
-     * @throws {DecodeError} If the header doesn't fit in `bytes`.
-     */
-    static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Box.#LAYOUT).version();
-    }
-
-    /** Writes a `Box` with every field */
-    static serialize(fields: BoxFields): Uint8Array {
-        const table = TableWriter.tableBytes(3, Box.#LAYOUT, 48);
-
-        table[4] = 16;
-        table[8] = 24;
-        table[12] = 32;
-
-        Vec2.writeAt(table, 16, fields.min);
-        Vec2.writeAt(table, 24, fields.max);
-        Range.writeAt(table, 32, fields.range);
-
-        return table;
-    }
-
-    /**
-     * Writes a `Box` with every field into the start of `bytes`, rather than
-     * into new bytes, and returns the view of them that holds it. The view,
-     * and what's read from it, change when the bytes are written again.
-     * Reusing bytes saves allocating and zeroing new ones, which takes
-     * longest for large tables.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: BoxFields, bytes: Uint8Array): Uint8Array {
-        const table = TableWriter.tableBytes(3, Box.#LAYOUT, 48, bytes);
-
-        table[4] = 16;
-        table[5] = 0;
-        table[6] = 0;
-        table[7] = 0;
-        table[8] = 24;
-        table[9] = 0;
-        table[10] = 0;
-        table[11] = 0;
-        table[12] = 32;
-        table[13] = 0;
-        table[14] = 0;
-        table[15] = 0;
-
-        Vec2.writeAt(table, 16, fields.min);
-        Vec2.writeAt(table, 24, fields.max);
-        Range.writeAt(table, 32, fields.range);
-
-        return table;
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): BoxFields {
-        return new Box(bytes).fields();
+        this._reader = openBox(bytes);
     }
 
     min(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(0));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(0));
     }
 
     max(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(1));
     }
 
     range(): Range {
-        return new Range(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new Range(reader, reader.rootOffset(2));
     }
 
     /**
@@ -1538,12 +1525,103 @@ export class Box {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): BoxFields {
+        const reader = this._reader;
         return {
-            min: Vec2.read(this._reader.bytes(), this._reader.rootOffset(0)),
-            max: Vec2.read(this._reader.bytes(), this._reader.rootOffset(1)),
-            range: readRangeInPlace(this._reader, this._reader.rootOffset(2))
+            min: readVec2(reader.bytes(), reader.rootOffset(0)),
+            max: readVec2(reader.bytes(), reader.rootOffset(1)),
+            range: readRangeInPlace(reader, reader.rootOffset(2))
         };
     }
+}
+
+function openBox(bytes: Uint8Array): TableReader {
+    const reader = new TableReader(bytes, BOX_LAYOUT);
+
+    const version = reader.version();
+    if (version !== BOX_FORMAT_VERSION) {
+        throw new DecodeError({
+            kind: 'unsupported-version',
+            version,
+            supported: BOX_FORMAT_VERSION
+        });
+    }
+
+    return reader;
+}
+
+/**
+ * Returns the format version in the header of `bytes`, without checking
+ * it, so that an application can choose the reader of that version
+ *
+ * @throws {DecodeError} If the header doesn't fit in `bytes`.
+ */
+export function versionOfBox(bytes: Uint8Array): number {
+    return new TableReader(bytes, BOX_LAYOUT).version();
+}
+
+/** Writes a `Box` with every field */
+export function serializeBox(fields: BoxFields): Uint8Array {
+    const table = newTableBytes(3, BOX_LAYOUT, 48);
+
+    table[4] = 16;
+    table[8] = 24;
+    table[12] = 32;
+
+    writeVec2At(table, 16, fields.min);
+    writeVec2At(table, 24, fields.max);
+    writeRangeAt(table, 32, fields.range);
+
+    return table;
+}
+
+/**
+ * Writes a `Box` with every field into the start of `bytes`, rather than
+ * into new bytes, and returns the view of them that holds it. The view,
+ * and what's read from it, change when the bytes are written again.
+ * Reusing bytes saves allocating and zeroing new ones, which takes
+ * longest for large tables.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeBoxInto(
+    fields: BoxFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const table = newTableBytes(3, BOX_LAYOUT, 48, bytes);
+
+    table[4] = 16;
+    table[5] = 0;
+    table[6] = 0;
+    table[7] = 0;
+    table[8] = 24;
+    table[9] = 0;
+    table[10] = 0;
+    table[11] = 0;
+    table[12] = 32;
+    table[13] = 0;
+    table[14] = 0;
+    table[15] = 0;
+
+    writeVec2At(table, 16, fields.min);
+    writeVec2At(table, 24, fields.max);
+    writeRangeAt(table, 32, fields.range);
+
+    return table;
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readBox(bytes: Uint8Array): BoxFields {
+    const reader = openBox(bytes);
+    return {
+        min: readVec2(reader.bytes(), reader.rootOffset(0)),
+        max: readVec2(reader.bytes(), reader.rootOffset(1)),
+        range: readRangeInPlace(reader, reader.rootOffset(2))
+    };
 }
 
 /** The fields of a `Box`, to write */
@@ -1553,158 +1631,48 @@ export interface BoxFields {
     range: RangeFields;
 }
 
+const TRACK_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+
 /**
  * Fixed fields with a struct and a nested table together, and then other
  * fields
  */
 export class Track {
-    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Track.#LAYOUT);
-    }
-
-    /** Writes a `Track` with every field */
-    static serialize(fields: TrackFields): Uint8Array {
-        const string4 = fields.name;
-        const strings = takeStringScratch(string4.length, 4);
-        if (strings === 0) {
-            return Track.#serializeSized(fields);
-        }
-        const end4 = encodeScratchString(0, string4, 4);
-
-        const sizer = new TableSizer(5, Track.#LAYOUT);
-        sizer.addUint32();
-        sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Frame.ALIGNMENT);
-        Frame.size(sizer, fields.frame);
-        sizer.addFloat32Array(fields.points.length);
-        const run4 = sizer.addStringRun(end4);
-
-        const writer = sizer.writer();
-        if (!holdsScratchStrings(strings)) {
-            return Track.#serializeSized(fields);
-        }
-        const table = writer.target();
-        copyScratchStrings(0, end4, table, run4);
-        table[16] = run4;
-        table[17] = run4 >>> 8;
-        table[18] = run4 >>> 16;
-        table[19] = run4 >>> 24;
-
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        writer.setFloat32Array(3, fields.points);
-        writer.reserveStringRun(end4);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Track` with every field, as `serialize()` does when its
-     * strings may need more room than the string scratch keeps, or the
-     * scratch was taken while it sized the table, and as `serializeInto()`
-     * does when `bytes` may be shorter than the most bytes that its fields
-     * can take: it counts each string's UTF-8, and then encodes it. It reads
-     * again the fields that its caller read before it, so their getters run
-     * once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeSized(
-        fields: TrackFields,
-        bytes?: Uint8Array
-    ): Uint8Array {
-        const sizer = new TableSizer(5, Track.#LAYOUT);
-        sizer.addUint32();
-        sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Frame.ALIGNMENT);
-        Frame.size(sizer, fields.frame);
-        sizer.addFloat32Array(fields.points.length);
-        sizer.addString(fields.name);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        writer.setFloat32Array(3, fields.points);
-        writer.setString(4, fields.name);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Track` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
-     * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes. The getters of its fields may be read more
-     * than once, as many times as the bytes' length takes, so they're to
-     * return the same values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: TrackFields, bytes: Uint8Array): Uint8Array {
-        const room =
-            85 + arrayRoom(fields.points.length, 4) + 3 * fields.name.length;
-        if (!(room <= bytes.length && room <= 4294967295)) {
-            return Track.#serializeSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 5, Track.#LAYOUT);
-        writer.setUint32(0, fields.id);
-        writer.setStruct(1, Vec2.serialize(fields.origin));
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        writer.setFloat32Array(3, fields.points);
-        writer.setString(4, fields.name);
-
-        return writer.finish(Track.#LAYOUT);
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): TrackFields {
-        return new Track(bytes).fields();
+        this._reader = new TableReader(bytes, TRACK_LAYOUT);
     }
 
     id(): number {
-        return this._reader.getUint32(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint32(reader.rootOffset(0));
     }
 
     origin(): Vec2 {
-        return new Vec2(this._reader.bytes(), this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Vec2(reader.bytes(), reader.rootOffset(1));
     }
 
     frame(): Frame {
-        return new Frame(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new Frame(reader, reader.rootOffset(2));
     }
 
     points(): Float32Array {
-        return this._reader.getFloat32Array(this._reader.rootOffset(3));
+        const reader = this._reader;
+        return getFloat32Array(reader, reader.rootOffset(3));
     }
 
     /** Views the elements of `points()` without copying them */
     pointsView(): views.Float32View {
-        return new views.Float32View(this._reader, this._reader.rootOffset(3));
+        const reader = this._reader;
+        return new views.Float32View(reader, reader.rootOffset(3));
     }
 
     name(): string {
-        return this._reader.getString(this._reader.rootOffset(4));
+        const reader = this._reader;
+        return getString(reader, reader.rootOffset(4));
     }
 
     /**
@@ -1712,14 +1680,134 @@ export class Track {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): TrackFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint32(this._reader.rootOffset(0)),
-            origin: Vec2.read(this._reader.bytes(), this._reader.rootOffset(1)),
-            frame: Frame.read(this._reader, this._reader.rootOffset(2)),
-            points: this._reader.getFloat32Array(this._reader.rootOffset(3)),
-            name: this._reader.getString(this._reader.rootOffset(4))
+            id: reader.getUint32(reader.rootOffset(0)),
+            origin: readVec2(reader.bytes(), reader.rootOffset(1)),
+            frame: readFrame(reader, reader.rootOffset(2)),
+            points: getFloat32Array(reader, reader.rootOffset(3)),
+            name: getString(reader, reader.rootOffset(4))
         };
     }
+}
+
+/** Writes a `Track` with every field */
+export function serializeTrack(fields: TrackFields): Uint8Array {
+    const string4 = fields.name;
+    const strings = takeStringScratch(string4.length, 4);
+    if (strings === 0) {
+        return encodeTrack(fields);
+    }
+    const end4 = encodeScratchString(0, string4, 4);
+
+    const sizer = new TableSizer(5, TRACK_LAYOUT);
+    sizer.addUint32();
+    addStruct(sizer, VEC2_SIZE);
+    addTable(sizer, FRAME_ALIGNMENT);
+    sizeFrame(sizer, fields.frame);
+    addFloat32Array(sizer, fields.points.length);
+    const run4 = addStringRun(sizer, end4);
+
+    const writer = sizer.writer();
+    if (!holdsScratchStrings(strings)) {
+        return encodeTrack(fields);
+    }
+    const table = writer.target();
+    copyScratchStrings(0, end4, table, run4);
+    table[16] = run4;
+    table[17] = run4 >>> 8;
+    table[18] = run4 >>> 16;
+    table[19] = run4 >>> 24;
+
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    setFloat32Array(writer, 3, fields.points);
+    reserveStringRun(writer, end4);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Track` when its strings may not fit in the scratch, the
+ * scratch was reused, or `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeTrack(fields: TrackFields, bytes?: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(5, TRACK_LAYOUT);
+    sizer.addUint32();
+    addStruct(sizer, VEC2_SIZE);
+    addTable(sizer, FRAME_ALIGNMENT);
+    sizeFrame(sizer, fields.frame);
+    addFloat32Array(sizer, fields.points.length);
+    addString(sizer, fields.name);
+
+    const writer = sizer.writer(bytes);
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    setFloat32Array(writer, 3, fields.points);
+    setString(writer, 4, fields.name);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Track` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+ * unit of a string, and 4 to spare, and each string is encoded once,
+ * straight into the bytes. The getters of its fields may be read more
+ * than once, as many times as the bytes' length takes, so they're to
+ * return the same values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeTrackInto(
+    fields: TrackFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room =
+        85 + arrayRoom(fields.points.length, 4) + 3 * fields.name.length;
+    if (!(room <= bytes.length && room <= 4294967295)) {
+        return encodeTrack(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 5, TRACK_LAYOUT);
+    writer.setUint32(0, fields.id);
+    setStruct(writer, 1, serializeVec2(fields.origin));
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    setFloat32Array(writer, 3, fields.points);
+    setString(writer, 4, fields.name);
+
+    return finishTable(writer, TRACK_LAYOUT);
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readTrack(bytes: Uint8Array): TrackFields {
+    const reader = new TableReader(bytes, TRACK_LAYOUT);
+    return {
+        id: reader.getUint32(reader.rootOffset(0)),
+        origin: readVec2(reader.bytes(), reader.rootOffset(1)),
+        frame: readFrame(reader, reader.rootOffset(2)),
+        points: getFloat32Array(reader, reader.rootOffset(3)),
+        name: getString(reader, reader.rootOffset(4))
+    };
 }
 
 /** The fields of a `Track`, to write */
@@ -1731,118 +1819,19 @@ export interface TrackFields {
     name: string;
 }
 
+const LABEL_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+
 /** Only a string, written whole */
 export class Label {
-    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Label.#LAYOUT);
-    }
-
-    /** Writes a `Label` with every field */
-    static serialize(fields: LabelFields): Uint8Array {
-        const string0 = fields.text;
-        if (takeStringScratch(string0.length, 0) === 0) {
-            return Label.#serializeSized(fields);
-        }
-        const length0 = encodeScratchUtf8(0, string0);
-
-        const table = TableWriter.tableBytes(1, Label.#LAYOUT, 8 + length0);
-        copyScratchStrings(0, length0, table, 8);
-
-        table[0] = 4;
-
-        table[4] = length0;
-        table[5] = length0 >>> 8;
-        table[6] = length0 >>> 16;
-        table[7] = length0 >>> 24;
-
-        return table;
-    }
-
-    /**
-     * Writes a `Label` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: LabelFields): Uint8Array {
-        const string0 = fields.text;
-        const table = TableWriter.tableBytes(
-            1,
-            Label.#LAYOUT,
-            8 + utf8Length(string0)
-        );
-
-        table[0] = 4;
-
-        const length0 = writeUtf8(table, 8, string0);
-        table[4] = length0;
-        table[5] = length0 >>> 8;
-        table[6] = length0 >>> 16;
-        table[7] = length0 >>> 24;
-
-        return table;
-    }
-
-    /**
-     * Writes a `Label` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for 3 bytes of UTF-8
-     * for each UTF-16 code unit of its string, and 4 to spare, have it
-     * encoded once, straight into them, rather than counted first.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: LabelFields, bytes: Uint8Array): Uint8Array {
-        const string0 = fields.text;
-        const room = 12 + 3 * string0.length;
-        const forward = room <= bytes.length && room <= 4294967295;
-        const length0 = forward
-            ? writeUtf8(bytes, 8, string0)
-            : utf8Length(string0);
-        const table = TableWriter.tableBytes(
-            1,
-            Label.#LAYOUT,
-            8 + length0,
-            bytes
-        );
-
-        table[0] = 4;
-        table[1] = 0;
-        table[2] = 0;
-        table[3] = 0;
-
-        if (!forward) {
-            writeUtf8(table, 8, string0);
-        }
-        table[4] = length0;
-        table[5] = length0 >>> 8;
-        table[6] = length0 >>> 16;
-        table[7] = length0 >>> 24;
-
-        return table;
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): LabelFields {
-        return {
-            text: readString(bytes, readUint32(bytes, 0))
-        };
+        this._reader = new TableReader(bytes, LABEL_LAYOUT);
     }
 
     text(): string {
-        return this._reader.getString(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return getString(reader, reader.rootOffset(0));
     }
 
     /**
@@ -1850,10 +1839,102 @@ export class Label {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): LabelFields {
+        const reader = this._reader;
         return {
-            text: this._reader.getString(this._reader.rootOffset(0))
+            text: getString(reader, reader.rootOffset(0))
         };
     }
+}
+
+/** Writes a `Label` with every field */
+export function serializeLabel(fields: LabelFields): Uint8Array {
+    const string0 = fields.text;
+    if (takeStringScratch(string0.length, 0) === 0) {
+        return encodeLabel(fields);
+    }
+    const length0 = encodeScratchUtf8(0, string0);
+
+    const table = newTableBytes(1, LABEL_LAYOUT, 8 + length0);
+    copyScratchStrings(0, length0, table, 8);
+
+    table[0] = 4;
+
+    table[4] = length0;
+    table[5] = length0 >>> 8;
+    table[6] = length0 >>> 16;
+    table[7] = length0 >>> 24;
+
+    return table;
+}
+
+/**
+ * Writes a `Label` when its string may not fit in the scratch. Counts
+ * the string's UTF-8 before encoding it, reading the fields again.
+ */
+function encodeLabel(fields: LabelFields): Uint8Array {
+    const string0 = fields.text;
+    const table = newTableBytes(1, LABEL_LAYOUT, 8 + utf8Length(string0));
+
+    table[0] = 4;
+
+    const length0 = writeUtf8(table, 8, string0);
+    table[4] = length0;
+    table[5] = length0 >>> 8;
+    table[6] = length0 >>> 16;
+    table[7] = length0 >>> 24;
+
+    return table;
+}
+
+/**
+ * Writes a `Label` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for 3 bytes of UTF-8
+ * for each UTF-16 code unit of its string, and 4 to spare, have it
+ * encoded once, straight into them, rather than counted first.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeLabelInto(
+    fields: LabelFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const string0 = fields.text;
+    const room = 12 + 3 * string0.length;
+    const forward = room <= bytes.length && room <= 4294967295;
+    const length0 = forward
+        ? writeUtf8(bytes, 8, string0)
+        : utf8Length(string0);
+    const table = newTableBytes(1, LABEL_LAYOUT, 8 + length0, bytes);
+
+    table[0] = 4;
+    table[1] = 0;
+    table[2] = 0;
+    table[3] = 0;
+
+    if (!forward) {
+        writeUtf8(table, 8, string0);
+    }
+    table[4] = length0;
+    table[5] = length0 >>> 8;
+    table[6] = length0 >>> 16;
+    table[7] = length0 >>> 24;
+
+    return table;
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readLabel(bytes: Uint8Array): LabelFields {
+    return {
+        text: readString(bytes, readUint32(bytes, 0))
+    };
 }
 
 /** The fields of a `Label`, to write */
@@ -1861,159 +1942,34 @@ export interface LabelFields {
     text: string;
 }
 
+const SPAN_LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
+
 /** Fixed tables after other fields, alone and in a vector */
 export class Span {
-    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Span.#LAYOUT);
-    }
-
-    /** Writes a `Span` with every field */
-    static serialize(fields: SpanFields): Uint8Array {
-        const string0 = fields.name;
-        const strings = takeStringScratch(string0.length, 4);
-        if (strings === 0) {
-            return Span.#serializeSized(fields);
-        }
-        const end0 = encodeScratchString(0, string0, 4);
-
-        const sizer = new TableSizer(4, Span.#LAYOUT);
-        const run0 = sizer.addStringRun(end0);
-        sizer.addTable(Range.ALIGNMENT);
-        Range.size(sizer, fields.range);
-        sizer.addTable(Frame.ALIGNMENT);
-        Frame.size(sizer, fields.frame);
-        sizer.addVector(fields.ranges.length);
-        sizer.addTableBytes(fields.ranges.length, Range.SIZE);
-
-        const writer = sizer.writer();
-        if (!holdsScratchStrings(strings)) {
-            return Span.#serializeSized(fields);
-        }
-        const table = writer.target();
-        copyScratchStrings(0, end0, table, run0);
-        table[0] = run0;
-        table[1] = run0 >>> 8;
-        table[2] = run0 >>> 16;
-        table[3] = run0 >>> 24;
-
-        writer.reserveStringRun(end0);
-        writer.setTable(1, Range.ALIGNMENT);
-        Range.write(writer, fields.range);
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Span` with every field, as `serialize()` does when its
-     * strings may need more room than the string scratch keeps, or the
-     * scratch was taken while it sized the table, and as `serializeInto()`
-     * does when `bytes` may be shorter than the most bytes that its fields
-     * can take: it counts each string's UTF-8, and then encodes it. It reads
-     * again the fields that its caller read before it, so their getters run
-     * once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeSized(fields: SpanFields, bytes?: Uint8Array): Uint8Array {
-        const sizer = new TableSizer(4, Span.#LAYOUT);
-        sizer.addString(fields.name);
-        sizer.addTable(Range.ALIGNMENT);
-        Range.size(sizer, fields.range);
-        sizer.addTable(Frame.ALIGNMENT);
-        Frame.size(sizer, fields.frame);
-        sizer.addVector(fields.ranges.length);
-        sizer.addTableBytes(fields.ranges.length, Range.SIZE);
-
-        const writer = sizer.writer(bytes);
-        writer.setString(0, fields.name);
-        writer.setTable(1, Range.ALIGNMENT);
-        Range.write(writer, fields.range);
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Span` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
-     * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes. The getters of its fields may be read more
-     * than once, as many times as the bytes' length takes, so they're to
-     * return the same values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: SpanFields, bytes: Uint8Array): Uint8Array {
-        const room = 82 + 3 * fields.name.length + 20 * fields.ranges.length;
-        if (!(room <= bytes.length && room <= 4294967295)) {
-            return Span.#serializeSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 4, Span.#LAYOUT);
-        writer.setString(0, fields.name);
-        writer.setTable(1, Range.ALIGNMENT);
-        Range.write(writer, fields.range);
-        writer.setTable(2, Frame.ALIGNMENT);
-        Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
-
-        return writer.finish(Span.#LAYOUT);
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): SpanFields {
-        return new Span(bytes).fields();
+        this._reader = new TableReader(bytes, SPAN_LAYOUT);
     }
 
     name(): string {
-        return this._reader.getString(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return getString(reader, reader.rootOffset(0));
     }
 
     range(): Range {
-        return new Range(this._reader, this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Range(reader, reader.rootOffset(1));
     }
 
     frame(): Frame {
-        return new Frame(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new Frame(reader, reader.rootOffset(2));
     }
 
     ranges(): RangeVector {
-        return new RangeVector(this._reader, this._reader.rootOffset(3));
+        const reader = this._reader;
+        return new RangeVector(reader, reader.rootOffset(3));
     }
 
     /**
@@ -2021,16 +1977,151 @@ export class Span {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): SpanFields {
+        const reader = this._reader;
         return {
-            name: this._reader.getString(this._reader.rootOffset(0)),
-            range: readRangeInPlace(this._reader, this._reader.rootOffset(1)),
-            frame: Frame.read(this._reader, this._reader.rootOffset(2)),
-            ranges: new RangeVector(
-                this._reader,
-                this._reader.rootOffset(3)
-            ).fields()
+            name: getString(reader, reader.rootOffset(0)),
+            range: readRangeInPlace(reader, reader.rootOffset(1)),
+            frame: readFrame(reader, reader.rootOffset(2)),
+            ranges: collectRangeVector(reader, reader.rootOffset(3))
         };
     }
+}
+
+/** Writes a `Span` with every field */
+export function serializeSpan(fields: SpanFields): Uint8Array {
+    const string0 = fields.name;
+    const strings = takeStringScratch(string0.length, 4);
+    if (strings === 0) {
+        return encodeSpan(fields);
+    }
+    const end0 = encodeScratchString(0, string0, 4);
+
+    const sizer = new TableSizer(4, SPAN_LAYOUT);
+    const run0 = addStringRun(sizer, end0);
+    addTable(sizer, RANGE_ALIGNMENT);
+    sizeRange(sizer, fields.range);
+    addTable(sizer, FRAME_ALIGNMENT);
+    sizeFrame(sizer, fields.frame);
+    addVector(sizer, fields.ranges.length);
+    addTableBytes(sizer, fields.ranges.length, RANGE_SIZE);
+
+    const writer = sizer.writer();
+    if (!holdsScratchStrings(strings)) {
+        return encodeSpan(fields);
+    }
+    const table = writer.target();
+    copyScratchStrings(0, end0, table, run0);
+    table[0] = run0;
+    table[1] = run0 >>> 8;
+    table[2] = run0 >>> 16;
+    table[3] = run0 >>> 24;
+
+    reserveStringRun(writer, end0);
+    setTable(writer, 1, RANGE_ALIGNMENT);
+    writeRange(writer, fields.range);
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    const items3 = reserveTableVector(
+        writer,
+        3,
+        fields.ranges.length,
+        RANGE_SIZE
+    );
+    writeRangeItemsAt(writer.target(), items3, fields.ranges);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Span` when its strings may not fit in the scratch, the
+ * scratch was reused, or `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeSpan(fields: SpanFields, bytes?: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(4, SPAN_LAYOUT);
+    addString(sizer, fields.name);
+    addTable(sizer, RANGE_ALIGNMENT);
+    sizeRange(sizer, fields.range);
+    addTable(sizer, FRAME_ALIGNMENT);
+    sizeFrame(sizer, fields.frame);
+    addVector(sizer, fields.ranges.length);
+    addTableBytes(sizer, fields.ranges.length, RANGE_SIZE);
+
+    const writer = sizer.writer(bytes);
+    setString(writer, 0, fields.name);
+    setTable(writer, 1, RANGE_ALIGNMENT);
+    writeRange(writer, fields.range);
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    const items3 = reserveTableVector(
+        writer,
+        3,
+        fields.ranges.length,
+        RANGE_SIZE
+    );
+    writeRangeItemsAt(writer.target(), items3, fields.ranges);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Span` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+ * unit of a string, and 4 to spare, and each string is encoded once,
+ * straight into the bytes. The getters of its fields may be read more
+ * than once, as many times as the bytes' length takes, so they're to
+ * return the same values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeSpanInto(
+    fields: SpanFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room = 82 + 3 * fields.name.length + 20 * fields.ranges.length;
+    if (!(room <= bytes.length && room <= 4294967295)) {
+        return encodeSpan(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 4, SPAN_LAYOUT);
+    setString(writer, 0, fields.name);
+    setTable(writer, 1, RANGE_ALIGNMENT);
+    writeRange(writer, fields.range);
+    setTable(writer, 2, FRAME_ALIGNMENT);
+    writeFrame(writer, fields.frame);
+    const items3 = reserveTableVector(
+        writer,
+        3,
+        fields.ranges.length,
+        RANGE_SIZE
+    );
+    writeRangeItemsAt(writer.target(), items3, fields.ranges);
+
+    return finishTable(writer, SPAN_LAYOUT);
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readSpan(bytes: Uint8Array): SpanFields {
+    const reader = new TableReader(bytes, SPAN_LAYOUT);
+    return {
+        name: getString(reader, reader.rootOffset(0)),
+        range: readRangeInPlace(reader, reader.rootOffset(1)),
+        frame: readFrame(reader, reader.rootOffset(2)),
+        ranges: collectRangeVector(reader, reader.rootOffset(3))
+    };
 }
 
 /** The fields of a `Span`, to write */
@@ -2041,103 +2132,28 @@ export interface SpanFields {
     ranges: readonly RangeFields[];
 }
 
+const OVERFLOW_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ offsetType: 'uint8' }))();
+
 /**
  * `uint8` offsets whose fixed fields alone take more than 255 bytes, which
  * generated code writes field by field, and fails to write as too long
  */
 export class Overflow {
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ offsetType: 'uint8' }))();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Overflow.#LAYOUT);
-    }
-
-    /** Writes an `Overflow` with every field */
-    static serialize(fields: OverflowFields): Uint8Array {
-        const sizer = new TableSizer(2, Overflow.#LAYOUT);
-        sizer.addUint8();
-        sizer.addStruct(Block.SIZE);
-
-        const writer = sizer.writer();
-        writer.setUint8(0, fields.id);
-        writer.setStruct(1, Block.serialize(fields.block));
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes an `Overflow` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables. Bytes with room for the most
-     * bytes that its fields can take are written in one pass, without
-     * counting the table first. The getters of its fields may be read more
-     * than once, as many times as the bytes' length takes, so they're to
-     * return the same values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(
-        fields: OverflowFields,
-        bytes: Uint8Array
-    ): Uint8Array {
-        const room = 263;
-        if (!(room <= bytes.length && room <= 255)) {
-            return Overflow.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 2, Overflow.#LAYOUT);
-        writer.setUint8(0, fields.id);
-        writer.setStruct(1, Block.serialize(fields.block));
-
-        return writer.finish(Overflow.#LAYOUT);
-    }
-
-    /**
-     * Writes an `Overflow` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: OverflowFields,
-        bytes: Uint8Array
-    ): Uint8Array {
-        const sizer = new TableSizer(2, Overflow.#LAYOUT);
-        sizer.addUint8();
-        sizer.addStruct(Block.SIZE);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint8(0, fields.id);
-        writer.setStruct(1, Block.serialize(fields.block));
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): OverflowFields {
-        return new Overflow(bytes).fields();
+        this._reader = new TableReader(bytes, OVERFLOW_LAYOUT);
     }
 
     id(): number {
-        return this._reader.getUint8(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint8(reader.rootOffset(0));
     }
 
     block(): Block {
-        return new Block(this._reader.bytes(), this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Block(reader.bytes(), reader.rootOffset(1));
     }
 
     /**
@@ -2145,11 +2161,87 @@ export class Overflow {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): OverflowFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint8(this._reader.rootOffset(0)),
-            block: Block.read(this._reader.bytes(), this._reader.rootOffset(1))
+            id: reader.getUint8(reader.rootOffset(0)),
+            block: readBlock(reader.bytes(), reader.rootOffset(1))
         };
     }
+}
+
+/** Writes an `Overflow` with every field */
+export function serializeOverflow(fields: OverflowFields): Uint8Array {
+    const sizer = new TableSizer(2, OVERFLOW_LAYOUT);
+    sizer.addUint8();
+    addStruct(sizer, BLOCK_SIZE);
+
+    const writer = sizer.writer();
+    writer.setUint8(0, fields.id);
+    setStruct(writer, 1, serializeBlock(fields.block));
+
+    return writer.bytes();
+}
+
+/**
+ * Writes an `Overflow` with every field into the start of `bytes`,
+ * rather than into new bytes, and returns the view of them that holds
+ * it. The view, and what's read from it, change when the bytes are
+ * written again. Reusing bytes saves allocating and zeroing new ones,
+ * which takes longest for large tables. Bytes with room for the most
+ * bytes that its fields can take are written in one pass, without
+ * counting the table first. The getters of its fields may be read more
+ * than once, as many times as the bytes' length takes, so they're to
+ * return the same values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeOverflowInto(
+    fields: OverflowFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room = 263;
+    if (!(room <= bytes.length && room <= 255)) {
+        return encodeOverflow(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 2, OVERFLOW_LAYOUT);
+    writer.setUint8(0, fields.id);
+    setStruct(writer, 1, serializeBlock(fields.block));
+
+    return finishTable(writer, OVERFLOW_LAYOUT);
+}
+
+/**
+ * Writes an `Overflow` when `bytes` may be too short for a forward
+ * write. Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeOverflow(fields: OverflowFields, bytes: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(2, OVERFLOW_LAYOUT);
+    sizer.addUint8();
+    addStruct(sizer, BLOCK_SIZE);
+
+    const writer = sizer.writer(bytes);
+    writer.setUint8(0, fields.id);
+    setStruct(writer, 1, serializeBlock(fields.block));
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readOverflow(bytes: Uint8Array): OverflowFields {
+    const reader = new TableReader(bytes, OVERFLOW_LAYOUT);
+    return {
+        id: reader.getUint8(reader.rootOffset(0)),
+        block: readBlock(reader.bytes(), reader.rootOffset(1))
+    };
 }
 
 /** The fields of an `Overflow`, to write */
@@ -2158,19 +2250,19 @@ export interface OverflowFields {
     block: BlockFields;
 }
 
+/**
+ * The alignment that a parent pads a `Reading` to: the largest
+ * alignment of its arrays and nested tables, or 1
+ */
+export const READING_ALIGNMENT = 1;
+
+/**
+ * The byte length of a `Reading`: its offsets and its fields, whose sizes
+ * the schema fixes, so that its parent writes it whole
+ */
+export const READING_SIZE = 26;
+
 export class Reading {
-    /**
-     * The alignment that a parent pads a `Reading` to: the largest
-     * alignment of its arrays and nested tables, or 1
-     */
-    static readonly ALIGNMENT = 1;
-
-    /**
-     * The byte length of a `Reading`: its offsets and its fields, whose sizes
-     * the schema fixes, so that its parent writes it whole
-     */
-    static readonly SIZE = 26;
-
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
     declare private readonly _end: number;
@@ -2182,123 +2274,19 @@ export class Reading {
         this._end = end;
     }
 
-    /**
-     * Reads every field of the table at `position`, as `fields()` does,
-     * without creating a `Reading`
-     */
-    static read(
-        reader: TableReader,
-        position: number,
-        end: number
-    ): ReadingFields {
-        return {
-            origin: Vec2.read(
-                reader.bytes(),
-                fieldOffset8(reader, position, 0, end, 8)
-            ),
-            range: readRangeWithin(
-                reader,
-                fieldOffset8(reader, position, 1, end),
-                end
-            )
-        };
-    }
-
-    /**
-     * Adds a `Reading` to its parent's sizer, after the field or
-     * vector that holds it
-     */
-    static size(sizer: TableSizer, _fields: ReadingFields): void {
-        sizer.addTableBytes(1, Reading.SIZE);
-    }
-
-    /**
-     * Writes a `Reading` where its parent's writer is, after the
-     * field that holds it
-     */
-    static write(writer: TableWriter, fields: ReadingFields): void {
-        Reading.writeAt(
-            writer.target(),
-            writer.reserveTableBytes(Reading.SIZE),
-            fields
-        );
-    }
-
-    /**
-     * Writes a `Reading` at `offset` in `bytes`, as its parent holds it: its
-     * offsets, and then its fields at them
-     *
-     * @throws {RangeError} If `bytes` end before the `Reading` does.
-     */
-    static writeAt(
-        bytes: Uint8Array,
-        offset: number,
-        fields: ReadingFields
-    ): void {
-        bytes[offset] = 2;
-        bytes[offset + 1] = 10;
-
-        Vec2.writeAt(bytes, offset + 2, fields.origin);
-        Range.writeAt(bytes, offset + 10, fields.range);
-    }
-
-    /**
-     * Writes a `Reading` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Reading` does.
-     */
-    static writeView(
-        view: DataView,
-        offset: number,
-        fields: ReadingFields
-    ): void {
-        view.setUint8(offset, 2);
-        view.setUint8(offset + 1, 10);
-        Vec2.writeView(view, offset + 2, fields.origin);
-        Range.writeView(view, offset + 10, fields.range);
-    }
-
-    /**
-     * Writes `Reading`s one after another at `offset` in `bytes`, as a vector
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Reading` does.
-     */
-    static writeItemsAt(
-        bytes: Uint8Array,
-        offset: number,
-        items: readonly ReadingFields[]
-    ): void {
-        const count = items.length;
-        const length = count * Reading.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Reading.writeAt(bytes, offset + i * Reading.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Reading.writeView(view, i * Reading.SIZE, items[i]);
-        }
-    }
-
     origin(): Vec2 {
+        const reader = this._reader;
         return new Vec2(
-            this._reader.bytes(),
-            fieldOffset8(this._reader, this._position, 0, this._end, 8)
+            reader.bytes(),
+            fieldOffset8(reader, this._position, 0, this._end, 8)
         );
     }
 
     range(): Range {
+        const reader = this._reader;
         return new Range(
-            this._reader,
-            fieldOffset8(this._reader, this._position, 1, this._end),
+            reader,
+            fieldOffset8(reader, this._position, 1, this._end),
             this._end
         );
     }
@@ -2308,7 +2296,113 @@ export class Reading {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): ReadingFields {
-        return Reading.read(this._reader, this._position, this._end);
+        return readReading(this._reader, this._position, this._end);
+    }
+}
+
+/**
+ * Reads every field of the table at `position`, as `fields()` does,
+ * without creating a `Reading`
+ */
+export function readReading(
+    reader: TableReader,
+    position: number,
+    end: number
+): ReadingFields {
+    return {
+        origin: readVec2(
+            reader.bytes(),
+            fieldOffset8(reader, position, 0, end, 8)
+        ),
+        range: readRangeWithin(
+            reader,
+            fieldOffset8(reader, position, 1, end),
+            end
+        )
+    };
+}
+
+/**
+ * Adds a `Reading` to its parent's sizer, after the field or
+ * vector that holds it
+ */
+export function sizeReading(sizer: TableSizer, _fields: ReadingFields): void {
+    addTableBytes(sizer, 1, READING_SIZE);
+}
+
+/**
+ * Writes a `Reading` where its parent's writer is, after the
+ * field that holds it
+ */
+export function writeReading(writer: TableWriter, fields: ReadingFields): void {
+    writeReadingAt(
+        writer.target(),
+        reserveTableBytes(writer, READING_SIZE),
+        fields
+    );
+}
+
+/**
+ * Writes a `Reading` at `offset` in `bytes`, as its parent holds it: its
+ * offsets, and then its fields at them
+ *
+ * @throws {RangeError} If `bytes` end before the `Reading` does.
+ */
+export function writeReadingAt(
+    bytes: Uint8Array,
+    offset: number,
+    fields: ReadingFields
+): void {
+    bytes[offset] = 2;
+    bytes[offset + 1] = 10;
+
+    writeVec2At(bytes, offset + 2, fields.origin);
+    writeRangeAt(bytes, offset + 10, fields.range);
+}
+
+/**
+ * Writes a `Reading` at `offset` in `view`, as `writeReadingAt()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Reading` does.
+ */
+export function writeReadingView(
+    view: DataView,
+    offset: number,
+    fields: ReadingFields
+): void {
+    view.setUint8(offset, 2);
+    view.setUint8(offset + 1, 10);
+    writeVec2View(view, offset + 2, fields.origin);
+    writeRangeView(view, offset + 10, fields.range);
+}
+
+/**
+ * Writes `Reading`s one after another at `offset` in `bytes`, as a vector
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Reading` does.
+ */
+export function writeReadingItemsAt(
+    bytes: Uint8Array,
+    offset: number,
+    items: readonly ReadingFields[]
+): void {
+    const count = items.length;
+    const length = count * READING_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeReadingAt(bytes, offset + i * READING_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeReadingView(view, i * READING_SIZE, items[i]);
     }
 }
 
@@ -2373,7 +2467,7 @@ export class ReadingVector {
 
         for (let i = 0; i < count; i++) {
             const end = getVectorItemEnd(reader, position, i, start);
-            items[i] = Reading.read(reader, start, end);
+            items[i] = readReading(reader, start, end);
             start = end;
         }
 
@@ -2381,108 +2475,23 @@ export class ReadingVector {
     }
 }
 
+const SERIES_LAYOUT = /* @__PURE__ */ (() =>
+    TableLayout.create({ offsetType: 'uint16' }))();
+
 /**
  * The vector's count and ends are two bytes, each reading's offsets one
  * and its nested range's four
  */
 export class Series {
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ offsetType: 'uint16' }))();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: Uint8Array) {
-        this._reader = new TableReader(bytes, Series.#LAYOUT);
-    }
-
-    /** Writes a `Series` with every field */
-    static serialize(fields: SeriesFields): Uint8Array {
-        const sizer = new TableSizer(1, Series.#LAYOUT);
-        sizer.addVector(fields.readings.length);
-        sizer.addTableBytes(fields.readings.length, Reading.SIZE);
-
-        const writer = sizer.writer();
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.readings.length,
-            Reading.SIZE
-        );
-        Reading.writeItemsAt(writer.target(), items0, fields.readings);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Series` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first. The getters of its fields may be read more than once, as
-     * many times as the bytes' length takes, so they're to return the same
-     * values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(fields: SeriesFields, bytes: Uint8Array): Uint8Array {
-        const room = 8 + 28 * fields.readings.length;
-        if (!(room <= bytes.length && room <= 65535)) {
-            return Series.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 1, Series.#LAYOUT);
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.readings.length,
-            Reading.SIZE
-        );
-        Reading.writeItemsAt(writer.target(), items0, fields.readings);
-
-        return writer.finish(Series.#LAYOUT);
-    }
-
-    /**
-     * Writes a `Series` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: SeriesFields,
-        bytes: Uint8Array
-    ): Uint8Array {
-        const sizer = new TableSizer(1, Series.#LAYOUT);
-        sizer.addVector(fields.readings.length);
-        sizer.addTableBytes(fields.readings.length, Reading.SIZE);
-
-        const writer = sizer.writer(bytes);
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.readings.length,
-            Reading.SIZE
-        );
-        Reading.writeItemsAt(writer.target(), items0, fields.readings);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: Uint8Array): SeriesFields {
-        return new Series(bytes).fields();
+        this._reader = new TableReader(bytes, SERIES_LAYOUT);
     }
 
     readings(): ReadingVector {
-        return new ReadingVector(this._reader, this._reader.rootOffset(0));
+        const reader = this._reader;
+        return new ReadingVector(reader, reader.rootOffset(0));
     }
 
     /**
@@ -2490,16 +2499,130 @@ export class Series {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): SeriesFields {
+        const reader = this._reader;
         return {
-            readings: new ReadingVector(
-                this._reader,
-                this._reader.rootOffset(0)
-            ).fields()
+            readings: new ReadingVector(reader, reader.rootOffset(0)).fields()
         };
     }
+}
+
+/** Writes a `Series` with every field */
+export function serializeSeries(fields: SeriesFields): Uint8Array {
+    const sizer = new TableSizer(1, SERIES_LAYOUT);
+    addVector(sizer, fields.readings.length);
+    addTableBytes(sizer, fields.readings.length, READING_SIZE);
+
+    const writer = sizer.writer();
+    const items0 = reserveTableVector(
+        writer,
+        0,
+        fields.readings.length,
+        READING_SIZE
+    );
+    writeReadingItemsAt(writer.target(), items0, fields.readings);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Series` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first. The getters of its fields may be read more than once, as
+ * many times as the bytes' length takes, so they're to return the same
+ * values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeSeriesInto(
+    fields: SeriesFields,
+    bytes: Uint8Array
+): Uint8Array {
+    const room = 8 + 28 * fields.readings.length;
+    if (!(room <= bytes.length && room <= 65535)) {
+        return encodeSeries(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 1, SERIES_LAYOUT);
+    const items0 = reserveTableVector(
+        writer,
+        0,
+        fields.readings.length,
+        READING_SIZE
+    );
+    writeReadingItemsAt(writer.target(), items0, fields.readings);
+
+    return finishTable(writer, SERIES_LAYOUT);
+}
+
+/**
+ * Writes a `Series` when `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeSeries(fields: SeriesFields, bytes: Uint8Array): Uint8Array {
+    const sizer = new TableSizer(1, SERIES_LAYOUT);
+    addVector(sizer, fields.readings.length);
+    addTableBytes(sizer, fields.readings.length, READING_SIZE);
+
+    const writer = sizer.writer(bytes);
+    const items0 = reserveTableVector(
+        writer,
+        0,
+        fields.readings.length,
+        READING_SIZE
+    );
+    writeReadingItemsAt(writer.target(), items0, fields.readings);
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readSeries(bytes: Uint8Array): SeriesFields {
+    const reader = new TableReader(bytes, SERIES_LAYOUT);
+    const position = reader.rootOffset(0);
+    const count = reader.getVectorLength(position);
+    const size = reader.offsetSize();
+    const items = new Array<ReadingFields>(count);
+    let start = position + (count + 1) * size;
+
+    for (let i = 0; i < count; i++) {
+        const end = getVectorItemEnd(reader, position, i, start);
+        items[i] = readReading(reader, start, end);
+        start = end;
+    }
+
+    return { readings: items };
 }
 
 /** The fields of a `Series`, to write */
 export interface SeriesFields {
     readings: readonly ReadingFields[];
+}
+
+function collectRangeVector(
+    reader: TableReader,
+    position: number
+): RangeFields[] {
+    const count = reader.getVectorLength(position);
+    const items = new Array<RangeFields>(count);
+    let start = position + (count + 1) * 4;
+
+    for (let i = 0; i < count; i++) {
+        const end = getVectorItemEnd(reader, position, i, start);
+        items[i] = readRangeInPlace(reader, start);
+        start = end;
+    }
+
+    return items;
 }

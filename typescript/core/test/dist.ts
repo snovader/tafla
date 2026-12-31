@@ -3,27 +3,34 @@
 // bundle. `yarn package:check` runs it.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { TableBuilder, TableReader, TableSizer } from 'tafla';
+import {
+    addTable,
+    getString,
+    setTable,
+    TableBuilder,
+    TableReader,
+    TableSizer
+} from 'tafla';
 import { endTableWithOffsetType, fieldOffset8 } from 'tafla/generated';
 
 const builder = new TableBuilder(1);
 builder.setString('tafla');
 const reader = new TableReader(builder.bytes());
 
-if (reader.getString(reader.rootOffset(0)) !== 'tafla') {
+if (getString(reader, reader.rootOffset(0)) !== 'tafla') {
     throw new Error('The build read back another string');
 }
 
 // The entry for generated code writes and reads a nested table of uint8
 // offsets, with the classes of the other entry, which are the same classes
 const sizer = new TableSizer(1);
-sizer.addTable(1);
+addTable(sizer, 1);
 const parent = sizer.startTable(1, 'uint8');
 sizer.addUint16();
 endTableWithOffsetType(sizer, parent);
 
 const writer = sizer.writer();
-writer.setTable(0, 1);
+setTable(writer, 0, 1);
 const writerParent = writer.startTable(1, 'uint8');
 writer.setUint16(0, 0x0102);
 endTableWithOffsetType(writer, writerParent);
@@ -56,10 +63,12 @@ if (wide != null) {
 // makes different types share a length load, constructor or method call.
 for (const name of [
     '#readScalar',
-    '#readArray',
+    'readArray',
     'setElements',
     '#setScalar',
-    '#setArray',
+    'addTypedArray',
+    'setArray',
+    'reserveBytes',
     'writeScalar',
     'readScalar',
     'store64'

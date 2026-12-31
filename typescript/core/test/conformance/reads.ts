@@ -1,4 +1,13 @@
-import { DecodeError, StringVector, TableReader } from 'tafla';
+import {
+    getStringVectorItem,
+    getStruct,
+    getStructArray,
+    getVectorItemBytes,
+    getVectorOffsets,
+    DecodeError,
+    StringVector,
+    TableReader
+} from 'tafla';
 import type { FieldDescription, Read } from './description.ts';
 import { layoutOf, DescriptionReader } from './tables.ts';
 
@@ -18,10 +27,10 @@ export function performRead(read: Read): unknown {
             return reader.fieldOffset(position, required(index));
 
         case 'struct':
-            return Array.from(reader.getStruct(position, required(size)));
+            return Array.from(getStruct(reader, position, required(size)));
 
         case 'struct[]':
-            return Array.from(reader.getStructArray(position, required(size)));
+            return Array.from(getStructArray(reader, position, required(size)));
 
         case 'vector':
             return index == null
@@ -80,7 +89,7 @@ function vectorItem(
     index: number
 ): number[] {
     const [item] = agree([
-        () => Array.from(reader.getVectorItemBytes(position)[index]),
+        () => Array.from(getVectorItemBytes(reader, position)[index]),
         () => reader.getVectorOffset(position, index),
         () =>
             reader.getVectorItemOffset(
@@ -88,7 +97,7 @@ function vectorItem(
                 reader.getVectorLength(position),
                 index
             ),
-        () => reader.getVectorOffsets(position)[index]
+        () => getVectorOffsets(reader, position)[index]
     ]);
 
     return item as number[];
@@ -106,7 +115,8 @@ function stringVectorItem(
     const [string] = agree([
         () => new StringVector(reader, position).get(index),
         () =>
-            reader.getStringVectorItem(
+            getStringVectorItem(
+                reader,
                 position,
                 reader.getVectorLength(position),
                 index

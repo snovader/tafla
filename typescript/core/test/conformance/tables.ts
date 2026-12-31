@@ -1,6 +1,41 @@
 import {
-    copyScratchStrings,
-    encodeScratchString,
+    addBoolArray,
+    addFloat16Array,
+    addFloat32Array,
+    addFloat64Array,
+    addInt8Array,
+    addInt16Array,
+    addInt32Array,
+    addInt64Array,
+    addString,
+    addStringVector,
+    addStruct,
+    addStructArray,
+    addTable,
+    addUint8Array,
+    addUint16Array,
+    addUint32Array,
+    addUint64Array,
+    addVector,
+    getBoolArray,
+    getFloat16Array,
+    getFloat32Array,
+    getFloat64Array,
+    getInt8Array,
+    getInt16Array,
+    getInt32Array,
+    getInt64Array,
+    getString,
+    getStrings,
+    getStringVectorItem,
+    getStruct,
+    getStructArray,
+    getUint8Array,
+    getUint16Array,
+    getUint32Array,
+    getUint64Array,
+    getVectorItemBytes,
+    getVectorOffsets,
     readFloat16,
     readFloat32,
     readFloat64,
@@ -12,7 +47,26 @@ import {
     readUint16,
     readUint32,
     readUint64,
-    takeStringScratch,
+    setAbsent,
+    setBoolArray,
+    setFloat16Array,
+    setFloat32Array,
+    setFloat64Array,
+    setInt8Array,
+    setInt16Array,
+    setInt32Array,
+    setInt64Array,
+    setItemEnd,
+    setString,
+    setStringVector,
+    setStruct,
+    setStructArray,
+    setTable,
+    setUint8Array,
+    setUint16Array,
+    setUint32Array,
+    setUint64Array,
+    setVector,
     StringVector,
     StructWriter,
     TableBuilder,
@@ -23,9 +77,22 @@ import {
     type TableItem
 } from 'tafla';
 import {
+    addStringRun,
+    addTableBytes,
+    copyScratchStrings,
+    encodeScratchString,
     endTableWithOffsetType,
+    finishTable,
+    forwardWriter,
+    reserveStringRun,
+    reserveStructArray,
+    reserveTableBytes,
+    reserveTableVector,
     setItemEndAligned,
-    setVectorAligned
+    setVectorAligned,
+    stringScratchWriter,
+    takeStringScratch,
+    withStringScratch
 } from 'tafla/generated';
 import {
     elementTypeOf,
@@ -34,6 +101,7 @@ import {
     toJsonNumber,
     type AbsentField,
     type Alignment,
+    type ArrayField,
     type ArrayType,
     type FieldDescription,
     type JsonNumber,
@@ -330,7 +398,7 @@ export function writeTable(
 
 /**
  * Writes a table forward into `bytes`, which have room for it, with the
- * `TableWriter` of `TableWriter.forward()`, as the `serializeInto()` that
+ * `TableWriter` of `forwardWriter()`, as the `serializeXInto()` that
  * tafla-gen generates writes a message, without a sizer, and returns the
  * view of them that `finish()` returns. Its nested tables must have no header.
  */
@@ -339,12 +407,12 @@ export function writeTableForward(
     bytes: Uint8Array
 ): Uint8Array {
     const layout = writtenLayoutOf(table);
-    const writer = TableWriter.forward(bytes, table.fields.length, layout);
+    const writer = forwardWriter(bytes, table.fields.length, layout);
     for (const [index, field] of table.fields.entries()) {
         writeField(writer, index, field, table.layout.offsetType);
     }
 
-    return writer.finish(layout);
+    return finishTable(writer, layout);
 }
 
 /**
@@ -359,7 +427,7 @@ export function writeTableWithStringScratch(
     position = 0,
     bytes?: Uint8Array
 ): Uint8Array {
-    const sizer = TableSizer.withStringScratch(
+    const sizer = withStringScratch(
         table.fields.length,
         writtenLayoutOf(table),
         takeStringScratch(0, 0),
@@ -370,32 +438,21 @@ export function writeTableWithStringScratch(
     }
 
     const writer =
-        bytes == null ? sizer.stringScratchWriter() : sizer.writer(bytes);
+        bytes == null ? stringScratchWriter(sizer) : sizer.writer(bytes);
 
     return writeFields(writer, table);
 }
 
 /**
- * Writes a table with a `TableWriter`, as {@link writeTable} does, into
- * `bytes` rather than the sizer's
+ * Writes into the caller's `bytes`. To exercise out-of-range positions,
+ * `indexOf` may substitute another index for any field or vector item.
  */
 export function writeTableInto(
     table: TableDescription,
-    bytes: Uint8Array
-): Uint8Array {
-    return writeFields(createWriter(table, bytes), table);
-}
-
-/**
- * Writes a table into `bytes`, as {@link writeTableInto} does, through the
- * writer that `wrap` returns for its own, which can change the calls
- */
-export function writeTableThrough(
-    table: TableDescription,
     bytes: Uint8Array,
-    wrap: (writer: TableWriter) => TableWriter
+    indexOf?: (index: number) => number
 ): Uint8Array {
-    return writeFields(wrap(createWriter(table, bytes)), table);
+    return writeFields(createWriter(table, bytes), table, indexOf);
 }
 
 /**
@@ -428,8 +485,8 @@ function addReserved(
 ): void {
     switch (field.type) {
         case 'table':
-            sizer.addTable(alignmentOf(field));
-            sizer.addTableBytes(1, writeTable(field.table).length);
+            addTable(sizer, alignmentOf(field));
+            addTableBytes(sizer, 1, writeTable(field.table).length);
             break;
 
         case 'vector': {
@@ -440,8 +497,8 @@ function addReserved(
                 break;
             }
 
-            sizer.addVector(field.items.length);
-            sizer.addTableBytes(field.items.length, length);
+            addVector(sizer, field.items.length);
+            addTableBytes(sizer, field.items.length, length);
             break;
         }
 
@@ -460,7 +517,8 @@ function writeReserved(
     switch (field.type) {
         case 'struct[]': {
             const structs = packStructs(field.fields, field.items);
-            const position = writer.reserveStructArray(
+            const position = reserveStructArray(
+                writer,
                 index,
                 field.items.length,
                 structSize(field.fields),
@@ -472,10 +530,10 @@ function writeReserved(
 
         case 'table': {
             const nested = writeTable(field.table);
-            writer.setTable(index, alignmentOf(field));
+            setTable(writer, index, alignmentOf(field));
             writer
                 .target()
-                .set(nested, writer.reserveTableBytes(nested.length));
+                .set(nested, reserveTableBytes(writer, nested.length));
             break;
         }
 
@@ -487,7 +545,8 @@ function writeReserved(
                 break;
             }
 
-            let position = writer.reserveTableVector(
+            let position = reserveTableVector(
+                writer,
                 index,
                 field.items.length,
                 length
@@ -554,7 +613,7 @@ export function writeTableFromScratch(table: TableDescription): Uint8Array {
     for (const [index, field] of table.fields.entries()) {
         const first = runs.get(index);
         if (first != null) {
-            first.position = sizer.addStringRun(first.end - first.start);
+            first.position = addStringRun(sizer, first.end - first.start);
         } else if (field.type !== 'string') {
             addField(sizer, field, table.layout.offsetType);
         }
@@ -583,7 +642,7 @@ export function writeTableFromScratch(table: TableDescription): Uint8Array {
     for (const [index, field] of table.fields.entries()) {
         const first = runs.get(index);
         if (first != null) {
-            writer.reserveStringRun(first.end - first.start);
+            reserveStringRun(writer, first.end - first.start);
         } else if (field.type !== 'string') {
             writeField(writer, index, field, table.layout.offsetType);
         }
@@ -690,9 +749,13 @@ function createWriter(table: TableDescription, bytes: Uint8Array): TableWriter {
 }
 
 /** Writes the table's fields, and returns its bytes */
-function writeFields(writer: TableWriter, table: TableDescription): Uint8Array {
+function writeFields(
+    writer: TableWriter,
+    table: TableDescription,
+    indexOf?: (index: number) => number
+): Uint8Array {
     for (const [index, field] of table.fields.entries()) {
-        writeField(writer, index, field, table.layout.offsetType);
+        writeField(writer, index, field, table.layout.offsetType, indexOf);
     }
 
     return writer.bytes();
@@ -724,23 +787,24 @@ function addField(
             break;
 
         case 'bool[]':
-            sizer.addBoolArray(field.value.length);
+            addBoolArray(sizer, field.value.length);
             break;
 
         case 'string':
-            sizer.addString(field.value);
+            addString(sizer, field.value);
             break;
 
         case 'string[]':
-            sizer.addStringVector(field.value);
+            addStringVector(sizer, field.value);
             break;
 
         case 'struct':
-            sizer.addStruct(structSize(field.fields.map(({ type }) => type)));
+            addStruct(sizer, structSize(field.fields.map(({ type }) => type)));
             break;
 
         case 'struct[]':
-            sizer.addStructArray(
+            addStructArray(
+                sizer,
                 field.items.length,
                 structSize(field.fields),
                 structAlignment(field.fields)
@@ -748,18 +812,18 @@ function addField(
             break;
 
         case 'table':
-            sizer.addTable(alignmentOf(field));
-            addTable(sizer, field.table, offsetType);
+            addTable(sizer, alignmentOf(field));
+            addNested(sizer, field.table, offsetType);
             break;
 
         case 'vector':
-            sizer.addVector(field.items.length);
+            addVector(sizer, field.items.length);
             for (const item of field.items) {
                 if (field.alignment != null) {
-                    sizer.addTable(field.alignment);
+                    addTable(sizer, field.alignment);
                 }
 
-                addTable(sizer, item.table, offsetType);
+                addNested(sizer, item.table, offsetType);
             }
             break;
     }
@@ -785,20 +849,20 @@ const SIZER_ARRAYS: Record<
     ArrayType,
     (sizer: TableSizer, count: number) => void
 > = {
-    'int8[]': (sizer, count) => sizer.addInt8Array(count),
-    'uint8[]': (sizer, count) => sizer.addUint8Array(count),
-    'int16[]': (sizer, count) => sizer.addInt16Array(count),
-    'uint16[]': (sizer, count) => sizer.addUint16Array(count),
-    'int32[]': (sizer, count) => sizer.addInt32Array(count),
-    'uint32[]': (sizer, count) => sizer.addUint32Array(count),
-    'int64[]': (sizer, count) => sizer.addInt64Array(count),
-    'uint64[]': (sizer, count) => sizer.addUint64Array(count),
-    'float16[]': (sizer, count) => sizer.addFloat16Array(count),
-    'float32[]': (sizer, count) => sizer.addFloat32Array(count),
-    'float64[]': (sizer, count) => sizer.addFloat64Array(count)
+    'int8[]': addInt8Array,
+    'uint8[]': addUint8Array,
+    'int16[]': addInt16Array,
+    'uint16[]': addUint16Array,
+    'int32[]': addInt32Array,
+    'uint32[]': addUint32Array,
+    'int64[]': addInt64Array,
+    'uint64[]': addUint64Array,
+    'float16[]': addFloat16Array,
+    'float32[]': addFloat32Array,
+    'float64[]': addFloat64Array
 };
 
-function addTable(
+function addNested(
     sizer: TableSizer,
     table: TableDescription,
     parentType: OffsetType
@@ -811,23 +875,25 @@ function addTable(
 /** Writes field `index` as its description sets it out */
 function writeField(
     writer: TableWriter,
-    index: number,
+    position: number,
     field: FieldDescription,
-    offsetType: OffsetType
+    offsetType: OffsetType,
+    indexOf?: (index: number) => number
 ): void {
+    const index = indexOf?.(position) ?? position;
     if (isScalarField(field)) {
         WRITER_SCALARS[field.type](writer, index, field.value);
         return;
     }
 
     if (isArrayField(field)) {
-        WRITER_ARRAYS[field.type](writer, index, field.value);
+        writeArrayField(writer, index, field);
         return;
     }
 
     switch (field.type) {
         case 'absent':
-            writer.setAbsent(index);
+            setAbsent(writer, index);
             break;
 
         case 'bool':
@@ -835,19 +901,20 @@ function writeField(
             break;
 
         case 'bool[]':
-            writer.setBoolArray(index, field.value);
+            setBoolArray(writer, index, field.value);
             break;
 
         case 'string':
-            writer.setString(index, field.value);
+            setString(writer, index, field.value);
             break;
 
         case 'string[]':
-            writer.setStringVector(index, field.value);
+            setStringVector(writer, index, field.value);
             break;
 
         case 'struct':
-            writer.setStruct(
+            setStruct(
+                writer,
                 index,
                 packStructs(
                     field.fields.map(({ type }) => type),
@@ -857,7 +924,8 @@ function writeField(
             break;
 
         case 'struct[]':
-            writer.setStructArray(
+            setStructArray(
+                writer,
                 index,
                 packStructs(field.fields, field.items),
                 structSize(field.fields),
@@ -866,20 +934,21 @@ function writeField(
             break;
 
         case 'table':
-            writer.setTable(index, alignmentOf(field));
-            writeNested(writer, field.table, offsetType);
+            setTable(writer, index, alignmentOf(field));
+            writeNested(writer, field.table, offsetType, indexOf);
             break;
 
         case 'vector': {
             const { items, alignment } = field;
             const vector =
                 alignment == null
-                    ? writer.setVector(index, items.length)
+                    ? setVector(writer, index, items.length)
                     : setVectorAligned(writer, index, items.length, alignment);
-            for (const [item, { table }] of items.entries()) {
-                writeNested(writer, table, offsetType);
+            for (const [i, { table }] of items.entries()) {
+                writeNested(writer, table, offsetType, indexOf);
+                const item = indexOf?.(i) ?? i;
                 if (alignment == null) {
-                    writer.setItemEnd(vector, item);
+                    setItemEnd(writer, vector, item);
                 } else {
                     setItemEndAligned(
                         writer,
@@ -922,42 +991,45 @@ const WRITER_SCALARS: Record<
         writer.setFloat64(index, fromJsonNumber(value))
 };
 
-/** The writer's setter of each array type, by its field's index */
-const WRITER_ARRAYS: Record<
-    ArrayType,
-    (writer: TableWriter, index: number, values: JsonNumber[]) => void
-> = {
-    'int8[]': (writer, index, values) =>
-        writer.setInt8Array(index, values.map(fromJsonNumber)),
-    'uint8[]': (writer, index, values) =>
-        writer.setUint8Array(index, values.map(fromJsonNumber)),
-    'int16[]': (writer, index, values) =>
-        writer.setInt16Array(index, values.map(fromJsonNumber)),
-    'uint16[]': (writer, index, values) =>
-        writer.setUint16Array(index, values.map(fromJsonNumber)),
-    'int32[]': (writer, index, values) =>
-        writer.setInt32Array(index, values.map(fromJsonNumber)),
-    'uint32[]': (writer, index, values) =>
-        writer.setUint32Array(index, values.map(fromJsonNumber)),
-    'int64[]': (writer, index, values) =>
-        writer.setInt64Array(index, values.map(toBigInt)),
-    'uint64[]': (writer, index, values) =>
-        writer.setUint64Array(index, values.map(toBigInt)),
-    'float16[]': (writer, index, values) =>
-        writer.setFloat16Array(index, values.map(fromJsonNumber)),
-    'float32[]': (writer, index, values) =>
-        writer.setFloat32Array(index, values.map(fromJsonNumber)),
-    'float64[]': (writer, index, values) =>
-        writer.setFloat64Array(index, values.map(fromJsonNumber))
+const WRITER_ARRAYS = {
+    'int8[]': setInt8Array,
+    'uint8[]': setUint8Array,
+    'int16[]': setInt16Array,
+    'uint16[]': setUint16Array,
+    'int32[]': setInt32Array,
+    'uint32[]': setUint32Array,
+    'int64[]': setInt64Array,
+    'uint64[]': setUint64Array,
+    'float16[]': setFloat16Array,
+    'float32[]': setFloat32Array,
+    'float64[]': setFloat64Array
 };
+
+/**
+ * Writes the array from its JSON values. A test can supply an array-like
+ * that exposes the same values through a changing length.
+ */
+export function writeArrayField(
+    writer: TableWriter,
+    index: number,
+    { type, value }: ArrayField,
+    asInput: <T>(values: T[]) => ArrayLike<T> = values => values
+): void {
+    if (type === 'int64[]' || type === 'uint64[]') {
+        WRITER_ARRAYS[type](writer, index, asInput(value.map(toBigInt)));
+    } else {
+        WRITER_ARRAYS[type](writer, index, asInput(value.map(fromJsonNumber)));
+    }
+}
 
 function writeNested(
     writer: TableWriter,
     table: TableDescription,
-    parentType: OffsetType
+    parentType: OffsetType,
+    indexOf?: (index: number) => number
 ): void {
     writeChild(writer, table, parentType, (field, index) =>
-        writeField(writer, index, field, table.layout.offsetType)
+        writeField(writer, index, field, table.layout.offsetType, indexOf)
     );
 }
 
@@ -1322,61 +1394,61 @@ export class DescriptionReader {
                 return { ...field, value: reader.getUint8(position) !== 0 };
 
             case 'bool[]':
-                return { ...field, value: reader.getBoolArray(position) };
+                return { ...field, value: getBoolArray(reader, position) };
 
             case 'int8[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getInt8Array(position))
+                    value: Array.from(getInt8Array(reader, position))
                 };
 
             case 'uint8[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getUint8Array(position))
+                    value: Array.from(getUint8Array(reader, position))
                 };
 
             case 'int16[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getInt16Array(position))
+                    value: Array.from(getInt16Array(reader, position))
                 };
 
             case 'uint16[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getUint16Array(position))
+                    value: Array.from(getUint16Array(reader, position))
                 };
 
             case 'int32[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getInt32Array(position))
+                    value: Array.from(getInt32Array(reader, position))
                 };
 
             case 'uint32[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getUint32Array(position))
+                    value: Array.from(getUint32Array(reader, position))
                 };
 
             case 'int64[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getInt64Array(position), String)
+                    value: Array.from(getInt64Array(reader, position), String)
                 };
 
             case 'uint64[]':
                 return {
                     ...field,
-                    value: Array.from(reader.getUint64Array(position), String)
+                    value: Array.from(getUint64Array(reader, position), String)
                 };
 
             case 'float16[]':
                 return {
                     ...field,
                     value: Array.from(
-                        reader.getFloat16Array(position),
+                        getFloat16Array(reader, position),
                         toJsonNumber
                     )
                 };
@@ -1385,7 +1457,7 @@ export class DescriptionReader {
                 return {
                     ...field,
                     value: Array.from(
-                        reader.getFloat32Array(position),
+                        getFloat32Array(reader, position),
                         toJsonNumber
                     )
                 };
@@ -1394,13 +1466,13 @@ export class DescriptionReader {
                 return {
                     ...field,
                     value: Array.from(
-                        reader.getFloat64Array(position),
+                        getFloat64Array(reader, position),
                         toJsonNumber
                     )
                 };
 
             case 'string':
-                return { ...field, value: reader.getString(position) };
+                return { ...field, value: getString(reader, position) };
 
             case 'string[]':
                 return { ...field, value: this.#readStringVector(position) };
@@ -1408,7 +1480,7 @@ export class DescriptionReader {
             case 'struct': {
                 const types = field.fields.map(({ type }) => type);
                 const values = readStruct(
-                    reader.getStruct(position, structSize(types)),
+                    getStruct(reader, position, structSize(types)),
                     types,
                     0
                 );
@@ -1455,7 +1527,7 @@ export class DescriptionReader {
         items: NestedTable[],
         alignment: Alignment = 1
     ): NestedTable[] {
-        const offsets = this.#reader.getVectorOffsets(position);
+        const offsets = getVectorOffsets(this.#reader, position);
         if (offsets.length !== items.length) {
             throw new DescriptionMismatch(
                 `The vector holds ${offsets.length} items rather than ${items.length}`
@@ -1472,7 +1544,7 @@ export class DescriptionReader {
             }
         }
 
-        const vector = this.#reader.getVectorItemBytes(position);
+        const vector = getVectorItemBytes(this.#reader, position);
 
         return items.map((item, index) => ({
             ...item,
@@ -1498,7 +1570,7 @@ export class DescriptionReader {
      */
     #readStringVector(position: number): string[] {
         const reader = this.#reader;
-        const strings = reader.getStrings(position);
+        const strings = getStrings(reader, position);
         const count = reader.getVectorLength(position);
         const view = new StringVector(reader, position);
         if (count !== strings.length || view.length() !== strings.length) {
@@ -1508,7 +1580,7 @@ export class DescriptionReader {
         }
 
         for (const [index, string] of strings.entries()) {
-            const found = reader.getStringVectorItem(position, count, index);
+            const found = getStringVectorItem(reader, position, count, index);
             if (found !== string || view.get(index) !== string) {
                 throw new DescriptionMismatch(
                     `String ${index} of the vector isn't the same from its ends as among every string`
@@ -1524,7 +1596,7 @@ export class DescriptionReader {
         { fields }: StructArrayField
     ): JsonNumber[][] {
         const size = structSize(fields);
-        const bytes = this.#reader.getStructArray(position, size);
+        const bytes = getStructArray(this.#reader, position, size);
 
         return Array.from({ length: bytes.length / size }, (_, index) =>
             readStruct(bytes, fields, index * size)

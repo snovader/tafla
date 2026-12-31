@@ -275,14 +275,28 @@ fn a_schemas_names_cant_hide_what_the_generated_typescript_refers_to() {
 
             // As long as the name, so that comments wrap alike
             let other = format!("Z{}", &declared[1..]);
-            let other_source = schema_declaring(&other, keyword);
+            let other_source = source.replace(declared, &other);
             for target in [Target::TypeScript, Target::JavaScript] {
                 let module = module_of(&other_source, target);
                 if target == Target::TypeScript {
                     assert!(referred_names(&module).contains(name), "{name}: {module}");
                 }
 
-                let expected = qualified(&module, name).replace(&other, declared);
+                // Module constants also include the declaration's name,
+                // in upper case with an underscore before each capital.
+                let prefix = |name: &str| {
+                    let mut prefix = String::new();
+                    for c in name.chars() {
+                        if !prefix.is_empty() && c.is_ascii_uppercase() {
+                            prefix.push('_');
+                        }
+                        prefix.push(c.to_ascii_uppercase());
+                    }
+                    prefix + "_"
+                };
+                let expected = qualified(&module, name)
+                    .replace(&other, declared)
+                    .replace(&prefix(&other), &prefix(declared));
                 let actual = module_of(&source, target);
                 assert_eq!(
                     without_whitespace(&actual),
@@ -329,14 +343,22 @@ fn declarations_of(name: &str) -> Vec<(&str, &'static str)> {
 /// each scalar, and from messages written field by field, with strings and
 /// without, and whole
 fn schema_declaring(name: &str, keyword: &str) -> String {
+    // Keep references to built-ins independent of the runtime imports.
+    // A struct Float32 that reads a float32 would also have to alias the
+    // runtime's readFloat32, which the built-ins fixture checks separately.
+    let scalar = if name == "Float32" {
+        "uint16"
+    } else {
+        "float32"
+    };
     let (declaration, fields) = match keyword {
-        "message" => (format!("message {name} {{ x: uint8; }}"), String::new()),
+        "message" => (format!("message {name} {{ x: {scalar}; }}"), String::new()),
         "enum" => (
             format!("enum {name}: uint8 {{ first = 0; }}"),
             format!("item: {name}; items: [{name}];"),
         ),
         _ => (
-            format!("{keyword} {name} {{ x: uint8; }}"),
+            format!("{keyword} {name} {{ x: {scalar}; }}"),
             format!("item: {name}; items: [{name}];"),
         ),
     };
@@ -349,10 +371,10 @@ fn schema_declaring(name: &str, keyword: &str) -> String {
 
     format!(
         "{declaration}
-        struct Point {{ x: float32; }}
-        table Pair {{ x: float32; }}
+        struct Point {{ x: {scalar}; }}
+        table Pair {{ x: {scalar}; }}
         message Root {{ {arrays} points: [Point]; pair: Pair; name: string; names: [string]; {fields} }}
-        message Whole (version: 1) {{ id: uint32; name: string; }}
+        message Whole (version: 1) {{ id: {scalar}; name: string; }}
         message Numbers {{ numbers: [uint8]; }}"
     )
 }
@@ -418,6 +440,7 @@ fn referred_names(module: &str) -> BTreeSet<String> {
             }
 
             let is_declared = [
+                "const ",
                 "export class ",
                 "export interface ",
                 "export const ",

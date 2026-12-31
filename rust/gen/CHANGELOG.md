@@ -343,6 +343,13 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- **Breaking for TypeScript and JavaScript.** Serializers, whole-message
+  readers and constants are module exports. For example, replace
+  `Point.serialize(fields)` with `serializePoint(fields)` and
+  `Point.read(bytes)` with `readPoint(bytes)`. Whole-message reads no longer
+  construct message and collection views. Keep `new Point(bytes)` for lazy
+  access. Regenerate with this tafla-gen and use the matching `tafla`
+  runtime on npm, which exports bulk operations as functions.
 - The C++ target and the header-only runtime now require C++23, up from
   C++20. The CMake target `tafla::tafla` carries that requirement to its
   users. Generated writers use `std::to_underlying()` to write enums.

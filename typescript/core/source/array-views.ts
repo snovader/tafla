@@ -1,5 +1,5 @@
 import { SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
-import type { TableReader } from './table-reader.ts';
+import { getArrayLength, type TableReader } from './table-reader.ts';
 import type { ElementSize } from './types.ts';
 
 /**
@@ -18,7 +18,7 @@ abstract class ScalarArrayView {
         size: ElementSize
     ) {
         this._reader = reader;
-        this._length = reader.getArrayLength(position, size);
+        this._length = getArrayLength(reader, position, size);
         this._start = position + reader.offsetSize();
     }
 

@@ -1,4 +1,9 @@
 import {
+    getFloat32Array,
+    getString,
+    getStructArray,
+    getUint32Array,
+    getVectorOffsets,
     readFloat32,
     readUint32,
     SIZEOF_32,
@@ -48,7 +53,7 @@ export const tafla: Codec = {
                 x: reader.getFloat64(reader.rootOffset(0)),
                 y: reader.getFloat64(reader.rootOffset(1)),
                 id: reader.getInt64(reader.rootOffset(2)),
-                name: reader.getString(reader.rootOffset(3))
+                name: getString(reader, reader.rootOffset(3))
             };
         }
     },
@@ -74,16 +79,17 @@ export const tafla: Codec = {
             return {
                 x: reader.getFloat64(reader.rootOffset(0)),
                 y: reader.getFloat64(reader.rootOffset(1)),
-                name: reader.getString(reader.rootOffset(2)),
+                name: getString(reader, reader.rootOffset(2)),
                 base: reader.getInt64(reader.fieldOffset(columns, 0)),
-                keys: reader.getUint32Array(reader.fieldOffset(columns, 1)),
-                a: reader.getFloat32Array(reader.fieldOffset(columns, 2)),
-                b: reader.getFloat32Array(reader.fieldOffset(columns, 3))
+                keys: getUint32Array(reader, reader.fieldOffset(columns, 1)),
+                a: getFloat32Array(reader, reader.fieldOffset(columns, 2)),
+                b: getFloat32Array(reader, reader.fieldOffset(columns, 3))
             };
         },
         sumA(bytes) {
             const reader = openDocument(bytes);
-            const a = reader.getFloat32Array(
+            const a = getFloat32Array(
+                reader,
                 reader.fieldOffset(reader.rootOffset(3), 2)
             );
 
@@ -106,7 +112,7 @@ export const tafla: Codec = {
         },
         deserialize(bytes) {
             const reader = new TableReader(bytes);
-            const offsets = reader.getVectorOffsets(reader.rootOffset(0));
+            const offsets = getVectorOffsets(reader, reader.rootOffset(0));
 
             const items = new Array<ItemInput>(offsets.length);
             for (let i = 0; i < offsets.length; i++) {
@@ -126,7 +132,7 @@ export const tafla: Codec = {
     structs: {
         serialize({ items }) {
             // tafla-gen's code writes the structs straight into the table,
-            // with TableWriter.reserveStructArray(). TableBuilder takes their
+            // with reserveStructArray(). TableBuilder takes their
             // bytes, so StructWriter writes them first.
             const structs = new Uint8Array(items.length * ITEM_SIZE);
             const writer = new StructWriter(structs);
@@ -143,7 +149,8 @@ export const tafla: Codec = {
         },
         deserialize(bytes) {
             const reader = new TableReader(bytes);
-            const structs = reader.getStructArray(
+            const structs = getStructArray(
+                reader,
                 reader.rootOffset(0),
                 ITEM_SIZE
             );

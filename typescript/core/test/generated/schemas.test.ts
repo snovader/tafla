@@ -10,20 +10,19 @@ import { heldIn, moduleOf, SCHEMAS, TARGETS, type SchemaName } from './schemas.t
 
 /**
  * The names of a schema's messages, structs and enums, by what each export
- * is: a message's class writes into the caller's bytes, a struct's writes
- * an array of structs, and an enum is an object of constants. The classes
- * of nested tables and views are neither.
+ * is. A message has a serializer into the caller's bytes, a struct has
+ * one for an array of structs, and an enum is a frozen object.
  */
 function exportsOf(schema: SchemaName, module: object): Record<string, string[]> {
     const exports: Record<string, string[]> = { messages: [], structs: [], enums: [] };
 
     for (const [name, value] of Object.entries(module)) {
         const qualified = `${schema}.${name}`;
-        if (typeof value !== 'function') {
+        if (typeof value === 'object' && !name.endsWith('_LAYOUT')) {
             exports.enums.push(qualified);
-        } else if ('serializeInto' in value) {
+        } else if (`serialize${name}Into` in module) {
             exports.messages.push(qualified);
-        } else if ('serializeArray' in value) {
+        } else if (`serialize${name}Array` in module) {
             exports.structs.push(qualified);
         }
     }

@@ -18,12 +18,15 @@ describe('TypeScript', () => {
 
     it('should find array elements after counts of each offset size', () => {
         const fields = { id: 0, name: '', values: [9, 0xffff] };
-        for (const Message of [
-            layouts.Uint8OffsetsVersioned,
-            layouts.Uint16OffsetsSized,
-            layouts.Uint32OffsetsSized
+        for (const { Message, serialize } of [
+            {
+                Message: layouts.Uint8OffsetsVersioned,
+                serialize: layouts.serializeUint8OffsetsVersioned
+            },
+            { Message: layouts.Uint16OffsetsSized, serialize: layouts.serializeUint16OffsetsSized },
+            { Message: layouts.Uint32OffsetsSized, serialize: layouts.serializeUint32OffsetsSized }
         ]) {
-            const message = new Message(Message.serialize(fields));
+            const message = new Message(serialize(fields));
             expect(message.valuesView().get(1)).toBe(0xffff);
         }
     });
@@ -35,12 +38,12 @@ describe('TypeScript', () => {
         const longest = { id: 0, name: '', values: new Array<number>(32_759).fill(0xffff) };
         const tooLong = { ...longest, values: [...longest.values, 0] };
 
-        const bytes = layouts.Uint16OffsetsSized.serialize(longest);
+        const bytes = layouts.serializeUint16OffsetsSized(longest);
         expect(bytes).toHaveLength(65_534);
         expect(
             readFields(UINT16_OFFSETS_SIZED.shape, new layouts.Uint16OffsetsSized(bytes), IN_ORDER)
         ).toEqual(longest);
-        expect(() => layouts.Uint16OffsetsSized.serialize(tooLong)).toThrow(RangeError);
+        expect(() => layouts.serializeUint16OffsetsSized(tooLong)).toThrow(RangeError);
     });
 
     it('should write the aligned pages of the suite, even into nonzero bytes', async () => {
@@ -54,10 +57,10 @@ describe('TypeScript', () => {
         };
         const file = new URL('valid/aligned-pages.bin', SUITE_DIRECTORY);
         const expected = new Uint8Array(await readFile(file));
-        expect(layouts.Batch.serialize(fields)).toStrictEqual(expected);
+        expect(layouts.serializeBatch(fields)).toStrictEqual(expected);
         for (const room of [0, 1000]) {
             const bytes = new Uint8Array(expected.length + room).fill(0xff);
-            expect(layouts.Batch.serializeInto(fields, bytes)).toStrictEqual(expected);
+            expect(layouts.serializeBatchInto(fields, bytes)).toStrictEqual(expected);
         }
 
         const pages = new layouts.Batch(expected).pages();
@@ -74,7 +77,7 @@ describe('TypeScript', () => {
         expect(() => pages.get(0).values()).toThrow(DecodeError);
         expect(() => pages.get(0).valuesView()).toThrow(DecodeError);
 
-        const bytes = layouts.SmallBatch.serialize({
+        const bytes = layouts.serializeSmallBatch({
             first: { values: [] },
             pages: [{ values: [1.5] }]
         });
@@ -86,7 +89,7 @@ describe('TypeScript', () => {
     });
 
     it('should read a child past its own end only within the enclosing page', () => {
-        const bytes = layouts.Batch.serialize({
+        const bytes = layouts.serializeBatch({
             tag: 0,
             pages: [{ values: [], children: [{ values: [], label: 'abc' }] }],
             tail: 0
@@ -124,14 +127,14 @@ describe('TypeScript', () => {
     it('should charge the padding after a 255-byte page to the batch alone and reject a 256-byte page before writing', () => {
         const page = { values: [], label: 'a'.repeat(246) };
         const fields = { tag: 7, pages: [page, { values: [] }], tail: 9 };
-        const bytes = layouts.Batch.serialize(fields);
+        const bytes = layouts.serializeBatch(fields);
         expect(new layouts.Batch(bytes).pages().get(0).label()).toBe(page.label);
         const into = new Uint8Array(1000).fill(0xff);
-        expect(layouts.Batch.serializeInto(fields, into)).toStrictEqual(bytes);
+        expect(layouts.serializeBatchInto(fields, into)).toStrictEqual(bytes);
         const before = into.slice();
         page.label += 'b';
-        expect(() => layouts.Batch.serialize(fields)).toThrow(BuildError);
-        expect(() => layouts.Batch.serializeInto(fields, into)).toThrow(BuildError);
+        expect(() => layouts.serializeBatch(fields)).toThrow(BuildError);
+        expect(() => layouts.serializeBatchInto(fields, into)).toThrow(BuildError);
         expect(into).toStrictEqual(before);
     });
 
@@ -140,16 +143,16 @@ describe('TypeScript', () => {
         // before its page, which takes nine before its label's text.
         const page = { values: [], label: 'a'.repeat(228) };
         const fields = { first: { values: [] }, pages: [page] };
-        const bytes = layouts.SmallBatch.serialize(fields);
+        const bytes = layouts.serializeSmallBatch(fields);
         expect(bytes).toHaveLength(255);
         expect(new layouts.SmallBatch(bytes).pages().get(0).label()).toBe(page.label);
 
         const into = new Uint8Array(512).fill(0xff);
-        expect(layouts.SmallBatch.serializeInto(fields, into)).toStrictEqual(bytes);
+        expect(layouts.serializeSmallBatchInto(fields, into)).toStrictEqual(bytes);
         const before = into.slice();
         page.label += 'b';
-        expect(() => layouts.SmallBatch.serialize(fields)).toThrow(BuildError);
-        expect(() => layouts.SmallBatch.serializeInto(fields, into)).toThrow(BuildError);
+        expect(() => layouts.serializeSmallBatch(fields)).toThrow(BuildError);
+        expect(() => layouts.serializeSmallBatchInto(fields, into)).toThrow(BuildError);
         expect(into).toStrictEqual(before);
     });
 });

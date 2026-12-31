@@ -21,12 +21,12 @@ const MULTIBYTE = [
 ] as const;
 
 describe.each(TARGETS)('%s', target => {
-    const { Arrays, Nested } = SCHEMAS.all_types[target];
+    const { Arrays, Nested, serializeArrays, serializeNested } = SCHEMAS.all_types[target];
 
     it.prop([FIELDS, fc.integer({ min: 0, max: 7 })])(
         'should read each element as the array getter does at any alignment',
         (fields, shift) => {
-            const bytes = Arrays.serialize(fields);
+            const bytes = serializeArrays(fields);
             const slice = new Uint8Array(shift + bytes.length).subarray(shift);
             slice.set(bytes);
 
@@ -44,10 +44,10 @@ describe.each(TARGETS)('%s', target => {
     );
 
     it('should distinguish missing, empty and present arrays in an earlier version', () => {
-        const { Record, RecordV1 } = SCHEMAS.presence[target];
-        const absent = new Record(RecordV1.serialize({ id: 1 }));
-        const empty = new Record(RecordV1.serialize({ id: 2, values: [] }));
-        const present = new Record(RecordV1.serialize({ id: 3, values: [1, -0] }));
+        const { Record, serializeRecordV1 } = SCHEMAS.presence[target];
+        const absent = new Record(serializeRecordV1({ id: 1 }));
+        const empty = new Record(serializeRecordV1({ id: 2, values: [] }));
+        const present = new Record(serializeRecordV1({ id: 3, values: [1, -0] }));
 
         expect(absent.valuesView()).toBeUndefined();
         expect(empty.valuesView()?.length()).toBe(0);
@@ -57,7 +57,7 @@ describe.each(TARGETS)('%s', target => {
     });
 
     it('should read signed zero and NaN from a nested table', () => {
-        const bytes = Nested.serialize({
+        const bytes = serializeNested({
             label: '',
             outer: { count: 2, inner: { name: '', values: [-0, Number.NaN] } },
             trees: []
@@ -71,7 +71,7 @@ describe.each(TARGETS)('%s', target => {
     it.prop([FIELDS])(
         'should reject a truncated array even when its first element fits',
         fields => {
-            const bytes = Arrays.serialize({ ...fields, float16: [0.5, 1] });
+            const bytes = serializeArrays({ ...fields, float16: [0.5, 1] });
             const offset = new TableReader(bytes).rootOffset(11);
             const arrays = new Arrays(bytes.subarray(0, offset + 7));
 

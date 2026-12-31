@@ -160,7 +160,7 @@ export class TableLayout {
  * The byte length of the header of a table of `fields` fields in `layout`
  *
  * It checks everything in one condition, and finds which check failed out
- * of line, to keep the bytecode that V8 inlines into `TableWriter.tableBytes()`
+ * of line, to keep the bytecode that V8 inlines into `newTableBytes()`
  * small: TurboFan inlines up to 920 bytes of it into a function, and the
  * serializers that tafla-gen generates spend that on the table's checks,
  * its fields' writes and its string.

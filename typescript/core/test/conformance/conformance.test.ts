@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'hypotes';
 import {
     float16Bits,
+    getVectorItemBytes,
     writeFloat16,
     BuildError,
     DecodeError,
@@ -178,5 +179,5 @@ describe('the vector of strings', () => {
 function itemsOf(bytes: Uint8Array): Uint8Array[] {
     const reader = new TableReader(bytes);
 
-    return reader.getVectorItemBytes(reader.rootOffset(0)).map(item => item.slice());
+    return getVectorItemBytes(reader, reader.rootOffset(0)).map(item => item.slice());
 }

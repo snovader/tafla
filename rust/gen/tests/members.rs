@@ -63,7 +63,7 @@ fn typescript_renames_object_members_and_then() {
             "    declare private readonly _writer: number;",
             "    serialize(): number {",
             "    new(): number {",
-            "    static versionOf(bytes: Uint8Array): number {",
+            "export function versionOfMembers(bytes: Uint8Array): number {",
             "    versionOf(): number {",
         ],
     );

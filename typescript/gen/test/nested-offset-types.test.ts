@@ -26,17 +26,13 @@ interface Items {
     fields(): unknown[];
 }
 
-interface Message {
-    new (bytes: Uint8Array): { items(): Items };
-    serialize(fields: typeof FIELDS): Uint8Array;
-    read(bytes: Uint8Array): unknown;
-}
+type Message = new (bytes: Uint8Array) => { items(): Items };
 
-interface Generated {
-    Batch: Message;
-    Narrow: Message;
-    ItemVector: new (reader: unknown, position: number) => Items;
-}
+type Generated<Name extends string> = Record<Name, Message> &
+    Record<`serialize${Name}`, (fields: typeof FIELDS) => Uint8Array> &
+    Record<`read${Name}`, (bytes: Uint8Array) => unknown> & {
+        ItemVector: new (reader: unknown, position: number) => Items;
+    };
 
 const { BuildError, DecodeError, TableLayout, TableReader } = (await import(RUNTIME)) as {
     BuildError: typeof Error;
@@ -45,9 +41,16 @@ const { BuildError, DecodeError, TableLayout, TableReader } = (await import(RUNT
     TableReader: new (bytes: Uint8Array, layout: unknown) => unknown;
 };
 
-function expectItemBounds(Root: Message, width: number, ItemVector: Generated['ItemVector']): void {
-    const bytes = Uint8Array.from(Root.serialize(FIELDS));
-    expect(Root.read(bytes)).toStrictEqual(FIELDS);
+function expectItemBounds<Name extends 'Batch' | 'Narrow' | 'Tiny'>(
+    module: Generated<Name>,
+    name: Name,
+    width: number
+): void {
+    const { ItemVector } = module;
+    const Root = module[name];
+    const read = module[`read${name}`];
+    const bytes = Uint8Array.from(module[`serialize${name}`](FIELDS));
+    expect(read(bytes)).toStrictEqual(FIELDS);
     const items = new Root(bytes).items();
     expect(items).toBeInstanceOf(ItemVector);
     expect(items.fields()).toStrictEqual(FIELDS.items);
@@ -74,9 +77,9 @@ function expectItemBounds(Root: Message, width: number, ItemVector: Generated['I
     }
 
     if (width === 4) {
-        expect(Root.read(bytes)).toStrictEqual(FIELDS);
+        expect(read(bytes)).toStrictEqual(FIELDS);
     } else {
-        expect(() => Root.read(bytes)).toThrow(DecodeError);
+        expect(() => read(bytes)).toThrow(DecodeError);
     }
 
     const item = items.get(0);
@@ -90,20 +93,18 @@ function expectItemBounds(Root: Message, width: number, ItemVector: Generated['I
 it.each(TARGETS)(
     "should keep each parent's item bounds when two or three widths share a table in %s",
     async target => {
-        const two = (await generated('items.tafla', SCHEMA + NARROW, target)) as Generated;
-        const three = (await generated(
-            'items.tafla',
-            SCHEMA + NARROW + TINY,
-            target
-        )) as Generated & {
-            Tiny: Message;
-        };
+        const two = (await generated('items.tafla', SCHEMA + NARROW, target)) as Generated<
+            'Batch' | 'Narrow'
+        >;
+        const three = (await generated('items.tafla', SCHEMA + NARROW + TINY, target)) as Generated<
+            'Batch' | 'Narrow' | 'Tiny'
+        >;
 
-        for (const { Batch, Narrow, ItemVector } of [two, three]) {
-            expectItemBounds(Batch, 4, ItemVector);
-            expectItemBounds(Narrow, 2, ItemVector);
+        for (const module of [two, three]) {
+            expectItemBounds(module, 'Batch', 4);
+            expectItemBounds(module, 'Narrow', 2);
         }
-        expectItemBounds(three.Tiny, 1, three.ItemVector);
+        expectItemBounds(three, 'Tiny', 1);
     }
 );
 
@@ -111,28 +112,62 @@ it.each(TARGETS)(
     'should read items in order when another parent holds the table as a field in %s',
     async target => {
         const schema = SCHEMA + 'message Other (offset_type: uint16) { item: Item; }';
-        const { Batch, ItemVector } = (await generated('field.tafla', schema, target)) as Pick<
-            Generated,
-            'Batch' | 'ItemVector'
-        >;
-
-        expectItemBounds(Batch, 4, ItemVector);
+        const module = (await generated('field.tafla', schema, target)) as Generated<'Batch'>;
+        expectItemBounds(module, 'Batch', 4);
 
         const item = FIELDS.items[0];
-        const bytes = Uint8Array.from(Batch.serialize({ items: [item, item] }));
+        const bytes = Uint8Array.from(module.serializeBatch({ items: [item, item] }));
         // After the root offset, count and two ends, the first item's value
         // points outside the bytes. The second item's end is also invalid.
         bytes[16] = 255;
         bytes[12] = 0;
-        expect(() => Batch.read(bytes)).toThrow(
+        expect(() => module.readBatch(bytes)).toThrow(
             expect.objectContaining({ detail: expect.objectContaining({ kind: 'out-of-range' }) })
         );
     }
 );
 
-interface TextBatch {
-    serialize(fields: { items: Array<{ text: string }> }): Uint8Array;
-}
+it.each(TARGETS)(
+    'should apply the parent offset width when reading multiple collections in %s',
+    async target => {
+        const schema = `
+            message Batch { items: [Item]; marks: [Mark]; }
+            message Tiny (offset_type: uint8) { items: [Item]; marks: [Mark]; }
+            table Item { value: uint16; }
+            struct Mark { x: int16; }
+        `;
+        const fields = { items: [{ value: 257 }], marks: [{ x: -1 }, { x: 2 }] };
+        type Write = (input: typeof fields) => Uint8Array;
+        type View = new (bytes: Uint8Array) => { fields(): unknown };
+        const module = (await generated('collections.tafla', schema, target)) as {
+            Batch: View;
+            Tiny: View;
+            serializeBatch: Write;
+            serializeTiny: Write;
+            readBatch(bytes: Uint8Array): unknown;
+            readTiny(bytes: Uint8Array): unknown;
+        };
+        const batch = module.serializeBatch(fields);
+        const tiny = module.serializeTiny(fields);
+
+        expect(module.readBatch(batch)).toStrictEqual(fields);
+        expect(module.readTiny(tiny)).toStrictEqual(fields);
+        expect(new module.Batch(batch).fields()).toStrictEqual(fields);
+        expect(new module.Tiny(tiny).fields()).toStrictEqual(fields);
+
+        // The vector starts after two offsets. Shorten its only item's end
+        // by one byte, leaving that byte in the parent. Only the table of
+        // another width has to stop at the shortened end.
+        batch[3 * 4] -= 1;
+        tiny[3] -= 1;
+        expect(module.readBatch(batch)).toStrictEqual(fields);
+        expect(new module.Batch(batch).fields()).toStrictEqual(fields);
+        expect(() => module.readTiny(tiny)).toThrow(DecodeError);
+        expect(() => new module.Tiny(tiny).fields()).toThrow(DecodeError);
+    }
+);
+
+type WriteText = (fields: { items: Array<{ text: string }> }) => Uint8Array;
 
 it.each(TARGETS)(
     'should write the same 8-bit items with the vector ends of each parent in %s',
@@ -142,21 +177,25 @@ it.each(TARGETS)(
             ${TINY}
             table Item (offset_type: uint8) { text: string; }
         `;
-        const { Batch, Tiny } = (await generated('text.tafla', schema, target)) as {
-            Batch: TextBatch;
-            Tiny: TextBatch;
+        const { serializeBatch, serializeTiny } = (await generated(
+            'text.tafla',
+            schema,
+            target
+        )) as {
+            serializeBatch: WriteText;
+            serializeTiny: WriteText;
         };
         const fields = { items: [{ text: 'é' }, { text: '' }] };
         const items = [1, 2, 0xc3, 0xa9, 1, 0];
 
         // Ends count from the vector's count and include both slots.
-        expect(Tiny.serialize(fields)).toStrictEqual(Uint8Array.of(1, 2, 7, 9, ...items));
-        expect(Batch.serialize(fields)).toStrictEqual(
+        expect(serializeTiny(fields)).toStrictEqual(Uint8Array.of(1, 2, 7, 9, ...items));
+        expect(serializeBatch(fields)).toStrictEqual(
             Uint8Array.of(4, 0, 0, 0, 2, 0, 0, 0, 16, 0, 0, 0, 18, 0, 0, 0, ...items)
         );
 
         // The text length fits in a byte. Its item needs 256 bytes.
         fields.items[0].text = 'a'.repeat(254);
-        expect(() => Batch.serialize(fields)).toThrow(BuildError);
+        expect(() => serializeBatch(fields)).toThrow(BuildError);
     }
 );
