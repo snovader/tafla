@@ -203,7 +203,7 @@ repository's first commits, for code built from its source before the release.
   still requires no Rust toolchain.
 - `tafla` imports `TableBuilder` when it's first used, rather than when
   `tafla` is imported, so a program that only uses generated code loads less.
-  In CPython 3.14 with the native classes, that's 34 KB of bytecode without
+  In CPython 3.14 with the native classes, that left 34 KB of bytecode without
   docstrings rather than 91 KB, or 43 KB once it reads a vector of tables,
   converts an array that isn't a list, a tuple or a buffer of its type, or
   raises a decode error, and with the pure-Python ones 153 KB rather than
@@ -214,6 +214,11 @@ repository's first commits, for code built from its source before the release.
   as `tafla.TableReader`, takes 15 ns rather than 5 ns until the program
   first uses `TableBuilder`, and 5 ns from then on. A name imported from it,
   as the generated code imports its names, takes no longer.
+- With the native classes, `import tafla` also defers loading the module
+  that defines `float16_bits`. In CPython 3.14 that leaves 25 KB of bytecode
+  without docstrings, down from 34 KB, even after writing and reading a
+  generated `Record`. Using `float16_bits` or `TableBuilder` loads the module,
+  as does the pure-Python writer on import.
 - The native module aborts on a panic rather than unwinding, in the wheels
   and in a build from the source distribution. On macOS arm64 the abi3
   wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather

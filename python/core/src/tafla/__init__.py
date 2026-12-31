@@ -420,7 +420,6 @@ from typing import TYPE_CHECKING
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .errors import BuildError, BuildErrorKind, DecodeError, DecodeErrorKind
-from .float16 import float16_bits
 from .implementation import (
     IMPLEMENTATION,
     FixedFields,
@@ -431,44 +430,51 @@ from .implementation import (
 )
 from .types import OffsetSize, OffsetType
 
-# TableBuilder is imported when it's first used, since the code that tafla-gen
-# generates doesn't use it. With the native classes, that leaves out the
-# pure-Python modules that it imports too, of which the native ones import
-# elements themselves when they first need it. Type checkers see a plain
-# import, and not __getattr__(), which would have them take any name as an
-# attribute of tafla.
+# Generated code never imports TableBuilder, and imports float16_bits only
+# for structs with float16 fields. With the native classes, deferring both
+# imports leaves the Python modules they need unloaded until their first use.
+# Type checkers see plain imports. With __getattr__() they'd take any name
+# as an attribute of tafla.
 #
 # In Python 3.14, a module with a __getattr__() has no specialized lookups, so
 # each tafla.TableReader takes 15 ns rather than 5. __getattr__() therefore
-# removes itself once it has imported TableBuilder, which is all that it's
-# for, so only a program that never uses TableBuilder keeps the slower
-# lookups. A name imported from tafla, as the generated code imports its
-# names, takes no longer, and neither does any lookup in 3.15, whose lazy
-# imports can replace this once 3.14 isn't supported.
+# removes itself once it has imported TableBuilder. A name imported from
+# tafla, as the generated code imports its names, takes no longer, and
+# neither does any lookup in 3.15, whose lazy imports can replace this once
+# 3.14 isn't supported.
 if TYPE_CHECKING:
+    from .float16 import float16_bits
     from .table_builder import TableBuilder
 else:
 
     def __getattr__(name: str) -> object:
-        # Stored as the module's global, so that Python calls this once for
-        # it. Threads that call it at once each store the same class, since
-        # the import system has them wait for the module.
-        global TableBuilder
+        # Threads that call this at once store the same function or class,
+        # since the import system has them wait for the module.
+        global TableBuilder, float16_bits
 
-        if name == "TableBuilder":
-            from .table_builder import TableBuilder
+        if name not in ("float16_bits", "TableBuilder"):
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-            # Python's own error for an unknown name is the one below.
-            # Another thread may have removed it already.
-            globals().pop("__getattr__", None)
+        # TableBuilder needs the float16 module too. Bind the function
+        # before dropping __getattr__, whichever name was used first.
+        if "float16_bits" not in globals():
+            from .float16 import float16_bits
 
-            return TableBuilder
+        if name == "float16_bits":
+            return float16_bits
 
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        from .table_builder import TableBuilder
+
+        # Another thread may have removed it already.
+        globals().pop("__getattr__", None)
+
+        return TableBuilder
 
     def __dir__() -> list[str]:
         # Without these two functions, which help() would list
-        return sorted({*globals(), "TableBuilder"} - {"__getattr__", "__dir__"})
+        return sorted(
+            {*globals(), "TableBuilder", "float16_bits"} - {"__getattr__", "__dir__"}
+        )
 
 
 __all__ = [
