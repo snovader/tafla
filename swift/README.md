@@ -502,15 +502,29 @@ that about halved what the runtime adds to an app that only uses tafla-gen's
 code, and took a quarter off what it adds to one that uses `TableBuilder`;
 `CHANGELOG.md` has the figures.
 
-An app needs no setting for it. It's an unsafe flag to SwiftPM, which accepts
-one from a dependency of tools version 6.2 or later, and one of the compiler's
-frontend, which no version promises to keep, so the manifest passes it to
-Swift 6.2 to 6.4 only. With a later version, the package builds without it,
-until a release raises the limit. Projects of Xcode 26.0.1 to 26.6 and 27.3
-that depend on the package by version were checked to build with it.
-`AppSize/check.sh` builds an app that only reads tables, in a package of its
-own, and fails if it holds `TableBuilder`'s methods, which the tests' workflow
-runs on macOS.
+An app needs no setting for the runtime. SwiftPM accepts unsafe flags from
+a dependency of tools version 6.2 or later. A later compiler may drop this
+frontend flag, so the manifest passes it to Swift 6.2 to 6.4 only. With a
+later version, the package builds without it until a release raises the
+limit. Projects of Xcode 26.0.1 to 26.6 and 27.3 that depend on the package
+by version were checked to build with it.
+
+The setting applies to `Tafla` alone. An app that links its own `Schemas`
+target statically can also let the linker drop unused serializers. In the
+example under [Generated code](#generated-code), set `swiftSettings` to
+`schemaSettings` as in [`AppSize/Package.swift`](AppSize/Package.swift).
+This keeps `Lifetimes` and passes `-Xfrontend -internalize-at-link` only for
+release builds on Apple's platforms with the same compiler versions as the
+runtime. Use it only when the linker sees all callers. Leave it off a
+framework that exports the generated types to other binaries or an app
+that looks up their symbols by name at run time.
+
+With Swift 6.4.4 on macOS arm64, this reduced the linked code and data from
+156 KB to 140 KB in an app that wrote and read five of the eight workloads
+in `benchmarks/schemas/workloads.tafla`.
+[`AppSize/check.sh`](AppSize/check.sh) builds and runs a reader on macOS and
+checks that the linker left out both `TableBuilder`'s methods and the
+generated serializers.
 
 ## Conversions
 
