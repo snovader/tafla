@@ -1,8 +1,6 @@
-// The entry `tafla/generated`: what the code that tafla-gen generates for
-// nested tables of another offset type than their parent's, and for aligned
-// vectors of tables, calls, besides the classes and functions of `tafla`
-// itself. Hand-written code can call
-// them as that code does, and the generator's golden files show how.
+// The operations that tafla-gen uses for nested layouts, aligned vectors,
+// scratch storage and writes whose sizes follow from the schema. They can
+// change with the generator. See the generated examples for their contracts.
 export {
     fieldOffset8,
     fieldOffset16,
@@ -16,7 +14,26 @@ export {
     getVectorItemReader
 } from './table-reader.ts';
 export {
+    addStringRun,
+    addTableBytes,
     endTableWithOffsetType,
+    finishTable,
+    forwardWriter,
+    newTableBytes,
+    reserveStringRun,
+    reserveStructArray,
+    reserveTableBytes,
+    reserveTableVector,
     setItemEndAligned,
-    setVectorAligned
+    setVectorAligned,
+    stringScratchWriter,
+    withStringScratch
 } from './table-writer.ts';
+export { arrayRoom, stringVectorRoom } from './table-room.ts';
+export {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch
+} from './string-scratch.ts';

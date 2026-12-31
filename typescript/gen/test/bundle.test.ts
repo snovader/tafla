@@ -74,12 +74,12 @@ describe('a bundle of generated code', () => {
                 table Infinity (offset_type: uint8) { label: string; }`
             );
             const url = pathToFileURL(join(directory, 'schema.js')).href;
-            const { Infinity: Entry } = (await import(url)) as {
-                Infinity: { room(fields: { label: string }): number };
+            const { roomInfinity } = (await import(url)) as {
+                roomInfinity: (fields: { label: string }) => number;
             };
 
             // The offset, count and 254 bytes of text exceed the child's limit.
-            expect(Entry.room({ label: 'a'.repeat(254) })).toBe(Number.POSITIVE_INFINITY);
+            expect(roomInfinity({ label: 'a'.repeat(254) })).toBe(Number.POSITIVE_INFINITY);
         } finally {
             rmSync(directory, { recursive: true, force: true });
         }

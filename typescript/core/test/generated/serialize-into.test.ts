@@ -49,17 +49,17 @@ function expectLeftAsTheyWere(bytes: Uint8Array, table: Uint8Array, fill: number
 
 describe.each(TARGETS)('%s', target => {
     describe.each(heldIn(MESSAGES, target))('$name', message => {
-        const Message = message.classIn(target);
+        const codec = message.exportsIn(target);
         const fields = fc.oneof(fieldsOf(message.shape, SHORT), fieldsOf(message.shape, LONG));
 
         it.prop([fields, EXTRA_BYTES, BYTE_OFFSETS, fc.nat({ max: 0xff })])(
             'should write what serialize() writes into bytes of any room, wherever they lie, and leave every other byte of their buffer as it was, or throw as serialize() does for a table too long for its offsets and write none',
             (values, extra, byteOffset, fill) => {
-                const expected = outcomeOf(() => Message.serialize(values));
+                const expected = outcomeOf(() => codec.serialize(values));
                 const length = typeof expected === 'string' ? extra : expected.length + extra;
                 const bytes = bytesIn(length, byteOffset, fill);
 
-                const written = outcomeOf(() => Message.serializeInto(values, bytes));
+                const written = outcomeOf(() => codec.serializeInto(values, bytes));
 
                 expect(written).toStrictEqual(expected);
                 if (typeof written === 'string') {
@@ -75,7 +75,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fields, fc.nat({ max: 0xff })])(
             'should write the table into bytes of its length or more, and throw RangeError for shorter bytes and write none of them, from 8 bytes below its length to 8 above it',
             (values, fill) => {
-                const expected = outcomeOf(() => Message.serialize(values));
+                const expected = outcomeOf(() => codec.serialize(values));
                 if (typeof expected === 'string') {
                     return;
                 }
@@ -87,7 +87,7 @@ describe.each(TARGETS)('%s', target => {
                     }
 
                     const bytes = new Uint8Array(length).fill(fill);
-                    const written = outcomeOf(() => Message.serializeInto(values, bytes));
+                    const written = outcomeOf(() => codec.serializeInto(values, bytes));
                     if (delta < 0) {
                         expect(written).toBe(
                             `RangeError: The table is ${expected.length} bytes, longer than the ${length} bytes given`
@@ -103,14 +103,14 @@ describe.each(TARGETS)('%s', target => {
         it.prop([fieldsOf(message.shape, SHORT), fc.nat({ max: 0xff })])(
             'should write the same bytes into bytes of exactly its length, a byte more, and room for any of its tables',
             (values, fill) => {
-                const expected = outcomeOf(() => Message.serialize(values));
+                const expected = outcomeOf(() => codec.serialize(values));
                 if (typeof expected === 'string') {
                     return;
                 }
 
                 for (const extra of [0, 1, 1 << 18]) {
                     const bytes = new Uint8Array(expected.length + extra).fill(fill);
-                    expect(Message.serializeInto(values, bytes)).toStrictEqual(expected);
+                    expect(codec.serializeInto(values, bytes)).toStrictEqual(expected);
                     expect(bytes.subarray(expected.length)).toStrictEqual(
                         new Uint8Array(extra).fill(fill)
                     );
@@ -134,9 +134,9 @@ describe('TypeScript', () => {
         it('should write a table that its offsets address into bytes of more room than they address', () => {
             const bytes = new Uint8Array(1024).fill(0xa5);
 
-            const written = layouts.Uint8OffsetsVersioned.serializeInto(FIELDS, bytes);
+            const written = layouts.serializeUint8OffsetsVersionedInto(FIELDS, bytes);
 
-            expect(written).toStrictEqual(layouts.Uint8OffsetsVersioned.serialize(FIELDS));
+            expect(written).toStrictEqual(layouts.serializeUint8OffsetsVersioned(FIELDS));
             expect(bytes.subarray(written.length)).toStrictEqual(
                 new Uint8Array(1024 - written.length).fill(0xa5)
             );
@@ -148,7 +148,8 @@ describe('TypeScript', () => {
         ] as const)(
             'should throw the BuildError of serialize() for a %s table a byte too long for its offsets, into bytes of room for it, and write none of them',
             (name, max) => {
-                const Message = layouts[name];
+                const serialize = layouts[`serialize${name}`];
+                const serializeInto = layouts[`serialize${name}Into`];
                 const withName = (
                     length: number
                 ): { id: number; name: string; values: number[] } => ({
@@ -159,26 +160,22 @@ describe('TypeScript', () => {
                 // The longest name whose table its offsets address, which
                 // the padding of the array after it may shorten by a byte
                 let longest = max;
-                while (
-                    outcomeOf(() => Message.serialize(withName(longest))) instanceof Uint8Array
-                ) {
+                while (outcomeOf(() => serialize(withName(longest))) instanceof Uint8Array) {
                     longest++;
                 }
-                while (
-                    !(outcomeOf(() => Message.serialize(withName(longest))) instanceof Uint8Array)
-                ) {
+                while (!(outcomeOf(() => serialize(withName(longest))) instanceof Uint8Array)) {
                     longest--;
                 }
                 const tooLong = withName(longest + 1);
                 const bytes = new Uint8Array(4 * max).fill(0xa5);
 
-                const expected = outcomeOf(() => Message.serialize(tooLong));
+                const expected = outcomeOf(() => serialize(tooLong));
                 expect(expected).toMatch(/^BuildError: /);
-                expect(outcomeOf(() => Message.serializeInto(tooLong, bytes))).toBe(expected);
+                expect(outcomeOf(() => serializeInto(tooLong, bytes))).toBe(expected);
                 expect(bytes).toStrictEqual(new Uint8Array(4 * max).fill(0xa5));
 
-                expect(Message.serializeInto(withName(longest), bytes)).toStrictEqual(
-                    Message.serialize(withName(longest))
+                expect(serializeInto(withName(longest), bytes)).toStrictEqual(
+                    serialize(withName(longest))
                 );
             }
         );
@@ -196,12 +193,12 @@ describe.each(TARGETS)('%s', target => {
             length => {
                 const keys = { length, 0: 1, 1: 2 };
                 const fields = { x: 1, y: 2, name: 'doc', columns: { ...COLUMNS, keys } };
-                const expected = outcomeOf(() => shapes.Document.serialize(fields));
+                const expected = outcomeOf(() => shapes.serializeDocument(fields));
                 expect(expected).toMatch(/^RangeError: /);
 
                 for (const length of [16, 1024]) {
                     const bytes = new Uint8Array(length).fill(0xa5);
-                    expect(outcomeOf(() => shapes.Document.serializeInto(fields, bytes))).toBe(
+                    expect(outcomeOf(() => shapes.serializeDocumentInto(fields, bytes))).toBe(
                         expected
                     );
                     expect(bytes).toStrictEqual(new Uint8Array(length).fill(0xa5));
@@ -213,12 +210,12 @@ describe.each(TARGETS)('%s', target => {
             'should write arrays that it reads from a table in the same bytes, at a byte offset of %i, as serialize() writes them, into bytes of exactly its length and of more room',
             byteOffset => {
                 const fields = { x: 1.5, y: -0, name: 'doc', columns: COLUMNS };
-                const expected = shapes.Document.serialize(fields);
+                const expected = shapes.serializeDocument(fields);
 
                 for (const length of [expected.length, 1024]) {
                     const bytes = bytesIn(length, byteOffset, 0xa5);
                     const document = new shapes.Document(
-                        shapes.Document.serializeInto(fields, bytes)
+                        shapes.serializeDocumentInto(fields, bytes)
                     );
                     const columns = document.columns();
                     // Views of the bytes that the next write writes over,
@@ -238,7 +235,7 @@ describe.each(TARGETS)('%s', target => {
                         expect(read.columns.a.buffer).toBe(bytes.buffer);
                     }
 
-                    expect(shapes.Document.serializeInto(read, bytes)).toStrictEqual(expected);
+                    expect(shapes.serializeDocumentInto(read, bytes)).toStrictEqual(expected);
                 }
             }
         );

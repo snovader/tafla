@@ -1,5 +1,5 @@
 import { expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableReader, Uint16View } from 'tafla';
+import { getArrayLength, DecodeError, TableBuilder, TableReader, Uint16View } from 'tafla';
 
 const builder = new TableBuilder(1);
 builder.setUint16Array([3, 5]);
@@ -14,7 +14,7 @@ it.each([-1, 2, 0.5, Number.NaN, Infinity])('should reject index %s of an array 
 it.each([-1, 0, 0.5, Number.NaN, Infinity, 2 ** 53])(
     'should reject an element size of %s',
     size => {
-        expect(() => reader.getArrayLength(position, size)).toThrow(RangeError);
+        expect(() => getArrayLength(reader, position, size)).toThrow(RangeError);
     }
 );
 

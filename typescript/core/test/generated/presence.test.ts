@@ -386,18 +386,18 @@ describe.each(TARGETS)('%s', target => {
         it.prop([RECORD_FIELDS, SLICES])(
             'should read back every field of a Record, and undefined or its default for each absent one, wherever its bytes lie',
             (fields, slice) => {
-                const bytes = sliceOf(presence.Record.serialize(fields), slice);
+                const bytes = sliceOf(presence.serializeRecord(fields), slice);
 
                 expect(readRecord(new presence.Record(bytes))).toEqual(expectedRecord(fields));
             }
         );
 
         example('should write an absent field as TableBuilder.setAbsent() does', () => {
-            const written = presence.Record.serialize({ id: 7, label: 'a' });
+            const written = presence.serializeRecord({ id: 7, label: 'a' });
 
             const builder = new TableBuilder(
                 9,
-                TableLayout.create({ sized: true, version: presence.Record.FORMAT_VERSION })
+                TableLayout.create({ sized: true, version: presence.RECORD_FORMAT_VERSION })
             );
             builder.setUint32(7);
             for (let index = 1; index < 7; index++) {
@@ -412,7 +412,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([MEASURED_FIELDS, SLICES])(
             'should read back the float16s, arrays of float16s and of bools and vectors of strings of a Measured, and undefined or the default for each absent one, wherever its bytes lie',
             (fields, slice) => {
-                const bytes = sliceOf(presence.Measured.serialize(fields), slice);
+                const bytes = sliceOf(presence.serializeMeasured(fields), slice);
 
                 expect(readMeasured(new presence.Measured(bytes))).toEqual(
                     expectedMeasured(fields)
@@ -423,7 +423,7 @@ describe.each(TARGETS)('%s', target => {
             'should read the Level of a Graded, the default High where it leaves it out, and Low for the floor of its first revision',
             (grade, level, floor) => {
                 const graded = new presence.Graded(
-                    presence.Graded.serialize({ grade, level, floor })
+                    presence.serializeGraded({ grade, level, floor })
                 );
                 expect([graded.level(), graded.hasLevel()]).toStrictEqual(
                     level == null ? [presence.Level.High, false] : [level, true]
@@ -455,7 +455,7 @@ describe.each(TARGETS)('%s', target => {
         example(
             "should throw TypeError, as serializeInto() does, rather than copy another message's strings, for a vector of strings that the sizer left out and the writer is given as undefined",
             () => {
-                presence.MeasuredV1.serialize({ id: 1, names: ['before'] });
+                presence.serializeMeasuredV1({ id: 1, names: ['before'] });
                 const changing = (): typescript.MeasuredV1Fields => {
                     let reads = 0;
                     return Object.defineProperty({ id: 2 }, 'names', {
@@ -465,9 +465,9 @@ describe.each(TARGETS)('%s', target => {
                 };
 
                 expect(() =>
-                    presence.MeasuredV1.serializeInto(changing(), new Uint8Array(64))
+                    presence.serializeMeasuredV1Into(changing(), new Uint8Array(64))
                 ).toThrow(TypeError);
-                expect(() => presence.MeasuredV1.serialize(changing())).toThrow(TypeError);
+                expect(() => presence.serializeMeasuredV1(changing())).toThrow(TypeError);
             }
         );
     });
@@ -477,7 +477,7 @@ describe.each(TARGETS)('%s', target => {
             'should read a Record of the first version, with undefined or the default for each field that the second added, in nested tables too',
             fields => {
                 const first = firstVersionOf(fields);
-                const bytes = presence.RecordV1.serialize(first);
+                const bytes = presence.serializeRecordV1(first);
 
                 expect(readRecord(new presence.Record(bytes))).toEqual(
                     expectedFromFirstVersion(first)
@@ -489,9 +489,9 @@ describe.each(TARGETS)('%s', target => {
             'should read a Measured of the first version, without the fields that the second added, in its detail too',
             (fields, slice) => {
                 const first = firstVersionOfMeasured(fields);
-                const bytes = sliceOf(presence.MeasuredV1.serialize(first), slice);
+                const bytes = sliceOf(presence.serializeMeasuredV1(first), slice);
 
-                expect(presence.Measured.versionOf(bytes)).toBe(1);
+                expect(presence.versionOfMeasured(bytes)).toBe(1);
                 expect(readMeasured(new presence.Measured(bytes))).toEqual(
                     expectedMeasuredFromFirstVersion(fields)
                 );
@@ -502,7 +502,7 @@ describe.each(TARGETS)('%s', target => {
         );
 
         example('should keep rejecting other versions with a reader of one version', () => {
-            const bytes = presence.Record.serialize({ id: 1, label: '' });
+            const bytes = presence.serializeRecord({ id: 1, label: '' });
 
             expect(() => new presence.RecordV1(bytes)).toThrow(DecodeError);
         });
@@ -510,8 +510,8 @@ describe.each(TARGETS)('%s', target => {
         it.prop([UINT32S, UINT16S])(
             'should read a Sample of the first revision, without a version, with the default for the field that the second appended',
             (key, count) => {
-                const first = presence.SampleV1.serialize({ key });
-                const second = presence.Sample.serialize({ key, count });
+                const first = presence.serializeSampleV1({ key });
+                const second = presence.serializeSample({ key, count });
 
                 expect(new presence.Sample(first).key()).toBe(key);
                 expect(new presence.Sample(first).count()).toBe(COUNT_DEFAULT);
@@ -526,16 +526,16 @@ describe.each(TARGETS)('%s', target => {
         it.prop([UINT32S, fc.string(), UINT32S])(
             'should compare versions past the largest 32-bit signed integer to find the fields that a later version added',
             (id, label, count) => {
-                const earlier = presence.WideV1.serialize({ id });
-                const later = presence.Wide.serialize({ id, label, count });
+                const earlier = presence.serializeWideV1({ id });
+                const later = presence.serializeWide({ id, label, count });
 
-                expect(presence.Wide.versionOf(earlier)).toBe(2_147_483_647);
+                expect(presence.versionOfWide(earlier)).toBe(2_147_483_647);
                 expect(new presence.Wide(earlier).id()).toBe(id);
                 expect(new presence.Wide(earlier).label()).toBeUndefined();
                 expect(new presence.Wide(earlier).count()).toBe(7);
                 expect(new presence.Wide(earlier).hasCount()).toBe(false);
 
-                expect(presence.Wide.versionOf(later)).toBe(4_294_967_295);
+                expect(presence.versionOfWide(later)).toBe(4_294_967_295);
                 expect(new presence.Wide(later).label()).toBe(label);
                 expect(new presence.Wide(later).count()).toBe(count);
                 expect(new presence.Wide(later).hasCount()).toBe(true);
@@ -545,7 +545,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([INT32S, INT32S])(
             'should read an Interval of the first version, whose fields both hold',
             (start, stop) => {
-                const first = new presence.Interval(presence.IntervalV1.serialize({ start, stop }));
+                const first = new presence.Interval(presence.serializeIntervalV1({ start, stop }));
 
                 expect(first.start()).toBe(start);
                 expect(first.stop()).toBe(stop);

@@ -24,9 +24,20 @@ import {
 } from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
+    copyTable,
     endTableWithOffsetType,
     newTableWriter,
+    reserveScalar,
+    setAbsent,
+    setBoolArray,
+    setItemEnd,
     setItemEndAligned,
+    setString,
+    setStringVector,
+    setStruct,
+    setStructArray,
+    setTable,
+    setVector,
     setVectorAligned,
     structCount,
     FLOAT32,
@@ -35,13 +46,26 @@ import {
     INT16,
     INT32,
     INT64,
-    TableWriter,
     UINT8,
     UINT16,
     UINT32,
-    UINT64
+    UINT64,
+    type TableWriter
 } from './table-writer.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
+import {
+    setFloat16Array,
+    setFloat32Array,
+    setFloat64Array,
+    setInt8Array,
+    setInt16Array,
+    setInt32Array,
+    setInt64Array,
+    setUint8Array,
+    setUint16Array,
+    setUint32Array,
+    setUint64Array
+} from './write-arrays.ts';
 
 // The kinds of field, which finalize() switches on to write each value: the
 // writer's scalar types, INT8 to FLOAT64, which are 0 to 9, and then the
@@ -974,11 +998,7 @@ export class TableBuilder {
                 // 460 bytes of bytecode, as `yarn package:check` checks, so
                 // that V8 doesn't inline it into #writeInPlace(), where the
                 // scalars would take the budget of the nested tables' calls
-                const position = TableWriter.reserveScalar(
-                    writer,
-                    index,
-                    SIZES[kind]
-                );
+                const position = reserveScalar(writer, index, SIZES[kind]);
                 const bytes = writer.target();
                 switch (kind) {
                     case INT8:
@@ -1010,7 +1030,7 @@ export class TableBuilder {
                         break;
                 }
             } else if (kind === TABLE) {
-                writer.setTable(index, alignment);
+                setTable(writer, index, alignment);
                 this.#writeTable(writer, value as TableBuilder | Uint8Array);
             } else if (kind === VECTOR) {
                 this.#writeVector(
@@ -1019,15 +1039,15 @@ export class TableBuilder {
                     value as ReadonlyArray<TableBuilder | Uint8Array>
                 );
             } else if (kind === TABLE_IN_PLACE) {
-                writer.setTable(index, alignment);
+                setTable(writer, index, alignment);
                 record = this.#writeInPlace(writer, record, value as number);
             } else if (kind === VECTOR_IN_PLACE) {
                 // A vector recorded in place holds its items' fields in
                 // place of an alignment
-                const vector = writer.setVector(index, value as number);
+                const vector = setVector(writer, index, value as number);
                 for (let item = 0; item < (value as number); item++) {
                     record = this.#writeInPlace(writer, record, alignment);
-                    writer.setItemEnd(vector, item);
+                    setItemEnd(writer, vector, item);
                 }
             } else {
                 writeField(writer, index, kind, value, alignment);
@@ -1054,11 +1074,11 @@ export class TableBuilder {
         index: number,
         items: ReadonlyArray<TableBuilder | Uint8Array>
     ): void {
-        const vector = writer.setVector(index, items.length);
+        const vector = setVector(writer, index, items.length);
 
         for (let i = 0; i < items.length; i++) {
             this.#writeTable(writer, items[i]);
-            writer.setItemEnd(vector, i);
+            setItemEnd(writer, vector, i);
         }
     }
 
@@ -1098,7 +1118,7 @@ export class TableBuilder {
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
         if (!(table instanceof TableBuilder)) {
-            TableWriter.copyTable(writer, table);
+            copyTable(writer, table);
         } else if (
             table._written === undefined &&
             table.#size() === this.#size() &&
@@ -1118,7 +1138,7 @@ export class TableBuilder {
             table.#writeFields(writer, 0, table._fields);
             endTableWithOffsetType(writer, parent);
         } else {
-            TableWriter.copyTable(writer, table.bytes());
+            copyTable(writer, table.bytes());
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }
@@ -1143,66 +1163,66 @@ function writeField(
 ): void {
     switch (kind) {
         case INT8_ARRAY:
-            writer.setInt8Array(index, value as ArrayLike<number>);
+            setInt8Array(writer, index, value as ArrayLike<number>);
             break;
 
         case UINT8_ARRAY:
-            writer.setUint8Array(index, value as ArrayLike<number>);
+            setUint8Array(writer, index, value as ArrayLike<number>);
             break;
 
         case INT16_ARRAY:
-            writer.setInt16Array(index, value as ArrayLike<number>);
+            setInt16Array(writer, index, value as ArrayLike<number>);
             break;
 
         case UINT16_ARRAY:
-            writer.setUint16Array(index, value as ArrayLike<number>);
+            setUint16Array(writer, index, value as ArrayLike<number>);
             break;
 
         case INT32_ARRAY:
-            writer.setInt32Array(index, value as ArrayLike<number>);
+            setInt32Array(writer, index, value as ArrayLike<number>);
             break;
 
         case UINT32_ARRAY:
-            writer.setUint32Array(index, value as ArrayLike<number>);
+            setUint32Array(writer, index, value as ArrayLike<number>);
             break;
 
         case INT64_ARRAY:
-            writer.setInt64Array(index, value as ArrayLike<bigint>);
+            setInt64Array(writer, index, value as ArrayLike<bigint>);
             break;
 
         case UINT64_ARRAY:
-            writer.setUint64Array(index, value as ArrayLike<bigint>);
+            setUint64Array(writer, index, value as ArrayLike<bigint>);
             break;
 
         case FLOAT32_ARRAY:
-            writer.setFloat32Array(index, value as ArrayLike<number>);
+            setFloat32Array(writer, index, value as ArrayLike<number>);
             break;
 
         case FLOAT64_ARRAY:
-            writer.setFloat64Array(index, value as ArrayLike<number>);
+            setFloat64Array(writer, index, value as ArrayLike<number>);
             break;
 
         case STRING:
-            writer.setString(index, value as string);
+            setString(writer, index, value as string);
             break;
 
         case STRUCT:
-            writer.setStruct(index, value as Uint8Array);
+            setStruct(writer, index, value as Uint8Array);
             break;
 
         case STRUCT_ARRAY: {
             const [bytes, size] = value as [Uint8Array, number];
-            writer.setStructArray(index, bytes, size, alignment);
+            setStructArray(writer, index, bytes, size, alignment);
             break;
         }
 
         // Last, so that the kinds before them are written as they were
         case STRING_VECTOR:
-            writer.setStringVector(index, value as readonly string[]);
+            setStringVector(writer, index, value as readonly string[]);
             break;
 
         case BOOL_ARRAY:
-            writer.setBoolArray(index, value as ArrayLike<boolean>);
+            setBoolArray(writer, index, value as ArrayLike<boolean>);
             break;
 
         case FLOAT16:
@@ -1210,11 +1230,11 @@ function writeField(
             break;
 
         case FLOAT16_ARRAY:
-            writer.setFloat16Array(index, value as ArrayLike<number>);
+            setFloat16Array(writer, index, value as ArrayLike<number>);
             break;
 
         case ABSENT:
-            writer.setAbsent(index);
+            setAbsent(writer, index);
             break;
 
         case VECTOR_ALIGNED:

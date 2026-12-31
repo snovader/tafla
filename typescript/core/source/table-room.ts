@@ -5,7 +5,7 @@ import type { OffsetSize } from './types.ts';
 // written: its count, or its strings' UTF-16 code units, 3 bytes of UTF-8
 // for each. The code that tafla-gen generates adds them up to the room of
 // a message, and when the caller's bytes have that room, writes it forward
-// into them with `TableWriter.forward()`, each string encoded once, straight
+// into them with `forwardWriter()`, each string encoded once, straight
 // into the table, without counting its UTF-8 first.
 
 /** The most bytes of UTF-8 that a UTF-16 code unit takes */

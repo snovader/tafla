@@ -13,13 +13,13 @@ describe.each(TARGETS)('%s', target => {
     it('should throw RangeError for NarrowStringVectors too long for uint16 offsets', () => {
         const names = ['a'.repeat(0x8000), 'b'.repeat(0x8000)];
 
-        expect(() => allTypes.NarrowStringVectors.serialize({ names, count: 0 })).toThrow(
+        expect(() => allTypes.serializeNarrowStringVectors({ names, count: 0 })).toThrow(
             RangeError
         );
     });
 
     it('should throw DecodeError for a tag that isn’t valid UTF-8, and read the others', () => {
-        const bytes = allTypes.StringVectors.serialize({
+        const bytes = allTypes.serializeStringVectors({
             id: 1,
             tags: ['ok', 'bad'],
             labels: { values: [] },

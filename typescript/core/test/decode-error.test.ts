@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableLayout, TableReader, type DecodeErrorDetail } from 'tafla';
+import {
+    getFloat64Array,
+    getString,
+    getStruct,
+    getStructArray,
+    getUint8Array,
+    getVectorItemBytes,
+    getVectorOffsets,
+    DecodeError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    type DecodeErrorDetail
+} from 'tafla';
 import {
     fieldOffset8,
     fieldOffset16,
@@ -79,7 +92,7 @@ describe('DecodeError', () => {
     it('should keep the original error as the cause of an invalid string', () => {
         const reader = new TableReader(new Uint8Array([1, 0, 0, 0, 0xff]));
 
-        expect(() => reader.getString(0)).toThrow(
+        expect(() => getString(reader, 0)).toThrow(
             expect.objectContaining({ cause: expect.any(TypeError) })
         );
     });
@@ -112,13 +125,13 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'rootOffset()': () => reader.rootOffset(0),
         'getUint32()': () => reader.getUint32(scalar),
         'getFloat64()': () => reader.getFloat64(array),
-        'getFloat64Array()': () => reader.getFloat64Array(array),
-        'getUint8Array()': () => reader.getUint8Array(string),
-        'getString()': () => reader.getString(string),
-        'getStruct()': () => reader.getStruct(struct, 4),
+        'getFloat64Array()': () => getFloat64Array(reader, array),
+        'getUint8Array()': () => getUint8Array(reader, string),
+        'getString()': () => getString(reader, string),
+        'getStruct()': () => getStruct(reader, struct, 4),
         // Reads no bytes, so only the lost slice can fail it
-        'getStruct() of no bytes': () => reader.getStruct(0, 0),
-        'getStructArray()': () => reader.getStructArray(structArray, 2),
+        'getStruct() of no bytes': () => getStruct(reader, 0, 0),
+        'getStructArray()': () => getStructArray(reader, structArray, 2),
         'getVectorLength()': () => reader.getVectorLength(vector),
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
@@ -132,8 +145,8 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'fieldOffset8()': () => fieldOffset8(reader, item, 0, TABLE.length, 1),
         'fieldOffset16()': () => fieldOffset16(reader, 0, 0, TABLE.length, 4),
         'fieldOffset32()': () => fieldOffset32(reader, 0, 0, TABLE.length, 4),
-        'getVectorOffsets()': () => reader.getVectorOffsets(vector),
-        'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
+        'getVectorOffsets()': () => getVectorOffsets(reader, vector),
+        'getVectorItemBytes()': () => getVectorItemBytes(reader, vector)
     };
 }
 

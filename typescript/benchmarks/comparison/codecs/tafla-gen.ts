@@ -1,18 +1,28 @@
 import {
+    readRecord,
+    readSample,
+    readTriples,
+    serializeAlignedSeriesList,
+    serializeDocument,
+    serializeDocumentInto,
+    serializeItemList,
+    serializeNarrowItemList,
+    serializeRecord,
+    serializeSample,
+    serializeSeriesList,
+    serializeTriples,
     AlignedSeriesList,
     Document,
     ItemList,
     NarrowItemList,
-    Record,
-    Sample,
     SeriesList,
-    Triples,
     type ItemFields,
     type SeriesVector
 } from '../generated/tafla/workloads.ts';
 import type {
     DocumentOutput,
     ItemInput,
+    ListInput,
     SeriesInput,
     SeriesListInput
 } from '../workloads.ts';
@@ -22,8 +32,8 @@ import type { Codec } from './codec.ts';
  * The code that tafla-gen generates from `workloads.tafla`, which writes each
  * message's table in one call with a `TableSizer` and a `TableWriter`, rather
  * than nesting `TableBuilder`s, and reads it with the generated getters, or
- * with `read()` and a view's `fields()` where the generated fields are the
- * workload's output.
+ * with the standalone reads where the generated fields are the workload's
+ * output.
  *
  * The workloads' inputs are flat, so the document and the vector are written
  * from fields in the generated shape, which `serialize()` creates in each
@@ -34,16 +44,16 @@ export const taflaGen: Codec = {
     name: 'tafla-gen',
     record: {
         serialize(input) {
-            return Record.serialize(input);
+            return serializeRecord(input);
         },
         deserialize(bytes) {
             // The record's fields are the workload's
-            return Record.read(bytes);
+            return readRecord(bytes);
         }
     },
     document: {
         serialize({ x, y, name, base, keys, a, b }) {
-            return Document.serialize({
+            return serializeDocument({
                 x,
                 y,
                 name,
@@ -51,7 +61,7 @@ export const taflaGen: Codec = {
             });
         },
         serializeInto({ x, y, name, base, keys, a, b }, bytes) {
-            return Document.serializeInto(
+            return serializeDocumentInto(
                 { x, y, name, columns: { base, keys, a, b } },
                 bytes
             );
@@ -83,7 +93,7 @@ export const taflaGen: Codec = {
     },
     list: {
         serialize({ items }) {
-            return ItemList.serialize({ items: items.map(toItemFields) });
+            return serializeItemList({ items: items.map(toItemFields) });
         },
         deserialize(bytes) {
             const tables = new ItemList(bytes).items();
@@ -107,7 +117,7 @@ export const taflaGen: Codec = {
     // uint16 offsets, written and read as the list is
     narrowList: {
         serialize({ items }) {
-            return NarrowItemList.serialize({ items: items.map(toItemFields) });
+            return serializeNarrowItemList({ items: items.map(toItemFields) });
         },
         deserialize(bytes) {
             const tables = new NarrowItemList(bytes).items();
@@ -131,7 +141,7 @@ export const taflaGen: Codec = {
     // written and read by the same calls, with a loop of its own
     seriesList: {
         serialize(input) {
-            return SeriesList.serialize(input);
+            return serializeSeriesList(input);
         },
         deserialize(bytes) {
             return readSeries(new SeriesList(bytes).series());
@@ -154,7 +164,7 @@ export const taflaGen: Codec = {
     },
     alignedSeriesList: {
         serialize(input) {
-            return AlignedSeriesList.serialize(input);
+            return serializeAlignedSeriesList(input);
         },
         deserialize(bytes) {
             return readSeries(new AlignedSeriesList(bytes).series());
@@ -177,19 +187,20 @@ export const taflaGen: Codec = {
     },
     structs: {
         serialize(input) {
-            return Triples.serialize(input);
+            return serializeTriples(input);
         },
         deserialize(bytes) {
-            // The struct's fields are the workload's item's
-            return { items: new Triples(bytes).items().fields() };
+            // TriplesFields also accepts readonly inputs. The reader
+            // creates a fresh array of items for every result.
+            return readTriples(bytes) as ListInput;
         }
     },
     sample: {
         serialize(input) {
-            return Sample.serialize(input);
+            return serializeSample(input);
         },
         deserialize(bytes) {
-            return Sample.read(bytes);
+            return readSample(bytes);
         }
     }
 };

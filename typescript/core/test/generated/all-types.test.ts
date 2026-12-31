@@ -47,7 +47,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([SCALARS_FIELDS, TRUE_BYTES])(
             'should read any byte of a bool but 0 as true',
             (fields, byte) => {
-                const bytes = allTypes.Scalars.serialize({ ...fields, bool: false });
+                const bytes = allTypes.serializeScalars({ ...fields, bool: false });
                 bytes[new TableReader(bytes).rootOffset(10)] = byte;
                 const scalars = new allTypes.Scalars(bytes);
 
@@ -66,7 +66,7 @@ describe.each(TARGETS)('%s', target => {
 
                 const expected = { ...fields, bool: true };
                 expect(readFields(PACKED, new allTypes.Packed(bytes), IN_ORDER)).toEqual(expected);
-                expect(allTypes.Packed.read(bytes)).toEqual(expected);
+                expect(allTypes.readPacked(bytes)).toEqual(expected);
             }
         );
     });
@@ -80,7 +80,7 @@ describe.each(TARGETS)('%s', target => {
         });
 
         it("should throw DecodeError for a vector whose count the bytes can't hold", () => {
-            const bytes = allTypes.Nested.serialize({
+            const bytes = allTypes.serializeNested({
                 ...EMPTY_NESTED,
                 trees: [{ value: 0, children: [] }]
             });
@@ -93,7 +93,7 @@ describe.each(TARGETS)('%s', target => {
         });
 
         it('should read a tree that holds itself from the last item, where reading the trees from the first throws DecodeError', () => {
-            const bytes = allTypes.Nested.serialize({
+            const bytes = allTypes.serializeNested({
                 ...EMPTY_NESTED,
                 trees: [
                     { value: 0, children: [] },
@@ -126,10 +126,10 @@ describe.each(TARGETS)('%s', target => {
 
     it('should view empty vectors and arrays of structs', () => {
         const nested = new allTypes.Nested(
-            allTypes.Nested.serialize({ ...EMPTY_NESTED, trees: [] })
+            allTypes.serializeNested({ ...EMPTY_NESTED, trees: [] })
         );
         const structs = new allTypes.Structs(
-            allTypes.Structs.serialize({
+            allTypes.serializeStructs({
                 packed: EMPTY_PACKED,
                 documented: [],
                 segment: { start: EMPTY_POINT, end: EMPTY_POINT },

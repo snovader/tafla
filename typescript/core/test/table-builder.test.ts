@@ -1,6 +1,11 @@
 import { describe, expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
+    addUint8Array,
+    getFloat32Array,
+    getStructArray,
+    getVectorItemBytes,
+    setUint8Array,
     BuildError,
     TableBuilder,
     TableLayout,
@@ -87,7 +92,7 @@ it('should write values as they are when finalizing', () => {
     values[0] = 3;
 
     const reader = builder.finalize();
-    expect(reader.getFloat32Array(reader.rootOffset(0))).toStrictEqual(new Float32Array([3, 2]));
+    expect(getFloat32Array(reader, reader.rootOffset(0))).toStrictEqual(new Float32Array([3, 2]));
 });
 
 describe('arrays whose length changes before finalizing', () => {
@@ -180,12 +185,12 @@ describe('scalars that fail when finalizing', () => {
         (builder as unknown as Record<string, (value: unknown) => void>)[`set${type}`](value);
 
         const sizer = new TableSizer(2);
-        sizer.addUint8Array(values.length);
+        addUint8Array(sizer, values.length);
         (sizer as unknown as Record<string, () => void>)[`add${type}`]();
         const writer = sizer.writer();
 
         values.push(...Array.from({ length: elements - values.length }, () => 4));
-        writer.setUint8Array(0, values);
+        setUint8Array(writer, 0, values);
         const writerError = errorOf(() =>
             (writer as unknown as Record<string, (index: number, value: unknown) => void>)[
                 `set${type}`
@@ -249,7 +254,7 @@ describe('arrays of structs', () => {
         // so that the structs start at 16
         const reader = builder.finalize();
         expect(reader.rootOffset(1)).toBe(12);
-        expect(reader.getStructArray(12, 8)).toHaveLength(16);
+        expect(getStructArray(reader, 12, 8)).toHaveLength(16);
         expect(reader.getUint32(12)).toBe(2);
     });
 });
@@ -288,7 +293,7 @@ describe('tables nested from their builders', () => {
             expect(parentOf(() => finalized, length)).toStrictEqual(expected);
 
             const reader = new TableReader(expected);
-            expect(reader.getVectorItemBytes(reader.rootOffset(2))).toStrictEqual([bytes, bytes]);
+            expect(getVectorItemBytes(reader, reader.rootOffset(2))).toStrictEqual([bytes, bytes]);
         }
     );
 
@@ -307,7 +312,7 @@ describe('tables nested from their builders', () => {
         const reader = parent.finalize();
         const table = reader.rootOffset(0);
         expect(reader.getUint8(reader.fieldOffset(table, 1))).toBe(2);
-        expect(reader.getVectorItemBytes(reader.rootOffset(1))).toStrictEqual([nested.bytes()]);
+        expect(getVectorItemBytes(reader, reader.rootOffset(1))).toStrictEqual([nested.bytes()]);
     });
 
     it('should write a builder nested several times, or finalized itself, the same each time', () => {
@@ -329,7 +334,7 @@ describe('tables nested from their builders', () => {
         expect(second.bytes()).toStrictEqual(written);
 
         const reader = second.finalize();
-        expect(reader.getVectorItemBytes(reader.rootOffset(1))).toStrictEqual([own, own]);
+        expect(getVectorItemBytes(reader, reader.rootOffset(1))).toStrictEqual([own, own]);
     });
 
     // Each builder is written into its parent, which is written into its
@@ -363,7 +368,7 @@ describe('tables nested from their builders', () => {
         values[0] = 3;
 
         const reader = parent.finalize();
-        const read = reader.getFloat32Array(reader.fieldOffset(reader.rootOffset(0), 0));
+        const read = getFloat32Array(reader, reader.fieldOffset(reader.rootOffset(0), 0));
         expect(read).toStrictEqual(new Float32Array([3, 2]));
     });
 });

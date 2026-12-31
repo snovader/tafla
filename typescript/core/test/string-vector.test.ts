@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'hypotes';
 import { fc, it as property } from 'hypotes/fast-check';
 import {
+    addStringVector,
+    getStrings,
+    getStringVector,
+    setStringVector,
     BuildError,
     DecodeError,
     StringVector,
@@ -70,9 +74,9 @@ describe('a vector of strings', () => {
         'should be written by a sizer and its writer as by a builder',
         strings => {
             const sizer = new TableSizer(1);
-            sizer.addStringVector(strings);
+            addStringVector(sizer, strings);
             const writer = sizer.writer();
-            writer.setStringVector(0, strings);
+            setStringVector(writer, 0, strings);
 
             expect(writer.bytes()).toStrictEqual(tableOf(strings));
         }
@@ -409,12 +413,12 @@ describe('a vector of strings viewed and read at once', () => {
     it('should view the vector with getStringVector(), as the view’s constructor does', () => {
         const bytes = tableOf(['north', 'Ö', '東']);
         const reader = new TableReader(bytes);
-        const view = reader.getStringVector(reader.rootOffset(0));
+        const view = getStringVector(reader, reader.rootOffset(0));
 
         expect(view).toBeInstanceOf(StringVector);
         expect(view.length()).toBe(3);
         expect(view.get(2)).toBe('東');
-        expect(view.toArray()).toStrictEqual(reader.getStrings(reader.rootOffset(0)));
+        expect(view.toArray()).toStrictEqual(getStrings(reader, reader.rootOffset(0)));
     });
 
     it('should read an earlier string through the view, where getStrings() throws for a later one', () => {
@@ -424,12 +428,12 @@ describe('a vector of strings viewed and read at once', () => {
         const position = reader.rootOffset(0);
         const error = new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 5 });
 
-        const view = reader.getStringVector(position);
+        const view = getStringVector(reader, position);
 
         expect(view.get(0)).toBe('first');
         expect(view.get(1)).toBe('second');
         expect(() => view.get(2)).toThrow(error);
-        expect(() => reader.getStrings(position)).toThrow(error);
+        expect(() => getStrings(reader, position)).toThrow(error);
     });
 
     it('should throw from getStringVector() for ends that lie outside the bytes, as getStrings() does', () => {
@@ -439,8 +443,8 @@ describe('a vector of strings viewed and read at once', () => {
         // A count of 1,000 strings, whose ends the bytes can't hold
         new DataView(bytes.buffer).setUint32(position, 1000, true);
 
-        expect(() => reader.getStringVector(position)).toThrow(DecodeError);
-        expect(() => reader.getStrings(position)).toThrow(DecodeError);
+        expect(() => getStringVector(reader, position)).toThrow(DecodeError);
+        expect(() => getStrings(reader, position)).toThrow(DecodeError);
     });
 });
 
@@ -460,21 +464,21 @@ describe('a vector of strings that readers reject', () => {
 describe('a vector of strings that writers reject', () => {
     it('should throw RangeError for strings longer than those sized, without moving the writer', () => {
         const sizer = new TableSizer(1);
-        sizer.addStringVector(['a', 'b']);
+        addStringVector(sizer, ['a', 'b']);
         const writer = sizer.writer();
 
-        expect(() => writer.setStringVector(0, ['a', 'bc'])).toThrow(RangeError);
-        expect(() => writer.setStringVector(0, ['a', 'b', ''])).toThrow(RangeError);
-        writer.setStringVector(0, ['a', 'b']);
+        expect(() => setStringVector(writer, 0, ['a', 'bc'])).toThrow(RangeError);
+        expect(() => setStringVector(writer, 0, ['a', 'b', ''])).toThrow(RangeError);
+        setStringVector(writer, 0, ['a', 'b']);
 
         expect(writer.bytes()).toStrictEqual(tableOf(['a', 'b']));
     });
 
     it('should throw BuildError from bytes() for strings shorter than those sized', () => {
         const sizer = new TableSizer(1);
-        sizer.addStringVector(['ab']);
+        addStringVector(sizer, ['ab']);
         const writer = sizer.writer();
-        writer.setStringVector(0, ['a']);
+        setStringVector(writer, 0, ['a']);
 
         expect(() => writer.bytes()).toThrow(
             new BuildError({ kind: 'not-as-sized', written: 13, length: 14 })

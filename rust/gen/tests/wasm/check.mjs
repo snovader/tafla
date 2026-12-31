@@ -380,6 +380,34 @@ const TABLES_BEFORE_A_STRING_COUNT = [
 ];
 
 /**
+ * Finds one exported function in TypeScript or JavaScript. Check
+ * `serializeTop()` on its own, since the fallback for a caller's buffer
+ * can use a sizer of its own.
+ *
+ * @param {string} code
+ * @param {string} name
+ * @returns {string}
+ */
+function scriptFunction(code, name) {
+    const start = code.indexOf(`export function ${name}(`);
+    const end = code.indexOf('\n}', start);
+    if (start < 0 || end < 0) {
+        fail(`Missing exported function ${name}()`);
+        return '';
+    }
+
+    return code.slice(start, end);
+}
+
+const SCRIPT_LAYOUT = {
+    /** @param {string} code */
+    whole: code =>
+        scriptFunction(code, 'serializeTop').includes('newTableBytes('),
+    size: '_SIZE = ',
+    longest: 0xffffffff
+};
+
+/**
  * Whether a target's code writes `Top` whole, at positions that the
  * generator works out, what precedes the length of each nested table that
  * it writes whole, and the longest of those, as `written_whole()` and
@@ -388,18 +416,8 @@ const TABLES_BEFORE_A_STRING_COUNT = [
  * @type {Record<string, { whole: (code: string, fields: number) => boolean, size?: string, longest: number }>}
  */
 const LAYING_OUT = {
-    typescript: {
-        whole: (code, fields) =>
-            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
-        size: 'static readonly SIZE = ',
-        longest: 0xffffffff
-    },
-    javascript: {
-        whole: (code, fields) =>
-            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
-        size: 'static SIZE = ',
-        longest: 0xffffffff
-    },
+    typescript: SCRIPT_LAYOUT,
+    javascript: SCRIPT_LAYOUT,
     rust: {
         whole: (code, fields) =>
             !code.includes(`TableSizer::new(${fields}, Top::LAYOUT)`),
@@ -468,13 +486,13 @@ function checkBufferWriterRooms(what, code) {
 }
 
 /**
- * Checks that generated TypeScript's and JavaScript's `serializeInto()` of a
+ * Checks that TypeScript's and JavaScript's `serializeTopInto()` for the
  * `Top` of `tablesInPairs()` counts its room for a forward write in full, as
  * native generation does, rather than in a 32-bit `usize` that wrapped, which
  * would write a message too long for its offsets: the fixed bytes that start
  * `Top`'s room are its offsets, its nested tables of fixed size, a string's
- * count and the 4 bytes that a forward write keeps spare, and the `room()` of
- * each nested table too long to have a fixed size returns its length, as
+ * count and the 4 bytes that a forward write keeps spare. The room function
+ * of each nested table too long to have a fixed size returns its length, as
  * `forward_rooms_count_tables_longer_than_a_32_bit_usize()` in
  * tests/compile.rs checks natively
  *
@@ -493,24 +511,20 @@ function checkForwardRooms(what, code, top) {
         }
     }
 
-    const room = /(?:const|let) room = (\d+)/.exec(code);
+    const serializer = scriptFunction(code, 'serializeTopInto');
+    const room = /(?:const|let) room = (\d+)/.exec(serializer);
     if (room === null || Number(room[1]) !== fixed) {
         fail(`${what}: a room of ${room?.[1]} rather than ${fixed}`);
     }
-    // Each table too long to have a fixed size works out its room itself,
-    // in a static room() of its own class
+
+    // Each table too long to have a fixed size has its own room function.
     const unfixed = top.filter(fieldType => lengthOf(fieldType) > 0xffffffff);
     for (const table of new Set(unfixed)) {
-        const classes = code.split(/^(?=(?:export )?class )/m);
-        const body = classes.find(part =>
-            new RegExp(`^(?:export )?class ${table} \\{`).test(part)
-        );
-        const length = /static room\([^)]*\)[^{]*\{\s*return (\d+);/.exec(
-            body ?? ''
-        )?.[1];
+        const body = scriptFunction(code, `room${table}`);
+        const length = /return (\d+);/.exec(body)?.[1];
         if (Number(length) !== lengthOf(table)) {
             fail(
-                `${what}: ${table}.room() returns ${length} rather than ${lengthOf(table)}`
+                `${what}: room${table}() returns ${length} rather than ${lengthOf(table)}`
             );
         }
     }

@@ -3,9 +3,9 @@ import type { Packr as TypedPackr } from 'msgpackr';
 // The plain JavaScript entry point, as the comparison suite uses it
 import { Packr as UntypedPackr } from 'msgpackr/pack';
 import protobuf from 'protobufjs';
-import { TableBuilder, TableReader } from 'tafla';
+import { getString, TableBuilder, TableReader } from 'tafla';
 import { Strings as FlatStrings } from './generated/flatbuffers.ts';
-import { Strings } from './generated/tafla/strings.ts';
+import { serializeStrings, Strings } from './generated/tafla/strings.ts';
 import { COUNT } from './shapes.ts';
 
 /** One library's encoding of 16 strings */
@@ -19,7 +19,7 @@ export interface Codec {
 /**
  * A table of 16 string fields, which the suite times, rather than a vector
  * of strings, written with a `TableBuilder` and read with
- * `TableReader.getString()`
+ * `getString()`
  */
 export const tafla: Codec = {
     name: 'tafla',
@@ -35,7 +35,7 @@ export const tafla: Codec = {
         const reader = new TableReader(bytes);
         const strings = new Array<string>(COUNT);
         for (let i = 0; i < COUNT; i++) {
-            strings[i] = reader.getString(reader.rootOffset(i));
+            strings[i] = getString(reader, reader.rootOffset(i));
         }
 
         return strings;
@@ -51,7 +51,7 @@ export const tafla: Codec = {
 export const taflaGen: Codec = {
     name: 'tafla-gen',
     serialize(s) {
-        return Strings.serialize({
+        return serializeStrings({
             s0: s[0],
             s1: s[1],
             s2: s[2],

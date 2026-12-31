@@ -218,6 +218,20 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- **Breaking.** Bulk reads, sizing and writes are named exports. Pass the
+  reader, sizer or writer first, as in `getString(reader, position)`,
+  `addFloat32Array(sizer, count)` and `setFloat32Array(writer, index, values)`.
+  Scalar and offset methods and the checked `TableBuilder` API stay on their
+  classes. Bundlers can leave out operations the caller never imports.
+- **Breaking.** Import the string scratch, room, reservation and forward writing
+  helpers from `tafla/generated`. Regenerate TypeScript and JavaScript with the
+  matching tafla-gen. Both entries share the same classes and scratch storage.
+- The writer skips empty padding and zeros gaps of one to seven bytes in a loop.
+  Writing 100 tables with aligned float64 arrays takes about a quarter less time
+  on Node 26. Padding in reused buffers is still zeroed.
+- Moving alignment error construction out of the check lets V8 inline
+  `setItemEndAligned()` on Node 27 alpha. Writing 100 tables with aligned
+  float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

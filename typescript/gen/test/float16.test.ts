@@ -15,12 +15,8 @@ interface Pair {
 }
 
 interface Generated {
-    Values: {
-        serialize(fields: { readings: Array<{ value: number }> }): Uint8Array;
-    };
-    Samples: {
-        serialize(fields: { pairs: Pair[] }): Uint8Array;
-    };
+    serializeValues: (fields: { readings: Array<{ value: number }> }) => Uint8Array;
+    serializeSamples: (fields: { pairs: Pair[] }) => Uint8Array;
 }
 
 /** The items of the only field come last, after its count and any offsets. */
@@ -36,7 +32,11 @@ function expectItems(bytes: Uint8Array, count: number, item: number[]): void {
 it.each(TARGETS)(
     'should write all float16 NaNs as 0x7e00 in arrays and vectors in %s',
     async target => {
-        const { Samples, Values } = (await generated('samples.tafla', SCHEMA, target)) as Generated;
+        const { serializeSamples, serializeValues } = (await generated(
+            'samples.tafla',
+            SCHEMA,
+            target
+        )) as Generated;
 
         const nans = new Float64Array(2);
         new BigUint64Array(nans.buffer).set([0xfff8_0000_0000_0000n, 0x7ffb_4000_0000_0001n]);
@@ -46,12 +46,12 @@ it.each(TARGETS)(
                 low: { value: nans[0] },
                 high: nans[1]
             }));
-            expectItems(Samples.serialize({ pairs }), count, [0, 0x7e, 0, 0x7e]);
+            expectItems(serializeSamples({ pairs }), count, [0, 0x7e, 0, 0x7e]);
         }
 
         for (const count of [1, 21, 22, 100]) {
             const readings = Array.from({ length: count }, (_, i) => ({ value: nans[i % 2] }));
-            expectItems(Values.serialize({ readings }), count, [4, 0, 0, 0, 0, 0x7e]);
+            expectItems(serializeValues({ readings }), count, [4, 0, 0, 0, 0, 0x7e]);
         }
     }
 );

@@ -59,13 +59,20 @@ type NamesOf<S extends SchemaName, Kind> = {
 }[keyof Module<S>] &
     string;
 
-/** The fields that an export's `serialize()` takes */
+/** Names that have both a view and the corresponding standalone serializer */
+type Serialized<S extends SchemaName, Suffix extends string> = {
+    [
+        Name in keyof Module<S> & string
+    ]: `serialize${Name}${Suffix}` extends keyof Module<S> ? Name : never;
+}[keyof Module<S> & string];
+
+/** The fields accepted by the standalone serializer */
 type FieldsOf<
     S extends SchemaName,
-    Name extends keyof Module<S>
-> = Module<S>[Name] extends {
-    serialize(fields: infer F): unknown;
-}
+    Name extends string
+> = Module<S>[`serialize${Name}` & keyof Module<S>] extends (
+    fields: infer F
+) => Uint8Array
     ? F
     : never;
 
@@ -101,29 +108,29 @@ function exportOf(schema: SchemaName, target: Target, name: string): unknown {
     return module[name];
 }
 
-/** A message's generated class, as the tests call it */
-export interface MessageClass {
-    new (bytes: Uint8Array): object;
+/** Exports for one message, as the tests call them */
+interface MessageExports {
+    View: new (bytes: Uint8Array) => object;
     /** The version that it writes, when it's versioned */
-    FORMAT_VERSION?: number;
+    formatVersion?: number;
     /** The first version that it reads, when it reads a range of them */
-    FIRST_VERSION?: number;
+    firstVersion?: number;
     read?(bytes: Uint8Array): object;
     serialize(fields: object): Uint8Array;
     serializeInto(fields: object, bytes: Uint8Array): Uint8Array;
 }
 
-/** A versioned message's generated class */
-interface VersionedClass extends MessageClass {
-    FORMAT_VERSION: number;
+/** Exports for a versioned message */
+interface VersionedExports extends MessageExports {
+    formatVersion: number;
     versionOf(bytes: Uint8Array): number;
 }
 
-/** A struct's generated class, as the tests call it */
-export interface StructClass {
-    new (bytes: Uint8Array, offset?: number): object;
-    readonly SIZE: number;
-    readonly ALIGNMENT: number;
+/** Exports for one struct */
+interface StructExports {
+    View: new (bytes: Uint8Array, offset?: number) => object;
+    size: number;
+    alignment: number;
     read(bytes: Uint8Array, offset?: number): object;
     serialize(fields: object): Uint8Array;
     serializeArray(items: object[]): Uint8Array;
@@ -145,13 +152,13 @@ export interface Message {
      * the schema
      */
     firstVersion?: number;
-    classIn(target: Target): MessageClass;
+    exportsIn(target: Target): MessageExports;
 }
 
-/** A versioned message, and its class's `versionOf()` */
+/** A versioned message, with its version reader */
 export interface VersionedMessage extends Message {
     version: number;
-    classIn(target: Target): VersionedClass;
+    exportsIn(target: Target): VersionedExports;
 }
 
 /** A struct of an example schema, with the kinds of its fields */
@@ -161,7 +168,7 @@ export interface Struct {
     /** The targets in which the tests hold its generated code */
     targets: Target[];
     shape: StructShape<object>;
-    classIn(target: Target): StructClass;
+    exportsIn(target: Target): StructExports;
 }
 
 /** An enum of an example schema, with the values that the schema names */
@@ -193,14 +200,19 @@ export interface MessageOptions {
     whole?: boolean;
 }
 
+/** The prefix of a definition's named constants */
+function prefixOf(name: string): string {
+    return name.replaceAll(/(?!^)[A-Z]/g, letter => `_${letter}`).toUpperCase();
+}
+
 /**
  * The message `name` of a schema, with the kinds of its fields, which
- * type-check against the fields that its `serialize()` takes, in the
+ * type-check against the fields that its serializer takes, in the
  * schema's order, and its layout and versions
  */
 export function messageOf<
     S extends SchemaName,
-    Name extends NamesOf<S, { serializeInto: unknown }>
+    Name extends Serialized<S, 'Into'>
 >(
     schema: S,
     name: Name,
@@ -220,20 +232,54 @@ export function messageOf<
         layout: { sized, versioned: version != null, offsetType },
         version,
         firstVersion,
-        classIn: target => exportOf(schema, target, name) as MessageClass
+        exportsIn: target =>
+            ({
+                View: exportOf(schema, target, name),
+                serialize: exportOf(schema, target, `serialize${name}`),
+                serializeInto: exportOf(schema, target, `serialize${name}Into`),
+                read: exportOf(schema, target, `read${name}`),
+                formatVersion: exportOf(
+                    schema,
+                    target,
+                    `${prefixOf(name)}_FORMAT_VERSION`
+                ),
+                firstVersion: exportOf(
+                    schema,
+                    target,
+                    `${prefixOf(name)}_FIRST_VERSION`
+                ),
+                versionOf: exportOf(schema, target, `versionOf${name}`)
+            }) as MessageExports
     };
 }
 
 /** The struct `name` of a schema, with the kinds of its fields */
 export function structOf<
     S extends SchemaName,
-    Name extends NamesOf<S, { serializeArray: unknown }>
+    Name extends Serialized<S, 'Array'>
 >(schema: S, name: Name, shape: StructShape<FieldsOf<S, Name>>): Struct {
     return {
         name: `${schema}.${name}`,
         targets: targetsOf(schema),
         shape: shape as StructShape<object>,
-        classIn: target => exportOf(schema, target, name) as StructClass
+        exportsIn: target =>
+            ({
+                View: exportOf(schema, target, name),
+                serialize: exportOf(schema, target, `serialize${name}`),
+                serializeArray: exportOf(
+                    schema,
+                    target,
+                    `serialize${name}Array`
+                ),
+                read: exportOf(schema, target, `read${name}`),
+                writeAt: exportOf(schema, target, `write${name}At`),
+                size: exportOf(schema, target, `${prefixOf(name)}_SIZE`),
+                alignment: exportOf(
+                    schema,
+                    target,
+                    `${prefixOf(name)}_ALIGNMENT`
+                )
+            }) as StructExports
     };
 }
 

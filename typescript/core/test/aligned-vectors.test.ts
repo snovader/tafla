@@ -1,6 +1,16 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { BuildError, TableBuilder, TableLayout, TableReader, TableSizer } from 'tafla';
+import {
+    addTable,
+    addUint16Array,
+    addVector,
+    setUint16Array,
+    BuildError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableSizer
+} from 'tafla';
 import { setItemEndAligned, setVectorAligned } from 'tafla/generated';
 import { fitsItsLayout, tables, MAX_VALUES } from './conformance/arbitraries.ts';
 import { thrownBy } from './conformance/checked-in.ts';
@@ -332,11 +342,11 @@ describe('aligned vectors written through a sizer and its writer', () => {
             const values = [[1], [], [2, 3]];
             const sizer = new TableSizer(2);
             sizer.addUint8();
-            sizer.addVector(values.length);
+            addVector(sizer, values.length);
             for (const value of values) {
-                sizer.addTable(alignment);
+                addTable(sizer, alignment);
                 const parent = sizer.startTable(2);
-                sizer.addUint16Array(value.length);
+                addUint16Array(sizer, value.length);
                 sizer.addUint8();
                 sizer.endTable(parent);
             }
@@ -346,7 +356,7 @@ describe('aligned vectors written through a sizer and its writer', () => {
             const vector = setVectorAligned(writer, 1, values.length, alignment);
             for (const [item, value] of values.entries()) {
                 const parent = writer.startTable(2);
-                writer.setUint16Array(0, value);
+                setUint16Array(writer, 0, value);
                 writer.setUint8(1, item);
                 writer.endTable(parent);
                 setItemEndAligned(writer, vector, item, values.length, alignment);
@@ -372,7 +382,7 @@ describe('aligned vectors written through a sizer and its writer', () => {
     it('should take no padding for an empty vector', () => {
         const sizer = new TableSizer(2);
         sizer.addUint8();
-        sizer.addVector(0);
+        addVector(sizer, 0);
 
         const writer = sizer.writer();
         writer.setUint8(0, 7);

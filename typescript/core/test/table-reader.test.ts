@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
+    getFloat64Array,
+    getString,
+    getUint8Array,
+    getVectorItemBytes,
+    getVectorOffsets,
     readString as readStringAt,
     BuildError,
     DecodeError,
@@ -61,8 +66,8 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
 
     const bytes = builder.bytes();
     const reader = new TableReader(bytes);
-    const uint8s = reader.getUint8Array(reader.rootOffset(0));
-    const float64s = reader.getFloat64Array(reader.rootOffset(1));
+    const uint8s = getUint8Array(reader, reader.rootOffset(0));
+    const float64s = getFloat64Array(reader, reader.rootOffset(1));
 
     expect(uint8s.buffer).toBe(bytes.buffer);
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
@@ -145,7 +150,7 @@ it('should find each vector item from its ends, as reading every item finds it',
     const vector = reader.rootOffset(0);
 
     // The count and the three ends, at 4, then the items from 20
-    expect(reader.getVectorOffsets(vector)).toStrictEqual([20, 21, 21]);
+    expect(getVectorOffsets(reader, vector)).toStrictEqual([20, 21, 21]);
     expect([0, 1, 2].map(index => reader.getVectorOffset(vector, index))).toStrictEqual([
         20, 21, 21
     ]);
@@ -153,7 +158,7 @@ it('should find each vector item from its ends, as reading every item finds it',
         20, 21, 21
     ]);
     expect(reader.getVectorLength(vector)).toBe(3);
-    expect(reader.getVectorItemBytes(vector)).toStrictEqual([
+    expect(getVectorItemBytes(reader, vector)).toStrictEqual([
         new Uint8Array([1]),
         new Uint8Array(0),
         new Uint8Array([2, 3])
@@ -283,7 +288,7 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
         ];
 
         expect(field(reader, position, 0, bytes.length, size)).toBe(vector);
-        expect(reader.getVectorOffsets(vector)).toStrictEqual([first, second]);
+        expect(getVectorOffsets(reader, vector)).toStrictEqual([first, second]);
         for (const [index, { start, end }] of bounds.entries()) {
             expect(reader.getVectorOffset(vector, index)).toBe(start);
             expect(reader.getVectorItemOffset(vector, 2, index)).toBe(start);
@@ -291,7 +296,7 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
             expect(ITEM_BOUNDS[offsetType](reader, vector, 2, index)).toStrictEqual({ start, end });
             expect(getVectorItemEnd(reader, vector, index, start)).toBe(end);
         }
-        expect(reader.getVectorItemBytes(vector)).toStrictEqual(items);
+        expect(getVectorItemBytes(reader, vector)).toStrictEqual(items);
     }
 });
 
@@ -381,7 +386,7 @@ describe('strings', () => {
         const reader = new TableReader(sliceOf(builder.bytes(), slice), layout);
         const position = reader.rootOffset(0);
 
-        return () => reader.getString(position);
+        return () => getString(reader, position);
     }
 
     /** Expects the read to return what the decoder returns, or to throw where it throws */
@@ -509,7 +514,7 @@ describe('strings', () => {
             }
 
             const reader = new TableReader(builder.bytes());
-            const read = strings.map((_, i) => reader.getString(reader.rootOffset(i)));
+            const read = strings.map((_, i) => getString(reader, reader.rootOffset(i)));
 
             expect(read).toEqual(strings);
         }

@@ -1,5 +1,14 @@
-import { readFloat32, SIZEOF_32, TableReader } from 'tafla';
 import {
+    getStructArray,
+    getVectorOffsets,
+    readFloat32,
+    SIZEOF_32,
+    TableReader
+} from 'tafla';
+import {
+    serializeItemList,
+    serializeNarrowItemList,
+    serializeTriples,
     ItemList,
     NarrowItemList,
     Triples,
@@ -45,9 +54,9 @@ export function writeItems({ items }: ListInput): ItemBytes {
     }));
 
     return {
-        tables: ItemList.serialize({ items: fields }),
-        narrowTables: NarrowItemList.serialize({ items: fields }),
-        structs: Triples.serialize({ items })
+        tables: serializeItemList({ items: fields }),
+        narrowTables: serializeNarrowItemList({ items: fields }),
+        structs: serializeTriples({ items })
     };
 }
 
@@ -74,7 +83,7 @@ export const tableReaderAccess: ItemAccess = {
     },
     everyTable(bytes) {
         const reader = new TableReader(bytes);
-        const offsets = reader.getVectorOffsets(reader.rootOffset(0));
+        const offsets = getVectorOffsets(reader, reader.rootOffset(0));
 
         // The reads are in the loop, as the codec's deserialize() has them:
         // V8 didn't inline sumTable() here, which then boxed each item's sum
@@ -92,13 +101,13 @@ export const tableReaderAccess: ItemAccess = {
     },
     lastStruct(bytes) {
         const reader = new TableReader(bytes);
-        const structs = reader.getStructArray(reader.rootOffset(0), ITEM_SIZE);
+        const structs = getStructArray(reader, reader.rootOffset(0), ITEM_SIZE);
 
         return sumStruct(structs, structs.length - ITEM_SIZE);
     },
     everyStruct(bytes) {
         const reader = new TableReader(bytes);
-        const structs = reader.getStructArray(reader.rootOffset(0), ITEM_SIZE);
+        const structs = getStructArray(reader, reader.rootOffset(0), ITEM_SIZE);
 
         let sum = 0;
         for (let offset = 0; offset < structs.length; offset += ITEM_SIZE) {

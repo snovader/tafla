@@ -119,15 +119,14 @@ export function invalidUtf8(position: number, cause: unknown): DecodeError {
  *   `fields` fields.
  * - `'too-long'`: field `index`, which would make the table `length` bytes,
  *   longer than offsets of `offsetType` address. `TableSizer` and
- *   `TableWriter.tableBytes()`, which check the length once every field is
- *   counted, name no field.
+ *   `newTableBytes()` check the total length and name no field.
  * - `'incomplete'`: a table written, or nested, with `set` of its `fields`
  *   fields set.
  * - `'not-whole-structs'`: an array of structs whose `length` bytes aren't a
  *   whole number of structs of `size` bytes, or whose `size` is 0.
  * - `'not-as-sized'`: a `TableWriter` whose fields differ from those that
  *   its `TableSizer` added: they wrote `written` of the table's `length`
- *   bytes. A writer from `TableWriter.forward()`, whose fields changed
+ *   bytes. A writer from `forwardWriter()`, whose fields changed
  *   after their room was added up, wrote `written` bytes, more than the
  *   `length` bytes that it was given.
  */

@@ -1,10 +1,11 @@
 // Bundles the generated TypeScript and JavaScript of `schemas/shapes.tafla`
 // with the package's build, as a consumer's bundler would, checks that a
-// consumer importing one class of the module leaves out the others and the
+// consumer importing one operation leaves out the other messages and the
 // enums, and that the code it keeps writes and reads its tables, with and
 // without the `@__PURE__` annotations of the generated code.
 // `yarn package:check` runs it, and prints the bundles' sizes.
 import { readFileSync } from 'node:fs';
+import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { Consumer, type ConsumerBundle } from './consumer.ts';
 
 /** The generated code of each target, and the consumer's module of it */
@@ -17,19 +18,21 @@ const TARGETS = [
 const EVERY_EXPORT = 'every export';
 
 /**
- * The largest share of the bundle of every export that the bundle of each
- * other entry takes. The shapes module is about the size of the runtime's
- * code that its messages read, so a bundle that keeps the classes that its
- * entry doesn't import takes 97% or more, and one that leaves them out, 8%
- * for `Sample` to 76% for `Document`. `Sample` reads no layout and no
- * table, so its bound is the tighter: a single message kept by its layout,
- * with only its own annotation left out, takes it to 70% for `Point` and
- * 80% for `Document`.
+ * A reader needs no writer, and a whole-message read needs no generated
+ * view. With both targets, reading Point and Document takes about 10% and
+ * 29% of the full module. Reading a list takes 20% without views, 22%
+ * with just views and 23% with both. Keeping even the other layouts
+ * takes Sample from 5% to 12%.
  */
 const MAX_SHARES = new Map([
-    ['Sample', 0.6],
-    ['Point', 0.9],
-    ['Document, versioned', 0.9]
+    ['readPoint', 0.13],
+    ['readDocument', 0.32],
+    ['readItemList', 0.21],
+    ['readItemListView', 0.25],
+    ['readItemListBoth', 0.26],
+    ['Sample', 0.08],
+    ['Point', 0.43],
+    ['Document, versioned', 0.68]
 ]);
 
 /**
@@ -43,10 +46,16 @@ const ENUM_CODE = 'freeze';
  * The entry modules, each of which writes and reads back one export, or
  * exports every export of the shapes module at `shapes`: a struct, which has
  * no layout, a message of the default layout, and a message with a version,
- * whose layout reads its class's `FORMAT_VERSION`
+ * whose layout reads `DOCUMENT_FORMAT_VERSION`
  */
 function entries(shapes: string): Record<string, string> {
     return {
+        readPoint: "import './read-point.js';\n",
+        readDocument: "import './read-document.js';\n",
+        readItemList: "import './read-list.js';\n",
+        readItemListView: "import './view-list.js';\n",
+        readItemListBoth:
+            "import './read-list.js';\nimport './view-list.js';\n",
         Sample: "import './sample.js';\n",
         Point: "import './point.js';\n",
         'Document, versioned': "import './document.js';\n",
@@ -62,31 +71,81 @@ function entries(shapes: string): Record<string, string> {
 
 /** The modules that the entries import, with the shapes module at `shapes` */
 function checks(shapes: string): Record<string, string> {
-    return {
-        'sample.js': `
-import { Sample } from '${shapes}';
+    // Reading the conformance tables needs no serializer in either bundle.
+    const directory = new URL('generated/shapes/', SUITE_DIRECTORY);
+    const point = readFileSync(new URL('point.bin', directory));
+    const document = readFileSync(new URL('document.bin', directory));
+    const list = readFileSync(new URL('item-list.bin', directory));
 
-const sample = Sample.read(Sample.serialize({ key: 7, a: 1.5, b: -2 }));
+    return {
+        'read-point.js': `
+import { readPoint } from '${shapes}';
+const point = readPoint(Uint8Array.of(${point.join(', ')}));
+if (!Object.is(point.x, -0) || !Number.isNaN(point.y) || point.id !== -(2n ** 63n) || point.name !== 'aå世🦀') {
+    throw new Error('readPoint returned other values');
+}
+`,
+        'read-document.js': `
+import { DecodeError } from 'tafla';
+import { readDocument } from '${shapes}';
+const bytes = Uint8Array.of(${document.join(', ')});
+const document = readDocument(bytes);
+if (document.name !== '\\ufeffdocument' || document.columns.keys[2] !== 0xffffffff) {
+    throw new Error('readDocument returned other values');
+}
+let error;
+try {
+    readDocument(bytes.subarray(0, bytes.length - 1));
+} catch (thrown) {
+    error = thrown;
+}
+if (!(error instanceof DecodeError)) {
+    throw new Error("readDocument didn't reject a short table", { cause: error });
+}
+`,
+        'list-bytes.js': `export const bytes = Uint8Array.of(${list.join(', ')});`,
+        'read-list.js': `
+import { readItemList } from '${shapes}';
+import { bytes } from './list-bytes.js';
+
+const { items } = readItemList(bytes);
+if (items.length !== 3 || !Object.is(items[0].pair.first, -0) || items[2].pair.second !== -Infinity) {
+    throw new Error('readItemList returned other values');
+}
+`,
+        'view-list.js': `
+import { ItemList } from '${shapes}';
+import { bytes } from './list-bytes.js';
+
+const items = new ItemList(bytes).items();
+if (items.length() !== 3 || items.get(1).value() !== -1.5 || items.get(2).pair().first() !== 0.25) {
+    throw new Error('An ItemList view returned other values');
+}
+`,
+        'sample.js': `
+import { readSample, serializeSample } from '${shapes}';
+
+const sample = readSample(serializeSample({ key: 7, a: 1.5, b: -2 }));
 if (sample.key !== 7 || sample.a !== 1.5 || sample.b !== -2) {
     throw new Error('A Sample read back other values');
 }
 `,
         'point.js': `
-import { Point } from '${shapes}';
+import { serializePoint, Point } from '${shapes}';
 
-const point = new Point(Point.serialize({ x: 1.5, y: -2, id: 3n, name: 'tafla' }));
+const point = new Point(serializePoint({ x: 1.5, y: -2, id: 3n, name: 'tafla' }));
 if (point.x() !== 1.5 || point.y() !== -2 || point.id() !== 3n || point.name() !== 'tafla') {
     throw new Error('A Point read back other values');
 }
 `,
         'document.js': `
 import { DecodeError } from 'tafla';
-import { Document } from '${shapes}';
+import { serializeDocument, versionOfDocument, Document } from '${shapes}';
 
 const columns = { base: 5n, keys: [1, 2], a: [0.5, 1], b: [2, 4] };
-const bytes = Document.serialize({ x: 1, y: 2, name: 'tafla', columns });
+const bytes = serializeDocument({ x: 1, y: 2, name: 'tafla', columns });
 const document = new Document(bytes);
-if (Document.versionOf(bytes) !== 1 || document.columns().keys()[1] !== 2) {
+if (versionOfDocument(bytes) !== 1 || document.columns().keys()[1] !== 2) {
     throw new Error('A Document read back other values');
 }
 
@@ -129,8 +188,8 @@ try {
         record(target.name, 'annotated', bundles);
         checkLeftOut(target.name, bundles);
 
-        // A build that leaves out the annotations keeps every class, which
-        // still writes and reads its tables
+        // A build without annotations can keep unused layouts. Its
+        // serializers and readers still have to agree.
         const stripped = await consumer.stripComments(
             target.module,
             'stripped.js'
@@ -199,6 +258,11 @@ function checkLeftOut(
         if (bytes > maxShare * every.bytes) {
             throw new Error(
                 `The ${target} bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every.bytes}`
+            );
+        }
+        if (name.startsWith('read') && code.includes('TextEncoder')) {
+            throw new Error(
+                `The ${target} bundle of ${name} keeps the encoder`
             );
         }
         if (code.includes(ENUM_CODE)) {

@@ -1,6 +1,16 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { BuildError, DecodeError, TableReader, TableSizer } from 'tafla';
+import {
+    addString,
+    addTable,
+    getStruct,
+    setString,
+    setTable,
+    BuildError,
+    DecodeError,
+    TableReader,
+    TableSizer
+} from 'tafla';
 import {
     endTableWithOffsetType,
     fieldOffset8,
@@ -266,7 +276,7 @@ function readItem(bytes: Uint8Array, table: TableDescription, index: number): un
     const fieldOffset = FIELD_OFFSETS[item.layout.offsetType];
     const readBytes = (fieldIndex: number, size: number): number[] => {
         const at = fieldOffset(reader, start, fieldIndex, end, size);
-        return [...reader.getStruct(at, size)];
+        return [...getStruct(reader, at, size)];
     };
 
     const sizes = [1, 2, 4, 8];
@@ -443,7 +453,7 @@ describe('the length that a nested table’s offset type addresses', () => {
 describe('startTable() with an offset type', () => {
     it('should throw RangeError for a value that is no offset type, on the sizer and the writer', () => {
         const sizer = new TableSizer(1);
-        sizer.addTable(1);
+        addTable(sizer, 1);
         expect(() => sizer.startTable(1, 'uint64' as OffsetType)).toThrow(RangeError);
         expect(() => sizer.startTable(1, 1 as unknown as OffsetType)).toThrow(RangeError);
 
@@ -452,7 +462,7 @@ describe('startTable() with an offset type', () => {
         endTableWithOffsetType(sizer, parent);
 
         const writer = sizer.writer();
-        writer.setTable(0, 1);
+        setTable(writer, 0, 1);
         expect(() => writer.startTable(1, 'uint64' as OffsetType)).toThrow(RangeError);
     });
 
@@ -460,26 +470,26 @@ describe('startTable() with an offset type', () => {
         // After a table of 1-byte offsets that holds one of 2-byte offsets
         // and a string, the root's string has a 4-byte length again
         const sizer = new TableSizer(2);
-        sizer.addTable(1);
+        addTable(sizer, 1);
         const outer = sizer.startTable(2, 'uint8');
-        sizer.addTable(1);
+        addTable(sizer, 1);
         const inner = sizer.startTable(1, 'uint16');
         sizer.addUint8();
         endTableWithOffsetType(sizer, inner);
-        sizer.addString('a');
+        addString(sizer, 'a');
         endTableWithOffsetType(sizer, outer);
-        sizer.addString('bc');
+        addString(sizer, 'bc');
 
         const writer = sizer.writer();
-        writer.setTable(0, 1);
+        setTable(writer, 0, 1);
         const writerOuter = writer.startTable(2, 'uint8');
-        writer.setTable(0, 1);
+        setTable(writer, 0, 1);
         const writerInner = writer.startTable(1, 'uint16');
         writer.setUint8(0, 5);
         endTableWithOffsetType(writer, writerInner);
-        writer.setString(1, 'a');
+        setString(writer, 1, 'a');
         endTableWithOffsetType(writer, writerOuter);
-        writer.setString(1, 'bc');
+        setString(writer, 1, 'bc');
 
         // The root's offsets, 8 and 15. The outer table's, 2 and 5, the
         // inner table's offset, 2, and uint8, and the string 'a'. Then 'bc'.

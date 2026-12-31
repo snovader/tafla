@@ -8,15 +8,21 @@
  */
 import { bench, type Group, type Variant } from '@snovader/benk';
 import {
+    serializeExact,
+    serializeFull,
+    serializeHolder,
+    serializeHolderExact,
+    serializeHolderV1,
+    serializeOptional,
+    serializePlain,
+    serializeRanged,
+    serializeRangedV1,
     Exact,
-    Full,
     Holder,
     HolderExact,
-    HolderV1,
     Optional,
     Plain,
     Ranged,
-    RangedV1,
     type OptionalFields,
     type PlainFields
 } from './generated/tafla/presence.ts';
@@ -62,16 +68,16 @@ const exactFields = presentFields.map(fields => ({
 const points = plainFields.map(({ x, y }) => ({ x, y, z: x + y }));
 
 const bytes = {
-    plain: plainFields.map(fields => Plain.serialize(fields)),
-    present: presentFields.map(fields => Optional.serialize(fields)),
-    absent: absentFields.map(fields => Optional.serialize(fields)),
-    full: fullFields.map(fields => Full.serialize(fields)),
-    exact: exactFields.map(fields => Exact.serialize(fields)),
-    ranged: exactFields.map(fields => Ranged.serialize(fields)),
-    rangedV1: plainFields.map(fields => RangedV1.serialize(fields)),
-    holderExact: points.map(point => HolderExact.serialize({ point })),
-    holder: points.map(point => Holder.serialize({ point })),
-    holderV1: points.map(({ x, y }) => HolderV1.serialize({ point: { x, y } }))
+    plain: plainFields.map(serializePlain),
+    present: presentFields.map(serializeOptional),
+    absent: absentFields.map(serializeOptional),
+    full: fullFields.map(serializeFull),
+    exact: exactFields.map(serializeExact),
+    ranged: exactFields.map(serializeRanged),
+    rangedV1: plainFields.map(serializeRangedV1),
+    holderExact: points.map(point => serializeHolderExact({ point })),
+    holder: points.map(point => serializeHolder({ point })),
+    holderV1: points.map(({ x, y }) => serializeHolderV1({ point: { x, y } }))
 };
 
 const readers = {
@@ -186,19 +192,19 @@ function constructs(
 }
 
 /** Writes every table, and keeps the bytes of each */
-function writes(
+function writes<T>(
     name: string,
-    Writer: unknown,
-    fields: unknown[],
+    serialize: (value: T) => Uint8Array,
+    fields: T[],
     expected: Uint8Array[]
 ): Variant {
     const results = Array.from<Uint8Array | undefined>({ length: TABLES });
 
     return variant(
         name,
-        { Writer, fields, results },
+        { serialize, fields, results },
         `for (let i = 0; i < fields.length; i++) {
-            results[i] = Writer.serialize(fields[i]);
+            results[i] = serialize(fields[i]);
         }
         return results;`,
         () => expected
@@ -310,12 +316,22 @@ const groups: Group[] = [
     {
         name: 'write 64 tables',
         variants: [
-            writes('Plain', Plain, plainFields, bytes.plain),
-            writes('Optional: absent', Optional, absentFields, bytes.absent),
-            writes('Optional: present', Optional, presentFields, bytes.present),
-            writes('Full: required', Full, fullFields, bytes.full),
-            writes('Exact', Exact, exactFields, bytes.exact),
-            writes('Ranged', Ranged, exactFields, bytes.ranged)
+            writes('Plain', serializePlain, plainFields, bytes.plain),
+            writes(
+                'Optional: absent',
+                serializeOptional,
+                absentFields,
+                bytes.absent
+            ),
+            writes(
+                'Optional: present',
+                serializeOptional,
+                presentFields,
+                bytes.present
+            ),
+            writes('Full: required', serializeFull, fullFields, bytes.full),
+            writes('Exact', serializeExact, exactFields, bytes.exact),
+            writes('Ranged', serializeRanged, exactFields, bytes.ranged)
         ]
     }
 ];
