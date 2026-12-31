@@ -85,6 +85,7 @@ impl<'a> StringVector<'a> {
     /// Iterates over the strings, as [`StringVector::get()`] returns them,
     /// reading each string's end once: a string that fails doesn't keep the
     /// others from being read
+    #[inline]
     pub const fn iter(&self) -> Strings<'a> {
         Strings {
             ends: self.vector.ends(),
@@ -244,10 +245,12 @@ fn string(vector: Vector<'_>, start: usize, end: usize) -> Result<&str, DecodeEr
     decode_str(bytes, vector.position_of(start))
 }
 
+// As with `Vector`, both `into_iter()` methods need their own hint.
 impl<'a> IntoIterator for StringVector<'a> {
     type Item = Result<&'a str, DecodeError>;
     type IntoIter = Strings<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -257,6 +260,7 @@ impl<'a> IntoIterator for &StringVector<'a> {
     type Item = Result<&'a str, DecodeError>;
     type IntoIter = Strings<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }

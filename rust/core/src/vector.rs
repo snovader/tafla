@@ -148,12 +148,14 @@ impl<'a> Vector<'a> {
 
     /// Iterates over the items' bytes, as [`Vector::get()`] returns them,
     /// reading each item's end once
+    #[inline]
     pub const fn iter(&self) -> Items<'a> {
         Items { ends: self.ends() }
     }
 
     /// Iterates over the items' bytes, as [`Vector::get_in_place()`] returns
     /// them, reading each item's end once
+    #[inline]
     pub const fn iter_in_place(&self) -> ItemsInPlace<'a> {
         ItemsInPlace { ends: self.ends() }
     }
@@ -278,10 +280,14 @@ impl<'a> Vector<'a> {
     }
 }
 
+// At Cargo's release defaults, `#[inline]` on `iter()` alone left
+// `for item in items` and `for item in &items` calling `into_iter()`
+// across crates.
 impl<'a> IntoIterator for Vector<'a> {
     type Item = Result<&'a [u8], DecodeError>;
     type IntoIter = Items<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -291,6 +297,7 @@ impl<'a> IntoIterator for &Vector<'a> {
     type Item = Result<&'a [u8], DecodeError>;
     type IntoIter = Items<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -307,6 +314,7 @@ pub struct Items<'a> {
 impl<'a> Iterator for Items<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (start, end) = self.ends.next()?;
 
@@ -333,6 +341,7 @@ pub struct ItemsInPlace<'a> {
 impl<'a> Iterator for ItemsInPlace<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (start, end) = self.ends.next()?;
 
