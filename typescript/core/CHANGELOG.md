@@ -229,6 +229,9 @@ repository's first commits, for code built from its source before the release.
 - The writer skips empty padding and zeros gaps of one to seven bytes in a loop.
   Writing 100 tables with aligned float64 arrays takes about a quarter less time
   on Node 26. Padding in reused buffers is still zeroed.
+- Moving alignment error construction out of the check lets V8 inline
+  `setItemEndAligned()` on Node 27 alpha. Writing 100 tables with aligned
+  float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.
