@@ -9,6 +9,7 @@ import { decodeShortAscii, decodeShortUtf8, decodeString } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
 import { outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
+import { getSlot } from './scalars.ts';
 import type {
     ElementSize,
     OffsetSize,
@@ -446,6 +447,30 @@ function itemRangeError(
               end: position + end
           })
         : outOfRange(position + start, end - start, available);
+}
+
+/**
+ * Reads the header's version, including one the message reader rejects.
+ * The schema fixes the slot's size and position, 0 or the size of the
+ * preceding length slot, so a version query needs no layout or reader.
+ *
+ * @throws {DecodeError} If the header doesn't fit in `bytes`.
+ */
+export function readVersion(
+    bytes: Uint8Array,
+    position: 0 | OffsetSize,
+    size: OffsetSize
+): number {
+    if (position + size <= bytes.length) {
+        return getSlot(bytes, position, size);
+    }
+
+    // A detached slice also reports zero length. Keep TableReader's
+    // distinct error and its cause when the buffer was transferred.
+    if (bytes.length === 0) {
+        readerView(bytes);
+    }
+    throw readError(position, size, bytes);
 }
 
 /**

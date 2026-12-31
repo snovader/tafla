@@ -118,12 +118,14 @@ Hand-written tables use `TableBuilder`, which checks every field.
 
 ## Operations for generated code
 
-The entry `tafla/generated` supplies the reservation, scratch, room and
-nested-layout operations that depend on the generator's knowledge of a schema.
-They can change with tafla-gen. Both entries share the classes and scratch
-storage of `dist/runtime.js`. A vendored copy of that module exports all the
-names that `tafla-gen --runtime` needs.
+The entry `tafla/generated` supplies operations that depend on the generator's
+knowledge of a schema. They can change with tafla-gen. Both entries share the
+classes and scratch storage of `dist/runtime.js`. A vendored copy of that module
+exports all the names that `tafla-gen --runtime` needs.
 
+- `readVersion(bytes, position, size)` reads a version slot of `size` bytes at
+  position 0, or at `size` after a length slot. It throws `DecodeError` if the
+  header doesn't fit in the supplied bytes.
 - `addTableBytes(sizer, count, byteLength)` adds a nested table or the items of
   a vector of fixed-length tables in one call.
 - `reserveTableBytes()`, `reserveTableVector()` and `reserveStructArray()` take

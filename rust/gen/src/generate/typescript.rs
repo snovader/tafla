@@ -644,9 +644,12 @@ impl Reads {
 impl Generator<'_> {
     /// Imports from the public runtime and the entry for generated code.
     /// Keep a vendored runtime's imports together in the caller's module.
-    fn function_imports(&self) -> (Vec<String>, Vec<String>) {
+    fn function_imports(&self, versioned: bool) -> (Vec<String>, Vec<String>) {
         let mut public = Vec::new();
         let mut generated = self.nested_functions();
+        if versioned {
+            generated.push("readVersion".to_owned());
+        }
         if self.runs.float16 {
             public.push("float16Bits".to_owned());
         }
@@ -868,7 +871,7 @@ impl Generator<'_> {
         // The names are listed in the order that the TypeScript project's
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
-        let (mut values, generated) = self.function_imports();
+        let (mut values, generated) = self.function_imports(versioned);
 
         // (class, whether it's only a type here)
         let mut classes = Vec::new();
@@ -1086,7 +1089,7 @@ impl Generator<'_> {
         }
 
         if layout.version.is_some() {
-            self.version_of(writer, name);
+            self.version_of(writer, name, layout);
             writer.blank();
         }
 
@@ -4559,7 +4562,7 @@ impl Generator<'_> {
 
     /// A versioned message's `versionOfX()` reads the version in a header
     /// without checking it so the caller can choose a reader for that version.
-    fn version_of(&self, writer: &mut CodeWriter, name: &str) {
+    fn version_of(&self, writer: &mut CodeWriter, name: &str, layout: Layout) {
         let bytes = self.built_in("Uint8Array");
         self.doc(
             writer,
@@ -4578,15 +4581,10 @@ impl Generator<'_> {
             self.annotation(&bytes),
             self.annotation("number")
         ));
-        writer.statement(
-            &STYLE,
-            "return ",
-            &call(
-                "new TableReader",
-                vec![text("bytes"), text(constant(name, "LAYOUT"))],
-            ),
-            ".version();",
-        );
+        let read = self.runtime_function("readVersion");
+        let size = layout.offset_type.size();
+        let position = if layout.sized { size } else { 0 };
+        writer.line(format!("return {read}(bytes, {position}, {size});"));
         writer.close("}");
     }
 

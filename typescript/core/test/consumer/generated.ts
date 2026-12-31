@@ -20,12 +20,13 @@ const EVERY_EXPORT = 'every export';
 /**
  * A reader needs no writer, and a whole-message read needs no generated
  * view. With both targets, reading Point and Document takes about 10% and
- * 29% of the full module. Reading a list takes 20% without views, 22%
- * with just views and 23% with both. Keeping even the other layouts
- * takes Sample from 5% to 12%.
+ * 29% of the full module. Reading only Document's version takes 3%.
+ * Reading a list takes 20% without views, 22% with just views and 23%
+ * with both. Keeping even the other layouts takes Sample from 5% to 12%.
  */
 const MAX_SHARES = new Map([
     ['readPoint', 0.13],
+    ['versionOfDocument', 0.05],
     ['readDocument', 0.32],
     ['readItemList', 0.21],
     ['readItemListView', 0.25],
@@ -51,6 +52,7 @@ const ENUM_CODE = 'freeze';
 function entries(shapes: string): Record<string, string> {
     return {
         readPoint: "import './read-point.js';\n",
+        versionOfDocument: "import './version.js';\n",
         readDocument: "import './read-document.js';\n",
         readItemList: "import './read-list.js';\n",
         readItemListView: "import './view-list.js';\n",
@@ -83,6 +85,13 @@ import { readPoint } from '${shapes}';
 const point = readPoint(Uint8Array.of(${point.join(', ')}));
 if (!Object.is(point.x, -0) || !Number.isNaN(point.y) || point.id !== -(2n ** 63n) || point.name !== 'aå世🦀') {
     throw new Error('readPoint returned other values');
+}
+`,
+        'version.js': `
+import { versionOfDocument } from '${shapes}';
+const header = Uint8Array.of(${document.subarray(0, 8).join(', ')});
+if (versionOfDocument(header) !== 1) {
+    throw new Error('versionOfDocument returned another version');
 }
 `,
         'read-document.js': `

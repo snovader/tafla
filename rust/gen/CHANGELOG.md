@@ -350,6 +350,10 @@ first commits, for code built from its source before the release.
   construct message and collection views. Keep `new Point(bytes)` for lazy
   access. Regenerate with this tafla-gen and use the matching `tafla`
   runtime on npm, which exports bulk operations as functions.
+- In TypeScript and JavaScript, `versionOfDocument(bytes)` and other
+  version queries read the version slot without constructing a
+  `TableReader`. Regenerating a versioned message needs the matching
+  runtime in this release, which exports `readVersion` from `tafla/generated`.
 - TypeScript and JavaScript reserve function endings independently of the
   other declarations. For example, `serializeRowInto` always writes a
   `Row` into a buffer and `serializeRowInto_` writes a `RowInto` to new

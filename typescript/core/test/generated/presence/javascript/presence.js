@@ -52,6 +52,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     stringScratchWriter,
@@ -686,7 +687,7 @@ export class Record {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecord(bytes) {
-    return new TableReader(bytes, RECORD_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /**
@@ -1381,7 +1382,7 @@ export class RecordV1 {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecordV1(bytes) {
-    return new TableReader(bytes, RECORD_V1_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /**
@@ -2384,7 +2385,7 @@ export class Measured {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfMeasured(bytes) {
-    return new TableReader(bytes, MEASURED_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /**
@@ -2837,7 +2838,7 @@ export class MeasuredV1 {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfMeasuredV1(bytes) {
-    return new TableReader(bytes, MEASURED_V1_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /**
@@ -3128,7 +3129,7 @@ export class Wide {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfWide(bytes) {
-    return new TableReader(bytes, WIDE_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /**
@@ -3299,7 +3300,7 @@ function openWideV1(bytes) {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfWideV1(bytes) {
-    return new TableReader(bytes, WIDE_V1_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /**
@@ -3451,7 +3452,7 @@ function openInterval(bytes) {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfInterval(bytes) {
-    return new TableReader(bytes, INTERVAL_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /**
@@ -3600,7 +3601,7 @@ function openIntervalV1(bytes) {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfIntervalV1(bytes) {
-    return new TableReader(bytes, INTERVAL_V1_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /**

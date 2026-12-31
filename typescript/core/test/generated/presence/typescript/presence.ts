@@ -52,6 +52,7 @@ import {
     forwardWriter,
     holdsScratchStrings,
     newTableBytes,
+    readVersion,
     reserveStringRun,
     reserveTableBytes,
     stringScratchWriter,
@@ -583,7 +584,7 @@ export class Record {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecord(bytes: Uint8Array): number {
-    return new TableReader(bytes, RECORD_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /** Writes a `Record` with every field */
@@ -1203,7 +1204,7 @@ export class RecordV1 {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecordV1(bytes: Uint8Array): number {
-    return new TableReader(bytes, RECORD_V1_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /** Writes a `RecordV1` with every field */
@@ -2086,7 +2087,7 @@ export class Measured {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfMeasured(bytes: Uint8Array): number {
-    return new TableReader(bytes, MEASURED_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /** Writes a `Measured` with every field */
@@ -2492,7 +2493,7 @@ export class MeasuredV1 {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfMeasuredV1(bytes: Uint8Array): number {
-    return new TableReader(bytes, MEASURED_V1_LAYOUT).version();
+    return readVersion(bytes, 4, 4);
 }
 
 /** Writes a `MeasuredV1` with every field */
@@ -2767,7 +2768,7 @@ export class Wide {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfWide(bytes: Uint8Array): number {
-    return new TableReader(bytes, WIDE_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `Wide` with every field */
@@ -2918,7 +2919,7 @@ function openWideV1(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfWideV1(bytes: Uint8Array): number {
-    return new TableReader(bytes, WIDE_V1_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes a `WideV1` with every field */
@@ -3052,7 +3053,7 @@ function openInterval(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfInterval(bytes: Uint8Array): number {
-    return new TableReader(bytes, INTERVAL_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes an `Interval` with every field */
@@ -3181,7 +3182,7 @@ function openIntervalV1(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfIntervalV1(bytes: Uint8Array): number {
-    return new TableReader(bytes, INTERVAL_V1_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /** Writes an `IntervalV1` with every field */

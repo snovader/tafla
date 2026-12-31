@@ -33,6 +33,7 @@ import {
     forwardWriter,
     getVectorItemReader,
     holdsScratchStrings,
+    readVersion,
     reserveStringRun,
     setItemEndAligned,
     setVectorAligned,
@@ -117,7 +118,7 @@ function openUint8OffsetsVersioned(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfUint8OffsetsVersioned(bytes: Uint8Array): number {
-    return new TableReader(bytes, UINT8_OFFSETS_VERSIONED_LAYOUT).version();
+    return readVersion(bytes, 0, 1);
 }
 
 /** Writes a `Uint8OffsetsVersioned` with every field */
@@ -473,7 +474,7 @@ function openUint16OffsetsVersioned(bytes: Uint8Array): TableReader {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfUint16OffsetsVersioned(bytes: Uint8Array): number {
-    return new TableReader(bytes, UINT16_OFFSETS_VERSIONED_LAYOUT).version();
+    return readVersion(bytes, 0, 2);
 }
 
 /** Writes a `Uint16OffsetsVersioned` with every field */

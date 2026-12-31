@@ -439,13 +439,15 @@ describe.each(TARGETS)('%s', target => {
     describe.each(heldIn(VERSIONED, target))('$name', message => {
         const codec = message.exportsIn(target);
         const fields = fieldsThatFit(message);
+        const header = headerSizeOf(message.layout);
 
-        it.prop([fields, versionsOf(message)])(
+        it.prop([fields, versionsOf(message), SLICES])(
             'should read its version from bytes of any version, read the fields of each that it reads, and reject each that it does not read with a DecodeError of its kind and numbers',
-            (values, version) => {
+            (values, version, slice) => {
                 const bytes = buildTable(describeMessage(message, values, version)).bytes();
 
                 expect(codec.versionOf(bytes)).toBe(version);
+                expect(codec.versionOf(sliceOf(bytes.subarray(0, header), slice))).toBe(version);
                 if (version === message.version) {
                     expect(readFields(message.shape, new codec.View(bytes), IN_ORDER)).toEqual(
                         values
@@ -464,7 +466,7 @@ describe.each(TARGETS)('%s', target => {
         );
 
         it.prop([
-            fc.uint8Array({ minLength: headerSizeOf(message.layout), maxLength: 64 }),
+            fc.uint8Array({ minLength: header, maxLength: 64 }),
             versionsReadBy(message),
             BYTE_OFFSETS
         ])(
@@ -474,15 +476,22 @@ describe.each(TARGETS)('%s', target => {
             }
         );
 
-        it.prop([fields, fc.nat()])(
-            'should throw DecodeError for the version of bytes without a whole header',
-            (values, cut) => {
-                const header = headerSizeOf(message.layout);
-                const bytes = codec.serialize(values).slice(0, cut % header);
+        example('should report the version slot outside a slice shorter than the header', () => {
+            const bytes = new Uint8Array(header);
+            const byteLength = OFFSET_SIZES[message.layout.offsetType];
+            const position = header - byteLength;
 
-                expect(() => codec.versionOf(bytes)).toThrow(DecodeError);
+            for (let available = 0; available < header; available++) {
+                const short = bytes.subarray(0, available);
+                const read = (): number => codec.versionOf(short);
+                expect(read).toThrow(DecodeError);
+                expect(read).toThrow(
+                    expect.objectContaining({
+                        detail: { kind: 'out-of-range', position, byteLength, available }
+                    })
+                );
             }
-        );
+        });
     });
 
     const withViews = heldIn(MESSAGES, target).filter(({ shape }) => holdsViews(shape));

@@ -159,6 +159,21 @@ it.each(TARGETS)(
 );
 
 it.each(TARGETS)(
+    'should read both a Version message and its header version in %s',
+    async target => {
+        const source = 'message Version (sized, version: 7, offset_type: uint16) { id: uint32; }';
+        const module = (await generated('version.tafla', source, target)) as {
+            serializeVersion: (fields: { id: number }) => Uint8Array;
+            readVersion: (bytes: Uint8Array) => { id: number };
+            versionOfVersion: (bytes: Uint8Array) => number;
+        };
+        const bytes = module.serializeVersion({ id: 42 });
+        expect(module.versionOfVersion(bytes)).toBe(7);
+        expect(module.readVersion(bytes)).toStrictEqual({ id: 42 });
+    }
+);
+
+it.each(TARGETS)(
     'should keep a fallback encoder distinct from a scratch import in %s',
     async target => {
         const source = `

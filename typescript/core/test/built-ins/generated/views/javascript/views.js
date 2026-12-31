@@ -67,6 +67,7 @@ import {
     finishTable,
     forwardWriter,
     holdsScratchStrings,
+    readVersion,
     reserveStringRun,
     reserveStructArray,
     reserveTableBytes,
@@ -2849,7 +2850,7 @@ function openRecord(bytes) {
  * @throws {DecodeError} If the header doesn't fit in `bytes`.
  */
 export function versionOfRecord(bytes) {
-    return new TableReader(bytes, RECORD_LAYOUT).version();
+    return readVersion(bytes, 0, 4);
 }
 
 /**

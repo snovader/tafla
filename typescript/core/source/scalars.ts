@@ -3,9 +3,9 @@ import type { OffsetSize } from './types.ts';
 
 // Little-endian stores of scalars into a Uint8Array, whatever the host's byte
 // order, for the write functions in `utils.ts` and `TableWriter`'s setters and
-// slots, and reads of slots, for the vectors of strings in the string
-// scratch. They don't check `offset`: each caller checks that the scalar lies
-// within `bytes` first, and throws its own error if it doesn't.
+// slots, and reads of slots for message versions and vectors of strings in
+// the string scratch. Each caller checks that the scalar lies within
+// `bytes` first and throws its own error if it doesn't.
 //
 // Each converts its value once, as `DataView`'s setters do, and throws their
 // `TypeError` for a value of the wrong type, such as a number for an int64,
