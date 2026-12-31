@@ -1,6 +1,5 @@
-"""What importing ``tafla`` loads: ``TableBuilder`` only once it's used, since
-the code that tafla-gen generates doesn't use it. Each test of what's loaded
-runs in an interpreter of its own, since this one has loaded it already."""
+"""What importing ``tafla`` loads. Each test of the first use of a name runs
+in an interpreter of its own, since this one has imported the names already."""
 
 import subprocess
 import sys
@@ -25,7 +24,12 @@ def use(number):
         # Which the native writer converts with a module that TableBuilder
         # imports too, and that it imports itself the first time
         tafla.TableWriter(1).set_float32_array(0, range(3))
-    used.append(tafla.TableBuilder)
+        helper = tafla.float16_bits
+        builder = tafla.TableBuilder
+    else:
+        builder = tafla.TableBuilder
+        helper = tafla.float16_bits
+    used.append((builder, helper))
 
 # With the GIL, lets another thread run while one imports the module
 sys.setswitchinterval(1e-6)
@@ -35,8 +39,9 @@ for thread in threads:
 for thread in threads:
     thread.join()
 
+from tafla.float16 import float16_bits
 from tafla.table_builder import TableBuilder
-print(len(used), all(one is TableBuilder for one in used))
+print(len(used), all(pair == (TableBuilder, float16_bits) for pair in used))
 """
 
 USE_WHILE_IMPORTING = """
@@ -92,6 +97,31 @@ class TestImport(unittest.TestCase):
                     ["False", "True", "<class 'tafla.table_builder.TableBuilder'>"],
                 )
 
+    def test_float16_bits_can_be_used_without_loading_the_builder(self) -> None:
+        printed = run(
+            "import sys, tafla\n"
+            "print('tafla.float16' in sys.modules)\n"
+            "print(hex(tafla.float16_bits(-0.0)))\n"
+            f"{PRINT_WHETHER_LOADED}"
+        )
+        if tafla.IMPLEMENTATION == "native":
+            self.assertEqual(printed[0], "False")
+        self.assertEqual(printed[1:], ["0x8000", "False"])
+
+    def test_imports_float16_bits_before_or_after_table_builder(self) -> None:
+        for use in (
+            "from tafla import float16_bits, TableBuilder",
+            "from tafla import TableBuilder, float16_bits",
+            "from tafla import *",
+        ):
+            with self.subTest(use=use):
+                printed = run(
+                    f"{use}\n"
+                    "import tafla\n"
+                    "print(float16_bits is tafla.float16_bits, hex(float16_bits(1.5)))"
+                )
+                self.assertEqual(printed, ["True 0x3e00"])
+
     def test_lists_every_public_name_before_table_builder_is_loaded(self) -> None:
         printed = run(
             "import sys, tafla\n"
@@ -100,9 +130,7 @@ class TestImport(unittest.TestCase):
         )
         self.assertEqual(printed, ["set()", "False"])
 
-    def test_gives_threads_that_first_use_table_builder_at_once_the_same_class(
-        self,
-    ) -> None:
+    def test_gives_threads_the_same_builder_and_float16_bits(self) -> None:
         self.assertEqual(run(USE_FROM_THREADS), ["8 True"])
 
     def test_writes_a_table_while_the_first_write_imports_a_module(self) -> None:
