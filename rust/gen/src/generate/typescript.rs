@@ -1377,7 +1377,7 @@ impl Generator<'_> {
                 );
                 self.signature(
                     writer,
-                    &format!("export function serialize{name}"),
+                    &format!("export function {}", operation_name("serialize", name)),
                     &[fields],
                     &bytes,
                 );
@@ -1398,10 +1398,7 @@ impl Generator<'_> {
                 );
                 self.signature(
                     writer,
-                    &format!(
-                        "export function {}",
-                        self.suffixed("serialize", name, "Into")
-                    ),
+                    &format!("export function serialize{name}Into"),
                     &[fields, ("bytes", bytes.clone())],
                     &bytes,
                 );
@@ -1906,7 +1903,7 @@ impl Generator<'_> {
                 vec![text(bytes), position, stored_value(scalar, &value)],
             ),
             FieldType::Struct(index) | FieldType::Table(index) => call(
-                self.suffixed("write", &self.schema.definition(index).name, "At"),
+                write_at_name(&self.schema.definition(index).name),
                 vec![text(bytes), position, text(value)],
             ),
             _ => unreachable!("fields of fixed size are scalars, structs and such tables"),
@@ -1937,7 +1934,7 @@ impl Generator<'_> {
                 call(format!("view.set{}", data_view_method(scalar)), arguments)
             }
             FieldType::Struct(index) | FieldType::Table(index) => call(
-                self.suffixed("write", &self.schema.definition(index).name, "View"),
+                format!("write{}View", self.schema.definition(index).name),
                 vec![text("view"), position, text(value)],
             ),
             _ => unreachable!("fields of fixed size are scalars, structs and such tables"),
@@ -2195,7 +2192,7 @@ impl Generator<'_> {
                 &STYLE,
                 "return ",
                 &call(
-                    self.suffixed("read", name, "InPlace"),
+                    format!("read{name}_InPlace"),
                     vec![text("reader"), text("position")],
                 ),
                 ";",
@@ -2206,7 +2203,7 @@ impl Generator<'_> {
                 &STYLE,
                 "return ",
                 &call(
-                    self.suffixed("read", name, "Within"),
+                    format!("read{name}_Within"),
                     vec![text("reader"), text("position"), text("end")],
                 ),
                 ";",
@@ -2232,7 +2229,7 @@ impl Generator<'_> {
             self.doc(writer, &[], &tags);
             self.signature(
                 writer,
-                &format!("function {}", self.suffixed("read", name, suffix)),
+                &format!("function read{name}_{suffix}"),
                 &parameters,
                 &format!("{name}Fields"),
             );
@@ -2367,8 +2364,8 @@ impl Generator<'_> {
         let name = &self.schema.definition(index).name;
         match (read, self.reads.shared[index], bounded) {
             (ReadAs::Reader, _, _) => format!("new {name}"),
-            (ReadAs::Fields, true, true) => self.suffixed("read", name, "Within"),
-            (ReadAs::Fields, true, false) => self.suffixed("read", name, "InPlace"),
+            (ReadAs::Fields, true, true) => format!("read{name}_Within"),
+            (ReadAs::Fields, true, false) => format!("read{name}_InPlace"),
             (ReadAs::Fields, false, _) => format!("read{name}"),
         }
     }
@@ -2580,9 +2577,9 @@ impl Generator<'_> {
     fn nested_writer(&self, parent: OffsetType, index: usize, method: &str) -> String {
         let table = self.schema.definition(index);
         if self.shared_writers[index] && parent == table.offset_type() {
-            self.suffixed(method, &table.name, "InPlace")
+            format!("{method}{}_InPlace", table.name)
         } else {
-            format!("{method}{}", table.name)
+            operation_name(method, &table.name)
         }
     }
 
@@ -2668,7 +2665,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function write{name}"),
+            &format!("export function {}", operation_name("write", name)),
             &[
                 ("writer", "TableWriter".to_owned()),
                 ("fields", format!("{name}Fields")),
@@ -2725,7 +2722,7 @@ impl Generator<'_> {
             self.doc(writer, &[], &tags);
             self.signature(
                 writer,
-                &format!("function {}", self.suffixed(method, name, "InPlace")),
+                &format!("function {method}{name}_InPlace"),
                 &parameters,
                 "void",
             );
@@ -2795,7 +2792,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function write{name}"),
+            &format!("export function {}", operation_name("write", name)),
             &[
                 ("writer", "TableWriter".to_owned()),
                 ("fields", format!("{name}Fields")),
@@ -2810,7 +2807,7 @@ impl Generator<'_> {
             &STYLE,
             "",
             &call(
-                self.suffixed("write", name, "At"),
+                write_at_name(name),
                 vec![text("writer.target()"), reserve, text("fields")],
             ),
             ";",
@@ -2854,7 +2851,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function {}", self.suffixed("write", name, "At")),
+            &format!("export function {}", write_at_name(name)),
             &[
                 ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
@@ -2912,7 +2909,7 @@ impl Generator<'_> {
             &wrap(&format!(
                 "Writes {} at `offset` in `view`, as `{}()` writes it into bytes",
                 article(name),
-                self.suffixed("write", name, "At")
+                write_at_name(name)
             )),
             &[
                 format!("@param {{{view}}} view"),
@@ -2924,7 +2921,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function {}", self.suffixed("write", name, "View")),
+            &format!("export function write{name}View"),
             &[
                 ("view", view),
                 ("offset", "number".to_owned()),
@@ -2995,10 +2992,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!(
-                "export function {}",
-                self.suffixed("write", name, "ItemsAt")
-            ),
+            &format!("export function write{name}ItemsAt"),
             &[
                 ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
@@ -3017,7 +3011,7 @@ impl Generator<'_> {
             &STYLE,
             "",
             &call(
-                self.suffixed("write", name, "At"),
+                write_at_name(name),
                 vec![
                     text("bytes"),
                     text(format!("offset + i * {}", constant(name, "SIZE"))),
@@ -3037,7 +3031,7 @@ impl Generator<'_> {
             &STYLE,
             "",
             &call(
-                self.suffixed("write", name, "View"),
+                format!("write{name}View"),
                 vec![
                     text("view"),
                     text(format!("i * {}", constant(name, "SIZE"))),
@@ -3071,10 +3065,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!(
-                "export function {}",
-                self.suffixed("serialize", name, "Array")
-            ),
+            &format!("export function serialize{name}Array"),
             &[("items", format!("readonly {name}Fields[]"))],
             bytes,
         );
@@ -3101,7 +3092,7 @@ impl Generator<'_> {
                 &STYLE,
                 "",
                 &call(
-                    self.suffixed("write", name, "At"),
+                    write_at_name(name),
                     vec![text("bytes"), text("offset"), text("fields")],
                 ),
                 ";",
@@ -3254,7 +3245,7 @@ impl Generator<'_> {
         // Sample took 31 ns so, and 30 ns with the shared writer.
         self.signature(
             writer,
-            &format!("export function serialize{name}"),
+            &format!("export function {}", operation_name("serialize", name)),
             &[("fields", format!("{name}Fields"))],
             &bytes,
         );
@@ -3264,10 +3255,7 @@ impl Generator<'_> {
             &call(format!("new {bytes}"), vec![text(constant(name, "SIZE"))]),
             ";",
         );
-        writer.line(format!(
-            "{}(bytes, 0, fields);",
-            self.suffixed("write", name, "At")
-        ));
+        writer.line(format!("{}(bytes, 0, fields);", write_at_name(name)));
         writer.blank();
         writer.line("return bytes;");
         writer.close("}");
@@ -3287,7 +3275,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function write{name}"),
+            &format!("export function {}", operation_name("write", name)),
             &[
                 ("writer", "StructWriter".to_owned()),
                 ("fields", format!("{name}Fields")),
@@ -3308,7 +3296,10 @@ impl Generator<'_> {
                 }
                 FieldType::Struct(index) => {
                     let inner = &self.schema.definition(index).name;
-                    writer.line(format!("write{inner}(writer, {value});"));
+                    writer.line(format!(
+                        "{}(writer, {value});",
+                        operation_name("write", inner)
+                    ));
                 }
                 _ => unreachable!("structs hold scalars and structs only"),
             }
@@ -3329,7 +3320,7 @@ impl Generator<'_> {
         );
         self.signature(
             writer,
-            &format!("export function {}", self.suffixed("write", name, "At")),
+            &format!("export function {}", write_at_name(name)),
             &[
                 ("bytes", bytes.clone()),
                 ("offset", "number".to_owned()),
@@ -4177,7 +4168,7 @@ impl Generator<'_> {
                         "setStruct".to_owned(),
                         vec![
                             position,
-                            call(format!("serialize{structure}"), vec![text(value)]),
+                            call(operation_name("serialize", structure), vec![text(value)]),
                         ],
                     )
                 }
@@ -4198,7 +4189,7 @@ impl Generator<'_> {
                     items_writes(
                         writer,
                         index,
-                        &self.suffixed("write", structure, "ItemsAt"),
+                        &format!("write{structure}ItemsAt"),
                         &reserve,
                         &value,
                     );
@@ -4235,7 +4226,7 @@ impl Generator<'_> {
                     items_writes(
                         writer,
                         index,
-                        &self.suffixed("write", table, "ItemsAt"),
+                        &format!("write{table}ItemsAt"),
                         &reserve,
                         &value,
                     );
@@ -4323,8 +4314,10 @@ impl Generator<'_> {
     fn getters(&self, writer: &mut CodeWriter, definition: &Definition, at: TableAt) {
         let root = matches!(at, TableAt::Root);
         for (index, field) in definition.fields.iter().enumerate() {
-            // Keep the receiver of the offset and of the read in a local.
-            // In particular a free getter takes the same reader as its offset.
+            // Reuse the reader for the offset and the value. In Node 26
+            // this takes Item.value() from 40 to 35 bytes of bytecode
+            // against V8's inlining budget. Shared tables get the offset
+            // from this._offset(), and missing fields have their own checks.
             let cached = !field.may_be_missing() && !matches!(at, TableAt::Shared);
             let reader = if cached { "reader" } else { "this._reader" };
             let offset = self.getter_offset(definition, index, at, reader);
@@ -4564,11 +4557,8 @@ impl Generator<'_> {
         self.doc(writer, docs, &tags);
     }
 
-    /// Documentation with `JSDoc` type tags, which TypeScript leaves out. A
-    /// line that doesn't start with `@` continues the tag before it.
-    /// A versioned message's `versionOf()`, which reads the version in a
-    /// header without checking it, so that an application can choose the
-    /// reader of that version before it constructs one
+    /// A versioned message's `versionOfX()` reads the version in a header
+    /// without checking it so the caller can choose a reader for that version.
     fn version_of(&self, writer: &mut CodeWriter, name: &str) {
         let bytes = self.built_in("Uint8Array");
         self.doc(
@@ -4600,6 +4590,8 @@ impl Generator<'_> {
         writer.close("}");
     }
 
+    /// Documentation with `JSDoc` type tags, which TypeScript leaves out. A
+    /// line that doesn't start with `@` continues the tag before it.
     fn doc(&self, writer: &mut CodeWriter, docs: &[String], tags: &[String]) {
         let mut kept = false;
         let tags: Vec<&String> = tags
@@ -4642,20 +4634,6 @@ impl Generator<'_> {
     fn private_field(&self, writer: &mut CodeWriter, name: &str, field_type: &str) {
         if self.typed {
             writer.line(format!("declare private readonly _{name}: {field_type};"));
-        }
-    }
-
-    /// `serializeFooInto` would also serialize a message called `FooInto`.
-    /// No declaration can contain an underscore, so a separated suffix is
-    /// unambiguous. `writeFooItemsAt` can also be `writeAt` of `FooItems`.
-    fn suffixed(&self, verb: &str, name: &str, suffix: &str) -> String {
-        let combined = format!("{name}{suffix}");
-        if self.definitions.contains(combined.as_str())
-            || (suffix == "ItemsAt" && self.definitions.contains(format!("{name}Items").as_str()))
-        {
-            format!("{verb}{name}_{suffix}")
-        } else {
-            format!("{verb}{combined}")
         }
     }
 
@@ -5341,7 +5319,10 @@ fn short_array_limit(definition: &Definition) -> Option<usize> {
 fn write_long_array(writer: &mut CodeWriter, name: &str) {
     writer.line("const writer = new StructWriter(bytes);");
     writer.open("for (const fields of items) {");
-    writer.line(format!("write{name}(writer, fields);"));
+    writer.line(format!(
+        "{}(writer, fields);",
+        operation_name("write", name)
+    ));
     writer.close("}");
 }
 
@@ -5410,6 +5391,34 @@ fn identifier(name: &str) -> String {
         format!("{name}_")
     } else {
         name
+    }
+}
+
+/// Reserve each operation's suffix even if the schema doesn't yet declare
+/// its counterpart. Adding `RowInto` must never redirect an existing call to
+/// `serializeRowInto(fields, bytes)`. Declaration names cannot contain `_`.
+/// Private helpers use `_InPlace` and `_Within` so they never need an export
+/// to change its name.
+fn operation_name(verb: &str, name: &str) -> String {
+    let escape = match verb {
+        "serialize" => name.ends_with("Into") || name.ends_with("Array"),
+        "write" => name.ends_with("At") || name.ends_with("View"),
+        _ => false,
+    };
+    if escape {
+        format!("{verb}{name}_")
+    } else {
+        format!("{verb}{name}")
+    }
+}
+
+/// `writePairItemsAt` writes a run of `Pair`, `writePairItems_At` writes
+/// one `PairItems` and `writePairItemsAt_` writes a `PairItemsAt`.
+fn write_at_name(name: &str) -> String {
+    if name.ends_with("Items") {
+        format!("write{name}_At")
+    } else {
+        format!("write{name}At")
     }
 }
 

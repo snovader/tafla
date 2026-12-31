@@ -350,6 +350,13 @@ first commits, for code built from its source before the release.
   construct message and collection views. Keep `new Point(bytes)` for lazy
   access. Regenerate with this tafla-gen and use the matching `tafla`
   runtime on npm, which exports bulk operations as functions.
+- TypeScript and JavaScript reserve function endings independently of the
+  other declarations. For example, `serializeRowInto` always writes a
+  `Row` into a buffer and `serializeRowInto_` writes a `RowInto` to new
+  bytes. Adding either message leaves calls to the other unchanged.
+- Generated TypeScript and JavaScript getters reuse a local reader for
+  the offset and value of a required field when both need the reader.
+  Getters still read the field on demand.
 - The C++ target and the header-only runtime now require C++23, up from
   C++20. The CMake target `tafla::tafla` carries that requirement to its
   users. Generated writers use `std::to_underlying()` to write enums.

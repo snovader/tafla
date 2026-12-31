@@ -916,12 +916,12 @@ function sizePageFields(sizer: TableSizer, fields: PageFields): void {
         addVector(sizer, fields.children.length);
         for (const item of fields.children) {
             addTable(sizer, PAGE_ALIGNMENT);
-            sizePageInPlace(sizer, item);
+            sizePage_InPlace(sizer, item);
         }
     }
 }
 
-function sizePageInPlace(sizer: TableSizer, fields: PageFields): void {
+function sizePage_InPlace(sizer: TableSizer, fields: PageFields): void {
     const parent = sizer.startTable(3);
     sizePageFields(sizer, fields);
     sizer.endTable(parent);
@@ -944,7 +944,7 @@ function writePageFields(writer: TableWriter, fields: PageFields): void {
             PAGE_ALIGNMENT
         );
         for (let i = 0; i < fields.children.length; i++) {
-            writePageInPlace(writer, fields.children[i]);
+            writePage_InPlace(writer, fields.children[i]);
             setItemEndAligned(
                 writer,
                 vector2,
@@ -956,7 +956,7 @@ function writePageFields(writer: TableWriter, fields: PageFields): void {
     }
 }
 
-function writePageInPlace(writer: TableWriter, fields: PageFields): void {
+function writePage_InPlace(writer: TableWriter, fields: PageFields): void {
     const parent = writer.startTable(3);
     writePageFields(writer, fields);
     writer.endTable(parent);
@@ -1154,18 +1154,18 @@ export class SmallBatch {
 export function serializeSmallBatch(fields: SmallBatchFields): Uint8Array {
     const sizer = new TableSizer(2, SMALL_BATCH_LAYOUT);
     addTable(sizer, PAGE_ALIGNMENT);
-    sizePageInPlace(sizer, fields.first);
+    sizePage_InPlace(sizer, fields.first);
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
-        sizePageInPlace(sizer, item);
+        sizePage_InPlace(sizer, item);
     }
 
     const writer = sizer.writer();
     setTable(writer, 0, PAGE_ALIGNMENT);
-    writePageInPlace(writer, fields.first);
+    writePage_InPlace(writer, fields.first);
     const vector1 = setVector(writer, 1, fields.pages.length);
     for (let i = 0; i < fields.pages.length; i++) {
-        writePageInPlace(writer, fields.pages[i]);
+        writePage_InPlace(writer, fields.pages[i]);
         setItemEnd(writer, vector1, i);
     }
 
@@ -1202,10 +1202,10 @@ export function serializeSmallBatchInto(
 
     const writer = forwardWriter(bytes, 2, SMALL_BATCH_LAYOUT);
     setTable(writer, 0, PAGE_ALIGNMENT);
-    writePageInPlace(writer, fields.first);
+    writePage_InPlace(writer, fields.first);
     const vector1 = setVector(writer, 1, fields.pages.length);
     for (let i = 0; i < fields.pages.length; i++) {
-        writePageInPlace(writer, fields.pages[i]);
+        writePage_InPlace(writer, fields.pages[i]);
         setItemEnd(writer, vector1, i);
     }
 
@@ -1225,18 +1225,18 @@ function encodeSmallBatch(
 ): Uint8Array {
     const sizer = new TableSizer(2, SMALL_BATCH_LAYOUT);
     addTable(sizer, PAGE_ALIGNMENT);
-    sizePageInPlace(sizer, fields.first);
+    sizePage_InPlace(sizer, fields.first);
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
-        sizePageInPlace(sizer, item);
+        sizePage_InPlace(sizer, item);
     }
 
     const writer = sizer.writer(bytes);
     setTable(writer, 0, PAGE_ALIGNMENT);
-    writePageInPlace(writer, fields.first);
+    writePage_InPlace(writer, fields.first);
     const vector1 = setVector(writer, 1, fields.pages.length);
     for (let i = 0; i < fields.pages.length; i++) {
-        writePageInPlace(writer, fields.pages[i]);
+        writePage_InPlace(writer, fields.pages[i]);
         setItemEnd(writer, vector1, i);
     }
 

@@ -522,10 +522,10 @@ export function readRange(
     end?: number
 ): RangeFields {
     if (end == null) {
-        return readRangeInPlace(reader, position);
+        return readRange_InPlace(reader, position);
     }
 
-    return readRangeWithin(reader, position, end);
+    return readRange_Within(reader, position, end);
 }
 
 /**
@@ -618,14 +618,14 @@ export function writeRangeItemsAt(
     }
 }
 
-function readRangeInPlace(reader: TableReader, position: number): RangeFields {
+function readRange_InPlace(reader: TableReader, position: number): RangeFields {
     return {
         start: reader.getUint32(position + reader.getUint32(position)),
         end: reader.getUint32(position + reader.getUint32(position + 4))
     };
 }
 
-function readRangeWithin(
+function readRange_Within(
     reader: TableReader,
     position: number,
     end: number
@@ -693,7 +693,7 @@ export class RangeVector {
 
         for (let i = 0; i < count; i++) {
             const end = getVectorItemEnd(reader, position, i, start);
-            items[i] = readRangeInPlace(reader, start);
+            items[i] = readRange_InPlace(reader, start);
             start = end;
         }
 
@@ -758,7 +758,7 @@ export class Frame {
 export function readFrame(reader: TableReader, position: number): FrameFields {
     return {
         origin: readVec2(reader.bytes(), reader.fieldOffset(position, 0)),
-        range: readRangeInPlace(reader, reader.fieldOffset(position, 1)),
+        range: readRange_InPlace(reader, reader.fieldOffset(position, 1)),
         flags: reader.getUint16(reader.fieldOffset(position, 2))
     };
 }
@@ -1529,7 +1529,7 @@ export class Box {
         return {
             min: readVec2(reader.bytes(), reader.rootOffset(0)),
             max: readVec2(reader.bytes(), reader.rootOffset(1)),
-            range: readRangeInPlace(reader, reader.rootOffset(2))
+            range: readRange_InPlace(reader, reader.rootOffset(2))
         };
     }
 }
@@ -1620,7 +1620,7 @@ export function readBox(bytes: Uint8Array): BoxFields {
     return {
         min: readVec2(reader.bytes(), reader.rootOffset(0)),
         max: readVec2(reader.bytes(), reader.rootOffset(1)),
-        range: readRangeInPlace(reader, reader.rootOffset(2))
+        range: readRange_InPlace(reader, reader.rootOffset(2))
     };
 }
 
@@ -1980,7 +1980,7 @@ export class Span {
         const reader = this._reader;
         return {
             name: getString(reader, reader.rootOffset(0)),
-            range: readRangeInPlace(reader, reader.rootOffset(1)),
+            range: readRange_InPlace(reader, reader.rootOffset(1)),
             frame: readFrame(reader, reader.rootOffset(2)),
             ranges: collectRangeVector(reader, reader.rootOffset(3))
         };
@@ -2118,7 +2118,7 @@ export function readSpan(bytes: Uint8Array): SpanFields {
     const reader = new TableReader(bytes, SPAN_LAYOUT);
     return {
         name: getString(reader, reader.rootOffset(0)),
-        range: readRangeInPlace(reader, reader.rootOffset(1)),
+        range: readRange_InPlace(reader, reader.rootOffset(1)),
         frame: readFrame(reader, reader.rootOffset(2)),
         ranges: collectRangeVector(reader, reader.rootOffset(3))
     };
@@ -2314,7 +2314,7 @@ export function readReading(
             reader.bytes(),
             fieldOffset8(reader, position, 0, end, 8)
         ),
-        range: readRangeWithin(
+        range: readRange_Within(
             reader,
             fieldOffset8(reader, position, 1, end),
             end
@@ -2620,7 +2620,7 @@ function collectRangeVector(
 
     for (let i = 0; i < count; i++) {
         const end = getVectorItemEnd(reader, position, i, start);
-        items[i] = readRangeInPlace(reader, start);
+        items[i] = readRange_InPlace(reader, start);
         start = end;
     }
 

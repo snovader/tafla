@@ -624,9 +624,11 @@ for a vector's items, even where a corrupted item's offsets lead past its
 end. Each struct writes an array of them with `serializeArray()`,
 `serialize_array()` or `array_to_bytes()`.
 
-In TypeScript and JavaScript, import the operations you need. A bundler
-can discard each unused function, class and constant independently. When
-upgrading, regenerate the modules and use a matching `tafla` runtime.
+### TypeScript and JavaScript exports
+
+Import the operations you need. A bundler can discard each unused
+function, class and constant independently. When upgrading, regenerate
+the modules and use a matching `tafla` runtime.
 For example, the following exports replace the former static members of
 the classes in `shapes`.
 
@@ -655,11 +657,30 @@ end)`. Omit the end only where the schema lets the table read to the end of
 the reader's bytes. A table used both ways accepts both forms.
 
 Constants put an underscore before each capital after the first. For
-example, `ItemList` gives `ITEM_LIST`. A function suffix that would
-collide with another definition has a separating underscore. In a schema
-with messages `Foo` and `FooInto`, `serializeFoo_Into(fields, bytes)`
-writes a `Foo` into a buffer, and `serializeFooInto(fields)` writes a
-`FooInto` to new bytes.
+example, `ItemList` gives `ITEM_LIST`.
+
+The generator emits some functions, such as `writePairItemsAt`, only
+when the schema needs them. Adding a declaration never renames an
+existing export. The generator reserves operation endings even when
+only one name is present.
+
+- If a name ends in `Into` or `Array`, its serializer for new bytes takes
+  a trailing underscore. `serializeRowInto(fields, bytes)` writes a `Row`
+  into a buffer. `serializeRowInto_(fields)` writes a `RowInto` to new
+  bytes. Likewise, `serializePairArray(items)` writes an array of `Pair`
+  and `serializePairArray_(fields)` writes one `PairArray`.
+- If a name ends in `At` or `View`, its function for writing through a
+  writer takes a trailing underscore. For example,
+  `writePairAt_(writer, fields)` writes a `PairAt` and
+  `writePairView_(writer, fields)` writes a `PairView`.
+- If a name ends in `Items`, its byte-offset writer takes an underscore
+  before `At`. `writePairItems_At(bytes, offset, fields)` writes one
+  `PairItems`, `writePairItemsAt(bytes, offset, items)` writes a run of
+  `Pair` and `writePairItemsAt_(writer, fields)` writes a `PairItemsAt`.
+
+The private helpers for nested tables use `_InPlace` and `_Within`.
+For example, the reader for a table named `RowWithin` is always
+`readRowWithin`.
 
 The instance method `fields()` reads every field of a message or table into
 the `<Name>Fields` that it's written from, including nested tables and the
@@ -683,6 +704,13 @@ runtime, the initializer is marked `/* @__PURE__ */` so a bundler can drop
 even a property read such as `TableLayout.DEFAULT`. With another
 `--runtime` the generator leaves layout creation unmarked, since it can
 have side effects.
+
+`yarn package:check` measures minified consumers of `schemas/shapes.tafla`
+against a bundle that keeps every export. With Rolldown 1.6, the shares
+round to the same percentages for both targets. Reading and writing a
+`Sample` takes 5%, a `Point` 38% and a versioned `Document` 62%. Reading
+alone takes 10% for `Point` and 29% for `Document`. For `ItemList`, a
+whole-message read takes 20%, a view 22% and both together 23%.
 
 ### Enums
 
