@@ -61,13 +61,11 @@ export default defineConfig<OxlintConfig>({
     extends: [oxlint, hypotes],
     ignorePatterns: ['.cache', 'core/.bundle', '.yarn', '**/dist'],
     rules: {
-        // Use the constructor from core/source/buffer.node.ts, even in
-        // tests that supply a Buffer as input with the global removed.
+        // Even code that needs a Node Buffer must import it.
         ...restrictGlobals(['Buffer']),
-        'import/no-nodejs-modules': ['error', { allow: otherBuiltins }],
         'typescript/no-restricted-types': [
             'error',
-            { types: { Buffer: true, 'globalThis.Buffer': true } }
+            { types: { 'globalThis.Buffer': true } }
         ],
         // `.slice()`, which copies a typed array
         'unicorn/prefer-spread': 'off',
@@ -91,6 +89,23 @@ export default defineConfig<OxlintConfig>({
     },
     overrides: [
         {
+            // The excluded files can import both the value and the type.
+            files: ['**/*'],
+            excludeFiles: [
+                'core/source/buffer.node.ts',
+                'core/test/**',
+                'gen/test/**',
+                'benchmarks/**'
+            ],
+            rules: {
+                'import/no-nodejs-modules': ['error', { allow: otherBuiltins }],
+                'typescript/no-restricted-types': [
+                    'error',
+                    { types: { Buffer: true, 'globalThis.Buffer': true } }
+                ]
+            }
+        },
+        {
             files: ['core/source/**/*.ts'],
             rules: {
                 'import/no-nodejs-modules': ['error', { allow: [] }],
@@ -113,11 +128,6 @@ export default defineConfig<OxlintConfig>({
         {
             files: ['core/source/buffer.node.ts'],
             rules: {
-                // The unqualified Buffer here is the imported type.
-                'typescript/no-restricted-types': [
-                    'error',
-                    { types: { 'globalThis.Buffer': true } }
-                ],
                 'import/no-nodejs-modules': [
                     'error',
                     { allow: ['node:buffer'] }

@@ -294,10 +294,14 @@ between them: the author does.
   the Node project checks their exports against each other. The portable
   project checks shared code and the isomorphic companions without Node types.
   Oxlint forbids Node globals in the runtime and restricts imports to local
-  modules and the platform map, with one exception. Only
-  `core/source/buffer.node.ts` may import `node:buffer`. Use its `NodeBuffer`
-  constant in Node companions and tests that need a Buffer. The global
-  `Buffer` is forbidden throughout TypeScript, including through `globalThis`.
+  modules and the platform map. The runtime's only exception is the import
+  of `node:buffer` in `core/source/buffer.node.ts`. Use its `NodeBuffer`
+  constant in Node companions.
+- In TypeScript tests and benchmarks, use `Uint8Array`, `TextEncoder` and
+  `TextDecoder` where they handle the task cleanly. Import `Buffer` directly
+  from `node:buffer` only when needed, such as to test how `Buffer.slice()`
+  shares bytes. The global `Buffer` is forbidden throughout TypeScript,
+  including through `globalThis`.
 
 ## Repository commands
 

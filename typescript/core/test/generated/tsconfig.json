@@ -10,7 +10,6 @@
     "include": ["."],
     "references": [
         { "path": "../.." },
-        { "path": "../../tsconfig.node.json" },
         { "path": "../conformance" }
     ]
 }

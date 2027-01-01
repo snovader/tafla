@@ -72,10 +72,6 @@ export const longUtf8Length = /* @__PURE__ */ createLongUtf8Length(
     BYTE_LENGTH_STRING
 );
 
-// Function.call takes the last overload of Buffer.write, which requires
-// a length. Select the overload that writes from an offset to the end.
-type WriteUtf8 = (this: Uint8Array, value: string, offset: number) => number;
-
 /**
  * Writes at a position without making a subarray. Writing 16 strings of
  * 33 to 256 ASCII characters took 25–30 ns a string in Node 26 and 27,
@@ -93,14 +89,15 @@ export function writeBulkUtf8(
     if (long || string.charCodeAt(ascii) < TWO_BYTE_UNIT) {
         const room = bytes.length - position;
         if (room >= string.length) {
-            // The defaults are UTF-8 and the remaining room. Passing the
-            // length makes Node validate it too, leaving V8 less room to
-            // inline the write when string tables warm up first.
-            const written = (NodeBuffer.prototype.write as WriteUtf8).call(
-                bytes,
-                string,
-                position
-            );
+            // The type arguments select the offset-only overload. Otherwise
+            // call() infers the last overload of write(), which requires a
+            // length. Validating it leaves V8 less room to inline the write
+            // when string tables warm up first.
+            const written = NodeBuffer.prototype.write.call<
+                Uint8Array,
+                [string, number],
+                number
+            >(bytes, string, position);
 
             // write() stops before a character that doesn't fit. Room for
             // any character proves the write was complete. Near the end,

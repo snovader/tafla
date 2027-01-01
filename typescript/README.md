@@ -118,10 +118,14 @@ checks that each pair has the same exports and compatible signatures in both
 directions, allowing the numeric limits to differ. Both projects run under
 `yarn typecheck` and oxlint's type-aware rules. Shared code selects companions
 through `#platform/`. Oxlint rejects Node globals in the runtime. Its only
-built-in import is `node:buffer` in `core/source/buffer.node.ts`. Oxlint bans
-that import everywhere else and the global `Buffer` throughout the workspace,
-including through `globalThis`. Tests that supply a Node buffer as input use
-`NodeBuffer` too. Consumers need no Node types.
+built-in import is `node:buffer` in `core/source/buffer.node.ts`. Consumers need
+no Node types.
+
+Oxlint forbids the global `Buffer` throughout the workspace, including through
+`globalThis`. Tests and benchmarks use `Uint8Array`, `TextEncoder` and
+`TextDecoder` where they suffice. When they need Node-specific behavior, such as
+the way `Buffer.slice()` shares bytes, they import `Buffer` directly from
+`node:buffer`.
 
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
