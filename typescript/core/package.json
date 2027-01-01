@@ -86,7 +86,7 @@
     "@types/node": "^26.6.12",
     "fast-check": "^5.0.1",
     "hypotes": "^0.4.0",
-    "magic-string": "^1.5.3",
+    "magic-string": "^1.5.4",
     "oxc-parser": "^0.164.0",
     "rolldown": "^1.6.0",
     "rolldown-plugin-inline-functions": "^0.3.0",
