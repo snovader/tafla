@@ -8,7 +8,7 @@
         "checkJs": true
     },
     "include": ["."],
-    "exclude": ["conformance", "generated", "*.bun.ts"],
+    "exclude": ["conformance", "generated"],
     "references": [
         { "path": ".." },
         { "path": "./conformance" }

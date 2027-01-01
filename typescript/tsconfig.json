@@ -13,7 +13,6 @@
         { "path": "./core" },
         { "path": "./core/tsconfig.node.json" },
         { "path": "./core/test" },
-        { "path": "./core/test/tsconfig.bun.json" },
         { "path": "./core/test/conformance" },
         { "path": "./core/test/generated" },
         { "path": "./gen" },
