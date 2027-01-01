@@ -2,6 +2,22 @@ import oxlint from '@snovader/oxc-config/oxlint';
 import hypotes from '@snovader/oxc-config/oxlint/hypotes';
 import { defineConfig } from 'oxlint';
 
+// The portable runtime imports local modules and lets the package choose
+// each companion. Never reach the Node implementation by a relative path.
+const portableImports = {
+    group: ['*', '!./**', '!#platform/*', '*.node.*'],
+    caseSensitive: true,
+    message: 'Use local modules and select companions through #platform/.'
+};
+
+// Patterns without a slash match a file name at any depth. Restrict paths
+// again after allowing node:buffer, then allow the companion's local imports.
+const nodeImports = {
+    group: ['*', '!node:buffer', '*/**', '!./**'],
+    caseSensitive: true,
+    message: 'Import only local modules or node:buffer in a Node companion.'
+};
+
 export default defineConfig({
     extends: [oxlint, hypotes],
     ignorePatterns: ['.cache', 'core/.bundle', '.yarn', '**/dist'],
@@ -27,6 +43,42 @@ export default defineConfig({
         ]
     },
     overrides: [
+        {
+            files: ['core/source/**/*.ts'],
+            rules: {
+                'eslint/no-restricted-imports': [
+                    'error',
+                    { patterns: [portableImports] }
+                ],
+                'eslint/no-restricted-globals': [
+                    'error',
+                    {
+                        checkGlobalObject: true,
+                        globals: [
+                            'Buffer',
+                            'process',
+                            'global',
+                            'require',
+                            'module',
+                            'exports',
+                            '__dirname',
+                            '__filename',
+                            'setImmediate',
+                            'clearImmediate'
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            files: ['core/source/**/*.node.ts'],
+            rules: {
+                'eslint/no-restricted-imports': [
+                    'error',
+                    { patterns: [nodeImports] }
+                ]
+            }
+        },
         {
             // Written by hand in the shape that flatc generates
             files: [

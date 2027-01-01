@@ -5,7 +5,7 @@ const bufferCopy = /* @__PURE__ */ findBufferCopy();
 
 /** Check that copy() accepts plain Uint8Arrays at both ends. */
 function findBufferCopy(): Buffer['copy'] | undefined {
-    const { copy } = Buffer.prototype as { copy: Buffer['copy'] };
+    const { copy } = Buffer.prototype as Pick<Buffer, 'copy'>;
 
     try {
         const target = new Uint8Array(4);

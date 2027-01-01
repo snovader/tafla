@@ -4,5 +4,5 @@
         "outDir": "../.cache/typescript/core"
     },
     "include": ["./source/**/*"],
-    "exclude": ["./source/*.node.ts"]
+    "exclude": ["./source/**/*.node.ts"]
 }

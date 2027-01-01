@@ -246,7 +246,8 @@ repository's first commits, for code built from its source before the release.
   dependency on `Buffer`. Both builds share the counter for long strings, which
   uses `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They
   use the same generated code and return a plain `Uint8Array` from serializers
-  such as `serializeDocument()`.
+  such as `serializeDocument()`. The Node companions are type-checked in a
+  separate project. The shared declarations need no Node types.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

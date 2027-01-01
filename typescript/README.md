@@ -99,8 +99,16 @@ The private imports `#platform/encoding` and `#platform/string-scratch` select
 the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
 The Node companions can call the isomorphic ones for operations a particular
 Node version lacks. TypeScript resolves the isomorphic signatures through the
-`types` condition. The root Node project checks the Node companions, so the
-runtime's declarations need no Node types.
+`types` condition.
+
+`core/tsconfig.json` checks the shared and portable source with the WebWorker
+library. The declaration build inherits its file list. `core/tsconfig.node.json`
+checks only the Node companions with `@types/node` and references the portable
+project for its imports. Both projects run under `yarn typecheck` and oxlint's
+type-aware rules. The runtime can import local modules. Shared code selects
+companions through `#platform/`, and only the Node companions can import
+`node:buffer`. Oxlint rejects Node globals such as `Buffer` and `process`,
+including access through `globalThis`. Consumers need no Node types.
 
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,

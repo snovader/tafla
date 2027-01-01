@@ -12,18 +12,20 @@ import {
 const bufferByteLength = /* @__PURE__ */ getBufferByteLength();
 
 function getBufferByteLength(): typeof Buffer.byteLength {
-    return (Buffer as { byteLength: typeof Buffer.byteLength }).byteLength;
+    return (Buffer as Pick<typeof Buffer, 'byteLength'>).byteLength;
 }
 
-/** The write(string, offset) overload, called on a plain Uint8Array. */
-type BufferWrite = (this: Uint8Array, string: string, offset: number) => number;
+// Function.call takes the last overload of Buffer.write, which requires
+// a length. Check the offset-only call against the Node method below.
+type WriteUtf8 = (this: Uint8Array, value: string, offset: number) => number;
 
 // Before Node 24.13.1 and 25.5, write() calls a method on its receiver
 // that plain Uint8Arrays lack. Check once, on an ordinary Uint8Array.
 const bufferWrite = /* @__PURE__ */ findBufferWrite();
 
-function findBufferWrite(): BufferWrite | undefined {
-    const { write } = Buffer.prototype as { write: BufferWrite };
+function findBufferWrite(): WriteUtf8 | undefined {
+    // @types/node types the instance methods but leaves the prototype as any.
+    const write: WriteUtf8 = (Buffer.prototype as Pick<Buffer, 'write'>).write;
 
     try {
         const bytes = new Uint8Array(MAX_CHARACTER_BYTES);
