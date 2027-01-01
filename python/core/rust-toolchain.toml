@@ -9,6 +9,6 @@
 # The source distribution leaves this file out, so pip builds the module from
 # it with the Rust that's installed, from the crate's rust-version up.
 [toolchain]
-channel = "nightly-2026-12-28"
+channel = "nightly-2027-01-01"
 components = ["clippy", "rust-src", "rustfmt"]
 profile = "minimal"
