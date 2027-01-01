@@ -84,9 +84,9 @@ for the command that it runs, since the tests and the benchmarks are TypeScript
 even when the package comes from the bundle. Pass the same flags to run a `.ts`
 file by hand. Node's own stripping of a module larger than about 1.2–1.7 KB
 detaches an `ArrayBuffer`, and V8's optimized code then checks every access to a
-typed array for a detached buffer, for the rest of the process. Developing needs
-Node 24.13.1 or later: the hooks need 24.12, and hypotes 24.13.1. The package
-itself supports the versions that its `engines` names.
+typed array for a detached buffer, for the rest of the process. Use Node 24.13.1
+or later on the 24.x line, or Node 25.5.0 or later. These versions support
+calling `Buffer.prototype.write` on a plain `Uint8Array`.
 
 ## Source and build
 
@@ -97,9 +97,10 @@ Without it, as for the package's users, they resolve to the build in `dist`.
 
 The private imports `#platform/encoding` and `#platform/string-scratch` select
 the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
-The Node companions can call the isomorphic ones for operations a particular
-Node version lacks. TypeScript resolves the isomorphic signatures through the
-`types` condition.
+`buffer.node.ts` caches the methods from `node:buffer`. Its `Reflect.get` calls
+are marked pure so a bundler can drop the import for readers. The Node and
+portable implementations share the long-string counter. TypeScript resolves the
+isomorphic signatures through the `types` condition.
 
 `core/tsconfig.json` checks the shared and portable source with the WebWorker
 library. The declaration build inherits its file list. `core/tsconfig.node.json`

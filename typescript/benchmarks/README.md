@@ -525,11 +525,11 @@ It takes the comparison's options.
 
 ### Without `Buffer`
 
-In Node, tafla uses `Buffer` methods for strings where supported.
-`yarn bench:strings:no-buffer` selects the portable build with
-`bundle.ts --portable`, so tafla writes strings with its own loops and
-`TextEncoder`. It also preloads `core/test/no-buffer.ts` to remove the global
-`Buffer` for the other libraries. The run's first line names the preload.
+The Node build uses `Buffer` methods for strings. `yarn bench:strings:no-buffer`
+selects the portable build with `bundle.ts --portable`, so tafla writes strings
+with its own loops and `TextEncoder`. It also preloads `core/test/no-buffer.ts`
+to remove the global `Buffer` for the other libraries. The run's first line
+names the preload.
 
 ```sh
 uptime

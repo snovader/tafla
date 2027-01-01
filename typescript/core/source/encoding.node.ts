@@ -1,48 +1,9 @@
-import { Buffer } from 'node:buffer';
+import { bufferByteLength, bufferWrite } from './buffer.node.ts';
 import { MAX_CHARACTER_BYTES, SHORT_STRING } from './constants.ts';
 import {
     createLongUtf8Length,
-    writeBulkUtf8 as writeWithEncoder,
-    ASCII_LIMIT as PORTABLE_ASCII_LIMIT
+    writeBulkUtf8 as writeWithEncoder
 } from './encoding.isomorphic.ts';
-
-// Cache the method for both counting and checking a near-full write.
-// The pure call lets a reader's bundle drop the property read that
-// would otherwise keep node:buffer.
-const bufferByteLength = /* @__PURE__ */ getBufferByteLength();
-
-function getBufferByteLength(): typeof Buffer.byteLength {
-    return (Buffer as Pick<typeof Buffer, 'byteLength'>).byteLength;
-}
-
-// Function.call takes the last overload of Buffer.write, which requires
-// a length. Check the offset-only call against the Node method below.
-type WriteUtf8 = (this: Uint8Array, value: string, offset: number) => number;
-
-// Before Node 24.13.1 and 25.5, write() calls a method on its receiver
-// that plain Uint8Arrays lack. Check once, on an ordinary Uint8Array.
-const bufferWrite = /* @__PURE__ */ findBufferWrite();
-
-function findBufferWrite(): WriteUtf8 | undefined {
-    // @types/node types the instance methods but leaves the prototype as any.
-    const write: WriteUtf8 = (Buffer.prototype as Pick<Buffer, 'write'>).write;
-
-    try {
-        const bytes = new Uint8Array(MAX_CHARACTER_BYTES);
-        const written = write.call(bytes, 'a\u00e9', 1);
-        const valid =
-            written === 3 &&
-            bytes[0] === 0 &&
-            bytes[1] === 0x61 &&
-            bytes[2] === 0xc3 &&
-            bytes[3] === 0xa9 &&
-            bufferByteLength('a\u00e9\ud800', 'utf8') === 6;
-
-        return valid ? write : undefined;
-    } catch {
-        return undefined;
-    }
-}
 
 /**
  * The longest string whose ASCII `encodeInto()` writes a byte at a time, in
@@ -58,8 +19,7 @@ function findBufferWrite(): WriteUtf8 | undefined {
  * times as long to write in Node 24 and 26, and of 28 characters of ASCII
  * 0.99–1.11 times.
  */
-export const ASCII_LIMIT =
-    bufferWrite === undefined ? PORTABLE_ASCII_LIMIT : SHORT_STRING;
+export const ASCII_LIMIT = SHORT_STRING;
 
 /**
  * The longest rest of a string after its ASCII that `encodeInto()` writes a
@@ -100,7 +60,7 @@ const TWO_BYTE_UNIT = 0x100;
 const BYTE_LENGTH_STRING = 256;
 
 export const longUtf8Length = /* @__PURE__ */ createLongUtf8Length(
-    bufferWrite === undefined ? undefined : bufferByteLength,
+    bufferByteLength,
     BYTE_LENGTH_STRING
 );
 
@@ -118,10 +78,7 @@ export function writeBulkUtf8(
 ): number | undefined {
     const long = string.length - ascii > SHORT_STRING;
 
-    if (
-        bufferWrite !== undefined &&
-        (long || string.charCodeAt(ascii) < TWO_BYTE_UNIT)
-    ) {
+    if (long || string.charCodeAt(ascii) < TWO_BYTE_UNIT) {
         const room = bytes.length - position;
         if (room >= string.length) {
             // The defaults are UTF-8 and the remaining room. Passing the
