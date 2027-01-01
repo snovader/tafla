@@ -343,12 +343,10 @@ function tablesOf(
         fc.array(fields, { minLength: minFields, maxLength: FIELDS_PER_TABLE })
     );
 
-    return (
-        tables
-            // oxlint-disable-next-line oxc/no-map-spread -- fast-check reuses generated values as it shrinks
-            .map(([header, fields]) => ({ ...header, fields }))
-            .filter(fitsItsLayout)
-    );
+    return tables
+        // oxlint-disable-next-line oxc/no-map-spread -- fast-check reuses generated values as it shrinks
+        .map(([header, fields]) => ({ ...header, fields }))
+        .filter(fitsItsLayout);
 }
 
 /**
