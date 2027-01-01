@@ -1,4 +1,4 @@
-import { bufferByteLength, bufferWrite } from './buffer.node.ts';
+import { bufferPrototype, NodeBuffer } from './buffer.node.ts';
 import { MAX_CHARACTER_BYTES, SHORT_STRING } from './constants.ts';
 import {
     createLongUtf8Length,
@@ -51,6 +51,14 @@ export const LOOP_LIMIT = 16;
 const TWO_BYTE_UNIT = 0x100;
 
 /**
+ * The most UTF-16 code units to count in the loop. With 16 strings and an
+ * exact-fit destination, `Buffer.byteLength()` saved time on ASCII from
+ * 17 units. In Node 24 it took longer at 17–20 units with a final character
+ * of 3 bytes, and through 21 with a final surrogate pair.
+ */
+export const COUNT_LIMIT = 21;
+
+/**
  * The longest string that `longUtf8Length()` counts with
  * `Buffer.byteLength()`, in UTF-16 code units. It counted 24 to 64 characters
  * in 18–25 ns in Node 26 and 27, against 35–72 ns by encoding into scratch.
@@ -60,9 +68,13 @@ const TWO_BYTE_UNIT = 0x100;
 const BYTE_LENGTH_STRING = 256;
 
 export const longUtf8Length = /* @__PURE__ */ createLongUtf8Length(
-    bufferByteLength,
+    string => NodeBuffer.byteLength(string),
     BYTE_LENGTH_STRING
 );
+
+// Function.call takes the last overload of Buffer.write, which requires
+// a length. Select the overload that writes from an offset to the end.
+type WriteUtf8 = (this: Uint8Array, value: string, offset: number) => number;
 
 /**
  * Writes at a position without making a subarray. Writing 16 strings of
@@ -84,7 +96,11 @@ export function writeBulkUtf8(
             // The defaults are UTF-8 and the remaining room. Passing the
             // length makes Node validate it too, leaving V8 less room to
             // inline the write when string tables warm up first.
-            const written = bufferWrite.call(bytes, string, position);
+            const written = (bufferPrototype.write as WriteUtf8).call(
+                bytes,
+                string,
+                position
+            );
 
             // write() stops before a character that doesn't fit. Room for
             // any character proves the write was complete. Near the end,
@@ -92,7 +108,7 @@ export function writeBulkUtf8(
             // encoder or loop below, which reports the error.
             if (
                 room - written >= MAX_CHARACTER_BYTES ||
-                bufferByteLength(string, 'utf8') === written
+                NodeBuffer.byteLength(string) === written
             ) {
                 return written;
             }

@@ -241,14 +241,14 @@ repository's first commits, for code built from its source before the release.
   float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
 - **Breaking.** The Node build now requires `^24.13.1 || >=25.5.0`. These
   versions support `Buffer.prototype.write` on plain `Uint8Array` instances.
-  Both entries share `dist/runtime.node.js`, which caches `Buffer.byteLength`,
-  `Buffer.prototype.write` and `Buffer.prototype.copy` from `node:buffer`
-  without testing them at startup. The portable `dist/runtime.js` has no
-  dependency on `Buffer`. Both builds share the counter for long strings, which
-  uses `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They
-  use the same generated code and return a plain `Uint8Array` from serializers
-  such as `serializeDocument()`. The Node companions are type-checked in a
-  separate project. The shared declarations need no Node types.
+  Both entries share `dist/runtime.node.js`, which reads the global `Buffer` and
+  its prototype once. Neither build imports Node built-ins, and a reader-only
+  bundle can drop both reads. The portable `dist/runtime.js` has no dependency
+  on `Buffer`. Both builds share the counter for long strings, which uses
+  `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They use
+  the same generated code and return a plain `Uint8Array` from serializers such
+  as `serializeDocument()`. The Node companions are type-checked in a separate
+  project. The shared declarations need no Node types.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.
@@ -302,7 +302,7 @@ repository's first commits, for code built from its source before the release.
   time than a loop or `TextEncoder`. `Buffer.prototype.write()` writes ASCII of
   more than 32 characters, a string with more than 16 UTF-16 code units after
   its ASCII, the first of them below U+0100, and any string with more than 32
-  units after its ASCII, and `Buffer.byteLength()` counts a string of 33 to 256
+  units after its ASCII, and `Buffer.byteLength()` counts a string of 22 to 256
   units. Tables of 16 strings of 33 to 256 characters of ASCII are written in
   0.49–0.70 times the time in Node 26 and 27, and in 0.64–0.93 in Node 24, of
   1,024 characters in 0.81–0.98, and of 256 characters of 3 bytes in 0.66–0.74.

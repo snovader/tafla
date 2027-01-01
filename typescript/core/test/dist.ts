@@ -95,10 +95,11 @@ for (const file of [node, portable]) {
 function checkBundle(file: URL): void {
     const bundle = readFileSync(file, 'utf8');
 
+    assert.doesNotMatch(bundle, /node:/);
     if (file === portable) {
-        assert.doesNotMatch(bundle, /\bBuffer\b|node:/);
+        assert.doesNotMatch(bundle, /\bBuffer\b/);
     } else {
-        assert.match(bundle, /node:buffer/);
+        assert.match(bundle, /\bBuffer\b/);
     }
 
     // V8 keeps a module's source on its heap, at two bytes per character rather

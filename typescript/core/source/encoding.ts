@@ -2,6 +2,7 @@ import {
     longUtf8Length,
     writeBulkUtf8,
     ASCII_LIMIT,
+    COUNT_LIMIT,
     LOOP_LIMIT
 } from '#platform/encoding';
 import { SHORT_STRING } from './constants.ts';
@@ -470,12 +471,12 @@ function encodeIntoOutOfLine(
  *
  * It counts from the first unit of 0x80 or more out of line, so that the
  * bytecode that V8 inlines into its callers is only the loop over ASCII, and
- * a string of more than {@link SHORT_STRING} units out of line too.
+ * a string of more than {@link COUNT_LIMIT} units out of line too.
  */
 export function utf8Length(string: string): number {
     const length = string.length;
 
-    if (length > SHORT_STRING) {
+    if (length > COUNT_LIMIT) {
         return longUtf8Length(string);
     }
 

@@ -1,6 +1,6 @@
 import oxlint from '@snovader/oxc-config/oxlint';
 import hypotes from '@snovader/oxc-config/oxlint/hypotes';
-import { defineConfig } from 'oxlint';
+import { defineConfig, type OxlintConfig } from 'oxlint';
 
 // The portable runtime imports local modules and lets the package choose
 // each companion. Never reach the Node implementation by a relative path.
@@ -10,15 +10,40 @@ const portableImports = {
     message: 'Use local modules and select companions through #platform/.'
 };
 
-// Patterns without a slash match a file name at any depth. Restrict paths
-// again after allowing node:buffer, then allow the companion's local imports.
 const nodeImports = {
-    group: ['*', '!node:buffer', '*/**', '!./**'],
+    group: ['*', '!./**'],
     caseSensitive: true,
-    message: 'Import only local modules or node:buffer in a Node companion.'
+    message: 'Import only local modules in a Node companion.'
 };
 
-export default defineConfig({
+// Buffer is the one Node global available to the Node companions.
+const nodeGlobals = [
+    'process',
+    'global',
+    'require',
+    'module',
+    'exports',
+    '__dirname',
+    '__filename',
+    'setImmediate',
+    'clearImmediate',
+    'gc'
+];
+
+// no-restricted-globals misses destructuring, such as
+// `const { process } = globalThis`. Check the properties separately.
+function restrictGlobals(globals: string[]): OxlintConfig['rules'] {
+    const properties = ['globalThis', 'self', 'window'].flatMap(object =>
+        globals.map(property => ({ object, property }))
+    );
+
+    return {
+        'eslint/no-restricted-globals': ['error', ...globals],
+        'eslint/no-restricted-properties': ['error', ...properties]
+    };
+}
+
+export default defineConfig<OxlintConfig>({
     extends: [oxlint, hypotes],
     ignorePatterns: ['.cache', 'core/.bundle', '.yarn', '**/dist'],
     rules: {
@@ -46,28 +71,14 @@ export default defineConfig({
         {
             files: ['core/source/**/*.ts'],
             rules: {
+                // no-restricted-imports misses a dynamic import whose
+                // specifier is a template literal, such as import(`node:fs`).
+                'import/no-nodejs-modules': 'error',
                 'eslint/no-restricted-imports': [
                     'error',
                     { patterns: [portableImports] }
                 ],
-                'eslint/no-restricted-globals': [
-                    'error',
-                    {
-                        checkGlobalObject: true,
-                        globals: [
-                            'Buffer',
-                            'process',
-                            'global',
-                            'require',
-                            'module',
-                            'exports',
-                            '__dirname',
-                            '__filename',
-                            'setImmediate',
-                            'clearImmediate'
-                        ]
-                    }
-                ]
+                ...restrictGlobals(['Buffer', ...nodeGlobals])
             }
         },
         {
@@ -76,7 +87,8 @@ export default defineConfig({
                 'eslint/no-restricted-imports': [
                     'error',
                     { patterns: [nodeImports] }
-                ]
+                ],
+                ...restrictGlobals(nodeGlobals)
             }
         },
         {

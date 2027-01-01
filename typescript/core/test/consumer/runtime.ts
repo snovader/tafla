@@ -180,7 +180,7 @@ async function checkBuild(platform: 'browser' | 'node'): Promise<void> {
         'TableWriter',
         'reader with strings'
     ]) {
-        assert.doesNotMatch(bundles.get(name)!.code, /node:buffer/);
+        assert.doesNotMatch(bundles.get(name)!.code, /\bBuffer\b|node:/);
     }
 
     // A bundle for tables of the same offset type leaves out the functions of

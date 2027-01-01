@@ -1,4 +1,4 @@
-import { bufferCopy } from './buffer.node.ts';
+import { bufferPrototype } from './buffer.node.ts';
 
 // V8 keeps up to 64 bytes on its heap until native code asks for them.
 // Keep the loop for those targets to avoid allocating a backing store.
@@ -11,5 +11,5 @@ export function copyRange(
     target: Uint8Array,
     position: number
 ): void {
-    bufferCopy.call(source, target, position, start, end);
+    bufferPrototype.copy.call(source, target, position, start, end);
 }

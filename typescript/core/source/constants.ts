@@ -10,9 +10,8 @@ export const IS_LITTLE_ENDIAN = /* @__PURE__ */ (() =>
 
 /**
  * The most UTF-16 code units that `encodeInto()` writes after a string's
- * ASCII, and that `utf8Length()` counts, and the most bytes that
- * `decodeShortAscii()` and `decodeShortUtf8()` read, a unit or a byte at a
- * time
+ * ASCII, and the most bytes that `decodeShortAscii()` and
+ * `decodeShortUtf8()` read, a unit or a byte at a time
  */
 export const SHORT_STRING = 32;
 

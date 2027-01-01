@@ -36,8 +36,8 @@ type Platform = 'neutral' | 'node';
  * Comments were nearly half of the bundle, and a few en dashes in them made
  * every character take two bytes. Keep the JSDoc in the declarations and
  * only the annotations in the bundle. Without `@__PURE__`, even a consumer
- * of readUint32() keeps TableLayout.DEFAULT and the reads of Buffer's
- * methods, and with them the code for creating layouts and node:buffer.
+ * of readUint32() keeps TableLayout.DEFAULT and the global Buffer lookup,
+ * and with them the code for creating layouts and a dependency on Node.
  * The package's `sideEffects: false` can't drop them: it applies to a
  * module that nothing is imported from, and the bundle is a single module.
  */

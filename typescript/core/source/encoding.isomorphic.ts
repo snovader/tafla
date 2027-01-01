@@ -9,6 +9,9 @@ let scratch: Uint8Array | undefined;
 // The longest string whose ASCII prefix is written a byte at a time
 export const ASCII_LIMIT = 48;
 
+/** The most UTF-16 code units to count before using TextEncoder. */
+export { SHORT_STRING as COUNT_LIMIT };
+
 /** The most units after the ASCII that always go to the short loop */
 export const LOOP_LIMIT = SHORT_STRING;
 
@@ -97,12 +100,12 @@ function encodeRest(
  * longer in Node 24, 26 and 27 after warming serialize().
  */
 export function createLongUtf8Length(
-    byteLength?: (string: string, encoding: 'utf8') => number,
+    byteLength?: (string: string) => number,
     limit = 0
 ): (string: string) => number {
     return function longUtf8Length(string: string): number {
         if (byteLength !== undefined && string.length <= limit) {
-            return byteLength(string, 'utf8');
+            return byteLength(string);
         }
 
         scratch ??= new Uint8Array(4096);

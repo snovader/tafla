@@ -97,19 +97,20 @@ Without it, as for the package's users, they resolve to the build in `dist`.
 
 The private imports `#platform/encoding` and `#platform/string-scratch` select
 the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
-`buffer.node.ts` caches the methods from `node:buffer`. Its `Reflect.get` calls
-are marked pure so a bundler can drop the import for readers. The Node and
-portable implementations share the long-string counter. TypeScript resolves the
-isomorphic signatures through the `types` condition.
+`buffer.node.ts` reads the global `Buffer` and its prototype once, outside the
+string loops. Each lookup is marked pure so a bundler can drop it for readers.
+The Node and portable implementations share the long-string counter, with
+separate limits for counting and writing. TypeScript resolves the isomorphic
+signatures through the `types` condition.
 
 `core/tsconfig.json` checks the shared and portable source with the WebWorker
 library. The declaration build inherits its file list. `core/tsconfig.node.json`
 checks only the Node companions with `@types/node` and references the portable
 project for its imports. Both projects run under `yarn typecheck` and oxlint's
-type-aware rules. The runtime can import local modules. Shared code selects
-companions through `#platform/`, and only the Node companions can import
-`node:buffer`. Oxlint rejects Node globals such as `Buffer` and `process`,
-including access through `globalThis`. Consumers need no Node types.
+type-aware rules. The runtime imports only local modules. Shared code selects
+companions through `#platform/`. Oxlint rejects imports of Node built-ins and
+access to Node globals, including through `globalThis`. The one exception is
+`Buffer` in `.node.ts` files. Consumers need no Node types.
 
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
