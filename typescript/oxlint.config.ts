@@ -2,18 +2,18 @@ import oxlint from '@snovader/oxc-config/oxlint';
 import hypotes from '@snovader/oxc-config/oxlint/hypotes';
 import { defineConfig, type OxlintConfig } from 'oxlint';
 
-// The portable runtime imports local modules and lets the package choose
-// each companion. Never reach the Node implementation by a relative path.
+// The shared runtime imports local modules and lets the package choose
+// each companion. A relative path would bypass that choice.
 const portableImports = {
-    group: ['*', '!./**', '!#platform/*', '*.node.*'],
+    group: ['*', '!./**', '!#platform/*', '*.node.*', '*.isomorphic.*'],
     caseSensitive: true,
     message: 'Use local modules and select companions through #platform/.'
 };
 
 const nodeImports = {
-    group: ['*', '!./**'],
+    group: ['*', '!./**', '*.isomorphic.*'],
     caseSensitive: true,
-    message: 'Import only local modules in a Node companion.'
+    message: 'Import only shared or Node modules in a Node companion.'
 };
 
 // Buffer is the one Node global available to the Node companions.

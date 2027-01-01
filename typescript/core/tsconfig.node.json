@@ -3,6 +3,6 @@
     "compilerOptions": {
         "outDir": "../.cache/typescript/core/node"
     },
-    "include": ["./source/**/*.node.ts"],
+    "include": ["./companions.ts", "./source/**/*.node.ts"],
     "references": [{ "path": "." }]
 }

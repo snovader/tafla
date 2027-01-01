@@ -41,20 +41,19 @@ and
 [`@snovader/tsconfig`](https://github.com/snovader/tooling/tree/main/packages/tsconfig),
 which need Node 26 to load oxfmt's and oxlint's. `oxfmt.config.ts` adds the
 paths that oxfmt ignores and the name `tafla`, which sorts after the other
-packages. `oxlint.config.ts` turns off two rules, `unicorn/prefer-spread` and
-`unicorn/escape-case`, and those that the FlatBuffers codec of the benchmarks
-breaks, which is written in the shape that flatc generates, and allows the
-`/* @__PURE__ */` annotations in the runtime and generated code. The shared base
-allows the idioms that `AGENTS.md` lists, such as `== null` and truthiness
-checks of nullable values, and reports a disable directive that suppresses
-nothing. Files are named in kebab-case, as the shared rule checks, and as
-tafla-gen names the modules that it generates. `tsconfig.base.json`,
-`tsconfig.node.json` and `tsconfig.isomorphic.json` extend the presets of the
-same names, with the composite preset for `tsrs -b`, and add the `tafla-source`
-condition; every project here extends one of them. tsrs, a Rust port of
-TypeScript 7, checks them in its fast mode for `yarn typecheck`, and runs
-oxlint's type-aware rules. The packages' builds still compile their declarations
-with tsc.
+packages. `oxlint.config.ts` restricts imports and globals in the runtime and
+allows its `this._name` fields and inline `/* @__PURE__ */` annotations.
+`AGENTS.md` lists the local rule exceptions, including those for the FlatBuffers
+codec written in the shape that flatc generates. The shared base allows the
+idioms that `AGENTS.md` lists, such as `== null` and truthiness checks of
+nullable values, and reports a disable directive that suppresses nothing. Files
+are named in kebab-case, as the shared rule checks, and as tafla-gen names the
+modules that it generates. `tsconfig.base.json`, `tsconfig.node.json` and
+`tsconfig.isomorphic.json` extend the presets of the same names, with the
+composite preset for `tsrs -b`, and add the `tafla-source` condition; every
+project here extends one of them. tsrs, a Rust port of TypeScript 7, checks them
+in its fast mode for `yarn typecheck`, and runs oxlint's type-aware rules. The
+packages' builds still compile their declarations with tsc.
 
 `core/test/generated` holds the TypeScript that tafla-gen generates from the
 example schemas in `schemas/`, in a directory of each schema, and the JavaScript
@@ -73,7 +72,7 @@ Vitest's API and asserts with Vitest's matchers. Tests import `describe`, `it`,
 `it`, with `it.prop()`, from `hypotes/fast-check`, as they would from
 `@fast-check/vitest`. oxlint's rules for Vitest see only what is imported from
 `vitest`, so the rules of `hypotes/oxlint` lint these tests, such as that each
-test asserts. CI runs them in Node 24 and 26.
+test asserts. CI runs them on Node 24.13.1 and the latest 24.x and 26.x.
 
 Node runs this project's TypeScript through the hook of
 [`@snovader/node-hooks`](https://github.com/snovader/tooling/tree/main/packages/node-hooks),
@@ -85,8 +84,8 @@ even when the package comes from the bundle. Pass the same flags to run a `.ts`
 file by hand. Node's own stripping of a module larger than about 1.2–1.7 KB
 detaches an `ArrayBuffer`, and V8's optimized code then checks every access to a
 typed array for a detached buffer, for the rest of the process. Use Node 24.13.1
-or later on the 24.x line, or Node 25.5.0 or later. These versions support
-calling `Buffer.prototype.write` on a plain `Uint8Array`.
+or later on the 24.x line, or Node 26 or later. These versions support calling
+`Buffer.prototype.write` on a plain `Uint8Array`.
 
 ## Source and build
 
@@ -99,18 +98,20 @@ The private imports `#platform/encoding` and `#platform/string-scratch` select
 the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
 `buffer.node.ts` reads the global `Buffer` and its prototype once, outside the
 string loops. Each lookup is marked pure so a bundler can drop it for readers.
-The Node and portable implementations share the long-string counter, with
-separate limits for counting and writing. TypeScript resolves the isomorphic
-signatures through the `types` condition.
+Both encoding companions use `text-encoder.ts` for the long-string counter and
+writes with `TextEncoder`. Each companion sets its own limits for counting and
+writing. TypeScript resolves `#platform/` to the isomorphic signatures through
+the `types` condition.
 
 `core/tsconfig.json` checks the shared and portable source with the WebWorker
-library. The declaration build inherits its file list. `core/tsconfig.node.json`
-checks only the Node companions with `@types/node` and references the portable
-project for its imports. Both projects run under `yarn typecheck` and oxlint's
-type-aware rules. The runtime imports only local modules. Shared code selects
-companions through `#platform/`. Oxlint rejects imports of Node built-ins and
-access to Node globals, including through `globalThis`. The one exception is
-`Buffer` in `.node.ts` files. Consumers need no Node types.
+library. `core/tsconfig.node.json` checks the Node companions with `@types/node`
+and references the portable project. Its compile-only `core/companions.ts`
+checks that each pair has the same exports and compatible signatures in both
+directions, allowing the numeric limits to differ. Both projects run under
+`yarn typecheck` and oxlint's type-aware rules. Shared code selects companions
+through `#platform/`. Oxlint rejects imports of Node built-ins and access to
+Node globals, including through `globalThis`. The one exception is `Buffer` in
+`.node.ts` files. Consumers need no Node types.
 
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
@@ -132,7 +133,9 @@ changes.
 platform. In `dist`, the portable entries `index.js` and `generated.js`
 re-export their names from `runtime.js`. In Node, `tafla` and `tafla/generated`
 resolve to `index.node.js` and `generated.node.js`, which both re-export their
-names from `runtime.node.js`. Both builds use one set of declarations from tsc.
+names from `runtime.node.js`. Both builds use the declarations that tsc emits
+from the portable project. The build removes the private declarations of the
+companions and `text-encoder.ts`.
 
 In one module, the package's functions and classes are local, and rolldown
 writes the value of each constant, such as `SIZEOF_64`, where it's used. V8

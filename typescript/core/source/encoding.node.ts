@@ -1,9 +1,6 @@
 import { bufferPrototype, NodeBuffer } from './buffer.node.ts';
 import { MAX_CHARACTER_BYTES, SHORT_STRING } from './constants.ts';
-import {
-    createLongUtf8Length,
-    writeBulkUtf8 as writeWithEncoder
-} from './encoding.isomorphic.ts';
+import { createLongUtf8Length, writeWithEncoder } from './text-encoder.ts';
 
 /**
  * The longest string whose ASCII `encodeInto()` writes a byte at a time, in

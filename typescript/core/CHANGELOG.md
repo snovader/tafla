@@ -239,16 +239,17 @@ repository's first commits, for code built from its source before the release.
 - Moving alignment error construction out of the check lets V8 inline
   `setItemEndAligned()` on Node 27 alpha. Writing 100 tables with aligned
   float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
-- **Breaking.** The Node build now requires `^24.13.1 || >=25.5.0`. These
-  versions support `Buffer.prototype.write` on plain `Uint8Array` instances.
-  Both entries share `dist/runtime.node.js`, which reads the global `Buffer` and
-  its prototype once. Neither build imports Node built-ins, and a reader-only
-  bundle can drop both reads. The portable `dist/runtime.js` has no dependency
-  on `Buffer`. Both builds share the counter for long strings, which uses
+- **Breaking.** The Node build now requires `^24.13.1 || >=26`. These versions
+  support `Buffer.prototype.write` on plain `Uint8Array` instances. Both entries
+  share `dist/runtime.node.js`, which reads the global `Buffer` and its
+  prototype once. Neither build imports Node built-ins, and a reader-only bundle
+  can drop both reads. The portable `dist/runtime.js` has no dependency on
+  `Buffer`. Both builds share the counter for long strings, which uses
   `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They use
   the same generated code and return a plain `Uint8Array` from serializers such
-  as `serializeDocument()`. The Node companions are type-checked in a separate
-  project. The shared declarations need no Node types.
+  as `serializeDocument()`. A separate TypeScript project checks the Node
+  companions against their portable counterparts. The published declarations
+  omit the companions and need no Node types.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.
