@@ -130,6 +130,9 @@ impl TableSizer {
     /// name, as Java's and C#'s sizers do.
     /// [`BuildError::NotWholeStructs`] if an array of 0-byte structs was
     /// added, whether or not the table is too long.
+    // Let the generated code in another crate check the length against
+    // its constant offset type without storing the sizer for a call.
+    #[inline]
     pub fn byte_length(&self) -> Result<usize, BuildError> {
         if self.not_whole_structs {
             return Err(BuildError::NotWholeStructs { length: 0, size: 0 });
@@ -241,7 +244,10 @@ impl TableSizer {
     /// Adds a string field, of its UTF-8 bytes
     #[inline]
     pub const fn add_str(&mut self, string: &str) {
-        self.add(self.width().saturating_add(string.len() as u64));
+        // A string is at most `isize::MAX` bytes, so it and its length
+        // slot of at most four bytes fit in `u64`. `add()` saturates the
+        // running total, which can still overflow.
+        self.add(self.width() + string.len() as u64);
     }
 
     /// Adds a struct field of `size` bytes
@@ -1130,9 +1136,19 @@ impl TableWriter {
         unsafe { self.bytes.set_len(start + length) };
     }
 
-    /// Appends `bytes` if the table has room for them
+    /// Appends `bytes` if the writer hasn't failed and the table has room
+    // After an error, `into_bytes()` discards the bytes. Returning here
+    // lets LLVM share failure paths across fields. Without this check,
+    // inlining `byte_length()` added register moves even between successful
+    // string writes.
     #[inline]
     fn push(&mut self, bytes: &[u8]) {
+        if self.error.is_some() {
+            // This return bypasses the cold call to `fail()`.
+            std::hint::cold_path();
+            return;
+        }
+
         if bytes.len() <= self.room() {
             self.bytes.extend_from_slice(bytes);
         } else {

@@ -75,6 +75,9 @@ the schema, so it doesn't check them again. Its contract:
 - Fields that differ from those the sizer counted, in their lengths or
   number, write nothing past the bytes, and `into_bytes()` returns
   `BuildError::NotAsSized`.
+- `into_bytes()` reports the first error the writer found. After a failed
+  write, `set_structs()` and `set_fixed_vector()` can still call `to_bytes`.
+  Which conversions run then depends on the room left in the table.
 - A nested table or vector item with an offset type of its own is written
   between `start_table_with_offset_type(fields, offset_type)` and
   `end_table()`, which returns to its parent's offset type. The writer
