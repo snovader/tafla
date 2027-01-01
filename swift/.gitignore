@@ -1,8 +1,11 @@
 # SwiftPM's build directory and Xcode's package workspace, of the runtime's
-# package, of the fuzz targets' and of the benchmarks'
+# package, of the fuzz targets', of the app that checks its size and of the
+# benchmarks'
 /.build/
 /.swiftpm/
 /Fuzz/.build/
 /Fuzz/.swiftpm/
+/AppSize/.build/
+/AppSize/.swiftpm/
 /benchmarks/.build/
 /benchmarks/.swiftpm/

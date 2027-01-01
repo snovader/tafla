@@ -118,21 +118,28 @@ JavaScript that oxc writes. `yarn test:watch` runs every test of the source,
 each file in a process of its own, as nothing bundles the package again when it
 changes.
 
-`yarn workspace tafla build` runs rolldown twice on `source/index.ts`. Node
-loads `dist/index.node.js` and the default export condition selects the portable
-`dist/index.js`. Both use one set of declarations from tsc. In one module, the
-package's functions and classes are local, and rolldown writes the value of each
-constant, such as `SIZEOF_64`, where it's used: V8 loads an imported binding
-from its module at every use, even in optimized code. The bundle keeps the
-`@__PURE__` annotations so a consumer's bundler can drop unused initializers.
-The declarations keep the JSDoc. `stripInternal` in `core/tsconfig.dist.json`
-leaves out members marked `@internal`, which only the package's modules call.
-`yarn package:check` checks both bundles for characters outside Latin-1. V8
-keeps a module's source on its heap, at two bytes per character if one is
-outside Latin-1. `core/rolldown.config.ts` configures the bundle. Packing the
-package builds it first. The package holds only `dist`, so its `publishConfig`
-replaces `exports` and `imports` with copies that omit the workspace conditions
-and source paths. Pack and publish it with Yarn, since npm doesn't apply them.
+`yarn workspace tafla build` bundles `source/runtime.ts` with rolldown for each
+platform. In `dist`, the portable entries `index.js` and `generated.js`
+re-export their names from `runtime.js`. In Node, `tafla` and `tafla/generated`
+resolve to `index.node.js` and `generated.node.js`, which both re-export their
+names from `runtime.node.js`. Both builds use one set of declarations from tsc.
+
+In one module, the package's functions and classes are local, and rolldown
+writes the value of each constant, such as `SIZEOF_64`, where it's used. V8
+loads an imported binding from its module at every use, even in optimized code.
+The bundle keeps the `@__PURE__` annotations so a consumer's bundler can drop
+unused initializers. The declarations keep the JSDoc. The inline-functions
+plugin specializes `readArray`, `addTypedArray` and `setArray` from the reader
+and writer modules at each typed call in `read-arrays.ts` and `write-arrays.ts`.
+The package check verifies that these cross-module calls disappear from the
+build. `stripInternal` in `core/tsconfig.dist.json` leaves out members marked
+`@internal`, which only the package's modules call. `yarn package:check` checks
+both runtimes for characters outside Latin-1. V8 keeps a module's source on its
+heap, at two bytes per character if one is outside Latin-1.
+`core/rolldown.config.ts` configures the bundle. Packing the package builds it
+first. The package holds only `dist`, so its `publishConfig` replaces `exports`
+and `imports` with copies that omit the workspace conditions and source paths.
+Pack and publish it with Yarn, since npm doesn't apply them.
 `yarn package:check` builds it and imports the build to read back a table. It
 checks that the portable build has no Node dependencies and that `writeField()`,
 `#writeFields()` and `encodeIntoOutOfLine()` in both builds take more bytecode
@@ -142,16 +149,14 @@ than V8's limit for inlining, 460 bytes, so that V8 compiles each on its own.
 generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
 does, with `core/test/consumer/generated.ts`. `core/test/consumer/consumer.ts`
 makes the consumer: a package of its own, outside tafla's, whose `tafla` is the
-build in `dist`, which each bundle must hold. The check bundles an entry that
-imports a lone struct, `Sample`, a message, `Point`, and a message with a
-version, `Document`, each of which writes and reads back a table, and one that
-imports them all and exports every export, and checks that the bundler left out
-the classes that each lone entry doesn't import: `Sample`'s bundle takes at most
-0.6 of every export's, since a single message kept by its layout takes it past
-0.7, and the others' at most 0.9. It bundles the same entries of the generated
-code compiled without comments too, and so without the code's `@__PURE__`
-annotations, which keeps every class, and runs each bundle. It prints the
-bundles' sizes, minified and compressed with gzip.
+build in `dist`, which each bundle must hold. The check runs a round trip for
+`Sample`, `Point` and `Document`. It also reads the conformance suite's tables
+with `readPoint` and `readDocument` on their own, and tests `readItemList`, the
+`ItemList` view and both together. Each bundle must leave out the enums and stay
+below its share of a bundle of every export. The reader-only bundles must also
+leave out the string encoder. The check repeats the round trips without
+`@__PURE__` annotations, which can retain otherwise unused layouts, and prints
+the bundles' sizes, minified and compressed with gzip.
 
 Last, `core/test/consumer/runtime.ts` bundles each build for its platform. It
 takes `SIZEOF_8`, `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and
@@ -164,13 +169,16 @@ Mark such an initializer with `/* @__PURE__ */`, wrapped in a function if it
 reads a property, and let nothing that only a writer calls run then. The bundle
 of `SIZEOF_8`, a constant, may take at most 0.1% of every export's, which an
 initializer that Rolldown keeps exceeds. The script also checks that
-`readUint32`'s bundle takes at most 4% of every export's and `TableReader`'s at
-most 50%. Keeping layout and string setup took the first to 10%. A static block
-of `TableWriter` that kept the writes in both bundles took them to 41% and 64%.
-It bundles every export again with the properties whose names start with `_`
-renamed, as a consumer's minifier may rename them, and runs the same checks.
-Every read and write of those fields must use the same property access, as
-`writer._bytes`, so that it's renamed alike: a name in brackets, as
+`readUint32`'s bundle takes at most 4% of every export's and caps the shares of
+`TableReader` and `TableWriter` with and without the string functions. The
+limits in `core/test/consumer/runtime.ts` catch bulk operations retained by a
+scalar-only caller. It bundles the reader, sizer and writer with and without the
+exports of `tafla/generated`, and checks that the classes alone leave those
+functions out, and that the functions write and read a nested table of another
+offset type. It bundles every export again with the properties whose names start
+with `_` renamed, as a consumer's minifier may rename them, and runs the same
+checks. Every read and write of those fields must use the same property access,
+as `writer._bytes`, so that it's renamed alike: a name in brackets, as
 `writer['_bytes']`, keeps its name, and reads undefined. The check of the string
 scratch writes a vector changed after the sizer encoded it, which only a writer
 that copies the sizer's vectors writes as the sizer encoded it.

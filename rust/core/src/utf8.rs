@@ -11,37 +11,11 @@
 //! AND of the three is nonzero where a pair makes one. Only the continuation
 //! bytes that the third and fourth bytes of a character must be lie beyond a
 //! pair, and they're compared on their own.
-// The vector operations are functions of a trait, so that one check serves
-// both instruction sets, as memchr does: on stable Rust, `#[target_feature]`
-// can't be combined with `#[inline(always)]`, and the intrinsics are unsafe
-// to call outside a function with the feature, even NEON, which every
-// aarch64 target that Rust supports with `std` has. The operations are
-// inlined into the functions below that enable the feature, or don't need
-// to.
+// The two instruction sets share one validator through the Block trait.
+// Each operation declares the feature its intrinsics need and inlines into
+// the validator after the target or the runtime check guarantees it.
 #![allow(clippy::inline_always)]
-#![cfg_attr(
-    not(any(
-        all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            target_endian = "little"
-        ),
-        target_arch = "x86_64"
-    )),
-    expect(
-        dead_code,
-        reason = "targets without SIMD read with `str::from_utf8()` alone"
-    )
-)]
 
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 use core::str::Utf8Error;
 
 /// Reads `bytes` as UTF-8, as `str::from_utf8()` does, with SIMD from 16
@@ -52,14 +26,6 @@ use core::str::Utf8Error;
 /// `str::from_utf8()`'s error if they aren't valid UTF-8.
 // Out of line, so that the getters that call it when a string isn't ASCII
 // don't grow: they're inlined into their callers, which is measured
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 #[inline(never)]
 pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     // Shorter than a block, each character on its own, where SIMD took up
@@ -82,27 +48,8 @@ pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     str::from_utf8(bytes)
 }
 
-/// Reads bytes as UTF-8 on targets without SIMD
-#[cfg(not(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-)))]
-pub use core::str::from_utf8;
-
 /// Whether `bytes`, shorter than a block, are valid UTF-8: each character in
 /// turn, by the ranges of RFC 3629 that `str::from_utf8()` checks
-#[cfg(any(
-    all(
-        target_arch = "aarch64",
-        target_feature = "neon",
-        target_endian = "little"
-    ),
-    target_arch = "x86_64"
-))]
 #[inline(always)]
 fn is_valid_short(bytes: &[u8]) -> bool {
     let mut index = 0;
@@ -181,13 +128,10 @@ const LEADS: [Lead; 64] = {
 };
 
 /// Whether `bytes`, 16 or more, are valid UTF-8
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little"
-))]
+#[cfg(target_arch = "aarch64")]
 fn is_valid(bytes: &[u8]) -> bool {
-    // SAFETY: the target has NEON, as the `cfg` requires
+    // SAFETY: `cfg_select!` in `lib.rs` includes this module on aarch64
+    // only for little-endian targets with NEON.
     unsafe { validate::<core::arch::aarch64::uint8x16_t>(bytes) }
 }
 
@@ -403,11 +347,7 @@ unsafe fn check<V: Block>(input: V, previous: V) -> V {
     }
 }
 
-#[cfg(all(
-    target_arch = "aarch64",
-    target_feature = "neon",
-    target_endian = "little"
-))]
+#[cfg(target_arch = "aarch64")]
 mod neon {
     use core::arch::aarch64::{
         uint8x16_t, vandq_u8, vdupq_n_u8, veorq_u8, vextq_u8, vld1q_u8, vmaxvq_u8, vorrq_u8,
@@ -418,63 +358,75 @@ mod neon {
 
     impl Block for uint8x16_t {
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn load(bytes: &[u8; 16]) -> Self {
             unsafe { vld1q_u8(bytes.as_ptr()) }
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn splat(byte: u8) -> Self {
-            unsafe { vdupq_n_u8(byte) }
+            vdupq_n_u8(byte)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn after<const START: i32>(self, previous: Self) -> Self {
-            unsafe { vextq_u8::<START>(previous, self) }
+            vextq_u8::<START>(previous, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn shift_right_4(self) -> Self {
-            unsafe { vshrq_n_u8::<4>(self) }
+            vshrq_n_u8::<4>(self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn lookup(self, table: &[u8; 16]) -> Self {
-            unsafe { vqtbl1q_u8(Self::load(table), self) }
+            vqtbl1q_u8(unsafe { Self::load(table) }, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn shuffle(self, indices: Self) -> Self {
-            unsafe { vqtbl1q_u8(self, indices) }
+            vqtbl1q_u8(self, indices)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn and(self, other: Self) -> Self {
-            unsafe { vandq_u8(self, other) }
+            vandq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn or(self, other: Self) -> Self {
-            unsafe { vorrq_u8(self, other) }
+            vorrq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn xor(self, other: Self) -> Self {
-            unsafe { veorq_u8(self, other) }
+            veorq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn saturating_sub(self, other: Self) -> Self {
-            unsafe { vqsubq_u8(self, other) }
+            vqsubq_u8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn is_ascii(self) -> bool {
-            unsafe { vmaxvq_u8(self) < 0x80 }
+            vmaxvq_u8(self) < 0x80
         }
 
         #[inline(always)]
+        #[target_feature(enable = "neon")]
         unsafe fn is_zero(self) -> bool {
-            unsafe { vmaxvq_u8(self) == 0 }
+            vmaxvq_u8(self) == 0
         }
     }
 }
@@ -491,65 +443,77 @@ mod ssse3 {
 
     impl Block for __m128i {
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn load(bytes: &[u8; 16]) -> Self {
             unsafe { _mm_loadu_si128(bytes.as_ptr().cast()) }
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn splat(byte: u8) -> Self {
-            unsafe { _mm_set1_epi8(byte.cast_signed()) }
+            _mm_set1_epi8(byte.cast_signed())
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn after<const START: i32>(self, previous: Self) -> Self {
-            unsafe { _mm_alignr_epi8::<START>(self, previous) }
+            _mm_alignr_epi8::<START>(self, previous)
         }
 
         // x86 shifts no lanes narrower than 16 bits, so the bits shifted in
         // from the byte above are cleared
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn shift_right_4(self) -> Self {
-            unsafe { _mm_and_si128(_mm_srli_epi16::<4>(self), _mm_set1_epi8(0x0f)) }
+            _mm_and_si128(_mm_srli_epi16::<4>(self), _mm_set1_epi8(0x0f))
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn lookup(self, table: &[u8; 16]) -> Self {
-            unsafe { _mm_shuffle_epi8(Self::load(table), self) }
+            _mm_shuffle_epi8(unsafe { Self::load(table) }, self)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn shuffle(self, indices: Self) -> Self {
-            unsafe { _mm_shuffle_epi8(self, indices) }
+            _mm_shuffle_epi8(self, indices)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn and(self, other: Self) -> Self {
-            unsafe { _mm_and_si128(self, other) }
+            _mm_and_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn or(self, other: Self) -> Self {
-            unsafe { _mm_or_si128(self, other) }
+            _mm_or_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn xor(self, other: Self) -> Self {
-            unsafe { _mm_xor_si128(self, other) }
+            _mm_xor_si128(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn saturating_sub(self, other: Self) -> Self {
-            unsafe { _mm_subs_epu8(self, other) }
+            _mm_subs_epu8(self, other)
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn is_ascii(self) -> bool {
-            unsafe { _mm_movemask_epi8(self) == 0 }
+            _mm_movemask_epi8(self) == 0
         }
 
         #[inline(always)]
+        #[target_feature(enable = "ssse3")]
         unsafe fn is_zero(self) -> bool {
-            unsafe { _mm_movemask_epi8(_mm_cmpeq_epi8(self, _mm_setzero_si128())) == 0xffff }
+            _mm_movemask_epi8(_mm_cmpeq_epi8(self, _mm_setzero_si128())) == 0xffff
         }
     }
 }
@@ -557,17 +521,7 @@ mod ssse3 {
 // The validator, as well as the readers' tests through `from_utf8()`: bytes
 // that it rejects are read again by `str::from_utf8()`, so that a validator
 // that rejected valid UTF-8 would only read it slower
-#[cfg(all(
-    test,
-    any(
-        all(
-            target_arch = "aarch64",
-            target_feature = "neon",
-            target_endian = "little"
-        ),
-        target_arch = "x86_64"
-    )
-))]
+#[cfg(test)]
 mod tests {
     use std::ops::Range;
 

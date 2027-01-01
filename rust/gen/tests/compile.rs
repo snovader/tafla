@@ -24,7 +24,9 @@ fn imports_the_runtime_that_the_options_name() {
         (
             "python",
             "tables.tafla",
-            "from tables.tafla import FixedFields, TableLayout, TableReader, TableWriter\n",
+            // Too long for one line, with the name that `FixedFields` is
+            // imported by
+            "from tables.tafla import (\n",
         ),
         (
             "java",
@@ -55,14 +57,196 @@ fn imports_the_runtime_that_the_options_name() {
     }
 }
 
-/// A bundler may drop a layout marked as removable, with its class, so the
-/// generated code marks only tafla's, which has no side effects
+/// Items of `uint8` offsets in a table of `uint16` offsets, which hold a
+/// string, so that they're sized, written and read through the runtime
+const NESTED_OFFSET_TYPES: &str = "message Catalog (offset_type: uint16) { items: [Item]; first: Item; }\n\
+    table Item (offset_type: uint8) { name: string; }\n";
+
+/// TypeScript and JavaScript import what only tables of another offset type
+/// than their parent's call from the runtime's entry for generated code,
+/// and another runtime's from its one module, among its other functions
+#[test]
+fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_entry() {
+    let entry = "import {\n    endTableWithOffsetType,\n    finishTable,\n    forwardWriter,\n    getTableReader,\n    \
+        getVectorItemReader,\n    newTableReader,\n    newTableSizer,\n    schemaLayout\n\
+        } from 'tafla/generated';\n";
+
+    for target in ["typescript", "javascript"] {
+        let [file] = &generate(
+            "list.tafla",
+            NESTED_OFFSET_TYPES,
+            target,
+            &Options::default(),
+        )[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(file.contents.contains(entry), "{target}: {}", file.contents);
+        assert!(
+            file.contents.contains("startTable(1, 'uint8');\n")
+                && file
+                    .contents
+                    .contains("endTableWithOffsetType(writer, parent);\n"),
+            "{target}: {}",
+            file.contents
+        );
+
+        let options = Options {
+            runtime: Some("./tafla.js".to_owned()),
+            package: None,
+        };
+        let [file] = &generate("list.tafla", NESTED_OFFSET_TYPES, target, &options)[..] else {
+            panic!("{target} generates one module");
+        };
+        let names = ["    endTableWithOffsetType,\n", "    getTableReader,\n"];
+        let positions = names.map(|name| file.contents.find(name));
+        assert!(
+            !file.contents.contains("tafla/generated")
+                && positions[0].is_some()
+                && positions[0] < positions[1],
+            "{target}: {}",
+            file.contents
+        );
+
+        // A schema that declares no offset type calls none of them
+        let [file] = &generate("point.tafla", SCHEMA, target, &Options::default())[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(
+            file.contents.contains("newTableBytes")
+                && !file.contents.contains("OffsetType")
+                && !file.contents.contains("getTableReader")
+                && !file.contents.contains("getVectorItemReader"),
+            "{target}: {}",
+            file.contents
+        );
+    }
+}
+
+/// A vector whose items are padded for their arrays, of tables of their
+/// parent's offset type, so that the reads need no nested layout
+const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\
+    table Page { values: [float64]; id: uint8; }\n";
+
+/// TypeScript and JavaScript import the writes of an aligned vector from
+/// the runtime's entry for generated code, and another runtime's from its
+/// one module, and a schema without such a vector imports neither
+#[test]
+fn typescript_imports_the_writes_of_aligned_vectors_from_the_generated_entry() {
+    let entry = "import {\n    arrayRoom,\n    finishTable,\n    forwardWriter,\n    \
+        newTableReader,\n    newTableSizer,\n    schemaLayout,\n    \
+        setItemEndAligned,\n    setVectorAligned\n} from 'tafla/generated';\n";
+    let unaligned = ALIGNED_VECTOR.replace(" (aligned)", "");
+
+    for target in ["typescript", "javascript"] {
+        let [file] = &generate("book.tafla", ALIGNED_VECTOR, target, &Options::default())[..]
+        else {
+            panic!("{target} generates one module");
+        };
+        assert!(file.contents.contains(entry), "{target}: {}", file.contents);
+        assert!(
+            file.contents.contains("addTable(sizer, PAGE_ALIGNMENT);\n")
+                && file.contents.contains("setVectorAligned(")
+                && file.contents.contains("setItemEndAligned("),
+            "{target}: {}",
+            file.contents
+        );
+
+        let options = Options {
+            runtime: Some("./tafla.js".to_owned()),
+            package: None,
+        };
+        let [file] = &generate("book.tafla", ALIGNED_VECTOR, target, &options)[..] else {
+            panic!("{target} generates one module");
+        };
+        let names = ["    setItemEndAligned,\n", "    setVectorAligned,\n"];
+        let positions = names.map(|name| file.contents.find(name));
+        assert!(
+            !file.contents.contains("tafla/generated")
+                && positions[0].is_some()
+                && positions[0] < positions[1],
+            "{target}: {}",
+            file.contents
+        );
+
+        let [file] = &generate("book.tafla", &unaligned, target, &Options::default())[..] else {
+            panic!("{target} generates one module");
+        };
+        assert!(
+            file.contents.contains("setVector(")
+                && file.contents.contains("setItemEnd(")
+                && !file.contents.contains("Aligned"),
+            "{target}: {}",
+            file.contents
+        );
+    }
+}
+
+/// A vector's view chooses how it reads an item as it runs only where the
+/// item's table is also held by a table of its own offset type
+#[test]
+fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
+    let choice = "if (this._reader.offsetSize() === 1) {";
+    let shared =
+        format!("{NESTED_OFFSET_TYPES}message Brief (offset_type: uint8) {{ items: [Item]; }}\n");
+
+    for target in ["typescript", "javascript"] {
+        for (schema, chooses) in [(NESTED_OFFSET_TYPES, false), (shared.as_str(), true)] {
+            for file in generate("list.tafla", schema, target, &Options::default()) {
+                assert_eq!(
+                    file.contents.contains(choice),
+                    chooses,
+                    "{target}: {}",
+                    file.contents
+                );
+            }
+        }
+    }
+}
+
+/// An unused `JSDoc` import fails a consumer's `noUnusedLocals` check.
+/// A private TypeScript field always names the reader. JavaScript infers
+/// that field, but still names the reader in functions' signatures.
+#[test]
+fn imports_the_reader_type_only_where_the_module_names_it() {
+    for (schema, js_needs_reader) in [
+        ("message Point { x: float64; }", false),
+        ("message Point (version: 0) { x: float64; }", true),
+        (
+            "message Point (sized, version: 2, since: 1) { x: float64; y: float64 (since: 2); }",
+            false,
+        ),
+        (
+            "message Points { items: [Point]; } struct Point { x: float64; }",
+            true,
+        ),
+    ] {
+        for (target, import, needed) in [
+            ("typescript", "type TableReader", true),
+            ("javascript", "@import { TableReader", js_needs_reader),
+        ] {
+            let [file] = &generate("point.tafla", schema, target, &Options::default())[..] else {
+                panic!("{target} generates one module");
+            };
+            assert_eq!(file.contents.contains(import), needed, "{target}: {schema}");
+        }
+    }
+}
+
+/// Only tafla's runtime supplies private layouts and promises that their
+/// initializers have no side effects. Keep custom runtimes' public calls.
 #[test]
 fn marks_a_layout_removable_only_with_taflas_runtime() {
-    let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
-    let created = "#LAYOUT = TableLayout.DEFAULT;\n";
+    let schema = "message Point { x: float64; }\nmessage Line (sized) { y: float64; }\n";
+    let removable = [
+        "const POINT_LAYOUT = /* @__PURE__ */ schemaLayout();\n",
+        "const LINE_LAYOUT = /* @__PURE__ */ schemaLayout({ sized: true });\n",
+    ];
+    let created = [
+        "const POINT_LAYOUT = TableLayout.DEFAULT;\n",
+        "const LINE_LAYOUT = TableLayout.create({ sized: true });\n",
+    ];
 
-    for (target, runtime, layout) in [
+    for (target, runtime, layouts) in [
         ("typescript", None, removable),
         ("javascript", None, removable),
         ("typescript", Some("tafla"), removable),
@@ -74,9 +258,9 @@ fn marks_a_layout_removable_only_with_taflas_runtime() {
             package: None,
         };
 
-        for file in generate("point.tafla", SCHEMA, target, &options) {
+        for file in generate("point.tafla", schema, target, &options) {
             assert!(
-                file.contents.contains(layout),
+                layouts.iter().all(|layout| file.contents.contains(layout)),
                 "{target}, {runtime:?}: {}",
                 file.contents
             );
@@ -91,7 +275,7 @@ fn imports_taflas_runtimes_by_default() {
         ("javascript", "} from 'tafla';\n"),
         (
             "python",
-            "from tafla import FixedFields, TableLayout, TableReader, TableWriter\n",
+            "from tafla import FixedFields as _FixedFields, TableLayout, TableReader, TableWriter\n",
         ),
         ("java", "import io.github.snovader.tafla.TableReader;\n"),
         ("rust", "use tafla::{"),
@@ -809,6 +993,27 @@ enum Level: uint16 { low = 0; }
 }
 
 #[test]
+fn python_imports_the_runtimes_fixed_fields_by_a_name_that_no_table_declares() {
+    // The fields of a table `Fixed` are a `TypedDict` named `FixedFields`,
+    // as the runtime's class that describes them is
+    let source = "\
+message Whole { fixed: Fixed; count: uint32; }
+table Fixed { a: uint32; b: uint32; }
+";
+    let files = generate("whole.tafla", source, "python", &Options::default());
+    let module = &files[0].contents;
+
+    for line in [
+        "from tafla import FixedFields as _FixedFields, TableLayout, TableReader, TableWriter\n",
+        "    _FIXED_FIELDS: Final = _FixedFields(2, \"I\", \"I\")\n",
+        "class FixedFields(TypedDict):\n",
+    ] {
+        assert!(module.contains(line), "{module}");
+    }
+    assert!(!module.contains(" = FixedFields("), "{module}");
+}
+
+#[test]
 fn type_parameters_take_no_name_that_an_enum_declares() {
     // The items of `pairs` are of any type `T`, unless the schema declares a
     // `T`, as an enum here
@@ -991,7 +1196,11 @@ const LAYING_OUT: [&str; 6] = ["typescript", "javascript", "rust", "go", "cpp", 
 fn written_whole(target: &str, code: &str, name: &str, fields: usize) -> bool {
     match target {
         "typescript" | "javascript" => {
-            !code.contains(&format!("new TableSizer({fields}, {name}.#LAYOUT)"))
+            let (_, serializer) = code
+                .split_once(&format!("export function serialize{name}("))
+                .unwrap();
+            let (body, _) = serializer.split_once("\n}").unwrap();
+            body.contains("newTableBytes(")
         }
         "rust" => !code.contains(&format!("TableSizer::new({fields}, {name}::LAYOUT)")),
         "go" => code.contains(&format!(
@@ -1012,8 +1221,7 @@ fn written_whole(target: &str, code: &str, name: &str, fields: usize) -> bool {
 /// prose
 fn whole_table_lengths(target: &str, code: &str) -> Option<Vec<u64>> {
     let marker = match target {
-        "typescript" => "static readonly SIZE = ",
-        "javascript" => "static SIZE = ",
+        "typescript" | "javascript" => "_SIZE = ",
         "rust" => "pub const SIZE: usize = ",
         "cpp" => "static constexpr std::size_t SIZE = ",
         "csharp" => "which hold its ",
@@ -1089,7 +1297,7 @@ fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
             28,
             pairs(28, 1),
             vec![
-                "const room = 8 + T28.room(fields.f0);".to_owned(),
+                "const room = 8 + roomT28(fields.f0);".to_owned(),
                 format!("return {};", length_in_pairs(28)),
             ],
         ),

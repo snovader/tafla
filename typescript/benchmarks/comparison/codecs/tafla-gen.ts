@@ -1,20 +1,39 @@
 import {
+    readRecord,
+    readSample,
+    readTriples,
+    serializeAlignedSeriesList,
+    serializeDocument,
+    serializeDocumentInto,
+    serializeItemList,
+    serializeNarrowItemList,
+    serializeRecord,
+    serializeSample,
+    serializeSeriesList,
+    serializeTriples,
+    AlignedSeriesList,
     Document,
     ItemList,
-    Record,
-    Sample,
-    Triples,
-    type ItemFields
+    NarrowItemList,
+    SeriesList,
+    type ItemFields,
+    type SeriesVector
 } from '../generated/tafla/workloads.ts';
-import type { DocumentOutput, ItemInput } from '../workloads.ts';
+import type {
+    DocumentOutput,
+    ItemInput,
+    ListInput,
+    SeriesInput,
+    SeriesListInput
+} from '../workloads.ts';
 import type { Codec } from './codec.ts';
 
 /**
  * The code that tafla-gen generates from `workloads.tafla`, which writes each
  * message's table in one call with a `TableSizer` and a `TableWriter`, rather
  * than nesting `TableBuilder`s, and reads it with the generated getters, or
- * with `read()` and a view's `fields()` where the generated fields are the
- * workload's output.
+ * with the standalone reads where the generated fields are the workload's
+ * output.
  *
  * The workloads' inputs are flat, so the document and the vector are written
  * from fields in the generated shape, which `serialize()` creates in each
@@ -25,16 +44,16 @@ export const taflaGen: Codec = {
     name: 'tafla-gen',
     record: {
         serialize(input) {
-            return Record.serialize(input);
+            return serializeRecord(input);
         },
         deserialize(bytes) {
             // The record's fields are the workload's
-            return Record.read(bytes);
+            return readRecord(bytes);
         }
     },
     document: {
         serialize({ x, y, name, base, keys, a, b }) {
-            return Document.serialize({
+            return serializeDocument({
                 x,
                 y,
                 name,
@@ -42,7 +61,7 @@ export const taflaGen: Codec = {
             });
         },
         serializeInto({ x, y, name, base, keys, a, b }, bytes) {
-            return Document.serializeInto(
+            return serializeDocumentInto(
                 { x, y, name, columns: { base, keys, a, b } },
                 bytes
             );
@@ -74,7 +93,7 @@ export const taflaGen: Codec = {
     },
     list: {
         serialize({ items }) {
-            return ItemList.serialize({ items: items.map(toItemFields) });
+            return serializeItemList({ items: items.map(toItemFields) });
         },
         deserialize(bytes) {
             const tables = new ItemList(bytes).items();
@@ -94,25 +113,118 @@ export const taflaGen: Codec = {
             return { items };
         }
     },
-    structs: {
-        serialize(input) {
-            return Triples.serialize(input);
+    // The list's items and their pairs with uint8 offsets, in a table of
+    // uint16 offsets, written and read as the list is
+    narrowList: {
+        serialize({ items }) {
+            return serializeNarrowItemList({ items: items.map(toItemFields) });
         },
         deserialize(bytes) {
-            // The struct's fields are the workload's item's
-            return { items: new Triples(bytes).items().fields() };
+            const tables = new NarrowItemList(bytes).items();
+
+            const items = new Array<ItemInput>(tables.length());
+            for (let i = 0; i < items.length; i++) {
+                const item = tables.get(i);
+                const pair = item.pair();
+
+                items[i] = {
+                    value: item.value(),
+                    first: pair.first(),
+                    second: pair.second()
+                };
+            }
+
+            return { items };
+        }
+    },
+    // The two vectors of series differ in the schema alone, so each is
+    // written and read by the same calls, with a loop of its own
+    seriesList: {
+        serialize(input) {
+            return serializeSeriesList(input);
+        },
+        deserialize(bytes) {
+            return readSeries(new SeriesList(bytes).series());
+        },
+        sumLast(bytes) {
+            const series = new SeriesList(bytes).series();
+
+            return sumValues(series.get(series.length() - 1).values());
+        },
+        sumEvery(bytes) {
+            const series = new SeriesList(bytes).series();
+
+            let sum = 0;
+            for (let i = 0; i < series.length(); i++) {
+                sum += sumValues(series.get(i).values());
+            }
+
+            return sum;
+        }
+    },
+    alignedSeriesList: {
+        serialize(input) {
+            return serializeAlignedSeriesList(input);
+        },
+        deserialize(bytes) {
+            return readSeries(new AlignedSeriesList(bytes).series());
+        },
+        sumLast(bytes) {
+            const series = new AlignedSeriesList(bytes).series();
+
+            return sumValues(series.get(series.length() - 1).values());
+        },
+        sumEvery(bytes) {
+            const series = new AlignedSeriesList(bytes).series();
+
+            let sum = 0;
+            for (let i = 0; i < series.length(); i++) {
+                sum += sumValues(series.get(i).values());
+            }
+
+            return sum;
+        }
+    },
+    structs: {
+        serialize(input) {
+            return serializeTriples(input);
+        },
+        deserialize(bytes) {
+            // TriplesFields also accepts readonly inputs. The reader
+            // creates a fresh array of items for every result.
+            return readTriples(bytes) as ListInput;
         }
     },
     sample: {
         serialize(input) {
-            return Sample.serialize(input);
+            return serializeSample(input);
         },
         deserialize(bytes) {
-            return Sample.read(bytes);
+            return readSample(bytes);
         }
     }
 };
 
 function toItemFields({ value, first, second }: ItemInput): ItemFields {
     return { value, pair: { first, second } };
+}
+
+/** Every series' array, as its getter returns it, and its id */
+function readSeries(tables: SeriesVector): SeriesListInput {
+    const series = new Array<SeriesInput>(tables.length());
+    for (let i = 0; i < series.length; i++) {
+        const item = tables.get(i);
+        series[i] = { values: item.values(), id: item.id() };
+    }
+
+    return { series };
+}
+
+function sumValues(values: Float64Array): number {
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) {
+        sum += values[i];
+    }
+
+    return sum;
 }

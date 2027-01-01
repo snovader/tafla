@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <limits>
@@ -37,6 +39,32 @@ GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST(GeneratedVersionedMessage);
 
 TEST(GeneratedAllTypes, ListsEveryMessageAndStruct) {
     expect_lists_every_message_and_struct<AllTypesMessages, AllTypesStructs>("all_types");
+}
+
+/// A nested struct with scalars of every width, including an unaligned -0
+TEST(GeneratedAllTypes, AStructHasTheSameBytesAtCompileTimeAndAtRunTime) {
+    constexpr all_types::Mark mark{.level = all_types::Level::medium,
+                                   .change = all_types::Change::least,
+                                   .weight = -0.0F,
+                                   .extent = all_types::Extent::least,
+                                   .turn = {all_types::Direction::backward, all_types::Mask::beyond_float64}};
+    constexpr std::array<std::uint8_t, 24> bytes{
+        1,                                      // level
+        0,    0x80,                             // change
+        0,    0,    0, 0x80,                    // weight
+        0,    0,    0, 0,    0, 0, 0,    0x80,  // extent
+        0xff,                                   // turn.direction
+        1,    0,    0, 0,    0, 0, 0x20, 0,     // turn.mask
+    };
+
+    static_assert(std::ranges::equal(all_types::Mark::array_to_bytes(std::array{mark}), bytes));
+    constexpr auto read = all_types::Mark::read(bytes);
+    static_assert(read == mark);
+    static_assert(std::bit_cast<std::uint32_t>(read.weight) == 0x8000'0000U);
+
+    std::array<std::uint8_t, all_types::Mark::SIZE> written;
+    mark.to_bytes(written.data());
+    EXPECT_EQ(written, bytes);
 }
 
 /// The getter of an array of bools returns its bytes in place, 1 or 0 for
@@ -130,59 +158,59 @@ RC_GTEST_PROP(GeneratedAllTypes, ArraysOfStructsAreWrittenFromViewsOfOtherItemsA
 /// after keywords take a `_`
 TEST(GeneratedAllTypes, EnumValuesAreTheIntegersThatTheSchemaNames) {
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Level>, std::uint8_t>);
-    static_assert(integer(all_types::Level::low) == 0);
-    static_assert(integer(all_types::Level::medium) == 1);
-    static_assert(integer(all_types::Level::high) == 2);
+    static_assert(std::to_underlying(all_types::Level::low) == 0);
+    static_assert(std::to_underlying(all_types::Level::medium) == 1);
+    static_assert(std::to_underlying(all_types::Level::high) == 2);
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Direction>, std::int8_t>);
-    static_assert(integer(all_types::Direction::backward) == -1);
-    static_assert(integer(all_types::Direction::none) == 0);
-    static_assert(integer(all_types::Direction::forward) == 1);
-    static_assert(integer(all_types::Direction::furthest_back) == std::numeric_limits<std::int8_t>::min());
+    static_assert(std::to_underlying(all_types::Direction::backward) == -1);
+    static_assert(std::to_underlying(all_types::Direction::none) == 0);
+    static_assert(std::to_underlying(all_types::Direction::forward) == 1);
+    static_assert(std::to_underlying(all_types::Direction::furthest_back) == std::numeric_limits<std::int8_t>::min());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Unit>, std::uint16_t>);
-    static_assert(integer(all_types::Unit::last) == std::numeric_limits<std::uint16_t>::max());
-    static_assert(integer(all_types::Unit::first) == 0);
-    static_assert(integer(all_types::Unit::v_2) == 2);
+    static_assert(std::to_underlying(all_types::Unit::last) == std::numeric_limits<std::uint16_t>::max());
+    static_assert(std::to_underlying(all_types::Unit::first) == 0);
+    static_assert(std::to_underlying(all_types::Unit::v_2) == 2);
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Change>, std::int16_t>);
-    static_assert(integer(all_types::Change::least) == std::numeric_limits<std::int16_t>::min());
-    static_assert(integer(all_types::Change::greatest) == std::numeric_limits<std::int16_t>::max());
+    static_assert(std::to_underlying(all_types::Change::least) == std::numeric_limits<std::int16_t>::min());
+    static_assert(std::to_underlying(all_types::Change::greatest) == std::numeric_limits<std::int16_t>::max());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Status>, std::uint32_t>);
-    static_assert(integer(all_types::Status::ok) == 0U);
-    static_assert(integer(all_types::Status::not_found) == 404U);
-    static_assert(integer(all_types::Status::greatest) == std::numeric_limits<std::uint32_t>::max());
+    static_assert(std::to_underlying(all_types::Status::ok) == 0U);
+    static_assert(std::to_underlying(all_types::Status::not_found) == 404U);
+    static_assert(std::to_underlying(all_types::Status::greatest) == std::numeric_limits<std::uint32_t>::max());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Sign>, std::int32_t>);
-    static_assert(integer(all_types::Sign::least) == std::numeric_limits<std::int32_t>::min());
-    static_assert(integer(all_types::Sign::greatest) == std::numeric_limits<std::int32_t>::max());
+    static_assert(std::to_underlying(all_types::Sign::least) == std::numeric_limits<std::int32_t>::min());
+    static_assert(std::to_underlying(all_types::Sign::greatest) == std::numeric_limits<std::int32_t>::max());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Mask>, std::uint64_t>);
-    static_assert(integer(all_types::Mask::none) == 0U);
-    static_assert(integer(all_types::Mask::one) == 1U);
-    static_assert(integer(all_types::Mask::beyond_float64) == 9'007'199'254'740'993U);
-    static_assert(integer(all_types::Mask::all) == std::numeric_limits<std::uint64_t>::max());
+    static_assert(std::to_underlying(all_types::Mask::none) == 0U);
+    static_assert(std::to_underlying(all_types::Mask::one) == 1U);
+    static_assert(std::to_underlying(all_types::Mask::beyond_float64) == 9'007'199'254'740'993U);
+    static_assert(std::to_underlying(all_types::Mask::all) == std::numeric_limits<std::uint64_t>::max());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Extent>, std::int64_t>);
-    static_assert(integer(all_types::Extent::least) == std::numeric_limits<std::int64_t>::min());
-    static_assert(integer(all_types::Extent::zero) == 0);
-    static_assert(integer(all_types::Extent::greatest) == std::numeric_limits<std::int64_t>::max());
+    static_assert(std::to_underlying(all_types::Extent::least) == std::numeric_limits<std::int64_t>::min());
+    static_assert(std::to_underlying(all_types::Extent::zero) == 0);
+    static_assert(std::to_underlying(all_types::Extent::greatest) == std::numeric_limits<std::int64_t>::max());
 
     static_assert(std::is_same_v<std::underlying_type_t<all_types::Word>, std::uint8_t>);
-    static_assert(integer(all_types::Word::class_) == 0);
-    static_assert(integer(all_types::Word::default_) == 1);
-    static_assert(integer(all_types::Word::in) == 2);
-    static_assert(integer(all_types::Word::match) == 3);
-    static_assert(integer(all_types::Word::self) == 4);
-    static_assert(integer(all_types::Word::type) == 5);
-    static_assert(integer(all_types::Word::true_) == 6);
-    static_assert(integer(all_types::Word::null) == 7);
-    static_assert(integer(all_types::Word::none) == 8);
-    static_assert(integer(all_types::Word::init) == 9);
-    static_assert(integer(all_types::Word::new_) == 10);
-    static_assert(integer(all_types::Word::name) == 11);
-    static_assert(integer(all_types::Word::value) == 12);
+    static_assert(std::to_underlying(all_types::Word::class_) == 0);
+    static_assert(std::to_underlying(all_types::Word::default_) == 1);
+    static_assert(std::to_underlying(all_types::Word::in) == 2);
+    static_assert(std::to_underlying(all_types::Word::match) == 3);
+    static_assert(std::to_underlying(all_types::Word::self) == 4);
+    static_assert(std::to_underlying(all_types::Word::type) == 5);
+    static_assert(std::to_underlying(all_types::Word::true_) == 6);
+    static_assert(std::to_underlying(all_types::Word::null) == 7);
+    static_assert(std::to_underlying(all_types::Word::none) == 8);
+    static_assert(std::to_underlying(all_types::Word::init) == 9);
+    static_assert(std::to_underlying(all_types::Word::new_) == 10);
+    static_assert(std::to_underlying(all_types::Word::name) == 11);
+    static_assert(std::to_underlying(all_types::Word::value) == 12);
 }
 
 /// The getters of enums return them, and fields structs and structs hold
@@ -246,7 +274,7 @@ TEST(GeneratedAllTypes, TheValuesThatAnEnumNamesAreWrittenAsTheirIntegers) {
     EXPECT_EQ(all_types::Mark::read(bytes), mark);
 
     const auto word = all_types::EnumsFields{.word = all_types::Word::true_}.serialize();
-    EXPECT_EQ(integer(all_types::Enums(word).word()), 6);
+    EXPECT_EQ(std::to_underlying(all_types::Enums(word).word()), 6);
 }
 
 /// Any integer in the bytes of an enum, which the schema may give no name,

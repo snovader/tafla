@@ -1,0 +1,100 @@
+// Narrow vector items of 12 or 16 bytes. Each has at least one field
+// crossing a four-byte word boundary.
+
+message Batch {
+    samples: [Sample];
+    groups: [Group];
+    signed: [Signed];
+    deep: [Deep];
+    wide: [Wide];
+    kinds: [Kinds];
+    revised: [Revised];
+}
+
+// A float32 at 2, then two integers aligned at 8 and 12
+table Sample (offset_type: uint8) {
+    value: float32;
+    interval: Interval;
+}
+
+table Interval (offset_type: uint8) {
+    first: int32;
+    last: uint32;
+}
+
+// A float64 at 2 spans three words. The nested offset starts at 10.
+table Group (offset_type: uint8) {
+    scale: float64;
+    measurement: Measurement;
+}
+
+table Measurement (offset_type: uint16) {
+    reading: Reading;
+}
+
+struct Reading {
+    value: float32;
+}
+
+// Integers at 3 and 7 share a word.
+table Signed (offset_type: uint8) {
+    x: int32;
+    y: uint32;
+    tail: Tail;
+}
+
+table Tail (offset_type: uint8) {
+    flag: uint32;
+}
+
+// 12 bytes, with a signed enum at 3 and two levels of nesting
+table Deep (offset_type: uint8) {
+    middle: Middle;
+}
+
+table Middle (offset_type: uint8) {
+    level: Level;
+    tail: Tail;
+}
+
+enum Level: int32 {
+    low = -1;
+    high = 1;
+}
+
+// Two nested tables of six bytes each. Only the struct at 6 straddles words.
+table Wide (offset_type: uint16) {
+    left: Measurement;
+    right: Measurement;
+}
+
+// The eight-byte struct at 2 spans three words.
+table Kinds (offset_type: uint8) {
+    span: Span;
+    measurement: Measurement;
+}
+
+struct Span {
+    start: float32;
+    unit: Unit;
+}
+
+enum Unit: uint32 {
+    meter = 0;
+    second = 1;
+}
+
+// The signed enum begins at 3 in a nested table.
+table Revised (offset_type: uint8) {
+    mode: ModeTable;
+    tail: Tail (since: 2);
+}
+
+table ModeTable (offset_type: uint8) {
+    mode: Mode;
+}
+
+enum Mode: int64 {
+    off = 0;
+    on = 1;
+}

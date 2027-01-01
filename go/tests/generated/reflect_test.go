@@ -16,7 +16,7 @@ package generated_test
 //   - sameValues compares structs of fields, with floats by their bits.
 //
 // A float16 is a float32 in Go, as a float32 is, so float16Members lists the
-// float16 scalars of the example schemas, which the tests describe and draw
+// float16 scalars of the tested schemas, which the tests describe and draw
 // as float16s.
 
 import (
@@ -27,8 +27,11 @@ import (
 	"strings"
 
 	tafla "github.com/snovader/tafla/go"
+	"github.com/snovader/tafla/go/tests/arraytails"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
+	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/internal/tables"
+	"github.com/snovader/tafla/go/tests/narrowtails"
 	"pgregory.net/rapid"
 )
 
@@ -38,11 +41,13 @@ type member struct {
 	name string
 }
 
-// float16Members are the members of the example schemas' structs and
+// float16Members are the members of the tested schemas' structs and
 // structs of fields that are float16s
 var float16Members = map[member]bool{
 	{reflect.TypeFor[alltypes.ScalarsFields](), "Float16"}: true,
 	{reflect.TypeFor[alltypes.Packed](), "Float16"}:        true,
+	{reflect.TypeFor[arraytails.RangeFields](), "Low"}:     true,
+	{reflect.TypeFor[arraytails.RangeFields](), "High"}:    true,
 }
 
 // isFloat16 reports whether member index of a struct type is a float16
@@ -287,23 +292,62 @@ func sameValues(a, b reflect.Value) bool {
 // layout and with version
 func describe(fields reflect.Value, layout tables.Layout, version uint32) tables.Table {
 	table := tables.Table{Layout: layout, Version: version}
+	aligned := alignedVectors[fields.Type()]
 	for index := range fields.NumField() {
 		if isFloat16(fields.Type(), index) {
 			table.Fields = append(table.Fields, describeFloat16(fields.Field(index)))
 			continue
 		}
-		table.Fields = append(table.Fields, describeField(fields.Field(index)))
+
+		field := describeField(fields.Field(index))
+		if vector, ok := field.(tables.Vector); ok {
+			vector.Alignment = aligned[fields.Type().Field(index).Name]
+			field = vector
+		}
+		table.Fields = append(table.Fields, field)
 	}
 
 	return table
 }
 
+// alignedVectors are the vectors of those schemas that align their items, by
+// the struct of their table's fields and the field's name, with the
+// alignment of the items' table. Every other vector isn't aligned.
+var alignedVectors = map[reflect.Type]map[string]tafla.Alignment{
+	reflect.TypeFor[narrowtails.ArchiveFields](): {"Aligned": tafla.Align4},
+}
+
+// nestedOffsetTypes are the offset types of the nested tables of the
+// schemas whose messages the tests write from any fields, by the struct of
+// their fields, where the schema declares one. Every other nested table has
+// uint32 offsets, the default.
+var nestedOffsetTypes = map[reflect.Type]tafla.OffsetType{
+	reflect.TypeFor[fixedfields.ReadingFields](): tafla.Uint8,
+	reflect.TypeFor[narrowtails.TotalsFields]():  tafla.Uint16,
+	reflect.TypeFor[narrowtails.EntryFields]():   tafla.Uint8,
+	reflect.TypeFor[narrowtails.RunsFields]():    tafla.Uint16,
+	reflect.TypeFor[narrowtails.TallyFields]():   tafla.Uint8,
+	reflect.TypeFor[narrowtails.DrawerFields]():  tafla.Uint8,
+	reflect.TypeFor[narrowtails.PipsFields]():    tafla.Uint8,
+	reflect.TypeFor[narrowtails.StrokesFields](): tafla.Uint16,
+}
+
+// nestedOffsetType returns the offset type of the nested table that the
+// struct fields writes
+func nestedOffsetType(fields reflect.Type) tafla.OffsetType {
+	if offsetType, ok := nestedOffsetTypes[fields]; ok {
+		return offsetType
+	}
+
+	return tafla.Uint32
+}
+
 // describeField describes a field by its Go type, as the generated code
-// writes it: nested tables from their builders, with no header and the
-// default offset type, at their default alignment
+// writes it, with the offset type of each table in the schemas
 func describeField(value reflect.Value) tables.Field {
 	nested := func(fields reflect.Value) tables.Nested {
-		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, tables.Headerless(tafla.Uint32), 0)}
+		layout := tables.Headerless(nestedOffsetType(fields.Type()))
+		return tables.Nested{From: tables.FromBuilder, Table: describe(fields, layout, 0)}
 	}
 
 	switch value.Kind() {
@@ -319,7 +363,7 @@ func describeField(value reflect.Value) tables.Field {
 		case isFields(element):
 			vector := tables.Vector{}
 			for index := range value.Len() {
-				vector = append(vector, nested(value.Index(index)))
+				vector.Items = append(vector.Items, nested(value.Index(index)))
 			}
 			return vector
 		case isStruct(element):

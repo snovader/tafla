@@ -1,11 +1,16 @@
 # tafla for C++
 
-A header-only runtime of C++20 in `include/tafla/`, which depends only on the
+A header-only runtime of C++23 in `include/tafla/`, which depends only on the
 standard library, and its tests, fuzz targets and benchmarks. `TableBuilder`
 writes a table at its exact size, copying arrays in bulk, and `TableReader`
 reads fields back by offset, with strings and aligned arrays as views of the
 bytes. Every read checks that it stays within the bytes it was given, and
 throws a `tafla::DecodeError` otherwise.
+
+Use a C++23 standard library with range constructors for containers
+(`__cpp_lib_containers_ranges >= 202202L`). These are available in
+[libstdc++ 15.1](https://gcc.gnu.org/onlinedocs/libstdc++/manual/status.html)
+and [libc++ 17](https://libcxx.llvm.org/Status/Cxx23.html) and later.
 
 ```cpp
 #include <tafla/tafla.hpp>
@@ -57,7 +62,7 @@ type, offset size, vector, builder and decode error.
 | `table_length.hpp`     | The arithmetic that `TableBuilder` and `TableSizer` count a table's length in |
 | `bytes.hpp`            | `Bytes`, the bytes of a written table                                         |
 | `structs.hpp`          | The `Struct` concept and `StructArray<T>`, a view of an array of structs      |
-| `table_vector.hpp`     | `TableVector<T>`, a view of a vector of the tables that `T` reads             |
+| `table_vector.hpp`     | `TableVector<T, ItemOffsetSize>`, a view of a vector of the tables `T` reads  |
 | `string_vector.hpp`    | `StringVector`, a view of a vector of strings                                 |
 | `element.hpp`          | The `Element` concept, and `load_le()` and `store_le()` of records' scalars   |
 
@@ -98,6 +103,50 @@ includes the whole runtime instead.
   shares what it owns, or writes it at once, so that it may then change or be
   destroyed, and only what it borrows must outlive the parent's
   `to_bytes()`.
+- **A nested table can have its own offset type.** A table writes its
+  fields' offsets, and the count and ends of its vectors, in its own offset
+  type, and a table nested in it, as a field or a vector's item, may have
+  another, as `SPEC.md`'s "Reading nested tables" describes. A nested
+  `TableBuilder` of any offset type without a header is written straight
+  into its parent, and `TableSizer` and `TableWriter` start such a table
+  with `start_table(fields, offset_type)`, whose `end_table()` goes on in
+  the parent's offset type, and in the sizer checks that the table's own
+  offset type addresses it. They return a parent of another type than
+  `start_table(fields)` does, so that tables of their parent's offset type
+  neither carry nor restore one. A reader reads a nested table of its
+  parent's offset type in place, and one of another within its own bytes: a
+  field from the bytes that `TableReader::get_table()` returns, which end
+  where its parent's do, and a vector's item from its start to its end, as
+  `Vector::get()` returns it. `TableVector<T, ItemOffsetSize>` takes the
+  offset size of its items, and compares it with that of the table that
+  holds the vector: `TableVector<Page, 1>` reads a page of `uint8` offsets
+  in place in a table of `uint8` offsets, and only up to its end in a table
+  of `uint16` offsets. `TableVector<Item>` defaults to `tafla::kItemsInPlace`.
+  It skips the comparison, so use it only when the items always have
+  their parent's offset type.
+- **A vector's items can be aligned.** The items of a vector of tables
+  follow one another, so that an item's arrays are aligned in the message's
+  bytes only by chance, and a reader copies the others. A vector of aligned
+  items pads each item to start at a multiple of an alignment from the start
+  of the table that holds the vector, as `SPEC.md`'s "Alignment of nested
+  tables" describes, so that every array of every item is read in place. The
+  padding before an item lies within the end of the item before it, the last
+  item has none after it, and a vector of no items has none.
+  `TableBuilder::set_vector(items, alignment)` writes one from nested
+  tables, and gives the builder at least that alignment, so that a table
+  that nests it pads it too. `TableWriter::set_vector(index, count,
+  alignment)` and `set_item_end(vector, item, alignment)` are overloads of
+  the calls that write an unaligned vector, which they leave as they were,
+  and a `TableSizer` counts the padding with `add_item_padding(alignment)`
+  before each item's `start_table()`, after `add_vector(count)`. That
+  rather than `add_table(alignment)`, which counts a field of the root for
+  the index that `BuildError::too_long` names, and an item isn't one.
+  tafla-gen writes these calls for a vector that a schema declares
+  `(aligned)`. A reader needs none: the items' ends hold the padding, and
+  `Vector::get()` returns an item by them. An item of another offset type
+  than the table that holds the vector is read up to its end, which for
+  every item but the last includes the padding after it, bytes that no
+  offset of the item points to.
 - **Nested tables can be recorded in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` record a nested table, or each item of a
   vector, straight among the builder's fields, through the
@@ -161,25 +210,34 @@ includes the whole runtime instead.
   for 1,000 bools with GCC 16, where the copy took 12 ns, and 4.9 ns for 100
   with Apple Clang 21, where it took 2.3 ns.
 - **A float16 is a `float` as a scalar, and a `Float16` in an array.**
-  C++20 has no float16, and C++23's `std::float16_t` isn't in it, so
-  `Float16` holds a float16's bits and converts them itself, with integer
-  arithmetic, alike on every host and compiler and in constant expressions,
-  without `_Float16` or the host's conversion instructions. `Float16(value)`
-  rounds a `float` as SPEC.md's float16 section describes, to the nearest
-  float16, ties to even, to infinity from 65,520, and a NaN to `0x7e00` or
-  `0xfe00`, which the tests check against every conversion of the suite, and
-  which matched arm64's conversion of every float but the NaNs, the top bits
-  of whose payload the hardware keeps. A `Float16` widens to a `float`
+  C++23's `std::float16_t` is optional. `Float16` holds the bits and
+  converts them with integer arithmetic, alike on every host and in
+  constant expressions. As SPEC.md describes, `Float16(value)` rounds a
+  `float` to the nearest float16, ties to even, to infinity from 65,520,
+  and a NaN to `0x7e00` or `0xfe00`. The tests check every conversion in
+  the conformance suite. The conversion matched arm64's for every float
+  except NaNs, whose payload's top bits the hardware keeps.
+  A `Float16` widens to a `float`
   exactly and implicitly, as a `std::float16_t` does. The scalars' setters,
   such as `set_float16()`, take a `float`, and `get_float16()` returns one,
-  as the generated code's float16 fields do. Arrays are read in place, as an
-  `ArrayView<Float16>`, whose `as_span()` views them, and written from
-  `Float16`s as their bits, or from `float`s rounded one by one:
-  `TableWriter` rounds them as it writes them, and `TableBuilder` into
-  `Float16`s of its own, which it allocates, as it owns a `std::vector`, so
-  that floats may be a temporary. The generated code's arrays of float16 are
-  `ArrayView<Float16>`s, and its fields structs take a
+  as the generated code's float16 fields do. Arrays are read in place as an
+  `ArrayView<Float16>`. Both writers copy the bits of `Float16`s, including
+  NaN payloads. Given `float`s, `TableWriter` rounds them as it writes them,
+  and `TableBuilder` rounds them into a vector of its own, so the input may
+  be a temporary. The generated code's fields structs take a
   `std::span<const Float16>`.
+
+  GCC and Clang can vectorize the integer shifts and additions that round
+  an array. On arm64 with NEON, both writers use them from eight floats.
+  On x86-64 they round blocks of 16 floats with AVX2. `TableWriter` starts
+  at one block and `TableBuilder` at two, to cover the cost of initializing
+  its vector. A generic x86-64 build checks for AVX2 at run time, once per
+  eligible array. A build targeting AVX2 already, such as with `-mavx2`,
+  skips the check.
+  On x86-64 without AVX2, when optimizing for size, or when the writer's
+  input and output overlap, each float goes through `Float16(value)`, as
+  do short arrays and the floats left after the last block. All produce
+  the same bytes.
 - **`ArrayView::as_span()`** returns a `std::span<const T>` of the elements
   where they're aligned on a little-endian host, as `TableBuilder` aligns
   them within an aligned table. It deliberately reads the table's bytes as
@@ -349,19 +407,32 @@ writer's `set_struct()` and `set_structs()` write them, and `StructArray`
 reads an array of them. `set_structs<T>()` also writes a range of any items
 that convert into `T`, converting each as it writes it, with which a
 generated `generic::<Name>Fields` writes a view of the caller's items, a view
-that `tafla::ViewOf` accepts. `load_le()` and `store_le()` read and write a record's
-scalars at fixed offsets, without bounds, at any alignment, a float16 as a
-`Float16`.
+that `tafla::ViewOf` accepts.
+
+`load_le()` and `store_le()` read and write a record's scalars at fixed
+offsets, without bounds, at any alignment, a float16 as a `Float16`. These
+calls and a generated struct's `read()`, `from_bytes()` and `to_bytes()` work
+in constant expressions. So does `array_to_bytes()` when its vector is
+destroyed in the same expression. For example, a `Sample` from
+`schemas/shapes.tafla` can be read at compile time.
+
+```cpp
+constexpr std::array<std::uint8_t, shapes::Sample::SIZE> bytes{
+    0x78, 0x56, 0x34, 0x12, 0, 0, 0, 0x80, 0, 0, 0xc0, 0x3f};
+constexpr auto sample = shapes::Sample::read(bytes);
+static_assert(sample.key == 0x1234'5678 && sample.b == 1.5F);
+static_assert(std::bit_cast<std::uint32_t>(sample.a) == 0x8000'0000U);
+```
 
 ## Development
 
-CMake 3.25 or later builds the tests in ISO C++20, without GNU's extensions,
+CMake 3.25 or later builds the tests in ISO C++23, without GNU's extensions,
 which predefine macros such as `linux`. CI tests the compilers that the
 runtime supports: GCC and Clang on 64-bit Linux, GCC for 32-bit x86 and for
-s390x, and Apple Clang on macOS. Other C++20 compilers, such as MSVC, aren't
-tested yet. Run the commands below from this
-directory. The tests' dependencies, GoogleTest, RapidCheck and nlohmann/json,
-are fetched at their pinned versions when CMake configures the build.
+s390x, and Apple Clang on macOS. Other C++23 compilers, such as MSVC, aren't
+tested yet. Run the commands below from this directory. CMake fetches the
+tests' dependencies, GoogleTest, RapidCheck and nlohmann/json, at their
+pinned versions when it configures the build.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_WARNINGS_AS_ERRORS=ON
@@ -400,6 +471,11 @@ cmake -S . -B build-swapped -G Ninja -DTAFLA_FORCE_BYTE_SWAP=ON
 cmake -S . -B build-ssse3 -G Ninja -DCMAKE_CXX_FLAGS=-mssse3
 ```
 
+To test the run-time choice of float16 conversion, CI also runs the same
+GCC Release binary under QEMU with AVX2 (`max`) and without it (`Nehalem`).
+It cross-compiles the test for baseline x86-64 on arm64 and links it
+statically, since the x86-64 runner's own libraries can require AVX2.
+
 ### Tests
 
 The tests in `tests/` are GoogleTest's, with RapidCheck's properties, which
@@ -430,6 +506,17 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   or arbitrary, and fail with a `BuildError` where they can't be written.
   Examples document the messages of the errors and the limits of `size_t`
   that the suite can't describe.
+- `nested_offset_types_test`: tables nested in tables of other offset
+  types, narrower and wider, two levels down, among fields of every type:
+  they read back their values, and `TableBuilder`, from builders and in
+  place, and `TableSizer` with each writer, through
+  `start_table(fields, offset_type)`, write the same bytes or fail alike. A
+  vector's item of another offset type than its table's, with any of its
+  bytes overwritten, reads each field as the same value or the same decode
+  error whatever follows it, as `generated_layouts_test` checks of the
+  generated code's pages. Examples hold a nested table of exactly the 255 or
+  65,535 bytes that its offset type addresses, and fail with one more, also
+  where the nested table fits and the table that holds it doesn't.
 - `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from
@@ -465,6 +552,16 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   with the generated code. The library `tafla_first_include` compiles each
   header that tafla-gen generated in the repository, the benchmarks' among
   them, as the only include of a translation unit.
+- `scripts/check-error-messages.sh`, a script rather than a test: only
+  `detail::error_message()` builds text with `std::string`'s operations or
+  the standard library's formatting, out of line. Compilers inline the
+  concatenation of strings wherever it's written, which once took half of the
+  code that tafla-gen's writers and readers add to a program. It compiles the
+  headers with GCC, which `CXX=g++-16` names where `g++` is Clang, and lists
+  the functions that build text themselves, such as an error whose message
+  joins strings with `+`. It doesn't find text that's built without them, as
+  with `snprintf()`. A function that returns text to its caller would need an
+  exception in the script. CI runs it on Linux.
 - `package/`: a project that finds the installed package with
   `find_package(tafla)`, which CI builds after `cmake --install`, and which
   compiles the generated code of `shapes.tafla` against the installed
@@ -523,5 +620,6 @@ the workloads of the other languages' comparisons, as its
 ## Releases
 
 The runtime isn't published yet. `cmake --install` installs its headers and
-a CMake package, which `find_package(tafla)` finds, of the target
-`tafla::tafla`. A release would add a port to vcpkg or Conan.
+a CMake package, which `find_package(tafla)` finds. Linking to
+`tafla::tafla` sets the minimum C++ standard of the target to C++23.
+A release would add a port to vcpkg or Conan.

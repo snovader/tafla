@@ -90,11 +90,16 @@ class Reader {
 public:
     explicit Reader(TableReader<Versioned> reader) : reader_(reader) {}
 
-    void check_size(const Layout& layout) const {
+    /// Checks that the size in the header of a sized table is the length of
+    /// its bytes, less the padding that brings the item after it in an
+    /// aligned vector to a multiple of `alignment`, which its bytes end with
+    void check_size(const Layout& layout, Alignment alignment) const {
         const auto length = reader_.bytes().size();
         if (layout.sized) {
             const auto size = reader_.size();
-            if (size != length) {
+            const auto width = alignment_bytes(alignment);
+            const auto padding = (width - size % width) % width;
+            if (size > length || length - size != padding) {
                 throw ReadMismatch("The header holds the size " + std::to_string(size) + " of a table of " +
                                    std::to_string(length) + " bytes");
             }
@@ -191,7 +196,7 @@ public:
                     const Nested nested{value.nested.from, read_nested(position, value.nested.table)};
                     return {TableField{nested, value.alignment}};
                 } else if constexpr (std::is_same_v<T, VectorField>) {
-                    return {VectorField{read_vector(position, value.items)}};
+                    return {VectorField{read_vector(position, value.items, value.alignment), value.alignment}};
                 } else {
                     static_assert(std::is_same_v<T, StringVectorField>);
                     return {StringVectorField{read_string_vector(position)}};
@@ -276,8 +281,10 @@ private:
     }
 
     /// Reads a vector's items, after checking that finding each from its ends
-    /// alone finds what iterating finds
-    std::vector<Nested> read_vector(std::size_t position, const std::vector<Nested>& items) const {
+    /// alone finds what iterating finds. Each item of an aligned vector but
+    /// the last ends with the padding of the item after it.
+    std::vector<Nested> read_vector(std::size_t position, const std::vector<Nested>& items,
+                                    std::optional<Alignment> alignment) const {
         const auto vector = reader_.get_vector(position);
 
         std::vector<ItemResult> iterated;
@@ -322,7 +329,8 @@ private:
                 const TableReader reader(*in_place[index].bytes, item.table.layout.unversioned());
                 read.push_back({item.from, Reader<false>(reader).read_in_place(0, item.table)});
             } else {
-                read.push_back({item.from, read_table(*iterated[index].bytes, item.table)});
+                const auto next = index + 1 < items.size() ? alignment.value_or(Alignment::one) : Alignment::one;
+                read.push_back({item.from, read_table(*iterated[index].bytes, item.table, next)});
             }
         }
         return read;
@@ -419,12 +427,12 @@ auto with_reader(std::span<const std::uint8_t> bytes, const Layout& layout, Func
 
 }  // namespace
 
-Table read_table(std::span<const std::uint8_t> bytes, const Table& table) {
+Table read_table(std::span<const std::uint8_t> bytes, const Table& table, Alignment alignment) {
     const auto unversioned = table.layout.unversioned();
 
     if (table.layout.versioned) {
         const Reader<true> reader(TableReader(bytes, unversioned.with_version(0)));
-        reader.check_size(table.layout);
+        reader.check_size(table.layout, alignment);
         const auto version = TableReader(bytes, unversioned.with_version(0)).version();
         Table read{table.layout, version, reader.read_root_fields(table.fields)};
         if (table.missing) {
@@ -434,7 +442,7 @@ Table read_table(std::span<const std::uint8_t> bytes, const Table& table) {
     }
 
     const Reader<false> reader(TableReader(bytes, unversioned));
-    reader.check_size(table.layout);
+    reader.check_size(table.layout, alignment);
     Table read{table.layout, std::nullopt, reader.read_root_fields(table.fields)};
     if (table.missing) {
         read.missing = reader.count_root_missing(table);

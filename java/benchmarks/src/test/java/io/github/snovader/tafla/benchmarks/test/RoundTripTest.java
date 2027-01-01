@@ -1,6 +1,8 @@
 package io.github.snovader.tafla.benchmarks.test;
 
+import io.github.snovader.tafla.OffsetType;
 import io.github.snovader.tafla.TableBuilder;
+import io.github.snovader.tafla.TableLayout;
 import io.github.snovader.tafla.benchmarks.*;
 import io.github.snovader.tafla.benchmarks.codecs.*;
 import net.jqwik.api.*;
@@ -200,6 +202,102 @@ public class RoundTripTest {
         assertEquals(every, access.everyTable(tables));
         assertEquals(last, access.lastStruct(structs));
         assertEquals(every, access.everyStruct(structs));
+    }
+
+    @Example
+    void should_read_back_the_vector_of_nested_tables_with_narrow_offsets() {
+        var workload = new NarrowListWorkload();
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+
+        assertReadBack(workload, input);
+    }
+
+    @Example
+    void should_sum_the_last_item_and_every_item_of_the_narrow_vector_in_order() {
+        var workload = new NarrowListWorkload();
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var bytes = workload.serialize(input);
+
+        double every = 0;
+        for (var item : input.items()) {
+            every += ItemAccesses.sum(item);
+        }
+
+        assertEquals(ItemAccesses.sum(input.items().getLast()), workload.sumLastItem(bytes));
+        assertEquals(every, workload.sumEveryItem(bytes));
+    }
+
+    @Example
+    void should_write_the_narrow_vector_as_builders_of_its_offset_types_write_it() {
+        var input = Workloads.listInput(Workloads.LIST_ITEMS);
+        var narrow = TableLayout.builder().offsetType(OffsetType.UINT8).build();
+
+        var items = new ArrayList<TableBuilder>();
+        for (var item : input.items()) {
+            var pair = new TableBuilder(2, narrow);
+            pair.setFloat32(item.first());
+            pair.setFloat32(item.second());
+
+            var table = new TableBuilder(2, narrow);
+            table.setFloat32(item.value());
+            table.setTable(pair);
+            items.add(table);
+        }
+        var list = new TableBuilder(1, TableLayout.builder().offsetType(OffsetType.UINT16).build());
+        list.setVector(items);
+
+        var generated = new NarrowListWorkload().serialize(input);
+        assertArrayEquals(list.bytes(), generated);
+        // Narrower than the same items with the default offsets
+        assertTrue(generated.length < TaflaGenCodec.create().list().serialize(input).length);
+    }
+
+    @Example
+    void should_read_back_the_vectors_of_series() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        assertReadBack(SeriesListWorkload.named(SeriesListWorkload.UNALIGNED), input);
+        assertReadBack(SeriesListWorkload.named(SeriesListWorkload.ALIGNED), input);
+        assertThrows(IllegalArgumentException.class, () -> SeriesListWorkload.named("padded"));
+    }
+
+    @Example
+    void should_sum_the_last_series_and_every_series_of_each_vector() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        for (var vector : List.of(SeriesListWorkload.UNALIGNED, SeriesListWorkload.ALIGNED)) {
+            var workload = SeriesListWorkload.named(vector);
+            var bytes = workload.serialize(input);
+
+            // The values are multiples of a quarter, so their sums are exact
+            assertEquals(1_591, workload.sumLastItem(bytes), vector);
+            assertEquals(79_900, workload.sumEveryItem(bytes), vector);
+        }
+    }
+
+    @Example
+    void should_write_the_vectors_of_series_as_builders_write_them_with_and_without_an_alignment() {
+        var input = Workloads.seriesListInput(Workloads.LIST_ITEMS);
+
+        var items = new ArrayList<TableBuilder>();
+        for (var series : input.series()) {
+            var table = new TableBuilder(2);
+            table.setFloat64Array(series.values());
+            table.setUint8(series.id());
+            items.add(table);
+        }
+        var unaligned = new TableBuilder(1);
+        unaligned.setVector(items);
+        var aligned = new TableBuilder(1);
+        aligned.setVector(items, Long.BYTES);
+
+        var generated = SeriesListWorkload.named(SeriesListWorkload.UNALIGNED).serialize(input);
+        assertArrayEquals(unaligned.bytes(), generated);
+        assertEquals(8_508, generated.length);
+
+        var generatedAligned = SeriesListWorkload.named(SeriesListWorkload.ALIGNED).serialize(input);
+        assertArrayEquals(aligned.bytes(), generatedAligned);
+        assertEquals(9_201, generatedAligned.length);
     }
 
     @Example

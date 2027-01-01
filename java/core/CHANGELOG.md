@@ -15,6 +15,80 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables and vector items with an offset type of their own, which may
+  differ from that of the table that holds them, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes. The parent writes the offset of the field, or the count and
+  ends of the vector, that holds such a table in its own offset type.
+  - `TableWriter.startTable(int fields, OffsetType offsetType)` starts a
+    nested table or vector item in `offsetType`, and returns a `long` that
+    holds the parent's start and offset size, which
+    `TableWriter.endTableWithOffsetType(long parent)` takes back. Nothing is
+    allocated for it. `startTable(int)` and `endTable(int)` are unchanged, and
+    write a table in its parent's offset type.
+  - `TableSizer.startTable(int fields, OffsetType offsetType)` and
+    `TableSizer.endTableWithOffsetType(long parent)` count the same table,
+    and throw a `BuildException` of the kind `TOO_LONG` when it ends if it's
+    longer than its own offset type addresses, 255 bytes or 64 KiB, with the
+    nested table's `offsetType()`, its length, and its last field as
+    `index()`.
+  - `TableReader.withOffsetType(OffsetType)` returns a reader of the nested
+    tables of another offset type in the same bytes, for a table field,
+    which reads as far as the reader that it comes from.
+    `TableReader.forVectorItem(OffsetType, int end)` returns the reader of a
+    vector item: the reader itself for an item of its own offset type, which
+    is read in place, and otherwise one that reads nothing at or past the
+    item's end, neither the item's fields nor the tables nested in it.
+    `size()` of either is the position where its reads end.
+  - `TableReader.getVectorItemRange(int position, int count, int index)`
+    returns an item's start and end in one `long`, reading each of its two
+    ends once, for `forVectorItem()`.
+  - `TableReader.structOffset(int position, int size)` checks a struct
+    against the end of the reader's bytes, which is the item's end in a
+    reader from `forVectorItem()`, for the code that tafla-gen generates to
+    read the struct straight from `bytes()`.
+  - `TableBuilder.setTable()` and `setVector()` write a builder without a
+    header whose layout has another offset type than its parent's straight
+    into the parent, in its own offset type, as they write one of the
+    parent's. It used to be written to bytes of its own, which were copied.
+    A builder whose layout has a header is still copied.
+  - `TableWriter.setFixedVector()` and `TableSizer.addFixedVector()` write
+    and count a vector's count and ends in the offset type of the table
+    that holds it, as `setVector()` and `addVector()` do, so the code that
+    tafla-gen generates writes a vector of tables of fixed size together
+    whatever the offset types of that table, of the items and of the tables
+    nested in them are. A `TableWriter.VectorWrite` writes the ends in that
+    table's offset type.
+- Vectors of tables whose items are padded to an alignment, so that each
+  item starts at a multiple of it from the start of the table that holds the
+  vector, and the arrays of every item lie aligned in the table's bytes, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes. The padding before the first item precedes the vector's count,
+  the end of each other item includes the padding after it, and none follows
+  the last item. A vector without items has no padding, and an alignment of 1
+  writes the bytes of a vector without one.
+  - `TableWriter.setVectorAligned(int index, int count, int alignment)`
+    writes the padding before the count, and then the offset and the count
+    as `setVector()` does. `TableWriter.setItemEndAligned(int vector, int
+    item, int count, int alignment)` writes the padding after an item that
+    isn't the last, and then its end as `setItemEnd()` does. `setVector()`
+    and `setItemEnd()` are unchanged, and write a vector whose items aren't
+    padded.
+  - `TableSizer` has no call of its own for it: `addVector(count)`, and then
+    `addTable(alignment)` before each item's `startTable()`, the first too,
+    count the same bytes, as `setVectorAligned()` documents.
+  - `TableBuilder.setVector(List<TableBuilder> tables, int alignment)` and
+    `TableBuilder.setVector(byte[][] tables, int alignment)`, and its
+    `Item`'s, write a vector of builders or of bytes with each item padded
+    to `alignment`, and make it the builder's own alignment, which
+    `setTable(TableBuilder)` pads it to. The padding counts towards the
+    length of the table that holds the vector, and not towards the items',
+    so an item as long as its own offset type addresses still fits.
+    `setVector(tables)` is unchanged, and doesn't pad.
+  - The code that tafla-gen generates writes a vector that its schema
+    declares `(aligned)` with these calls, item by item, and never with
+    `setFixedVector()`. Readers read an aligned vector as any other: an
+    item's end includes the padding after it, which nothing reads.
 - `TableBuilder.setAbsent()`, its `Item`'s, and `TableWriter.setAbsent()`,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as
@@ -109,6 +183,15 @@ repository's first commits, for code built from its source before the release.
   lone surrogates replaced by U+FFFD, and encode the strings of 64 `char`s
   or more once, as they do a string field. tafla-gen's `[string]` fields
   read and write them.
+- `TableWriter.setFixedVector()`, which writes a vector whose items all have
+  the same length with one call of a `VectorWrite`, which writes every item
+  and its end straight into the table's bytes, and
+  `TableSizer.addFixedVector()`, which counts such a vector from its count and
+  its items' size, and rejects items longer than a Java array can be before
+  it adds them. They're for the code that tafla-gen generates for a vector
+  of tables whose fields' sizes the schema fixes, which wrote the
+  benchmarks' 100 nested tables from their fields in 0.24 µs rather than
+  0.47 on JDK 25.
 
 ### Changed
 

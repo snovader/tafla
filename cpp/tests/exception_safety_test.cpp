@@ -164,9 +164,15 @@ const std::vector<Setter> setters{
         arm();
         parent.set_float16_array(std::move(values));
     },
-    // Floats rounded into float16s that the builder allocates and owns
+    // Both short and long arrays of floats rounded into float16s that
+    // the builder allocates and owns
     [](TableBuilder& parent, const Arm& arm) {
         const std::vector<float> values{1.5F, -0.0F, 65520.0F};
+        arm();
+        parent.set_float16_array(values);
+    },
+    [](TableBuilder& parent, const Arm& arm) {
+        const std::vector<float> values(47, 0.1F);
         arm();
         parent.set_float16_array(values);
     },

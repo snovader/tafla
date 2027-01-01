@@ -463,6 +463,124 @@ const VALID_CASES: ValidCase[] = [
         ])
     ),
     validCase(
+        'mixed-width-readings',
+        'A vector with uint16 ends, two items with uint8 offsets and a range with uint32 offsets inside each item.',
+        table(
+            [
+                vector([
+                    fromBuilder(reading(1.5, -0, 7, 42)),
+                    fromBytes(reading(-2, 3, 42, 0xffff_ffff))
+                ])
+            ],
+            layout({ offsetType: 'uint16' })
+        )
+    ),
+    validCase(
+        'wide-items-in-narrow-table',
+        'A table with uint8 offsets, whose vector has a one-byte count and ends. Each item has uint16 offsets, wider than its parent, and holds a string and a nested note with uint8 offsets again, which holds a string of its own.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector([
+                    fromBuilder(labelled('ab', 'c')),
+                    fromBytes(labelled('', 'déf'))
+                ])
+            ],
+            layout({ offsetType: 'uint8' })
+        )
+    ),
+    validCase(
+        'nested-table-widths',
+        'A table with uint32 offsets holds a table field with uint8 offsets, which holds a table field with uint16 offsets and a string. A uint8 of the root follows them, so each nested table reads within more bytes than its own.',
+        table([
+            scalar('uint32', 7),
+            nested(
+                fromBuilder(
+                    table(
+                        [
+                            scalar('uint8', 1),
+                            nested(
+                                fromBuilder(
+                                    table(
+                                        [scalar('uint32', 2), string('xyz')],
+                                        layout({ offsetType: 'uint16' })
+                                    )
+                                )
+                            )
+                        ],
+                        layout({ offsetType: 'uint8' })
+                    )
+                )
+            ),
+            scalar('uint8', 9)
+        ])
+    ),
+    validCase(
+        'aligned-pages',
+        'A sized uint16 table with a tag, two aligned uint8 pages and a tail byte. Their float64 arrays include an empty one. The second page holds another aligned page. The first page ends with an empty vector.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector(
+                    [
+                        fromBuilder(page([1.5], 'a', [])),
+                        fromBytes(
+                            page([], '', [fromBuilder(page([-2], 'bc', []))])
+                        )
+                    ],
+                    8
+                ),
+                scalar('uint8', 9)
+            ],
+            layout({ sized: true, offsetType: 'uint16' })
+        )
+    ),
+    validCase(
+        'aligned-sized-items',
+        'A sized table of 255 bytes, the limit of its uint8 offsets. Its end includes one more byte for the next table, which has no trailing padding. Even an empty aligned vector aligns its enclosing table to eight.',
+        table([
+            scalar('uint8', 3),
+            nested(
+                fromBuilder(
+                    table([
+                        vector(
+                            [
+                                fromBuilder(sizedString('a'.repeat(252))),
+                                fromBytes(sizedString(''))
+                            ],
+                            8
+                        )
+                    ])
+                )
+            ),
+            nested(fromBuilder(table([vector([], 8)])))
+        ])
+    ),
+    validCase(
+        'aligned-narrow-arrays',
+        'A table of uint8 offsets with a uint8 and two aligned vectors, whose items end with a uint8, so that each needs padding after it. The first is aligned to 2, for uint16 arrays, with a byte before its count and a byte between its items. The second is aligned to 4, for float32 arrays, with two bytes before its count and three between its items. No padding follows the last item of either.',
+        table(
+            [
+                scalar('uint8', 7),
+                vector(
+                    [
+                        fromBuilder(tailed('uint16', [1, 0xffff], 2)),
+                        fromBytes(tailed('uint16', [], 3))
+                    ],
+                    2
+                ),
+                vector(
+                    [
+                        fromBuilder(tailed('float32', [1.5], 4)),
+                        fromBytes(tailed('float32', [-2, 0.25], 5))
+                    ],
+                    4
+                )
+            ],
+            layout({ offsetType: 'uint8' })
+        )
+    ),
+    validCase(
         'vector-item-layouts',
         "A vector of a table read in place and then tables of other layouts, which are read from their items' bytes: of uint16 offsets, which its builder writes and the vector copies; with a size and a version, written straight into the vector; and of uint8 offsets with both, from bytes",
         table([
@@ -559,6 +677,9 @@ export const SUITE: Suite = {
 function equivalentCases(): EquivalentCase[] {
     const bools = inspect('bools');
     const boolArrays = inspect('bool-arrays');
+    const pages = inspect('aligned-pages');
+    const count = pages.reader.rootOffset(1);
+    const tail = pages.reader.rootOffset(2);
 
     return [
         equivalentCase(
@@ -576,6 +697,18 @@ function equivalentCases(): EquivalentCase[] {
                 boolArrays.reader.rootOffset(0) + 4,
                 [0x02, 0x00, 0x80, 0xff]
             )
+        ),
+        equivalentCase(
+            'unaligned-pages',
+            'The padding byte before the vector of aligned-pages lies after it instead. Both items and the nested page start one byte earlier. The item ends still count from the vector.',
+            pages,
+            // The vector's two-byte offset follows the length and the tag's offset.
+            overwrite(4, [
+                ...littleEndian(count - 1, 2),
+                ...pages.bytes.subarray(6, count - 1),
+                ...pages.bytes.subarray(count, tail),
+                0
+            ])
         )
     ];
 }
@@ -594,6 +727,10 @@ function invalidCases(): InvalidCase[] {
     const nestedTables = inspect('nested-tables');
     const vectors = inspect('vectors');
     const itemLayouts = inspect('vector-item-layouts');
+    const pages = inspect('aligned-pages');
+    const readings = inspect('mixed-width-readings');
+    const wideItems = inspect('wide-items-in-narrow-table');
+    const widths = inspect('nested-table-widths');
     const structs = inspect('structs');
     const structArrays = inspect('struct-arrays');
     const stringVectors = inspect('string-vectors');
@@ -777,6 +914,49 @@ function invalidCases(): InvalidCase[] {
             overwrite(strings.reader.rootOffset(3) + 4, [0xed, 0xa0, 0x80]),
             3,
             invalidUtf8(strings.reader.rootOffset(3))
+        ),
+        invalidCase(
+            'nested-range-cut-short',
+            'The first item ends just before the second uint32 of its nested range. Both tables must stay within the item.',
+            readings,
+            overwrite(
+                readings.reader.rootOffset(0) + 2,
+                littleEndian(6 + 22, 2)
+            ),
+            0,
+            outOfRange(12, 4, 12)
+        ),
+        invalidCase(
+            'aligned-page-cut-short',
+            'The first page ends at its array elements. Its offsets are narrower than its parent’s, so the array cannot read the float64 just beyond that end.',
+            pages,
+            overwrite(pages.reader.rootOffset(1) + 2, littleEndian(6 + 8, 2)),
+            1,
+            outOfRange(8, 8, 8)
+        ),
+        invalidCase(
+            'wide-item-cut-short',
+            "The last item ends one byte early, within its nested note's string. The note has its root's offset type, but it lies in an item of another, so it must stay within the item.",
+            wideItems,
+            shortenLastItem(wideItems, 1),
+            1,
+            outOfRange(2, 4, 5)
+        ),
+        invalidCase(
+            'nested-table-offset-past-end',
+            "The offset of the string in the innermost table, of uint16 offsets, is the number of bytes from that table's start to the root's end, which bounds it through the table of uint8 offsets around it.",
+            widths,
+            overwrite(
+                innermostAt(widths) + 2,
+                littleEndian(widths.bytes.length - innermostAt(widths), 2)
+            ),
+            1,
+            // The string's uint16 length would lie right after the root
+            outOfRange(
+                widths.bytes.length - innermostAt(widths),
+                2,
+                widths.bytes.length - innermostAt(widths)
+            )
         ),
         invalidCase(
             'vector-count-past-end',
@@ -2017,6 +2197,30 @@ function itemPastEnd(
 }
 
 /** Counts one more element or byte in the uint32 length at `position` */
+/**
+ * Moves the last end of the vector of two items of
+ * `wide-items-in-narrow-table`, its root's field 1, one byte back. The
+ * count and each end are a byte.
+ */
+function shortenLastItem(
+    { bytes, reader }: Inspected,
+    field: number
+): Corruption {
+    const lastEnd = reader.rootOffset(field) + 2;
+
+    return overwrite(lastEnd, [bytes[lastEnd] - 1]);
+}
+
+/**
+ * Where the innermost table of `nested-table-widths` starts: field 1 of the
+ * table of uint8 offsets, which is the root's field 1
+ */
+function innermostAt({ bytes, reader }: Inspected): number {
+    const outer = reader.rootOffset(1);
+
+    return outer + bytes[outer + 1];
+}
+
 function lengthenByOne({ reader }: Inspected, position: number): Corruption {
     return overwrite(position, littleEndian(reader.getUint32(position) + 1, 4));
 }
@@ -2257,8 +2461,83 @@ function nested(
         : { type: 'table', from, alignment, table };
 }
 
-function vector(items: NestedTable[]): FieldDescription {
-    return { type: 'vector', items };
+/**
+ * A table of uint16 offsets with a string and a nested note of uint8
+ * offsets, which holds a string of its own, last in the table's bytes
+ */
+function labelled(label: string, note: string): TableDescription {
+    return table(
+        [
+            string(label),
+            nested(
+                fromBuilder(
+                    table([string(note)], layout({ offsetType: 'uint8' }))
+                )
+            )
+        ],
+        layout({ offsetType: 'uint16' })
+    );
+}
+
+/** A page from schemas/layouts.tafla with all its fields present */
+function page(
+    values: number[],
+    label: string,
+    items: NestedTable[]
+): TableDescription {
+    return table(
+        [array('float64', values), string(label), vector(items, 8)],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+/**
+ * A table of uint8 offsets that ends with a uint8, after an array, so that
+ * the next table doesn't start where the array's elements are aligned
+ */
+function tailed(
+    type: 'uint16' | 'float32',
+    values: number[],
+    tail: number
+): TableDescription {
+    return table(
+        [array(type, values), scalar('uint8', tail)],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+/** One byte each for the table length, the offset and the string length */
+function sizedString(value: string): TableDescription {
+    return table([string(value)], layout({ sized: true, offsetType: 'uint8' }));
+}
+
+/** A reading from schemas/fixed_fields.tafla */
+function reading(
+    x: number,
+    y: number,
+    start: number,
+    end: number
+): TableDescription {
+    return table(
+        [
+            struct([
+                ['float32', x],
+                ['float32', y]
+            ]),
+            nested(
+                fromBuilder(
+                    table([scalar('uint32', start), scalar('uint32', end)])
+                )
+            )
+        ],
+        layout({ offsetType: 'uint8' })
+    );
+}
+
+function vector(items: NestedTable[], alignment?: Alignment): FieldDescription {
+    return alignment == null
+        ? { type: 'vector', items }
+        : { type: 'vector', items, alignment };
 }
 
 function fromBuilder(table: TableDescription): NestedTable {

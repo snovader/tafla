@@ -4,6 +4,8 @@
 #ifndef TAFLA_ELEMENT_HPP
 #define TAFLA_ELEMENT_HPP
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -92,37 +94,22 @@ struct Bits<8> {
 template <class T>
 using BitsOf = typename Bits<sizeof(T)>::type;
 
-/// Reverses the bytes of an unsigned integer, as C++23's `std::byteswap()` does
-template <std::unsigned_integral U>
-constexpr U byte_swap(U value) noexcept {
-    if constexpr (sizeof(U) == 1) {
-        return value;
-    } else {
-#if defined(__GNUC__) || defined(__clang__)
-        if constexpr (sizeof(U) == 2) {
-            return __builtin_bswap16(value);
-        } else if constexpr (sizeof(U) == 4) {
-            return __builtin_bswap32(value);
-        } else {
-            return __builtin_bswap64(value);
-        }
-#else
-        U swapped = 0;
-        for (std::size_t byte = 0; byte < sizeof(U); ++byte) {
-            swapped = static_cast<U>((swapped << 8) | ((value >> (8 * byte)) & 0xff));
-        }
-        return swapped;
-#endif
-    }
-}
-
 /// Reads the little-endian `T` at `bytes`, which needn't be aligned
 template <class T>
-TAFLA_ALWAYS_INLINE T load(const std::uint8_t* bytes) noexcept {
+TAFLA_ALWAYS_INLINE constexpr T load(const std::uint8_t* bytes) noexcept {
     BitsOf<T> bits;
-    std::memcpy(&bits, bytes, sizeof bits);
+    // memcpy isn't constexpr. In a constant expression, copy through an
+    // array whose bits can be read with bit_cast.
+    if consteval {
+        std::array<std::uint8_t, sizeof bits> data;
+        std::copy_n(bytes, data.size(), data.begin());
+        bits = std::bit_cast<BitsOf<T>>(data);
+    } else {
+        std::memcpy(&bits, bytes, sizeof bits);
+    }
+
     if constexpr (std::endian::native == std::endian::big) {
-        bits = byte_swap(bits);
+        bits = std::byteswap(bits);
     }
 
     return std::bit_cast<T>(bits);
@@ -130,13 +117,18 @@ TAFLA_ALWAYS_INLINE T load(const std::uint8_t* bytes) noexcept {
 
 /// Writes `value` little-endian at `bytes`, which needn't be aligned
 template <class T>
-TAFLA_ALWAYS_INLINE void store(std::uint8_t* bytes, T value) noexcept {
+TAFLA_ALWAYS_INLINE constexpr void store(std::uint8_t* bytes, T value) noexcept {
     auto bits = std::bit_cast<BitsOf<T>>(value);
     if constexpr (std::endian::native == std::endian::big) {
-        bits = byte_swap(bits);
+        bits = std::byteswap(bits);
     }
 
-    std::memcpy(bytes, &bits, sizeof bits);
+    if consteval {
+        const auto data = std::bit_cast<std::array<std::uint8_t, sizeof bits>>(bits);
+        std::copy(data.begin(), data.end(), bytes);
+    } else {
+        std::memcpy(bytes, &bits, sizeof bits);
+    }
 }
 
 /// Whether `bytes` are aligned in memory for `T`
@@ -150,7 +142,7 @@ bool is_aligned(const std::uint8_t* bytes) noexcept {
 /// Reads the little-endian `T` at `bytes`, which must hold `sizeof(T)` bytes
 /// at any alignment, as a struct's scalars lie at fixed offsets
 template <Element T>
-[[nodiscard]] TAFLA_ALWAYS_INLINE T load_le(const std::uint8_t* bytes) noexcept {
+[[nodiscard]] TAFLA_ALWAYS_INLINE constexpr T load_le(const std::uint8_t* bytes) noexcept {
     return detail::load<T>(bytes);
 }
 
@@ -158,7 +150,7 @@ template <Element T>
 /// `sizeof(T)` bytes at any alignment, as a struct's scalars lie at fixed
 /// offsets
 template <Element T>
-TAFLA_ALWAYS_INLINE void store_le(std::uint8_t* bytes, T value) noexcept {
+TAFLA_ALWAYS_INLINE constexpr void store_le(std::uint8_t* bytes, T value) noexcept {
     detail::store(bytes, value);
 }
 

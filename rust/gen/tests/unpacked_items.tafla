@@ -1,0 +1,140 @@
+// Items for which packing must leave the field-by-field writer unchanged.
+
+message Outside {
+    past16: [Past16];
+    four_floats: [FourFloats];
+    five_floats: [FiveFloats];
+    odd: [Odd];
+    halves: [Halves];
+    wide_offsets: [WideOffsets];
+    flat: [Flat];
+    aligned: [Aligned];
+    long_struct: [LongStruct];
+    small_fields: [SmallFields];
+    optional: [Optional];
+    lone: Lone;
+}
+
+// 20 bytes, the first whole word past the packing limit
+table Past16 (offset_type: uint8) {
+    a: float64;
+    rest: Rest;
+}
+
+table Rest (offset_type: uint16) {
+    b: float64;
+}
+
+// Two 32-byte items whose first four floats can be copied together.
+// Packing them splits the copy into shifts and stores.
+table FourFloats (offset_type: uint16) {
+    a: float32;
+    b: float32;
+    c: float32;
+    d: float32;
+    child: Child;
+}
+
+table FiveFloats (offset_type: uint8) {
+    a: float32;
+    b: float32;
+    c: float32;
+    d: float32;
+    child: Child;
+    e: float32;
+}
+
+table Child (offset_type: uint16) {
+    value: float32;
+}
+
+// 11 bytes, which aren't whole words
+table Odd (offset_type: uint8) {
+    a: float32;
+    one: One;
+}
+
+table One (offset_type: uint8) {
+    x: uint32;
+}
+
+// 16 bytes, with fields of two bytes: the float32 at 3, the float16 at 7,
+// and Stub at 9, with its uint16 at 10 and its uint32 at 12
+table Halves (offset_type: uint8) {
+    a: float32;
+    t: float16;
+    stub: Stub;
+}
+
+table Stub (offset_type: uint8) {
+    x: uint16;
+    y: uint32;
+}
+
+// 16 bytes with four-byte offsets. The nested float starts at 6.
+table WideOffsets {
+    inner: Inner;
+}
+
+table Inner (offset_type: uint8) {
+    value: float32;
+    child: Child;
+}
+
+// 16 bytes without a nested table, whose fields all start words, as they do
+// in every such table of whole words
+table Flat (offset_type: uint16) {
+    a: float32;
+    b: float64;
+}
+
+// 16 bytes with a nested table and both floats aligned to words
+table Aligned (offset_type: uint16) {
+    a: float32;
+    rest: End;
+}
+
+table End {
+    value: float32;
+}
+
+// 24 bytes, with a struct of 12: the float32 at 3, the struct at 7, and
+// One at 19
+table LongStruct (offset_type: uint8) {
+    a: float32;
+    corner: Corner;
+    one: One;
+}
+
+struct Corner {
+    x: float32;
+    y: float32;
+    z: float32;
+}
+
+// 16 bytes, with a struct of four bytes whose fields are of two and of one:
+// the float32 at 3, the struct at 7, and One at 11
+table SmallFields (offset_type: uint8) {
+    a: float32;
+    parts: Parts;
+    one: One;
+}
+
+struct Parts {
+    t: uint16;
+    on: bool;
+    off: bool;
+}
+
+// A field that may be missing, so that the item's length isn't fixed
+table Optional (offset_type: uint8) {
+    a: float32;
+    one: One;
+    b: float32?;
+}
+
+// 12 bytes with a float at 2 in a table that no vector holds
+table Lone (offset_type: uint8) {
+    value: float32;
+    child: Child;
+}

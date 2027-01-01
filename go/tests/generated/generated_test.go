@@ -15,17 +15,21 @@ import (
 	"flag"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 	"unsafe"
 
 	tafla "github.com/snovader/tafla/go"
+	"github.com/snovader/tafla/go/tests/arraytails"
 	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
 	"github.com/snovader/tafla/go/tests/generated/fixed_fields"
 	"github.com/snovader/tafla/go/tests/generated/layouts"
+	"github.com/snovader/tafla/go/tests/generated/presence"
 	"github.com/snovader/tafla/go/tests/generated/shapes"
 	"github.com/snovader/tafla/go/tests/internal/tables"
+	"github.com/snovader/tafla/go/tests/narrowtails"
 	"github.com/snovader/tafla/go/tests/stringfields"
 	"pgregory.net/rapid"
 )
@@ -97,7 +101,7 @@ func versioned[R any, F writer](
 	}
 }
 
-// messages are the messages of the example schemas and the Go writer fixture
+// messages are the messages of the example schemas and of the Go tests' own
 var messages = []message{
 	unversioned[shapes.Point, shapes.PointFields]("shapes.Point", tafla.Uint32, false, shapes.NewPoint),
 	versioned[shapes.Document, shapes.DocumentFields](
@@ -141,13 +145,29 @@ var messages = []message{
 	unversioned[fixedfields.Track, fixedfields.TrackFields]("fixed_fields.Track", tafla.Uint32, false, fixedfields.NewTrack),
 	unversioned[fixedfields.Label, fixedfields.LabelFields]("fixed_fields.Label", tafla.Uint32, false, fixedfields.NewLabel),
 	unversioned[fixedfields.Span, fixedfields.SpanFields]("fixed_fields.Span", tafla.Uint32, false, fixedfields.NewSpan),
+	unversioned[fixedfields.Series, fixedfields.SeriesFields]("fixed_fields.Series", tafla.Uint16, false, fixedfields.NewSeries),
 
 	// Two required strings after a fixed prefix, from tests/string_fields.tafla
 	unversioned[stringfields.Label, stringfields.LabelFields]("string_fields.Label", tafla.Uint32, false, stringfields.NewLabel),
+	// The same after offsets and counts of a byte, and of two
+	unversioned[stringfields.ShortLabel, stringfields.ShortLabelFields](
+		"string_fields.ShortLabel", tafla.Uint8, false, stringfields.NewShortLabel),
+	unversioned[stringfields.Caption, stringfields.CaptionFields](
+		"string_fields.Caption", tafla.Uint16, false, stringfields.NewCaption),
+
+	// Nested tables that end in arrays of numbers, from tests/array_tails.tafla
+	unversioned[arraytails.Trace, arraytails.TraceFields]("array_tails.Trace", tafla.Uint32, false, arraytails.NewTrace),
+
+	// Tables of narrow offsets that end in arrays, and a wider one nested in
+	// them, from tests/narrow_tails.tafla
+	unversioned[narrowtails.Ledger, narrowtails.LedgerFields]("narrow_tails.Ledger", tafla.Uint16, false, narrowtails.NewLedger),
+	unversioned[narrowtails.Archive, narrowtails.ArchiveFields]("narrow_tails.Archive", tafla.Uint32, false, narrowtails.NewArchive),
+	unversioned[narrowtails.Shelf, narrowtails.ShelfFields]("narrow_tails.Shelf", tafla.Uint8, false, narrowtails.NewShelf),
+	unversioned[narrowtails.Roll, narrowtails.RollFields]("narrow_tails.Roll", tafla.Uint16, false, narrowtails.NewRoll),
 }
 
-// structs are every struct of the example schemas, with their sizes and
-// their Read<Struct> functions
+// structs are every struct of the example schemas and of the Go tests' own,
+// with their sizes and their Read<Struct> functions
 var structs = []struct {
 	name string
 	t    reflect.Type
@@ -165,6 +185,7 @@ var structs = []struct {
 	{"fixed_fields.Vec2", reflect.TypeFor[fixedfields.Vec2](), 8, reflect.ValueOf(fixedfields.ReadVec2)},
 	{"fixed_fields.Quad", reflect.TypeFor[fixedfields.Quad](), 64, reflect.ValueOf(fixedfields.ReadQuad)},
 	{"fixed_fields.Block", reflect.TypeFor[fixedfields.Block](), 256, reflect.ValueOf(fixedfields.ReadBlock)},
+	{"narrow_tails.Corner", reflect.TypeFor[narrowtails.Corner](), 8, reflect.ValueOf(narrowtails.ReadCorner)},
 }
 
 // write writes a message's fields with the generated code
@@ -641,6 +662,155 @@ func TestAnArrayOfStructsIsReadInPlaceWhereItsStructLiesAsItsBytesAndIsAligned(t
 	}
 }
 
+// structArray is an array of a struct in a message of the example schemas:
+// how to write the message after bytes, with values in the array, and to read
+// the array's bytes back
+type structArray struct {
+	name   string
+	values reflect.Type
+	write  func(bytes []byte, values any) ([]byte, error)
+	read   func(message []byte) ([]byte, error)
+}
+
+// structArrays are the example schemas' arrays of structs, which the
+// generated code copies where a struct lies in memory as its bytes do, such
+// as Point and Segment, and writes struct by struct where it doesn't, such as
+// Documented and Mark
+var structArrays = []structArray{
+	{
+		"Documented", reflect.TypeFor[[]alltypes.Documented](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Documented: values.([]alltypes.Documented)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 7, 1) },
+	},
+	{
+		"Segment", reflect.TypeFor[[]alltypes.Segment](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Segments: values.([]alltypes.Segment)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 16, 3) },
+	},
+	{
+		"Point", reflect.TypeFor[[]alltypes.Point](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.StructsFields{Path: alltypes.PathFields{Points: values.([]alltypes.Point)}}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 8, 4, 1) },
+	},
+	{
+		"Mark", reflect.TypeFor[[]alltypes.Mark](),
+		func(bytes []byte, values any) ([]byte, error) {
+			return alltypes.EnumsFields{Marks: values.([]alltypes.Mark)}.AppendBinary(bytes)
+		},
+		func(message []byte) ([]byte, error) { return readStructArray(message, 24, 18) },
+	},
+}
+
+// readStructArray returns the bytes of the array of structs of size bytes in
+// the last field of path, which leads to it through nested tables
+func readStructArray(message []byte, size int, path ...int) ([]byte, error) {
+	reader := tafla.NewTableReader(message, tafla.TableLayout{})
+	position, err := reader.RootOffset(path[0])
+	for _, field := range path[1:] {
+		if err != nil {
+			return nil, err
+		}
+		position, err = reader.FieldOffset(position, field)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return reader.GetStructArray(position, size)
+}
+
+// marshalEach returns the bytes of each struct of a slice, one after another,
+// from its own MarshalBinary(), which writes its scalars one by one
+func marshalEach(values reflect.Value) []byte {
+	var all []byte
+	for index := range values.Len() {
+		structure := values.Index(index).Interface().(encoding.BinaryMarshaler)
+		all = append(all, must(structure.MarshalBinary())...)
+	}
+
+	return all
+}
+
+// An array of structs holds the bytes that each of its structs writes alone,
+// whether the generated code copies the array's memory or writes struct by
+// struct, wherever the table lies in memory, and over the bytes that it
+// reuses
+func TestAnArrayOfStructsIsWrittenAsTheBytesOfEachStruct(t *testing.T) {
+	for _, array := range structArrays {
+		t.Run(array.name, func(t *testing.T) {
+			rapid.Check(t, func(t *rapid.T) {
+				values := drawFields(t, array.values, 1)
+				prefix := rapid.IntRange(0, 8).Draw(t, "prefix")
+				reused := bytes.Repeat([]byte{0xa5}, 1024)[:prefix]
+
+				written, err := array.write(reused, values.Interface())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				expected := marshalEach(values)
+				if read := must(array.read(written[prefix:])); !bytes.Equal(read, expected) {
+					t.Fatalf("wrote % x rather than % x", read, expected)
+				}
+			})
+		})
+	}
+}
+
+// A nil slice and an empty one write the same array, of no structs
+func TestAnEmptyArrayOfStructsIsWrittenAsItsCountAlone(t *testing.T) {
+	for _, array := range structArrays {
+		none := must(array.write(nil, reflect.Zero(array.values).Interface()))
+		empty := must(array.write(nil, reflect.MakeSlice(array.values, 0, 0).Interface()))
+
+		if !bytes.Equal(none, empty) {
+			t.Errorf("%s: nil wrote % x and an empty slice % x", array.name, none, empty)
+		}
+		if read := must(array.read(none)); len(read) != 0 {
+			t.Errorf("%s: read % x", array.name, read)
+		}
+	}
+}
+
+// copiesAsMarshaled checks that CopyStructs() writes any values of a struct
+// that lies in memory as its bytes do as its MarshalBinary() writes each
+func copiesAsMarshaled[S encoding.BinaryMarshaler](t *testing.T) {
+	t.Run(reflect.TypeFor[S]().String(), func(t *testing.T) {
+		rapid.Check(t, func(t *rapid.T) {
+			values := drawFields(t, reflect.TypeFor[[]S](), 1)
+			expected := marshalEach(values)
+
+			copied := make([]byte, len(expected))
+			if !tafla.CopyStructs(copied, values.Interface().([]S)) || !bytes.Equal(copied, expected) {
+				t.Fatalf("copied % x rather than % x", copied, expected)
+			}
+		})
+	})
+}
+
+// The example schemas' other structs that lie in memory as their bytes do,
+// which no array holds, are copied as they're written too
+func TestCopyStructsWritesEveryStructThatLiesAsItsBytesAsItsMarshalBinary(t *testing.T) {
+	if !readsInPlace {
+		t.Skip("the host's structs aren't copied")
+	}
+
+	copiesAsMarshaled[alltypes.Point](t)
+	copiesAsMarshaled[alltypes.Segment](t)
+	copiesAsMarshaled[fixedfields.Vec2](t)
+	copiesAsMarshaled[fixedfields.Quad](t)
+	copiesAsMarshaled[fixedfields.Block](t)
+	copiesAsMarshaled[presence.Extent](t)
+	copiesAsMarshaled[shapes.Sample](t)
+	copiesAsMarshaled[narrowtails.Corner](t)
+}
+
 // within says whether the first of structs lies within bytes
 func within[S any](structs []S, bytes []byte) bool {
 	if len(structs) == 0 || len(bytes) == 0 {
@@ -666,4 +836,31 @@ func must[T any](value T, err error) T {
 	}
 
 	return value
+}
+
+func TestNestedRangeWithinReading(t *testing.T) {
+	fields := fixedfields.SeriesFields{Readings: []fixedfields.ReadingFields{
+		{Origin: fixedfields.Vec2{X: 1.5, Y: math.Float32frombits(1 << 31)}, Range: fixedfields.RangeFields{Start: 7, End: 42}},
+		{Origin: fixedfields.Vec2{X: -2, Y: 3}, Range: fixedfields.RangeFields{Start: 42, End: math.MaxUint32}},
+	}}
+	want := must(os.ReadFile(filepath.Join(tables.Conformance(), "valid", "mixed-width-readings.bin")))
+	if got := must(fields.MarshalBinary()); !bytes.Equal(got, want) {
+		t.Fatalf("wrote % x, want % x", got, want)
+	}
+
+	cut := must(os.ReadFile(filepath.Join(tables.Conformance(), "invalid", "nested-range-cut-short.bin")))
+	series := fixedfields.NewSeries(cut)
+	readings := must(series.Readings())
+	first := must(readings.Get(0))
+	interval := must(first.Range())
+	if got := must(interval.Start()); got != 7 {
+		t.Fatalf("start: %d", got)
+	}
+	var decodeError *tafla.DecodeError
+	if _, err := interval.End(); !errors.As(err, &decodeError) {
+		t.Fatalf("range past end of reading: %v", err)
+	}
+	if _, err := series.Fields(); !errors.As(err, &decodeError) {
+		t.Fatalf("fields past end of reading: %v", err)
+	}
 }

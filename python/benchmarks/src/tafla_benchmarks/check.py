@@ -13,6 +13,7 @@ from tafla_benchmarks.workloads import (
     ListInput,
     RecordInput,
     SampleInput,
+    SeriesListInput,
 )
 
 _FLOAT64 = Struct("<d")
@@ -67,8 +68,8 @@ def serialize_like[I, O](
 
 
 def check_sum(read: Callable[[Buffer], float], data: Buffer, expected: float) -> None:
-    """Checks that a read of the list's items sums their float32s as expected,
-    by the bits of the sum.
+    """Checks that a read of a vector's or an array's items sums their floats
+    as expected, by the bits of the sum.
 
     Raises ``RoundTripError`` if it doesn't.
     """
@@ -116,6 +117,13 @@ def _comparable_list(vector: ListInput) -> Comparable:
     ]
 
     return {"items": items}
+
+
+@comparable.register
+def _comparable_series_list(vector: SeriesListInput) -> Comparable:
+    series = [(_float_column_bits(each.values), each.id) for each in vector.series]
+
+    return {"series": series}
 
 
 @comparable.register

@@ -201,7 +201,8 @@ public class AbsentFieldsTest {
             case VectorField vector -> new VectorField(
                 vector.items().stream()
                     .map(item -> new NestedTable(item.from(), within(item.table(), isAbsent)))
-                    .toList()
+                    .toList(),
+                vector.alignment()
             );
             default -> field;
         };

@@ -12,15 +12,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Codec, DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::{InPlace, LeBytes};
+use tafla_benchmarks::codecs::{InPlace, LeBytes, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
-use tafla_benchmarks::sized_items;
+use tafla_benchmarks::series::{self, SeriesVector};
 use tafla_benchmarks::string_workloads::{self, StringsShape};
 use tafla_benchmarks::workloads::{
-    self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
-    SAMPLE, SampleShape, Shape, StructsShape, thousands,
+    self, AlignedSeriesListShape, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, List,
+    ListShape, NarrowListShape, RECORD, RecordShape, SAMPLE, SampleShape, SeriesListShape, Shape,
+    StructsShape, thousands,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
+use tafla_benchmarks::{
+    for_each_codec, for_each_item_access, for_each_nested_write, narrow_items, sized_items,
+};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -120,6 +123,12 @@ fn count_workloads() -> Result<(), Error> {
         Ok(())
     })?;
 
+    count_narrow_list(&list)?;
+
+    let name = format!("vector of {LIST_ITEMS} series");
+    count_series_list::<SeriesListShape>(&name)?;
+    count_series_list::<AlignedSeriesListShape>(&format!("{name}, aligned"))?;
+
     let name = format!("array of {LIST_ITEMS} structs");
     group(&format!("{name}: serialize"), || {
         for_each_codec!(|codec| serialize::<StructsShape, _>(codec, &list)?);
@@ -175,6 +184,56 @@ fn count_workloads() -> Result<(), Error> {
 
 /// Counts the nested writes' ways of nesting tables, named as the
 /// comparison names their groups
+/// Counts the vector's items with narrow offsets as the comparison times
+/// them: serialized, deserialized, and read for the last item and for every
+/// item
+fn count_narrow_list(list: &List) -> Result<(), Error> {
+    let narrow = narrow_items::write(list)?;
+    narrow_items::check(list, &narrow)?;
+    let name = format!("vector of {LIST_ITEMS} nested tables, narrow offsets");
+
+    group(&format!("{name}: serialize"), || {
+        serialize::<NarrowListShape, _>(TaflaGen, list)
+    })?;
+    group(&format!("{name}: deserialize"), || {
+        deserialize::<NarrowListShape, _>(TaflaGen, list)
+    })?;
+    group(&format!("{name}: read the last item"), || {
+        read("tafla-gen", || narrow_items::last_item(&narrow));
+        Ok(())
+    })?;
+    group(&format!("{name}: sum every item"), || {
+        read("tafla-gen", || narrow_items::every_item(&narrow));
+        Ok(())
+    })
+}
+
+/// Counts a vector of series as the comparison times it: serialized,
+/// deserialized, and read for the last series' array and for every series'
+fn count_series_list<S: SeriesVector>(name: &str) -> Result<(), Error>
+where
+    TaflaGen: Workload<S>,
+{
+    let list = workloads::series_list(LIST_ITEMS);
+    let bytes = S::write(&list)?;
+    series::check::<S>(&list, &bytes)?;
+
+    group(&format!("{name}: serialize"), || {
+        serialize::<S, _>(TaflaGen, &list)
+    })?;
+    group(&format!("{name}: deserialize"), || {
+        deserialize::<S, _>(TaflaGen, &list)
+    })?;
+    group(&format!("{name}: read the last item's array"), || {
+        read("tafla-gen", || S::last_series(&bytes));
+        Ok(())
+    })?;
+    group(&format!("{name}: sum every item's array"), || {
+        read("tafla-gen", || S::every_series(&bytes));
+        Ok(())
+    })
+}
+
 fn count_nested_writes() -> Result<(), Error> {
     for rows in DOCUMENT_ROWS {
         let document = workloads::document(rows);

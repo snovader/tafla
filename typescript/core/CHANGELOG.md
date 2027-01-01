@@ -14,6 +14,79 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `schemaLayout()`, `newTableReader()` and `newTableSizer()` in
+  `tafla/generated` let generated readers, including readers of nested tables,
+  leave the checks and build errors of `TableLayout.create()` out of a bundle.
+  The same applies to a reader or builder that uses the default layout. The
+  public constructors still take a `TableLayout`.
+- `readVersion(bytes, position, size)` in `tafla/generated` reads a message's
+  version directly from its header. Generated version queries can now leave
+  `TableLayout` and `TableReader` out of a bundle.
+- Nested offset types: a nested table without a header can have another offset
+  type than its parent, as `SPEC.md` describes under "Reading nested tables".
+  - `TableSizer.startTable(fields, offsetType)` and
+    `TableWriter.startTable(fields, offsetType)` start a nested table with its
+    own offset type, `'uint8'`, `'uint16'` or `'uint32'`. Without the second
+    argument they start a table of its parent's offset type, as before. They
+    throw `RangeError` for any other value.
+  - `endTableWithOffsetType(writer, parent)`, of the new entry
+    `tafla/generated`, ends such a table on a sizer or a writer in place of
+    `endTable(parent)`, with what that `startTable()` returned. It throws a
+    `BuildError` of kind `'too-long'` if the table is longer than its offset
+    type addresses, and gives the parent its offset type back.
+  - `TableBuilder.setTable()`, `setVector()` and `finalize()` write a headerless
+    builder of another offset type than its parent's straight into the parent,
+    as they write one of the parent's, rather than finalizing and copying it.
+    The bytes are the same.
+  - `TableReader.view()` exposes the raw `DataView` over the reader's bytes,
+    shared with generated getters. It keeps its original length and uses
+    `DataView`'s own errors. Checked reads still throw `DecodeError`.
+  - The entry `tafla/generated` exports the reads of such tables for generated
+    code, which take the parent's `TableReader`:
+    `getTableReader(reader, position, layout)` reads a table field of its own
+    layout up to its parent's end, and
+    `getVectorItemReader(reader, position, count, index, layout)` an item up to
+    its own end.
+    `getVectorItemBounds(reader, position, count, index, offsetSize?)` returns
+    an item's start and end, and `getVectorItemBounds8()`,
+    `getVectorItemBounds16()` and `getVectorItemBounds32()` the same for a
+    vector whose own offset type is known.
+    `getVectorItemEnd(reader, position, index, start)` reads one end in a
+    forward scan. `fieldOffset8()`, `fieldOffset16()` and `fieldOffset32()`,
+    each `(reader, table, index, end, size?)`, find a field of a table of that
+    offset type. They check the slot and the `size` bytes of a scalar or struct
+    against the supplied end, even when a nested table shares its parent's
+    reader and uses a different offset type. An index outside the vector throws
+    `RangeError`, and bytes that leave the item or the table throw
+    `DecodeError`.
+  - The package has a second entry, `tafla/generated`, for those functions. Both
+    entries re-export their names from one runtime per platform. Code that
+    imports `tafla` is unchanged. Code generated with `--runtime` imports both
+    entries' names from the module it names. Use `dist/runtime.js` for a
+    portable vendored copy.
+- Aligned vectors of tables: a vector's items can be padded so that each starts
+  at a multiple of an alignment from the start of the table that holds the
+  vector, as `SPEC.md` describes under "Alignment of nested tables", so that the
+  items' typed arrays are read in place when the message is aligned. A vector
+  written without an alignment has the bytes that it had.
+  - `TableBuilder.setVector(vector, alignment)` takes the alignment as an
+    optional second argument, 1, 2, 4 or 8: the largest element size of the
+    arrays that the items and their nested tables hold. It throws `RangeError`
+    for any other value. Without it, or with 1, the items aren't padded.
+  - `setVectorAligned(writer, index, count, alignment)`, of the entry
+    `tafla/generated`, writes such a vector's offset and count on a
+    `TableWriter` in place of `setVector(index, count)`, after the padding that
+    aligns the first item, and returns the vector's position. It throws
+    `RangeError` for an invalid count or alignment, and when the padding, the
+    count and the ends don't fit the writer's bytes, before writing any of them.
+  - `setItemEndAligned(writer, vector, item, count, alignment)`, of the same
+    entry, ends an item in place of `setItemEnd(vector, item)`, after the
+    padding that aligns the next item, which the last item doesn't take.
+  - A `TableSizer` sizes such a vector with `addVector(count)` and then
+    `addTable(alignment)` before each item, the first included, which
+    `setVectorAligned()` documents. Neither method changed.
+  - `TableWriter.position()`, internal to the package, returns where the next
+    field is written, for `setVectorAligned()`'s check.
 - Typed views such as `Float32View` read individual elements of multibyte scalar
   arrays without copying unaligned bytes. `length()` returns the checked count
   and `get(index)` reads an element. `TableReader.offsetSize()` and
@@ -113,6 +186,8 @@ repository's first commits, for code built from its source before the release.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.setBoolArray()`, `TableSizer.addBoolArray()`,
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`.
+- `float16Bits()` returns the bits of a number rounded to a float16, with every
+  NaN written as `0x7e00`, for generated code writing through a `DataView`.
 - `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16()` and
   `setFloat16Array()`, `TableSizer.addFloat16()` and `addFloat16Array()`,
   `TableWriter.setFloat16()` and `setFloat16Array()`, `TableReader.getFloat16()`
@@ -150,13 +225,28 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
-- Node loads `dist/index.node.js`, which caches `Buffer.byteLength`,
-  `Buffer.prototype.write` and `Buffer.prototype.copy` from `node:buffer` for
-  UTF-8 counts, writes and copies where supported. Other runtimes load
-  `dist/index.js`, which has no dependency on `Buffer`. Both builds share the
-  counter for long strings, which uses `TextEncoder.encodeInto()` when
-  `Buffer.byteLength()` doesn't apply. They use the same generated code and
-  return a plain `Uint8Array` from `serialize()`.
+- **Breaking.** Bulk reads, sizing and writes are named exports. Pass the
+  reader, sizer or writer first, as in `getString(reader, position)`,
+  `addFloat32Array(sizer, count)` and `setFloat32Array(writer, index, values)`.
+  Scalar and offset methods and the checked `TableBuilder` API stay on their
+  classes. Bundlers can leave out operations the caller never imports.
+- **Breaking.** Import the string scratch, room, reservation and forward writing
+  helpers from `tafla/generated`. Regenerate TypeScript and JavaScript with the
+  matching tafla-gen. Both entries share the same classes and scratch storage.
+- The writer skips empty padding and zeros gaps of one to seven bytes in a loop.
+  Writing 100 tables with aligned float64 arrays takes about a quarter less time
+  on Node 26. Padding in reused buffers is still zeroed.
+- Moving alignment error construction out of the check lets V8 inline
+  `setItemEndAligned()` on Node 27 alpha. Writing 100 tables with aligned
+  float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
+- In Node, `tafla` and `tafla/generated` share `dist/runtime.node.js`, which
+  caches `Buffer.byteLength`, `Buffer.prototype.write` and
+  `Buffer.prototype.copy` from `node:buffer` for UTF-8 counts, writes and copies
+  where supported. Other runtimes load `dist/runtime.js`, which has no
+  dependency on `Buffer`. Both builds share the counter for long strings, which
+  uses `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They
+  use the same generated code and return a plain `Uint8Array` from serializers
+  such as `serializeDocument()`.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

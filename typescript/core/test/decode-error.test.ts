@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableBuilder, TableReader, type DecodeErrorDetail } from 'tafla';
+import {
+    getFloat64Array,
+    getString,
+    getStruct,
+    getStructArray,
+    getUint8Array,
+    getVectorItemBytes,
+    getVectorOffsets,
+    DecodeError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    type DecodeErrorDetail
+} from 'tafla';
+import {
+    fieldOffset8,
+    fieldOffset16,
+    fieldOffset32,
+    getTableReader,
+    getVectorItemBounds,
+    getVectorItemBounds32,
+    getVectorItemEnd,
+    getVectorItemReader
+} from 'tafla/generated';
 
 // The conformance suite gives the kind and numbers of each decode error, and
 // these the class, its messages and what only JavaScript's numbers can be
@@ -69,7 +92,7 @@ describe('DecodeError', () => {
     it('should keep the original error as the cause of an invalid string', () => {
         const reader = new TableReader(new Uint8Array([1, 0, 0, 0, 0xff]));
 
-        expect(() => reader.getString(0)).toThrow(
+        expect(() => getString(reader, 0)).toThrow(
             expect.objectContaining({ cause: expect.any(TypeError) })
         );
     });
@@ -83,7 +106,7 @@ const TABLE = (() => {
     builder.setString('🦀');
     builder.setStruct(Uint8Array.of(1, 2, 3, 4));
     builder.setStructArray(Uint8Array.of(1, 2, 3, 4), 2, 2);
-    builder.setVector([Uint8Array.of(5), Uint8Array.of(6, 7)]);
+    builder.setVector([Uint8Array.of(1, 5), Uint8Array.of(1, 7)]);
 
     return builder.bytes();
 })();
@@ -95,23 +118,35 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         table.rootOffset(index)
     );
     const count = table.getVectorLength(vector);
+    const item = table.getVectorItemOffset(vector, count, 1);
+    const layout = TableLayout.create({ offsetType: 'uint8' });
 
     return {
         'rootOffset()': () => reader.rootOffset(0),
         'getUint32()': () => reader.getUint32(scalar),
         'getFloat64()': () => reader.getFloat64(array),
-        'getFloat64Array()': () => reader.getFloat64Array(array),
-        'getUint8Array()': () => reader.getUint8Array(string),
-        'getString()': () => reader.getString(string),
-        'getStruct()': () => reader.getStruct(struct, 4),
+        'getFloat64Array()': () => getFloat64Array(reader, array),
+        'getUint8Array()': () => getUint8Array(reader, string),
+        'getString()': () => getString(reader, string),
+        'getStruct()': () => getStruct(reader, struct, 4),
         // Reads no bytes, so only the lost slice can fail it
-        'getStruct() of no bytes': () => reader.getStruct(0, 0),
-        'getStructArray()': () => reader.getStructArray(structArray, 2),
+        'getStruct() of no bytes': () => getStruct(reader, 0, 0),
+        'getStructArray()': () => getStructArray(reader, structArray, 2),
         'getVectorLength()': () => reader.getVectorLength(vector),
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
-        'getVectorOffsets()': () => reader.getVectorOffsets(vector),
-        'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
+        'getVectorItemBounds()': () => getVectorItemBounds(reader, vector, count, 1, 1),
+        'getVectorItemBounds32()': () => getVectorItemBounds32(reader, vector, count, 1),
+        'getVectorItemEnd()': () => getVectorItemEnd(reader, vector, 1, item),
+        'getVectorItemReader()': () =>
+            getVectorItemReader(reader, vector, count, 1, layout).rootOffset(0),
+        'getTableReader()': () => getTableReader(reader, item, layout).rootOffset(0),
+        // The root's first offset fits in the first byte of its slot.
+        'fieldOffset8()': () => fieldOffset8(reader, item, 0, TABLE.length, 1),
+        'fieldOffset16()': () => fieldOffset16(reader, 0, 0, TABLE.length, 4),
+        'fieldOffset32()': () => fieldOffset32(reader, 0, 0, TABLE.length, 4),
+        'getVectorOffsets()': () => getVectorOffsets(reader, vector),
+        'getVectorItemBytes()': () => getVectorItemBytes(reader, vector)
     };
 }
 

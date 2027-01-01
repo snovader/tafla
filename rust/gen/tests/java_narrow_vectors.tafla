@@ -1,0 +1,139 @@
+// Vectors of tables of fixed size whose ends or whose offsets are narrower
+// than uint32, which Java's writer reserves in one call as it does those of
+// uint32 offsets: the ends in the offset type of the table that holds the
+// vector, and each item's offsets, and those of the tables nested in it, in
+// the item's own. Every vector's offset type holds an item of each offset
+// type, named `Item<its own>In<the vector's>`, but for uint32 items in a
+// uint32 vector, which fixed_vectors.tafla has. Each item holds a table of
+// its own offset type and one of another.
+//
+// A Pair8 holds only single bytes, which it writes without a `VarHandle`.
+//
+// With their offsets, a Pair8 takes 4 bytes, a Pair16 7 and a Pair32 11, and
+// so the items of uint8 offsets take 18 bytes, those of uint16 offsets 29,
+// and those of uint32 offsets 34. An end of 1 or 2 bytes follows each. Some
+// counts of the three fill a table of uint8 or uint16 offsets to its last
+// byte, 255 or 65,535, and then `extra` makes it a byte too long.
+
+/// uint8 ends, in a message, whose sizer checks its length
+message Ends8 (offset_type: uint8) {
+    same: [Item8In8];
+    wider: [Item16In8];
+    widest: [Item32In8];
+    extra: uint8?;
+}
+
+/// uint16 ends, in a message
+message Ends16 (offset_type: uint16) {
+    narrower: [Item8In16];
+    same: [Item16In16];
+    wider: [Item32In16];
+    extra: uint8?;
+}
+
+/// uint32 ends of items of narrower offsets, and of items that vectors of
+/// another offset type hold too, which are written field by field
+message Ends32 {
+    narrowest: [Item8In32];
+    narrower: [Item16In32];
+    shared: [Shared];
+    extra: uint8?;
+}
+
+/// The same vectors in nested tables of an offset type other than their
+/// parent's, whose length the sizer checks where each ends
+message Held {
+    ends8: Held8;
+    ends16: Held16;
+}
+
+table Held8 (offset_type: uint8) {
+    same: [Item8In8];
+    wider: [Item16In8];
+    widest: [Item32In8];
+    extra: uint8?;
+}
+
+table Held16 (offset_type: uint16) {
+    narrower: [Item8In16];
+    same: [Item16In16];
+    wider: [Item32In16];
+    shared: [Shared];
+    extra: uint8?;
+}
+
+table Item8In8 (offset_type: uint8) {
+    id: uint16;
+    own: Pair8;
+    other: Pair16;
+    flag: bool;
+}
+
+table Item16In8 (offset_type: uint16) {
+    id: uint16;
+    own: Pair16;
+    other: Pair32;
+    flag: bool;
+}
+
+table Item32In8 {
+    id: uint16;
+    own: Pair32;
+    other: Pair8;
+    flag: bool;
+}
+
+table Item8In16 (offset_type: uint8) {
+    id: uint16;
+    own: Pair8;
+    other: Pair16;
+    flag: bool;
+}
+
+table Item16In16 (offset_type: uint16) {
+    id: uint16;
+    own: Pair16;
+    other: Pair32;
+    flag: bool;
+}
+
+table Item32In16 {
+    id: uint16;
+    own: Pair32;
+    other: Pair8;
+    flag: bool;
+}
+
+table Item8In32 (offset_type: uint8) {
+    id: uint16;
+    own: Pair8;
+    other: Pair16;
+    flag: bool;
+}
+
+table Item16In32 (offset_type: uint16) {
+    id: uint16;
+    own: Pair16;
+    other: Pair32;
+    flag: bool;
+}
+
+/// An item of vectors with uint16 ends and with uint32 ends
+table Shared {
+    id: uint16;
+}
+
+table Pair8 (offset_type: uint8) {
+    a: uint8;
+    b: uint8;
+}
+
+table Pair16 (offset_type: uint16) {
+    a: uint8;
+    b: uint16;
+}
+
+table Pair32 {
+    a: uint8;
+    b: uint16;
+}

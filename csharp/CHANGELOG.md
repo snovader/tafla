@@ -14,6 +14,87 @@ commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables with an offset type of their own, as "Reading nested
+  tables" in
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes
+  them: a headerless table nested in a table of another offset type, which
+  is limited by its own offset type, 255 or 65,535 bytes for `uint8` and
+  `uint16`, and read within its bounds, a vector's item within its end and
+  a field's table within its parent's bytes. `TableBuilder` nests a
+  builder or bytes of any layout, as before.
+  - `TableWriter.StartTable(int fields, OffsetType offsetType)` starts a
+    nested table or vector item whose offsets, counts, lengths and item
+    ends are of `offsetType`. `TableWriter.EndTable()` returns to the
+    parent's offset type after such a table, and changes nothing but the
+    table after one that `StartTable(int fields)` started, which has its
+    parent's offset type. The writer doesn't check the table's length
+    against its offset type: a `TableSizer` of the table's own does, in a
+    headerless layout of that offset type, whose `GetByteLength()` the
+    parent's sizer adds with `AddTableBytes()`.
+  - `Vector.GetTable(int index, OffsetType offsetType)` and
+    `Vector.Tables(OffsetType offsetType)` return the bytes of a headerless
+    item of `offsetType`: in place, on to the end of its parent's bytes,
+    for the vector's own offset type, and up to the item's end for another.
+  - `TableWriter.WriteArray<T>(Span<byte> table, OffsetType offsetType,
+    int slot, int position, ReadOnlySpan<T> values, int padding = 0)`
+    writes a numeric array of a nested table that's reserved whole, as the
+    overload without an offset type does, with an offset and a count of
+    `offsetType`. Generated code calls it for a table of `uint8` or
+    `uint16` offsets that ends in arrays, whatever its parents' offset
+    types, so that such a table is reserved whole like one of `uint32`
+    offsets, into the same bytes that `TableBuilder` writes. It doesn't
+    check the table's length: the sizer of a table whose parent has
+    another offset type does, as before, and adds the table's bytes with
+    `AddTableBytes()`, and otherwise the parent's. The overload without an
+    offset type is unchanged, and tables of `uint32` offsets keep calling
+    it.
+  - A generated `SerializeTo()` takes its buffer writer's memory for the
+    most bytes that the message can take, 3 for each UTF-16 code unit of a
+    string. Where that passes what a nested table's own `uint8` or
+    `uint16` offsets address, as from 80 or so code units in a table of
+    `uint8` offsets, the table may still fit, which only counting its
+    strings tells, so the message is written by `Serialize()` and copied,
+    and the buffer writer is asked for the message's length alone.
+- Aligned vectors of tables, as "Alignment of nested tables" in
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes
+  them: a vector's items can be padded so that each starts at a multiple of
+  an alignment from the start of the table that holds the vector, so that
+  the items' arrays are read in place wherever the message is aligned. The
+  first item's padding lies before the vector's count, each later item's
+  after the item before it, within that item's end, and the last item has
+  none after it. A vector set or written without an alignment has the bytes
+  that it had.
+  - `TableBuilder.SetVector(ReadOnlySpan<NestedTable> items, int alignment)`,
+    and the same overload of `TableBuilder.Item`, set an aligned vector from
+    builders or bytes. The alignment is 1, 2, 4 or 8, the largest element
+    size of the arrays that the items and their nested tables hold, and
+    anything else throws `ArgumentOutOfRangeException`. The padding counts
+    towards the table that holds the vector. A vector that makes the table
+    too long throws `BuildException` and leaves the builder unchanged, even
+    when an item in external memory exceeds `int.MaxValue` with its padding.
+    The item's own length excludes that padding. An alignment of 1 writes
+    the bytes of `SetVector(items)`, which is unchanged, as is
+    `SetVector(count, fields, fill)`, whose items aren't padded.
+  - `TableWriter.SetVectorAligned(int index, int count, int alignment)`
+    writes such a vector's offset and count in place of
+    `SetVector(index, count)`, after the padding that aligns the first
+    item, and returns the vector's position. It throws
+    `ArgumentOutOfRangeException` for a negative count or an alignment that
+    isn't 1, 2, 4 or 8, and `BuildException` when the padding, the count and
+    the ends end past the table, before writing any of them.
+  - `TableWriter.SetItemEndAligned(VectorPosition vector, int item, int count, int alignment)`
+    ends an item in place of `SetItemEnd(vector, item)`, after the padding
+    that aligns the next item, which the last item doesn't take. It takes
+    the vector's count and alignment, and throws as `SetVectorAligned()`
+    does.
+  - A `TableSizer` sizes such a vector with `AddVector(count)` and then
+    `AddTable(alignment)` before each item, the first included, as
+    `SetVectorAligned()` documents. Neither method changed.
+  - The code that tafla-gen generates for a vector declared `(aligned)`
+    makes these calls, and the room that its `SerializeTo()` asks a buffer
+    writer for counts the most padding that each item of such a vector can
+    take, 7 bytes for an alignment of 8.
+    Code generated for other vectors is unchanged.
 - `TableWriter.ReservePrefix()` and `TableWriter.WriteArray()` let generated
   code write a group of fixed fields and numeric arrays at known positions.
 - `TableWriter.ReserveFixedVector()` writes a vector's count and
@@ -166,6 +247,18 @@ commits, for code built from its source before the release.
 
 ### Changed
 
+- The runtime no longer formats `OffsetType` with `Enum.ToString()`, which
+  links .NET's formatting of enums, and the reflection behind it, into an app
+  compiled with Native AOT. That saves about 70 KB where nothing else links
+  that code, as in a small native library: one that writes a message with
+  tafla-gen's code takes 770,578 bytes rather than 839,003, on arm64 macOS
+  with .NET 10. An app that opens a file, awaits in its `Main`, or uses
+  sockets, JSON or `HttpClient` saves next to nothing, since .NET's own
+  library links that code for it. Nor does an app that prints or compares
+  a `TableLayout`, whose record members still format the enum.
+  `OffsetType.Name` and the errors' messages are unchanged. The
+  `ActualValue` of the `ArgumentOutOfRangeException` for a value that isn't
+  an offset type is now its `byte`, rather than the enum.
 - `TableReader.GetString()` and `StringVector` widen ASCII of 33 to 128
   bytes directly into the string, as they do for longer ASCII. Other
   strings still go through the strict UTF-8 decoder.

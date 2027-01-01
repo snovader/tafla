@@ -13,8 +13,8 @@ mod generated;
 use generated::{
     Block, Box as BoxMessage, BoxFields, Frame, FrameFields, Header as HeaderMessage, HeaderFields,
     Label, LabelFields, Overflow, OverflowFields, Pixel, PixelFields, Quad, Range, RangeFields,
-    Span, SpanFields, Strip, StripFields, Tagged, TaggedFields, Tiny, TinyFields, Track,
-    TrackFields, Vec2,
+    ReadingFields, Series, SeriesFields, Span, SpanFields, Strip, StripFields, Tagged,
+    TaggedFields, Tiny, TinyFields, Track, TrackFields, Vec2,
 };
 use proptest::prelude::*;
 use tafla::{Alignment, BuildError, OffsetType, TableLayout};
@@ -155,7 +155,7 @@ pub const BOX: Message<BoxFields> = Message {
         vec![
             Value::Struct(vec2_scalars(fields.min)),
             Value::Struct(vec2_scalars(fields.max)),
-            Value::Table(describe_range(&fields.range)),
+            Value::table(describe_range(&fields.range)),
         ]
     },
     read: |bytes, _| {
@@ -179,7 +179,7 @@ pub const TRACK: Message<OwnedTrack> = Message {
         vec![
             Value::U32(track.id),
             Value::Struct(vec2_scalars(track.origin)),
-            Value::Table(describe_frame(&track.frame)),
+            Value::table(describe_frame(&track.frame)),
             Value::f32_array(track.points.iter().copied()),
             Value::string(&track.name),
         ]
@@ -217,13 +217,87 @@ pub const SPAN: Message<OwnedSpan> = Message {
     describe: |span| {
         vec![
             Value::string(&span.name),
-            Value::Table(describe_range(&span.range)),
-            Value::Table(describe_frame(&span.frame)),
-            Value::Vector(span.ranges.iter().map(describe_range).collect()),
+            Value::table(describe_range(&span.range)),
+            Value::table(describe_frame(&span.frame)),
+            Value::vector(span.ranges.iter().map(describe_range).collect()),
         ]
     },
     read: |bytes, order| Ok(read_span(&Span::new(bytes), order)),
 };
+
+fn readings(items: Vec<Vec<Value>>) -> Value {
+    Value::Vector {
+        layout: UINT8,
+        alignment: Alignment::One,
+        items,
+    }
+}
+
+pub const SERIES: Message<Vec<ReadingFields>> = Message {
+    name: "Series",
+    header: Header::new(UINT16),
+    versions: None,
+    fields: &["readings"],
+    strategy: || {
+        let reading =
+            (vec2s(), ranges()).prop_map(|(origin, range)| ReadingFields { origin, range });
+        arrays(reading).boxed()
+    },
+    serialize: |items| SeriesFields { readings: items }.serialize(),
+    describe: |items| {
+        let describe = |item: &ReadingFields| {
+            vec![
+                Value::Struct(vec2_scalars(item.origin)),
+                Value::table(describe_range(&item.range)),
+            ]
+        };
+        vec![readings(items.iter().map(describe).collect())]
+    },
+    read: |bytes, order| {
+        let series = Series::new(bytes);
+        Ok(vec![series.readings().and_then(|view| {
+            let mut items = Vec::with_capacity(view.len());
+            for item in view_items!(view, order) {
+                let item = item?;
+                items.push(vec![
+                    Value::Struct(vec2_scalars(item.origin()?)),
+                    table(read_range(&item.range()?))?,
+                ]);
+            }
+            Ok(readings(items))
+        })])
+    },
+};
+
+#[test]
+fn the_end_of_a_reading_also_bounds_its_range() -> Result<(), Box<dyn std::error::Error>> {
+    let items = [
+        ReadingFields {
+            origin: Vec2 { x: 1.5, y: -0.0 },
+            range: RangeFields { start: 7, end: 42 },
+        },
+        ReadingFields {
+            origin: Vec2 { x: -2.0, y: 3.0 },
+            range: RangeFields {
+                start: 42,
+                end: u32::MAX,
+            },
+        },
+    ];
+    let bytes = SeriesFields { readings: &items }.serialize()?;
+    assert_eq!(
+        bytes,
+        include_bytes!("../../../../conformance/valid/mixed-width-readings.bin")
+    );
+
+    let cut = include_bytes!("../../../../conformance/invalid/nested-range-cut-short.bin");
+    let view = Series::new(cut).readings()?;
+    let range = view.get(0).unwrap()?.range()?;
+    assert_eq!(range.start()?, 7);
+    assert!(range.end().is_err());
+    assert!(view.iter().next().unwrap()?.range()?.end().is_err());
+    Ok(())
+}
 
 /// A message whose fixed fields alone are too long for its `uint8` offsets,
 /// which isn't in the table of messages: no table of it is ever written, so
@@ -321,7 +395,7 @@ fn describe_range(range: &RangeFields) -> Vec<Value> {
 fn describe_frame(frame: &FrameFields) -> Vec<Value> {
     vec![
         Value::Struct(vec2_scalars(frame.origin)),
-        Value::Table(describe_range(&frame.range)),
+        Value::table(describe_range(&frame.range)),
         Value::U16(frame.flags),
     ]
 }

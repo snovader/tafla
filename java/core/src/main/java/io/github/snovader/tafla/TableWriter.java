@@ -12,9 +12,15 @@ import java.util.*;
  * <p>Each field's offset is written as the writer reaches the field. A nested table follows its
  * parent's {@link #setTable}, between {@link #startTable} and {@link #endTable}; the items of a
  * vector follow its {@link #setVector} the same way, each followed by {@link #setItemEnd}, which
- * writes where it ends. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
+ * writes where it ends, or are written together, by {@link #setFixedVector}, where they all have
+ * the same length. {@link #setVectorAligned} and {@link #setItemEndAligned} write a vector whose
+ * items are each padded to an alignment. Arrays and nested tables are padded as the sizer and {@code TableBuilder}
  * count their padding, so that each field lands where they counted it. The writer writes every
  * byte of the table, its padding's zeros too, so the bytes it's given needn't be zero.</p>
+ *
+ * <p>A nested table or vector item has its parent's offset type, unless it's started with
+ * {@link #startTable(int, OffsetType)} and ended with {@link #endTableWithOffsetType}, which give
+ * it an offset type of its own.</p>
  *
  * <p>Arrays of the elements' own Java type are copied in bulk, and values convert to their
  * field's type as the package documentation's Conversions table describes, as for
@@ -25,8 +31,10 @@ import java.util.*;
  * and each vector item is followed by its {@link #setItemEnd}. A field index outside its table, or
  * an item outside its vector, writes an offset or end over another slot or field, so the table's
  * bytes are undefined, though never outside the writer's bytes: a slot past them throws an
- * {@link IndexOutOfBoundsException}. Hand-written tables use {@code TableBuilder}, which checks
- * every field.</p>
+ * {@link IndexOutOfBoundsException}. An item or count given to {@link #setItemEndAligned} that
+ * isn't the vector's also pads an item that it shouldn't, or doesn't pad one that it should, so
+ * the fields may not fill the bytes, which {@link #bytes()} throws for. Hand-written tables use
+ * {@code TableBuilder}, which checks every field.</p>
  *
  * <p>Fields that differ from those that the sizer added, such as values that changed in between,
  * never write outside the writer's bytes either. A field that would end past them throws an
@@ -39,7 +47,7 @@ public final class TableWriter {
     /** The table's length, from the start of the bytes */
     private final int length;
     /** The offset size, the width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     private final int headerSize;
     /** Where the next field goes */
     private int position;
@@ -120,7 +128,8 @@ public final class TableWriter {
      * Starts the fields of a nested table or vector item of {@code fields} fields, after its
      * parent's {@link #setTable} or {@link #setVector}.
      *
-     * @return the parent's start, which {@link #endTable} takes back
+     * @return the parent's start, which {@link #endTable} takes back, and
+     *     {@link #endTableWithOffsetType} doesn't
      * @throws IllegalArgumentException if {@code fields} is negative
      * @throws IndexOutOfBoundsException if the table's offsets end past the bytes
      */
@@ -135,11 +144,68 @@ public final class TableWriter {
         return parent;
     }
 
-    /** Ends the fields of the table that {@link #startTable} started */
+    /**
+     * Ends the fields of the table that {@link #startTable(int)} started.
+     *
+     * @param parent what {@code startTable(fields)} returned for the table. What
+     *     {@link #startTable(int, OffsetType)} returned is a {@code long}, which doesn't compile
+     *     here, and which {@link #endTableWithOffsetType} takes.
+     */
     public void endTable(int parent) {
         table = parent;
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent == 0 ? headerSize : parent;
+    }
+
+    /**
+     * Starts the fields of a nested table or vector item whose offset type is its own, which may
+     * differ from its parent's: its field offsets, and the counts and ends within it, are written
+     * in {@code offsetType} until {@link #endTableWithOffsetType} ends it. The parent writes the
+     * offset of the field, or the count and ends of the vector, that holds the table in its own
+     * offset type, before this call and after the table ends.
+     *
+     * <p>The sizer's {@link TableSizer#startTable(int, OffsetType)} counts the same table, and
+     * checks that it's no longer than its offset type addresses, which the writer doesn't check
+     * again.</p>
+     *
+     * <p>Each start has its own end: {@code startTable(fields)} returns an {@code int}, which
+     * {@link #endTable} takes, and this one a {@code long}, which holds the parent's offset size
+     * too, and which only {@link #endTableWithOffsetType} takes. The {@code long} doesn't compile
+     * as {@code endTable()}'s argument. The {@code int} does compile as
+     * {@code endTableWithOffsetType()}'s, widened, and isn't checked there, as the code that
+     * tafla-gen generates pairs the calls in one method: it holds no offset size, so what the
+     * writer writes after it is unspecified, within its bytes.</p>
+     *
+     * @param fields the number of fields that the nested table holds
+     * @param offsetType the nested table's offset type
+     * @return the parent's start and offset type, which {@link #endTableWithOffsetType} takes
+     *     back, and {@link #endTable} doesn't
+     * @throws IllegalArgumentException if {@code fields} is negative
+     * @throws IndexOutOfBoundsException if the table's offsets end past the bytes
+     */
+    public long startTable(int fields, OffsetType offsetType) {
+        // Packed rather than a record, so that no table allocates for its parent
+        var parent = (long) this.offsetSize << Integer.SIZE | table;
+        var start = position;
+        skip((long) TableSizer.checkCount(fields) * offsetType.size());
+
+        this.offsetSize = offsetType.size();
+        table = start;
+        slots = start;
+
+        return parent;
+    }
+
+    /**
+     * Ends the fields of the table that {@link #startTable(int, OffsetType)} started, and writes
+     * in its parent's offset type again
+     *
+     * @param parent what {@code startTable(fields, offsetType)} returned for the table, and not
+     *     the {@code int} that {@link #startTable(int)} returned, which {@link #endTable} takes
+     */
+    public void endTableWithOffsetType(long parent) {
+        offsetSize = (int) (parent >>> Integer.SIZE);
+        endTable((int) parent);
     }
 
     public void setInt8(int index, byte value) {
@@ -567,9 +633,115 @@ public final class TableWriter {
         return vector;
     }
 
+    /**
+     * Writes the offset and count of a vector of {@code count} tables as {@link #setVector} does,
+     * after the padding that starts its first item, which follows the count and the ends, at a
+     * multiple of {@code alignment} from the start of the table that holds the vector. The items
+     * then follow, each between {@link #startTable} and {@link #endTable} and then
+     * {@link #setItemEndAligned}, which pads to the next item. A vector without items isn't
+     * padded, and an alignment of 1 writes the bytes that {@code setVector()} writes.
+     *
+     * <p>The sizer has no call of its own for it: {@link TableSizer#addVector} adds the count and
+     * the ends, and {@link TableSizer#addTable(int) addTable(alignment)} before each item's
+     * {@link TableSizer#startTable}, the first too, adds the item's padding. The sizer so pads
+     * after the ends what the writer pads before the count, which is as many bytes, and neither
+     * pads after the last item.</p>
+     *
+     * {@snippet :
+     * sizer.addVector(pages.size());
+     * for (var page : pages) {
+     *     sizer.addTable(8);
+     *     // startTable(), the page's fields, endTable()
+     * }
+     *
+     * var vector = writer.setVectorAligned(0, pages.size(), 8);
+     * for (int i = 0; i < pages.size(); i++) {
+     *     // startTable(), the page's fields, endTable()
+     *     writer.setItemEndAligned(vector, i, pages.size(), 8);
+     * }
+     * }
+     *
+     * @param alignment what each item's start is padded to a multiple of: 1, 2, 4 or 8, the
+     *     largest alignment of the arrays of the items and of the tables nested in them
+     * @return the vector's position, which {@link #setItemEndAligned} takes
+     * @throws IllegalArgumentException if {@code count} is negative, or the alignment isn't 1, 2, 4
+     *     or 8
+     * @throws IndexOutOfBoundsException if the vector's padding, count and ends end past the bytes
+     */
+    public int setVectorAligned(int index, int count, int alignment) {
+        var slots = (TableSizer.checkCount(count) + 1L) * offsetSize;
+        var padding = TableLayout.padding(position - table + slots, alignment);
+        if (count != 0) {
+            pad(padding);
+        }
+
+        return setVector(index, count);
+    }
+
+    /**
+     * Writes a vector of tables that all have the same length, which {@code write} writes together:
+     * its offset and count, and then, with {@code write}, the end of each item and the items, one
+     * after another. It writes the bytes that {@link #setVector} and its items' fields write, where
+     * a format fixes the size of every field of the items, so that each lies at a known position
+     * from the vector's. The generated code passes the item type's {@code writeItems}:
+     *
+     * {@snippet :
+     * writer.setFixedVector(0, fields.items(), Item::writeItems);
+     * }
+     *
+     * <p>{@code write} is called once, rather than for each item, so that the loop over the items is
+     * compiled for their type alone, and not shared by every vector that a program writes.</p>
+     *
+     * <p>It's for the code that tafla-gen generates, and may change with it.</p>
+     *
+     * @throws IndexOutOfBoundsException if the vector's count and ends end past the bytes, or from
+     *     {@code write}, if an item does
+     */
+    public <T> void setFixedVector(int index, List<T> items, VectorWrite<T> write) {
+        var vector = setVector(index, items.size());
+        position = write.write(items, bytes, vector);
+    }
+
+    /** Writes the items of {@link #setFixedVector} and their ends */
+    @FunctionalInterface
+    public interface VectorWrite<T> {
+        /**
+         * Writes the end of each of {@code items}, counted from {@code vector}, in the offset type
+         * of the table that holds the vector, after the vector's count at {@code vector} in
+         * {@code bytes}, and then the items, one after another.
+         *
+         * <p>{@code bytes} are the writer's own, which hold the table as far as it's written, so a
+         * write has what {@link TableWriter#bytes()} returns before the table is whole. It writes
+         * only the vector's ends and items, and keeps the bytes no longer than the call.</p>
+         *
+         * @return where the last item ends in {@code bytes}, or where the ends do without items
+         */
+        int write(List<T> items, byte[] bytes, int vector);
+    }
+
     /** Writes the end of item {@code item} of the vector, which was just written */
     public void setItemEnd(int vector, int item) {
         setLength(vector + (item + 1) * offsetSize, position - vector);
+    }
+
+    /**
+     * Writes the end of item {@code item} of a vector that {@link #setVectorAligned} started, which
+     * was just written, after the padding that starts the next item at a multiple of
+     * {@code alignment} from the start of the table that holds the vector. The end includes the
+     * padding. The last item gets none, so the vector ends where its last item does.
+     *
+     * @param count the count that {@code setVectorAligned()} took
+     * @param alignment the alignment that {@code setVectorAligned()} took
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     * @throws IndexOutOfBoundsException if the padding ends past the bytes
+     */
+    public void setItemEndAligned(int vector, int item, int count, int alignment) {
+        var padding = TableLayout.padding(position - table, alignment);
+        if (item + 1 < count) {
+            pad(padding);
+        }
+
+        setItemEnd(vector, item);
     }
 
     /**

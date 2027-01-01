@@ -84,7 +84,7 @@ func TestAnAbsentFieldHasTheOffset0AndEveryOtherFollowsTheOffsets(t *testing.T) 
 // field's offset, and so does a writer that lays out fixed fields
 func TestTableWriterWritesAbsentFieldsAsTableBuilderDoes(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		table := presenceTables(tables.Layouts()).Draw(t, "table").NestedInPlace()
+		table := presenceTables(tables.Layouts()).Draw(t, "table").WithoutNestedHeaders()
 		built, err := table.Bytes()
 		if err != nil {
 			t.Skip("the table doesn't fit")
@@ -112,7 +112,7 @@ func TestTableWriterWritesAbsentFieldsAsTableBuilderDoes(t *testing.T) {
 // long for its offsets, naming its last field, which may be absent
 func TestFailsAsTableBuilderFailsForATableWithAbsentFieldsTooLongForItsOffsets(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		longer := presenceTables(shortLayouts()).Draw(t, "table").NestedInPlace()
+		longer := presenceTables(shortLayouts()).Draw(t, "table").WithoutNestedHeaders()
 		length := rapid.IntRange(0, 300).Draw(t, "length")
 		longer.Fields = append(longer.Fields, tables.Uint8Array(make([]byte, length)), tables.Absent{})
 

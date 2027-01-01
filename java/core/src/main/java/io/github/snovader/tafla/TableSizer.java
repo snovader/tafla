@@ -18,6 +18,10 @@ import java.util.*;
  * a writer that takes the same fields in the same order writes each where the sizer counted
  * it.</p>
  *
+ * <p>A nested table or vector item has its parent's offset type, unless it's started with
+ * {@link #startTable(int, OffsetType)} and ended with {@link #endTableWithOffsetType}, which give
+ * it an offset type of its own, and check its length against that type.</p>
+ *
  * {@snippet :
  * var sizer = new TableSizer(2);
  * sizer.addFloat64();
@@ -37,7 +41,7 @@ public final class TableSizer {
     private final TableLayout layout;
     private final int fields;
     /** The offset size, the width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     /** The table's length so far, which is where the next field goes */
     private long position;
     /** The start of the table being sized, which arrays are aligned from */
@@ -150,7 +154,8 @@ public final class TableSizer {
      * Starts the fields of a nested table or vector item of {@code fields} fields, after its
      * parent's {@link #addTable} or {@link #addVector}.
      *
-     * @return the parent's start, which {@link #endTable} takes back
+     * @return the parent's start, which {@link #endTable} takes back, and
+     *     {@link #endTableWithOffsetType} doesn't
      * @throws IllegalArgumentException if {@code fields} is negative
      */
     public long startTable(int fields) {
@@ -163,9 +168,96 @@ public final class TableSizer {
         return parent;
     }
 
-    /** Ends the fields of the table that {@link #startTable} started */
+    /**
+     * Ends the fields of the table that {@link #startTable(int)} started.
+     *
+     * @param parent what {@code startTable(fields)} returned for the table, and not what
+     *     {@link #startTable(int, OffsetType)} returned, which {@link #endTableWithOffsetType}
+     *     takes
+     */
     public void endTable(long parent) {
         table = parent;
+    }
+
+    // What startTable(fields, offsetType) returns: the parent's start in the low 31 bits, its
+    // offset size less 1 in the next 2, and the nested table's fields, for its error, above them.
+    // It's packed rather than a record, so that no table allocates for its parent.
+    private static final int PARENT_SIZE_SHIFT = Integer.SIZE - 1;
+    private static final int PARENT_FIELDS_SHIFT = PARENT_SIZE_SHIFT + 2;
+
+    /**
+     * Starts the fields of a nested table or vector item whose offset type is its own, which may
+     * differ from its parent's, as {@link TableWriter#startTable(int, OffsetType)} writes it: its
+     * field offsets, and the counts and ends within it, are counted in {@code offsetType} until
+     * {@link #endTableWithOffsetType} ends it.
+     *
+     * <p>Each start has its own end: {@code startTable(fields)} is ended by {@link #endTable}, and
+     * this one by {@link #endTableWithOffsetType}. Both starts return a {@code long}, which hold
+     * different things, so either end compiles with either, and neither checks which it's given:
+     * {@code endTable()} is one store for every nested table of the parent's offset type, which a
+     * check would add to, and the code that tafla-gen generates pairs them in one method. After
+     * the wrong end, the sizer counts from another start, or in another offset type, than the
+     * writer writes, so the length that it counts is unspecified, and a writer of it fails only
+     * if its fields don't fill that length.</p>
+     *
+     * @param fields the number of fields that the nested table holds
+     * @param offsetType the nested table's offset type
+     * @return the parent's start and offset type, with the nested table's fields, which
+     *     {@link #endTableWithOffsetType} takes back, and {@link #endTable} doesn't
+     * @throws BuildException if the table that holds it is already longer than a Java array can be
+     * @throws IllegalArgumentException if {@code fields} is negative
+     */
+    public long startTable(int fields, OffsetType offsetType) {
+        var offsets = (long) checkCount(fields) * offsetType.size();
+
+        // A start that the low bits don't hold is past the end of any table that can be written
+        if (table > Integer.MAX_VALUE) {
+            throw tooLong(layout.maxLength());
+        }
+        var parent = (long) fields << PARENT_FIELDS_SHIFT
+            | (long) (this.offsetSize - 1) << PARENT_SIZE_SHIFT
+            | table;
+
+        this.offsetSize = offsetType.size();
+        table = position;
+        position += offsets;
+
+        return parent;
+    }
+
+    /**
+     * Ends the fields of the table that {@link #startTable(int, OffsetType)} started, after
+     * checking its length against its own offset type, and counts in its parent's offset type
+     * again. Padding that the parent adds after the table isn't part of it.
+     *
+     * @param parent what {@code startTable(fields, offsetType)} returned for the table, and not
+     *     what {@link #startTable(int)} returned, which {@link #endTable} takes
+     * @throws BuildException if the nested table is longer than its offset type addresses: 255
+     *     bytes, 64 KiB, or for {@code uint32} offsets, as long as a Java array can be. Its
+     *     {@code index()} is the nested table's last field, and its {@code offsetType()} the
+     *     nested table's.
+     */
+    public void endTableWithOffsetType(long parent) {
+        var length = position - table;
+        var maxLength = offsetSize == Integer.BYTES
+            ? TableLayout.MAX_ARRAY_LENGTH
+            : (1L << (offsetSize * Byte.SIZE)) - 1;
+        if (length > maxLength) {
+            throw nestedTooLong((int) (parent >>> PARENT_FIELDS_SHIFT), length, maxLength);
+        }
+
+        offsetSize = ((int) (parent >>> PARENT_SIZE_SHIFT) & 3) + 1;
+        table = parent & Integer.MAX_VALUE;
+    }
+
+    private BuildException nestedTooLong(int fields, long length, long maxLength) {
+        var offsetType = switch (offsetSize) {
+            case Byte.BYTES -> OffsetType.UINT8;
+            case Short.BYTES -> OffsetType.UINT16;
+            default -> OffsetType.UINT32;
+        };
+
+        return BuildException.tableTooLong(fields, length, offsetType, maxLength);
     }
 
     public void addInt8() {
@@ -347,12 +439,42 @@ public final class TableSizer {
 
     /**
      * Adds a vector of {@code count} tables, whose fields then follow, each between
-     * {@link #startTable} and {@link #endTable}
+     * {@link #startTable} and {@link #endTable}.
+     *
+     * <p>For a vector that {@link TableWriter#setVectorAligned} writes, {@link #addTable} with the
+     * vector's alignment comes before each item's {@code startTable()}, the first too, and adds
+     * the item's padding. Nothing is added after the last item.</p>
      *
      * @throws IllegalArgumentException if {@code count} is negative
      */
     public void addVector(int count) {
         position += (checkCount(count) + 1L) * offsetSize;
+    }
+
+    /**
+     * Adds a vector of {@code count} tables of {@code itemSize} bytes each, with its count and ends,
+     * whose fields aren't added one by one, for {@link TableWriter#setFixedVector}. It's for the
+     * code that tafla-gen generates, and may change with it.
+     *
+     * @throws IllegalArgumentException if {@code count} or {@code itemSize} is negative
+     * @throws BuildException if the items alone are longer than a Java array can be, which no table
+     *     holds, before the vector is added. Shorter items that make the table too long throw from
+     *     {@link #writer()}, as other fields do.
+     */
+    public void addFixedVector(int count, int itemSize) {
+        if (itemSize < 0) {
+            throw new IllegalArgumentException(String.format("An item's size can't be negative: %d", itemSize));
+        }
+
+        // Up to 2^62 bytes, of which a few vectors would wrap the position to a length that fits
+        var items = (long) checkCount(count) * itemSize;
+        if (items > TableLayout.MAX_ARRAY_LENGTH) {
+            var length = position + (count + 1L) * offsetSize + items;
+            throw BuildException.tableTooLong(fields, length, layout.offsetType(), layout.maxLength());
+        }
+
+        addVector(count);
+        position += items;
     }
 
     /**

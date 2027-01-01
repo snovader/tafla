@@ -17,26 +17,26 @@ const FILLS = fc.nat({ max: 0xff });
 
 describe.each(TARGETS)('%s', target => {
     describe.each(heldIn(STRUCTS, target))('$name', struct => {
-        const Struct = struct.classIn(target);
+        const codec = struct.exportsIn(target);
         const fields = fieldsOf(struct.shape, SHORT);
         const bytesOf = (values: object): Uint8Array => structBytes(struct.shape, values);
 
         example('should give its size, and the alignment of its largest scalar', () => {
             const sizes = structTypes(struct.shape).map(type => ELEMENT_SIZES[type]);
 
-            expect(Struct.SIZE).toBe(sizes.reduce((sum, size) => sum + size, 0));
-            expect(Struct.ALIGNMENT).toBe(Math.max(...sizes));
+            expect(codec.size).toBe(sizes.reduce((sum, size) => sum + size, 0));
+            expect(codec.alignment).toBe(Math.max(...sizes));
         });
 
         it.prop([fields, SLICES])(
             'should write its scalars in its SIZE bytes, little-endian at fixed offsets, and read them back wherever they lie',
             (values, slice) => {
-                const bytes = Struct.serialize(values);
+                const bytes = codec.serialize(values);
                 const sliced = sliceOf(bytes, slice);
 
                 expect(bytes).toStrictEqual(bytesOf(values));
-                expect(readFields(struct.shape, new Struct(sliced), IN_ORDER)).toEqual(values);
-                expect(Struct.read(sliced)).toEqual(values);
+                expect(readFields(struct.shape, new codec.View(sliced), IN_ORDER)).toEqual(values);
+                expect(codec.read(sliced)).toEqual(values);
             }
         );
 
@@ -51,21 +51,21 @@ describe.each(TARGETS)('%s', target => {
                 const offset = before.length;
                 const read = (at: object): unknown => readFields(struct.shape, at, IN_ORDER);
 
-                expect(read(new Struct(bytes, offset))).toEqual(values);
-                expect(Struct.read(bytes, offset)).toEqual(values);
-                expect(read(new Struct(bytes.subarray(offset)))).toEqual(values);
-                expect(Struct.read(bytes.subarray(offset))).toEqual(values);
+                expect(read(new codec.View(bytes, offset))).toEqual(values);
+                expect(codec.read(bytes, offset)).toEqual(values);
+                expect(read(new codec.View(bytes.subarray(offset)))).toEqual(values);
+                expect(codec.read(bytes.subarray(offset))).toEqual(values);
             }
         );
 
         it.prop([
-            fc.uint8Array({ maxLength: 2 * Struct.SIZE }),
-            fc.oneof(fc.constant(0), fc.integer({ min: -16, max: 2 * Struct.SIZE }))
+            fc.uint8Array({ maxLength: 2 * codec.size }),
+            fc.oneof(fc.constant(0), fc.integer({ min: -16, max: 2 * codec.size }))
         ])("should throw DecodeError for a struct that the bytes don't hold", (bytes, offset) => {
-            fc.pre(offset < 0 || offset + Struct.SIZE > bytes.length);
+            fc.pre(offset < 0 || offset + codec.size > bytes.length);
 
-            expect(() => new Struct(bytes, offset)).toThrow(DecodeError);
-            expect(() => Struct.read(bytes, offset)).toThrow(DecodeError);
+            expect(() => new codec.View(bytes, offset)).toThrow(DecodeError);
+            expect(() => codec.read(bytes, offset)).toThrow(DecodeError);
         });
 
         it.prop([fc.array(fields, { maxLength: 32, size: 'max' })])(
@@ -73,15 +73,15 @@ describe.each(TARGETS)('%s', target => {
             items => {
                 const expected = new Uint8Array(items.flatMap(values => [...bytesOf(values)]));
 
-                expect(Struct.serializeArray(items)).toStrictEqual(expected);
+                expect(codec.serializeArray(items)).toStrictEqual(expected);
             }
         );
 
         it.prop([fields, fc.nat({ max: 16 }), fc.nat({ max: 8 }), FILLS])(
             'should write at any offset in longer bytes, and leave the others as they were',
             (values, offset, after, fill) => {
-                const bytes = new Uint8Array(offset + Struct.SIZE + after).fill(fill);
-                Struct.writeAt(bytes, offset, values);
+                const bytes = new Uint8Array(offset + codec.size + after).fill(fill);
+                codec.writeAt(bytes, offset, values);
 
                 const expected = new Uint8Array(bytes.length).fill(fill);
                 expected.set(bytesOf(values), offset);
@@ -89,20 +89,20 @@ describe.each(TARGETS)('%s', target => {
             }
         );
 
-        it.prop([fields, fc.nat({ max: Struct.SIZE - 1 }), fc.nat({ max: 16 })])(
+        it.prop([fields, fc.nat({ max: codec.size - 1 }), fc.nat({ max: 16 })])(
             'should throw RangeError writing past the end of the bytes',
             (values, short, offset) => {
                 const bytes = new Uint8Array(offset + short);
 
-                expect(() => Struct.writeAt(bytes, offset, values)).toThrow(RangeError);
+                expect(() => codec.writeAt(bytes, offset, values)).toThrow(RangeError);
             }
         );
 
         it.prop([fields, fields])(
             'should return bytes of its own from each serialize()',
             (first, second) => {
-                const bytes = Struct.serialize(first);
-                Struct.serialize(second);
+                const bytes = codec.serialize(first);
+                codec.serialize(second);
 
                 expect(bytes).toStrictEqual(bytesOf(first));
             }

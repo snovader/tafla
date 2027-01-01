@@ -61,7 +61,7 @@ export function decodeString(bytes: Uint8Array, position: number): string {
  * {@link SHORT_STRING} bytes. Otherwise it returns `undefined`, for
  * `decode()` to read them, or to throw for them.
  *
- * Through `TableReader.getString()`, which calls it for a string that isn't
+ * Through `getString()`, which calls it for a string that isn't
  * ASCII of 9 to {@link SHORT_STRING} bytes, tables of 16 strings of 8 to 16
  * characters with characters of 2 to 4 bytes took 0.32–0.48 times as long
  * to read as with `decode()`, in Node 24, 26 and 27.
@@ -275,7 +275,7 @@ function decodeUtf8(
  * UTF-8 decodes to the same code points. Otherwise it returns `undefined`,
  * for `decodeShortUtf8()` or `decode()` to read them.
  *
- * Through `TableReader.getString()`, the loop read 8, 16 and 32 bytes of
+ * Through `getString()`, the loop read 8, 16 and 32 bytes of
  * ASCII in 30, 45 and 78 ns in Node 26, and in 28, 43 and 72 ns in Node 27,
  * where `decode()` took 84–89 ns for any of them, with a new array for each
  * string. Filling the one of its length in `codesOfLength` instead, tables of

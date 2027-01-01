@@ -1,4 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
+import { DecodeError, TableReader } from 'tafla';
+import { SUITE_DIRECTORY } from '../conformance/files.ts';
 import { buildTable } from '../conformance/tables.ts';
 import { message, scalar, struct } from './descriptions.ts';
 import { SCHEMAS } from './schemas.ts';
@@ -40,15 +43,82 @@ function classOf(write: () => Uint8Array): Uint8Array | string {
 describe('TypeScript', () => {
     const fixed = SCHEMAS.fixed_fields.TypeScript;
 
+    it('should read a range in place when its vector has the same offset type', () => {
+        const range = { start: 7, end: 42 };
+        const frame = { origin: ORIGIN, range, flags: 1 };
+        const fields = { name: 'span', range, frame, ranges: [range] };
+        const bytes = fixed.serializeSpan(fields);
+        const vector = new TableReader(bytes).rootOffset(3);
+
+        // Leave the item only its offsets. Range also appears in a Reading
+        // with narrower offsets, where its fields must stay within the item.
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+        view.setUint32(vector + 4, 8 + 8, true);
+
+        const span = new fixed.Span(bytes);
+        const item = span.ranges().get(0);
+        expect(item).toBeInstanceOf(fixed.Range);
+        expect(item.end()).toBe(42);
+        expect(item.fields()).toStrictEqual(range);
+        expect(span.fields()).toStrictEqual(fields);
+    });
+
+    it('should honor an explicit end when reading a shared table directly', () => {
+        const fields = { start: 7, end: 42 };
+        const bytes = new Uint8Array(fixed.RANGE_SIZE);
+        fixed.writeRangeAt(bytes, 0, fields);
+        const reader = new TableReader(bytes);
+        const end = bytes.length - 1;
+
+        expect(fixed.readRange(reader, 0)).toStrictEqual(fields);
+        expect(fixed.readRange(reader, 0, bytes.length)).toStrictEqual(fields);
+        expect(() => fixed.readRange(reader, 0, end)).toThrow(DecodeError);
+
+        const range = new fixed.Range(reader, 0, end);
+        expect(range.start()).toBe(7);
+        expect(() => range.end()).toThrow(DecodeError);
+        expect(() => range.fields()).toThrow(DecodeError);
+    });
+
+    it('should keep the nested range within each mixed-width item', async () => {
+        const readings = [
+            { origin: ORIGIN, range: { start: 7, end: 42 } },
+            { origin: { x: -2, y: 3 }, range: { start: 42, end: 0xffff_ffff } }
+        ];
+        const valid = new URL('valid/mixed-width-readings.bin', SUITE_DIRECTORY);
+        const invalid = new URL('invalid/nested-range-cut-short.bin', SUITE_DIRECTORY);
+        const bytes = fixed.serializeSeries({ readings });
+        expect(bytes).toStrictEqual(new Uint8Array(await readFile(valid)));
+        const series = new fixed.Series(bytes);
+        expect(series.fields()).toStrictEqual({ readings });
+        expect(Object.is(series.readings().get(0).origin().y(), -0)).toBe(true);
+
+        const cut = new fixed.Series(await readFile(invalid));
+        const first = cut.readings().get(0);
+        const range = first.range();
+        expect(range).toBeInstanceOf(fixed.Range);
+        expect(range.start()).toBe(7);
+        expect(() => range.end()).toThrow(DecodeError);
+        expect(() => range.fields()).toThrow(DecodeError);
+        expect(() => first.fields()).toThrow(DecodeError);
+        expect(() => cut.fields()).toThrow(DecodeError);
+
+        // A shorter item leaves its struct incomplete, then its first slot.
+        bytes[4] = 6 + 9;
+        expect(() => series.readings().get(0).origin()).toThrow(DecodeError);
+        bytes[4] = 6;
+        expect(() => series.readings().get(0).range()).toThrow(DecodeError);
+    });
+
     it('should write a Tagged of 255 bytes, and throw the sizer’s BuildError for one more byte of label', () => {
         // The header, offsets, fields and length take 18 of the 255 bytes
-        const fits = fixed.Tagged.serialize({ id: 1, position: ORIGIN, label: 'a'.repeat(237) });
+        const fits = fixed.serializeTagged({ id: 1, position: ORIGIN, label: 'a'.repeat(237) });
         expect(fits).toHaveLength(255);
         expect(new fixed.Tagged(fits).label()).toBe('a'.repeat(237));
 
         expect(
             outcomeOf(() =>
-                fixed.Tagged.serialize({ id: 1, position: ORIGIN, label: 'a'.repeat(238) })
+                fixed.serializeTagged({ id: 1, position: ORIGIN, label: 'a'.repeat(238) })
             )
         ).toBe("BuildError: The table's fields make it 256 bytes, too long for uint8 offsets");
     });
@@ -64,13 +134,13 @@ describe('TypeScript', () => {
         );
 
         // The offsets, the id and then the block's 256 bytes
-        const written = outcomeOf(() => fixed.Overflow.serialize({ id: 1, block: BLOCK }));
+        const written = outcomeOf(() => fixed.serializeOverflow({ id: 1, block: BLOCK }));
         expect(written).toBe(
             "BuildError: The table's fields make it 259 bytes, too long for uint8 offsets"
         );
         expect(byHand).toBe('BuildError');
         expect(() =>
-            fixed.Overflow.serializeInto({ id: 1, block: BLOCK }, new Uint8Array(512))
+            fixed.serializeOverflowInto({ id: 1, block: BLOCK }, new Uint8Array(512))
         ).toThrow(written.slice('BuildError: '.length));
     });
 });

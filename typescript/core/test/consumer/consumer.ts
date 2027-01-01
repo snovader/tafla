@@ -15,11 +15,21 @@ import { rolldown, type OutputOptions } from 'rolldown';
 /** The directory of tafla's package */
 const PACKAGE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 
-/** The build that each consumer should get from the package exports */
+/** The runtime and entries each consumer should get from the package exports */
 const DIST = {
-    browser: join(PACKAGE, 'dist', 'index.js'),
-    node: join(PACKAGE, 'dist', 'index.node.js')
+    browser: files('.js'),
+    node: files('.node.js')
 };
+
+function files(extension: string): { runtime: string; entries: Set<string> } {
+    return {
+        runtime: join(PACKAGE, 'dist', `runtime${extension}`),
+        entries: new Set([
+            join(PACKAGE, 'dist', `index${extension}`),
+            join(PACKAGE, 'dist', `generated${extension}`)
+        ])
+    };
+}
 
 interface BundleOptions {
     platform?: keyof typeof DIST;
@@ -82,7 +92,7 @@ export class Consumer {
         input: string,
         { platform = 'browser', minify = true }: BundleOptions = {}
     ): Promise<ConsumerBundle> {
-        const dist = DIST[platform];
+        const { runtime, entries } = DIST[platform];
         const build = await rolldown({
             input: join(this.#directory, input),
             platform,
@@ -93,13 +103,16 @@ export class Consumer {
             const { output } = await build.generate({ format: 'esm', minify });
             const [chunk] = output;
             const other = chunk.moduleIds.find(
-                id => id.startsWith(PACKAGE) && id !== dist
+                id =>
+                    id.startsWith(PACKAGE) && id !== runtime && !entries.has(id)
             );
 
             // Without the build, a bundle that leaves tafla to be imported
             // as it runs would measure the consumer's code alone
-            if (!chunk.moduleIds.includes(dist)) {
-                throw new Error(`The bundle of ${input} doesn't hold ${dist}`);
+            if (!chunk.moduleIds.includes(runtime)) {
+                throw new Error(
+                    `The bundle of ${input} doesn't hold ${runtime}`
+                );
             }
             if (other != null) {
                 throw new Error(
@@ -126,7 +139,7 @@ export class Consumer {
     async stripComments(input: string, output: string): Promise<string> {
         const build = await rolldown({
             input: join(this.#directory, input),
-            external: ['tafla'],
+            external: ['tafla', 'tafla/generated'],
             logLevel: 'warn'
         });
 

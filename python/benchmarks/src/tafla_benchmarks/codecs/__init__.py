@@ -1,7 +1,12 @@
 """Each library's encoding of the workloads, with tafla first as the reference
 that the others are compared with"""
 
-from tafla_benchmarks.codecs.codec import Codec, DocumentWorkload, Workload
+from tafla_benchmarks.codecs.codec import (
+    Codec,
+    DocumentWorkload,
+    SeriesWorkload,
+    Workload,
+)
 from tafla_benchmarks.codecs.flatbuffers import FLATBUFFERS
 from tafla_benchmarks.codecs.msgpack import MSGPACK, MSGPACK_PURE
 from tafla_benchmarks.codecs.protobuf import (
@@ -11,7 +16,12 @@ from tafla_benchmarks.codecs.protobuf import (
 )
 from tafla_benchmarks.codecs.struct_sample import STRUCT_SAMPLE
 from tafla_benchmarks.codecs.tafla import TAFLA
-from tafla_benchmarks.codecs.tafla_gen import TAFLA_GEN
+from tafla_benchmarks.codecs.tafla_gen import (
+    ALIGNED_SERIES_LIST,
+    NARROW_LIST,
+    SERIES_LIST,
+    TAFLA_GEN,
+)
 from tafla_benchmarks.workloads import SampleInput
 
 CODECS: tuple[Codec, ...] = (
@@ -47,6 +57,8 @@ def samples() -> dict[str, Workload[SampleInput, SampleInput]]:
 
 
 __all__ = [
+    "ALIGNED_SERIES_LIST",
+    "SERIES_LIST",
     "TAFLA",
     "TAFLA_GEN",
     "CODEC_NAMES",
@@ -57,9 +69,11 @@ __all__ = [
     "IMPLEMENTATION_VARIABLE",
     "MSGPACK",
     "MSGPACK_PURE",
+    "NARROW_LIST",
     "PROTOBUF",
     "PROTOBUF_NAMES",
     "STRUCT",
+    "SeriesWorkload",
     "Workload",
     "samples",
 ]

@@ -14,7 +14,7 @@ namespace Tafla.Tests;
 public class BufferWriterTableTests
 {
     /// <summary>Tables of any layout, whose nested tables a writer writes in place</summary>
-    private static readonly Gen<Table> Tables = Strategy.Tables.Select(Write.NestedInPlace);
+    private static readonly Gen<Table> Tables = Strategy.Tables.Select(Write.NestedHeaderless);
 
     /// <summary>
     /// The bytes that a buffer writer holds already, of any length, so that the table starts at any
@@ -170,6 +170,8 @@ public class BufferWriterTableTests
         var error = Assert.Throws<ArgumentOutOfRangeException>(() => table.Encode(0, "x", (OffsetType)offsetType));
 
         Assert.Equal("offsetType", error.ParamName);
+        Assert.Equal(offsetType, error.ActualValue);
+        Assert.EndsWith($"Actual value was {offsetType}.", error.Message, StringComparison.Ordinal);
         Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
         Assert.Equal(0, bufferWriter.Advances);
     }

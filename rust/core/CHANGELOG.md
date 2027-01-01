@@ -14,6 +14,54 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- A nested table or vector item can have an offset type of its own,
+  `uint8`, `uint16` or `uint32`, whatever its parent's, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes:
+  - `TableBuilder::set_table()` and `set_vector()` write a headerless
+    builder of any offset type straight into its parent, rather than only
+    one of the parent's offset type. Each builder limits its own length by
+    its own offset type, and its parent's by the parent's.
+  - `TableWriter::start_table_with_offset_type(fields, offset_type)` starts
+    a nested table or vector item whose offsets, counts, lengths and ends
+    are of `offset_type`, and returns the `WriterParent` that
+    `TableWriter::end_table(parent)` takes back, as for a table that
+    `start_table()` started, to return to the parent's offset type. The
+    writer doesn't check the table's length against `offset_type`: the
+    table is sized by a `TableSizer` of its own, of a headerless layout of
+    `offset_type`, whose `byte_length()` does, and added to its parent's
+    sizer with `add_table_bytes()`.
+  - `Vector::get_table(index, offset_type)` and
+    `Vector::tables(offset_type)` return the bytes to read a headerless
+    item of `offset_type` offsets from: in place, as `get_in_place()` and
+    `iter_in_place()` return them, when it's the vector's own offset type,
+    and within the item's end, as `get()` and `iter()` return them, when
+    it's another.
+  - `BuildError::TooLong` names a nested table that is too long for an
+    offset type of its own, with that offset type, as it names the root.
+- A vector of tables can pad its items so that each starts at a multiple
+  of an alignment, 1, 2, 4 or 8, from the start of the table that holds it,
+  as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes, so that a reader borrows the items' typed arrays in place. The
+  padding of the first item lies before the vector's count, that of each
+  later item is part of the end of the item before it, and the last item
+  has none after it. It counts towards the length of the table that holds
+  the vector, not the items'.
+  - `TableBuilder::set_vector_aligned(items, alignment)` and
+    `InPlaceTable::set_vector_aligned(items, alignment)` write such a
+    vector, from builders or bytes, as `set_vector()` writes one without
+    padding. A builder then needs the alignment itself, as it does for an
+    array of such elements, when it's nested.
+    `set_vector()` and the bytes that it writes stay as they were.
+  - `TableWriter::set_vector_aligned(index, count, alignment)` starts such
+    a vector, as `set_vector()` starts one without padding, and
+    `TableWriter::set_item_end_aligned(vector, item, alignment)` ends each
+    item, after the padding that the next one needs. The sizer takes no
+    call of its own: the vector is added with `TableSizer::add_vector()`,
+    and `TableSizer::add_table(alignment)` is called before each item, the
+    first included. A vector whose padding, count and ends don't fit in
+    the bytes sized fails before any of them is written.
 - `ArrayView::values()` reads the same elements as `iter()` through a
   slice iterator, for collecting transformed elements or combining arrays
   with `zip()`. The named `Iter` and both `IntoIterator` implementations
@@ -105,6 +153,29 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The minimum Rust version for `tafla` rises from 1.88 to 1.101.
+- `Vector::iter()`, `iter_in_place()` and their iterators' `next()` methods
+  can be inlined into another crate. So can `StringVector::iter()` and
+  `into_iter()` for both vectors, by value and by reference. At Cargo's
+  release defaults, summing the benchmarks' 100 nested tables through
+  tafla-gen's view took 159 ns instead of 270 ns on an Apple M2 Pro.
+- `TableReader::version()` can be inlined into generated code, where the
+  layout fixes the position and width of the version slot.
+- `TableSizer::byte_length()` can be inlined into generated code, where
+  the layout fixes the limit on the table's length. The sizer saturates
+  only the running total when adding a string. The writer skips copying
+  a string after an earlier error. Together these changes made the
+  benchmarks' generated string writer smaller and faster on an Apple M2 Pro.
+- `TableWriter`'s record of a write that differs from what was sized can
+  be inlined into another crate. Without link-time optimization, the
+  compiler had to assume that the call changed the writer, and generated
+  `serialize()` functions of tables with fixed fields had up to twice the
+  instructions. They now take 0.70 to 0.90 of the time in such a build.
+  A build with link-time optimization, as the benchmarks', is unchanged.
+- The README's Performance section names the release profile that its
+  figures are of, `lto = true` with `codegen-units = 1`, and what Cargo's
+  default profile costs: in one comparison, the code that tafla-gen generates
+  took 88 ns to write the benchmarks' document of 100 rows rather than 42 ns.
 - `TableWriter::set_structs()` fills each struct's bytes in place,
   avoiding iterator calls that could remain in the inner loop.
 - Scalar reads check the exact byte range of the value. Positions

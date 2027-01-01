@@ -1,13 +1,7 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import {
-    arrayRoom,
-    stringVectorRoom,
-    BuildError,
-    TableLayout,
-    TableSizer,
-    TableWriter
-} from 'tafla';
+import { setAbsent, setTable, BuildError, TableLayout, TableSizer } from 'tafla';
+import { arrayRoom, finishTable, forwardWriter, stringVectorRoom } from 'tafla/generated';
 import {
     fitsItsLayout,
     tables,
@@ -19,7 +13,7 @@ import type { FieldDescription, OffsetType, TableDescription } from './conforman
 import { OFFSET_SIZES } from './conformance/format.ts';
 import { buildTable, nestedInPlace, writeTable, writeTableForward } from './conformance/tables.ts';
 
-// A writer from `TableWriter.forward()`, with which the `serializeInto()`
+// A writer from `forwardWriter()`, with which the `serializeXInto()`
 // that tafla-gen generates writes a message straight into the caller's
 // bytes, when they have room for the most bytes that its fields can take,
 // and the rooms that the generated code adds up. A table written forward
@@ -140,7 +134,7 @@ describe('tables written forward', () => {
         fc.constantFrom(...OFFSET_TYPES)
     ])('should reject a number of fields as a sizer rejects it', (fields, offsetType) => {
         const layout = TableLayout.create({ offsetType });
-        const forward = errorOf(() => TableWriter.forward(new Uint8Array(8), fields, layout));
+        const forward = errorOf(() => forwardWriter(new Uint8Array(8), fields, layout));
 
         expect(forward).toStrictEqual(errorOf(() => new TableSizer(fields, layout)));
         expect(forward).toMatch(/^RangeError: /);
@@ -148,7 +142,7 @@ describe('tables written forward', () => {
 
     it('should reject a header longer than uint8 offsets address as a sizer rejects it', () => {
         const layout = TableLayout.create({ offsetType: 'uint8', sized: true });
-        const forward = errorOf(() => TableWriter.forward(new Uint8Array(8), 255, layout));
+        const forward = errorOf(() => forwardWriter(new Uint8Array(8), 255, layout));
 
         expect(forward).toStrictEqual(errorOf(() => new TableSizer(255, layout)));
         expect(forward).toMatch(/^BuildError: /);
@@ -157,19 +151,19 @@ describe('tables written forward', () => {
     it('should throw a BuildError for fields that end past the bytes, rather than cut the table short', () => {
         // A nested table's offsets are written without a check, so that
         // those past the end are dropped
-        const writer = TableWriter.forward(new Uint8Array(16), 1, TableLayout.DEFAULT);
-        writer.setTable(0, 4);
+        const writer = forwardWriter(new Uint8Array(16), 1, TableLayout.DEFAULT);
+        setTable(writer, 0, 4);
         const parent = writer.startTable(4);
-        writer.setAbsent(3);
+        setAbsent(writer, 3);
         writer.endTable(parent);
 
         // The root's offset, and the nested table's 4
-        expect(errorOf(() => writer.finish(TableLayout.DEFAULT))).toBe(
+        expect(errorOf(() => finishTable(writer, TableLayout.DEFAULT))).toBe(
             errorOf(() => {
                 throw new BuildError({ kind: 'not-as-sized', written: 20, length: 16 });
             })
         );
-        expect(errorOf(() => writer.finish(TableLayout.DEFAULT))).toBe(
+        expect(errorOf(() => finishTable(writer, TableLayout.DEFAULT))).toBe(
             'BuildError: The fields wrote 20 bytes, more than the 16 bytes given'
         );
     });

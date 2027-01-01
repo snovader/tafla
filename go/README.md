@@ -84,7 +84,9 @@ and then the fields in the order they were set:
   4 GiB. The zero `TableLayout` has no header and `uint32` offsets, the
   default.
 - Offsets count from the table's start. A table nested with `SetTable()` has
-  no header, and its offsets count from its own start.
+  no header, and its offsets count from its own start. It can have an offset
+  type of its own, which limits its own length: its parent writes the
+  field's offset, or a vector's count and ends, in the parent's offset type.
 - A struct is its scalars, one after another without padding, which
   `SetStruct()` writes from their bytes and `GetStruct()` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -107,6 +109,19 @@ and then the fields in the order they were set:
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+  An item of another offset type is bounded by its own end, as the bytes
+  that `Get()` returns are. `Vector.GetTable(i, offsetType)` and
+  `Vector.Tables(offsetType)` choose between the two by the item's offset
+  type. The count and the ends are of the parent's offset type.
+- A vector's items follow one another without padding, as `SetVector()`
+  writes them, so an array in an item is read in place only where the item
+  happens to lie aligned. `SetVectorAligned(tafla.Align8, items...)` pads
+  each item to start at a multiple of the alignment from the table's start,
+  1, 2, 4 or 8 bytes, so that the arrays in every item are read in place
+  wherever the table's own are. The first item's padding lies before the
+  vector's count, and each later item's after the item before it, within its
+  end. The last item has none after it. The padding counts towards the
+  length of the table that holds the vector, and not towards an item's.
 - A vector of strings is laid out as a vector is, with its strings' UTF-8 as
   its items, one after another without padding.
   `TableReader.GetStringVector()` returns a `StringVector`, whose `Get()`
@@ -260,15 +275,25 @@ generator works out, since Go's compiler keeps the sizer's and the writer's
 fields in memory at every call. `TableSizer.AddFields()` adds a table's
 first such fields together, and `TableWriter.ReserveFields()` returns their
 bytes; `AddTableBytes()` and `ReserveTableBytes()` take a nested table of
-only such fields whole. For a vector of fixed-size tables,
-`ReserveFixedVector()` returns the bytes of all the ends and all the tables,
-so the generated code can write them without updating the writer for each
-item. `AppendTable()` appends the bytes of a table that its caller lays out
-entirely, such as a message of fixed-size fields and a string after them,
-and writes its header, without a sizer and a writer. These functions are
-exported for generated code, which lies in its user's package. They're
-outside the compatibility promise of the rest of the API and may change
-in any release, with the generator.
+only such fields whole. They also take one that ends in numeric arrays, whose
+padding the schema fixes when no array has larger elements than the one before
+it: the generated code adds the length of each array to the table's, reserves
+the table once, and writes each array's elements with `PutElements()`, which
+copies them in bulk on a little-endian host, at any alignment. For a vector
+of fixed-size tables, `ReserveFixedVector()` returns the bytes of all the
+ends and all the tables, so the generated code can write them without
+updating the writer for each item. The generated code reserves a table
+that ends in arrays whole only where its offsets and its parent's are
+`uint32`, and writes one of another offset type field by field. An array of structs is written into the
+bytes that `ReserveStructArray()` returns: with `CopyStructs()`, as one copy
+of the structs' memory, on a little-endian host where the generator knows
+that they lie in memory as their bytes do, without padding, a bool or a
+float16, and otherwise struct by struct. `AppendTable()` appends the bytes of
+a table that its caller lays out entirely, such as a message of fixed-size
+fields and a string after them, and writes its header, without a sizer and a
+writer. These functions are exported for generated code, which lies in its
+user's package. They're outside the compatibility promise of the rest of the
+API and may change in any release, with the generator.
 
 A schema's optional field, which a table may leave out, is a
 `tafla.Optional` in the struct of fields that the generated code writes a
@@ -280,6 +305,23 @@ can be present and empty. The generated code writes an absent field with
 `SetAbsent()`, and adds nothing for it to the sizer, and its getter returns
 a scalar's default where the table doesn't hold it, and `Has<Field>()` tells
 whether it does, or false after the zero value of any other field.
+
+A vector that its schema declares `(aligned)` is written with
+`TableWriter.SetVectorAligned(index, count, alignment)` and, after each
+item, `SetItemEndAligned(vector, item, count, alignment)`, in place of
+`SetVector()` and `SetItemEnd()`, which still write every other vector, in
+the instructions that they took before. The sizer has no call of its own for
+it: the vector is added with `AddVector(count)`, and each item, the first
+too, with `AddTable(alignment)` before its fields. The sizer then pads after
+the ends where the writer pads before the count, which is as many bytes.
+
+A nested table whose offset type isn't its parent's is started with
+`StartTableWithOffsetType()` rather than `StartTable()`, in the sizer and in
+the writer, and ended with the same `EndTable()`, which returns to the
+parent's offset type. Its length is limited by its own offset type, which
+the writer doesn't check: the sizer does when the table ends, and fails with
+`TooLong` for the first table too long, naming its last field, the length of
+all its fields and its own offset type.
 
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
@@ -347,9 +389,10 @@ go test -tags tafla_portable ./...
 `check-inlining.sh` fails unless the compiler can still inline the functions
 that it lists, the adders of `TableSizer`, the setters of `TableBuilder`
 and the getters of `TableReader` and `Uint32Offsets` that inline into their
-callers, and the functions that those and the loops over a vector's items
-inline, whose inlining the runtime's speed relies on, and prints each one's
-cost of the budget of 80.
+callers, the calls of `TableWriter` that start and end each nested table
+and vector item, and the functions that those and the loops over a vector's
+items inline, whose inlining the runtime's speed relies on, and prints each
+one's cost of the budget of 80.
 The tests in `tests/` are:
 
 - `conformance_test.go`: reads and rebuilds the conformance suite, and its
@@ -358,6 +401,12 @@ The tests in `tests/` are:
   depth, which read back, have the offset 0 and are written by the sizer and
   the writer as `TableBuilder` writes them, and of the fields that a reader
   of a later revision finds missing.
+- `aligned_vectors_test.go`: aligned vectors of tables, whose alignment the
+  properties below draw with every vector: the bytes of vectors aligned to
+  1, 2, 4 and 8, the arrays of their items read in place, a table that the
+  padding alone makes too long for `uint8` and `uint16` offsets, and an item
+  as long as its own offset type addresses, which isn't charged for the
+  padding after it.
 - `round_trip_test.go`, `format_test.go`, `decode_error_test.go`,
   `string_vector_test.go`, `table_builder_test.go`,
   `builder_failures_test.go` and `table_writer_test.go`: properties of tables
@@ -366,6 +415,9 @@ The tests in `tests/` are:
   does, and examples of the errors and of every boundary: signed zero, NaN,
   integer limits, empty arrays, the limits of each offset type, strings
   outside the Basic Multilingual Plane and unaligned bytes.
+- `structs_in_place_test.go`: arrays of structs that lie in memory as their
+  bytes do, read in place with `StructsInPlace()` and written with
+  `CopyStructs()`, at every alignment, on hosts of either byte order.
 - `fuzz_test.go`: native fuzz targets, which mirror `rust/fuzz`, and whose
   seeds, the conformance suite's tables and those of its cases of presence,
   run as tests.
@@ -382,6 +434,18 @@ The tests in `tests/` are:
   Rust. It checks items of 32 and 33 bytes, on either side of
   `TableWriter.ReserveFixedVector()`'s limit, and of 128 and 129, and the
   difference between an absent vector and an empty one.
+  `array_tails_test.go` runs the package in `tests/arraytails`, from
+  `tests/array_tails.tafla`, whose nested tables end in numeric arrays: with
+  every combination of empty and short arrays, and at the length that the
+  offset type's limit rejects. `narrow_tails_test.go` runs the one in
+  `tests/narrowtails`, from `tests/narrow_tails.tafla`, whose such tables
+  have `uint8`, `uint16` and `uint32` offsets under parents of the same and
+  of another offset type, at 255 and 65,535 bytes and a byte over, and
+  `string_fields_test.go` the one in `tests/stringfields`, from
+  `tests/string_fields.tafla`, whose messages end in several strings, at
+  each offset type's limit.
+- `put_elements_test.go`: `PutElements()` writes the elements of every type
+  at any alignment, and nothing after them.
 
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
@@ -411,14 +475,15 @@ docker run --rm --platform linux/amd64 -v "$root:$root" -w "$PWD" alpine ./tafla
 
 ### Byte orders and word sizes
 
-On a little-endian host, arrays are read in place and copied in bulk. The
-build tag `tafla_portable` turns that off, so that every array is read and
-written element by element, through the path that a big-endian host takes,
-and `go test -tags tafla_portable ./...` tests that path on any host. CI also
-runs the tests on a big-endian host, `s390x` under qemu, and on a 32-bit one,
-`386`, where an `int` doesn't hold every `uint32` offset. With Docker, the
-same runs from `tests/`, and from `tests/generated`, with the repository
-mounted where the tests find the conformance suite:
+On a little-endian host, arrays, and arrays of structs that lie in memory as
+their bytes do, are read in place and copied in bulk. The build tag
+`tafla_portable` turns that off, so that every array is read and written
+element by element, or struct by struct, through the path that a big-endian
+host takes, and `go test -tags tafla_portable ./...` tests that path on any
+host. CI also runs the tests on a big-endian host, `s390x` under qemu, and on
+a 32-bit one, `386`, where an `int` doesn't hold every `uint32` offset. With
+Docker, the same runs from `tests/`, and from `tests/generated`, with the
+repository mounted where the tests find the conformance suite:
 
 ```sh
 root="$(git rev-parse --show-toplevel)"

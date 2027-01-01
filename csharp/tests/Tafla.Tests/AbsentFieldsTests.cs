@@ -22,7 +22,7 @@ public class AbsentFieldsTests
     );
 
     /// <summary>Tables with absent fields whose nested tables a writer writes in place</summary>
-    private static readonly Gen<Table> WrittenTables = TablesWithAbsentFields.Select(Write.NestedInPlace);
+    private static readonly Gen<Table> WrittenTables = TablesWithAbsentFields.Select(Write.NestedHeaderless);
 
     /// <summary>Tables whose first field is present, as a table with later revisions needs</summary>
     private static readonly Gen<Table> RevisedTables = TablesWithAbsentFields.Where(table => table.Fields[0] is not Absent);
@@ -225,7 +225,7 @@ public class AbsentFieldsTests
             return field switch
             {
                 TableField nested => nested with { Nested = nested.Nested with { Table = Within(nested.Nested.Table) } },
-                VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(item => item with { Table = Within(item.Table) }))),
+                VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(item => item with { Table = Within(item.Table) })) },
                 _ => field,
             };
         }

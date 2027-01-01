@@ -8,6 +8,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -70,7 +71,7 @@ struct Extent {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads an `Extent` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Extent read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Extent read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -78,7 +79,7 @@ struct Extent {
     }
 
     /** Reads an `Extent` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Extent from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Extent from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .width = ::tafla::load_le<float>(bytes),
             .height = ::tafla::load_le<float>(bytes + 4),
@@ -86,13 +87,13 @@ struct Extent {
     }
 
     /** Writes the `SIZE` bytes of an `Extent` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, width);
         ::tafla::store_le(bytes_ + 4, height);
     }
 
     /** Writes `Extent`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Extent> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Extent> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -2505,7 +2506,7 @@ inline ::tafla::Bytes GradedFields::serialize() const {
     auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, grade);
     if (level.has_value()) {
-        writer_.set_uint8(1, static_cast<std::uint8_t>(*level));
+        writer_.set_uint8(1, std::to_underlying(*level));
     } else {
         writer_.set_absent(1);
     }
@@ -2514,7 +2515,7 @@ inline ::tafla::Bytes GradedFields::serialize() const {
     } else {
         writer_.set_absent(2);
     }
-    writer_.set_uint8(3, static_cast<std::uint8_t>(floor));
+    writer_.set_uint8(3, std::to_underlying(floor));
 
     return writer_.finish();
 }
@@ -2533,7 +2534,7 @@ inline std::size_t GradedFields::serialize_into(std::span<std::uint8_t> bytes_) 
     auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, grade);
     if (level.has_value()) {
-        writer_.set_uint8(1, static_cast<std::uint8_t>(*level));
+        writer_.set_uint8(1, std::to_underlying(*level));
     } else {
         writer_.set_absent(1);
     }
@@ -2542,7 +2543,7 @@ inline std::size_t GradedFields::serialize_into(std::span<std::uint8_t> bytes_) 
     } else {
         writer_.set_absent(2);
     }
-    writer_.set_uint8(3, static_cast<std::uint8_t>(floor));
+    writer_.set_uint8(3, std::to_underlying(floor));
 
     return writer_.finish_into();
 }

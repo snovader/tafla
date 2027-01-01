@@ -84,6 +84,7 @@ internal static class Sink
     public static Record? Record;
     public static Document? Document;
     public static ItemList? List;
+    public static SeriesList? Series;
     public static Sample Sample;
     public static double Number;
     public static string[]? Strings;
@@ -97,6 +98,7 @@ internal static class Sink
         Record = null;
         Document = null;
         List = null;
+        Series = null;
         Sample = default;
         Number = double.NaN;
         Strings = null;
@@ -205,6 +207,26 @@ internal readonly struct DeserializeList<TCodec>(byte[] bytes, ItemList list) : 
     public void Call() => Sink.List = default(TCodec).DeserializeList(bytes);
 
     public bool Check() => Sink.List?.Same(list) == true;
+}
+
+internal readonly struct SerializeSeries<TCodec>(SeriesList list) : ICall
+    where TCodec : struct, ISeriesCodec
+{
+    public string Name => default(TCodec).Name;
+
+    public void Call() => Sink.Bytes = default(TCodec).SerializeSeries(list);
+
+    public bool Check() => Sink.Bytes is { } bytes && default(TCodec).DeserializeSeries(bytes).Same(list);
+}
+
+internal readonly struct DeserializeSeries<TCodec>(byte[] bytes, SeriesList list) : ICall
+    where TCodec : struct, ISeriesCodec
+{
+    public string Name => default(TCodec).Name;
+
+    public void Call() => Sink.Series = default(TCodec).DeserializeSeries(bytes);
+
+    public bool Check() => Sink.Series?.Same(list) == true;
 }
 
 internal readonly struct SerializeStructs<TCodec>(ItemList list) : ICall

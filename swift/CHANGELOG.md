@@ -14,6 +14,63 @@ The first release.
 
 ### Added
 
+- A nested table or vector item can have an offset type of its own,
+  `uint8`, `uint16` or `uint32`, as SPEC.md's "Reading nested tables"
+  describes: its own offsets, counts and item ends are of that type, which
+  limits its length, and its offset in its parent, or its end in a vector,
+  stays of the parent's. `TableBuilder.setTable(_:alignment:)` and
+  `setVector(_:)` take builders of any offset type.
+  `TableSizer.startTable(fields:offsetType:)` and
+  `TableWriter.startTable(fields:offsetType:)` start such a table in place,
+  and return a `SizerOffsetTypeParent` and a `WriterOffsetTypeParent`, which
+  overloads of `TableSizer.endTable(_:)` and `TableWriter.endTable(_:)`
+  take, to go back to the parent's offset type. The sizer's then checks the
+  table's length against its own offset type, so that `byteLength` and
+  `bytes(_:)` throw `BuildError.tooLong` for a nested table longer than 255
+  bytes, 64 KiB or 4 GiB, with its last field, its length and its offset
+  type.
+  `startTable(fields:)` and the `endTable(_:)` of a `SizerParent` or
+  `WriterParent` still start and end a table in its parent's offset type.
+- `Vector.item(at:offsetType:)` returns the bytes of an item without a
+  header whose offset type is `offsetType`: in place, as
+  `itemInPlace(at:)` does, where that's the vector's own offset type, and up
+  to the item's end, as `item(at:)` does, where it's another, so that such
+  an item is never read past its end. A table field of another offset type
+  than its parent's is read from its position, up to its parent's end.
+- A vector of tables can be aligned, as SPEC.md's "Alignment of nested
+  tables" describes: each item then starts at a multiple of the vector's
+  alignment, 1, 2, 4 or 8 bytes, from the start of the table that holds the
+  vector, so that the arrays of its items are aligned where that table is.
+  Zeroed padding before the vector's count aligns the first item, and
+  padding after each item but the last, which the item's end includes, the
+  next. A vector of no items has none, and an alignment of 1 writes the
+  bytes of a vector that isn't aligned. The padding counts towards the
+  length of the table that holds the vector, not the item's.
+  - `TableBuilder.setVector(_:alignment:)`, and
+    `TableBuilder.Item.setVector(_:alignment:)` for a table recorded in
+    place, write such a vector from builders or bytes. The builder's own
+    alignment, which a parent pads it to by default, is then at least the
+    vector's.
+  - `TableWriter.setVector(_:count:alignment:)` starts one in place, and
+    `TableWriter.setItemEnd(_:item:count:alignment:)` ends each of its
+    items, with the same count and alignment.
+  - `TableSizer` has no new method: it adds such a vector with
+    `addVector(count:)`, and then `addTable(alignment:)` before each item,
+    the first too.
+  - `setVector(_:)`, `setVector(_:count:)` and `setItemEnd(_:item:)` are
+    unchanged, and write vectors without padding.
+- `ArrayTableWriter.storeArray(_:padding:offsetAt:offsets:)` and
+  `storeFloat16Array(_:padding:offsetAt:offsets:)` take the integer of the
+  table's offset type, `UInt8.self`, `UInt16.self` or `UInt32.self`, the
+  default, and store the array's offset and count as it, so that
+  `TableWriter.writeArrayTable(fixed:arrays:)` writes a nested table that
+  ends in arrays in one reservation whatever its offset type and its
+  parent's. The code that tafla-gen generates writes such tables of `uint8`
+  and `uint16` offsets so, which it wrote field by field. The sizer checks
+  the length of one whose offset type differs from its parent's between
+  `startTable(fields:offsetType:)` and `endTable(_:)`, as before. The bytes
+  and the errors are unchanged, and so are the calls for tables of `uint32`
+  offsets.
 - `TableSizer.addVector(count:tableSize:)` counts a whole vector of
   fixed-size tables, including each table's offsets.
 - `StructWriter.bytes(of:size:_:)` writes a collection of fixed-size
@@ -78,6 +135,15 @@ The first release.
   has the kind and numbers that the suite describes, and so do those of its
   reads at the limits of each getter's bytes. Its `BuildError` of each of the
   suite's rejections does too, and the largest table next to each builds.
+- A release build for Apple's platforms leaves out what an app doesn't use of
+  the runtime, such as `TableBuilder` where only tafla-gen's code writes
+  tables: the package's manifest passes Swift 6.2 to 6.4 the compiler's flag
+  `-internalize-at-link`. An app of the benchmarks' workloads grows by 87 KB on
+  macOS, rather than by 168 KB, with tafla-gen's code, and by 110 KB, rather
+  than by 146 KB, with `TableBuilder`.
+- The app size example shows how an app that links its generated Swift
+  statically can also leave out unused serializers. This is a setting on
+  the app's own target.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.
@@ -174,6 +240,14 @@ The first release.
   offset, little-endian, and stops the program for one past the struct. The
   code that tafla-gen generates writes its structs so, at constant offsets,
   whose checks the compiler folds.
+- `TableWriter.writeArrayTable(fixed:arrays:)`, which reserves a whole nested
+  table that ends in arrays of numbers after one check of the message's
+  length, for the code that tafla-gen generates. It returns an
+  `ArrayTableWriter`, whose `fixed` is a `StructWriter` of the bytes before
+  the arrays, and whose `storeArray(_:padding:offsetAt:)` and
+  `storeFloat16Array(_:padding:offsetAt:)` store each array after the one
+  before it. A store past the table stops the program, and so do arrays that
+  don't fill it.
 - `TableSizer` and `TableWriter` are inlined into the code that calls them,
   `TableSizer.init(fields:layout:)` and `byteLength` included, and throw
   their errors from functions of their own, so that the generated code

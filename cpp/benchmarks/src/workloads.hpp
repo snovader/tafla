@@ -15,7 +15,9 @@
 #ifndef TAFLA_BENCHMARKS_WORKLOADS_HPP
 #define TAFLA_BENCHMARKS_WORKLOADS_HPP
 
+#include <algorithm>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,6 +33,9 @@ namespace tafla::benchmarks {
 inline constexpr std::size_t kDocumentRows[] = {100, 100'000};
 
 inline constexpr std::size_t kListItems = 100;
+
+/// The float64s of each series, which make its table 81 bytes long
+inline constexpr std::size_t kSeriesValues = 8;
 
 /// A column viewed where a codec read it, in its bytes or in what it decoded
 /// them into, or owned, as Rust's `Cow`
@@ -149,6 +154,18 @@ struct List {
     std::vector<Item> items;
 };
 
+/// A table of an array of float64s and a uint8 after it, which makes the
+/// table's length odd
+struct Series {
+    Column<double> values;
+    std::uint8_t id = 0;
+};
+
+/// A table holding a vector of series tables
+struct SeriesList {
+    std::vector<Series> series;
+};
+
 /// A fixed-size record of a uint32 and two float32s
 struct Sample {
     std::uint32_t key = 0;
@@ -171,6 +188,34 @@ struct ListShape {
     using Value = List;
     static constexpr std::string_view name = "vector of nested tables";
 };
+
+/// The vector of nested tables in tables of narrow offsets: items of `uint8`
+/// offsets, each with its nested table of `uint8` offsets, in a table of
+/// `uint16` offsets, as the shared schema's `NarrowItemList` declares them
+struct NarrowListShape {
+    using Value = List;
+    static constexpr std::string_view name = "vector of nested tables, narrow offsets";
+};
+
+/// The vector of series whose items follow one another, as the shared
+/// schema's `SeriesList` declares them, so that most of their arrays lie
+/// unaligned
+struct SeriesListShape {
+    using Value = SeriesList;
+    static constexpr std::string_view name = "vector of series";
+};
+
+/// The same series in a vector that the shared schema's `AlignedSeriesList`
+/// declares `(aligned)`, whose items are each padded to 8, so that every
+/// array is aligned in the message's bytes
+struct AlignedSeriesListShape {
+    using Value = SeriesList;
+    static constexpr std::string_view name = "vector of series, aligned";
+};
+
+/// Either vector of series
+template <class Shape>
+concept SeriesShape = std::same_as<Shape, SeriesListShape> || std::same_as<Shape, AlignedSeriesListShape>;
 
 struct StructsShape {
     using Value = List;
@@ -252,6 +297,33 @@ inline List list(std::size_t count) {
     return list;
 }
 
+/// The series of the TypeScript comparison's `seriesListInput()`: series `i`
+/// has the id `i` and the values `(8 * i + j) / 4` for `j` from 0 to 7,
+/// which are exact, as are their sums
+inline SeriesList series_list(std::size_t count) {
+    SeriesList list;
+    list.series.reserve(count);
+    for (std::size_t item = 0; item < count; ++item) {
+        std::vector<double> values(kSeriesValues);
+        for (std::size_t index = 0; index < kSeriesValues; ++index) {
+            values[index] = static_cast<double>(kSeriesValues * item + index) / 4.0;
+        }
+        list.series.push_back({Column<double>::owned(std::move(values)), static_cast<std::uint8_t>(item)});
+    }
+    return list;
+}
+
+/// The sum of a series' float64s in their order, as every read of them adds
+/// them
+template <class Values>
+double sum_values(const Values& values) {
+    double sum = 0;
+    for (const double value : values) {
+        sum += value;
+    }
+    return sum;
+}
+
 /// The sum of `values` in their order, in a `double`, as the TypeScript
 /// comparison adds them to a `number`. Every codec sums its column with this,
 /// so their sums have the same bits.
@@ -321,6 +393,12 @@ inline bool same(const List& left, const List& right) {
         }
     }
     return true;
+}
+
+inline bool same(const SeriesList& left, const SeriesList& right) {
+    return std::ranges::equal(left.series, right.series, [](const Series& a, const Series& b) {
+        return a.id == b.id && same_column(a.values.span(), b.values.span());
+    });
 }
 
 inline bool same(const Sample& left, const Sample& right) {

@@ -83,7 +83,7 @@ fn errors_are_in_source_order() {
 }
 
 #[test]
-fn cycles_and_nested_offsets_are_checked_once_the_rest_is_valid() {
+fn cycles_are_checked_once_the_rest_is_valid() {
     // A cycle is only reported once every type resolves
     let source = "table Node { next: Node; other: Missing; }";
 
@@ -199,6 +199,21 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
     }
     let names: BTreeSet<String> = names_of_targets.into_values().flatten().collect();
 
+    // Nor can a declaration's `<Name>Fields` or `<Name>FieldValues`, which
+    // the generated code declares beside it, be such a name: Python imports
+    // the runtime's `FixedFields` as `_FixedFields`, for a table `Fixed`
+    for name in &names {
+        for suffix in ["Fields", "FieldValues"] {
+            let declaring = name
+                .strip_suffix(suffix)
+                .filter(|declaring| !declaring.is_empty());
+            if let Some(declaring) = declaring {
+                let source = format!("table {declaring} {{ x: uint8; }}");
+                assert!(parse(&source).is_err(), "{declaring} declares {name}");
+            }
+        }
+    }
+
     for name in names {
         let source = format!("table {name} {{ x: uint8; }}");
         let messages: Vec<String> = parse(&source)
@@ -260,14 +275,28 @@ fn a_schemas_names_cant_hide_what_the_generated_typescript_refers_to() {
 
             // As long as the name, so that comments wrap alike
             let other = format!("Z{}", &declared[1..]);
-            let other_source = schema_declaring(&other, keyword);
+            let other_source = source.replace(declared, &other);
             for target in [Target::TypeScript, Target::JavaScript] {
                 let module = module_of(&other_source, target);
                 if target == Target::TypeScript {
                     assert!(referred_names(&module).contains(name), "{name}: {module}");
                 }
 
-                let expected = qualified(&module, name).replace(&other, declared);
+                // Module constants also include the declaration's name,
+                // in upper case with an underscore before each capital.
+                let prefix = |name: &str| {
+                    let mut prefix = String::new();
+                    for c in name.chars() {
+                        if !prefix.is_empty() && c.is_ascii_uppercase() {
+                            prefix.push('_');
+                        }
+                        prefix.push(c.to_ascii_uppercase());
+                    }
+                    prefix + "_"
+                };
+                let expected = qualified(&module, name)
+                    .replace(&other, declared)
+                    .replace(&prefix(&other), &prefix(declared));
                 let actual = module_of(&source, target);
                 assert_eq!(
                     without_whitespace(&actual),
@@ -314,14 +343,22 @@ fn declarations_of(name: &str) -> Vec<(&str, &'static str)> {
 /// each scalar, and from messages written field by field, with strings and
 /// without, and whole
 fn schema_declaring(name: &str, keyword: &str) -> String {
+    // Keep references to built-ins independent of the runtime imports.
+    // A struct Float32 that reads a float32 would also have to alias the
+    // runtime's readFloat32, which the built-ins fixture checks separately.
+    let scalar = if name == "Float32" {
+        "uint16"
+    } else {
+        "float32"
+    };
     let (declaration, fields) = match keyword {
-        "message" => (format!("message {name} {{ x: uint8; }}"), String::new()),
+        "message" => (format!("message {name} {{ x: {scalar}; }}"), String::new()),
         "enum" => (
             format!("enum {name}: uint8 {{ first = 0; }}"),
             format!("item: {name}; items: [{name}];"),
         ),
         _ => (
-            format!("{keyword} {name} {{ x: uint8; }}"),
+            format!("{keyword} {name} {{ x: {scalar}; }}"),
             format!("item: {name}; items: [{name}];"),
         ),
     };
@@ -334,10 +371,10 @@ fn schema_declaring(name: &str, keyword: &str) -> String {
 
     format!(
         "{declaration}
-        struct Point {{ x: float32; }}
-        table Pair {{ x: float32; }}
+        struct Point {{ x: {scalar}; }}
+        table Pair {{ x: {scalar}; }}
         message Root {{ {arrays} points: [Point]; pair: Pair; name: string; names: [string]; {fields} }}
-        message Whole (version: 1) {{ id: uint32; name: string; }}
+        message Whole (version: 1) {{ id: {scalar}; name: string; }}
         message Numbers {{ numbers: [uint8]; }}"
     )
 }
@@ -403,6 +440,7 @@ fn referred_names(module: &str) -> BTreeSet<String> {
             }
 
             let is_declared = [
+                "const ",
                 "export class ",
                 "export interface ",
                 "export const ",
@@ -440,26 +478,50 @@ fn declarations_cant_take_the_name_of_a_member_of_the_generated_csharp() {
         "SerializeTo",
         "SerializeCounted",
     ] {
-        let source = format!("struct {name} {{ x: uint8; }}");
-        let diagnostics = parse(&source).unwrap_err();
-        let messages: Vec<&str> = diagnostics
-            .iter()
-            .map(|diagnostic| diagnostic.message.as_str())
-            .collect();
-
-        assert_eq!(
-            messages,
-            [format!(
-                "`{name}` clashes with a name of the generated code"
-            )]
-        );
-        assert!(
-            diagnostics[0]
-                .render("names.tafla", &source)
-                .contains(&format!("the code generated for C# uses `{name}`")),
-            "{name}"
-        );
+        assert_reserved(name, "C#");
     }
+}
+
+/// A constant of a generated Java class hides a declaration of its name
+/// within the class, which calls the `write()` of the tables nested in it
+#[test]
+fn declarations_cant_take_the_name_of_a_constant_of_the_generated_java() {
+    for name in [
+        "ALIGNMENT",
+        "FLOAT32",
+        "FLOAT64",
+        "INT16",
+        "INT32",
+        "INT64",
+        "LAYOUT",
+        "SIZE",
+    ] {
+        assert_reserved(name, "Java");
+    }
+}
+
+/// Asserts that a declaration of `name` is an error, whose note names
+/// `target` as the target whose generated code uses it
+fn assert_reserved(name: &str, target: &str) {
+    let source = format!("struct {name} {{ x: uint8; }}");
+    let diagnostics = parse(&source).unwrap_err();
+    let messages: Vec<&str> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+
+    assert_eq!(
+        messages,
+        [format!(
+            "`{name}` clashes with a name of the generated code"
+        )]
+    );
+    assert!(
+        diagnostics[0]
+            .render("names.tafla", &source)
+            .contains(&format!("the code generated for {target} uses `{name}`")),
+        "{name}"
+    );
 }
 
 /// The names that a generated file imports which a declaration could take,
@@ -507,6 +569,8 @@ fn imported_names(contents: &str) -> Vec<String> {
         let imported = list
             .split(',')
             .map(|name| name.trim().trim_start_matches("type ").trim())
+            // Python's `Name as _name` binds only the alias
+            .map(|name| name.rsplit_once(" as ").map_or(name, |(_, alias)| alias))
             .filter(|name| name.starts_with(|first: char| first.is_ascii_uppercase()));
         names.extend(imported.map(str::to_owned));
     }

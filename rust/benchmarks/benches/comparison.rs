@@ -10,14 +10,16 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::{InPlace, LeBytes};
+use tafla_benchmarks::codecs::{InPlace, LeBytes, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
-use tafla_benchmarks::sized_items;
+use tafla_benchmarks::series::{self, SeriesVector};
 use tafla_benchmarks::workloads::{
-    self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
-    SAMPLE, SampleShape, Shape, StructsShape, thousands,
+    self, AlignedSeriesListShape, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape,
+    NarrowListShape, RECORD, RecordShape, SAMPLE, SampleShape, SeriesListShape, Shape,
+    StructsShape, thousands,
 };
 use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
+use tafla_benchmarks::{narrow_items, sized_items};
 
 type Group<'a> = BenchmarkGroup<'a, WallTime>;
 
@@ -35,7 +37,8 @@ criterion_group! {
         .measurement_time(Duration::from_secs(1))
         .sample_size(50)
         .nresamples(1000);
-    targets = record, documents, list, structs, item_access, sized_items, sample, nested_writes
+    targets = record, documents, list, narrow_list, series_lists, structs, item_access,
+        sized_items, sample, nested_writes
 }
 
 criterion_main!(comparison);
@@ -80,6 +83,75 @@ fn list(criterion: &mut Criterion) {
     group(criterion, &format!("{name}: deserialize"), |group| {
         for_each_codec!(|codec| deserialize::<ListShape, _>(group, codec, &list));
     });
+}
+
+/// The vector's items with narrow offsets, which only tafla-gen's code
+/// writes: serialized, deserialized, and read as `item_access` reads the
+/// vector of nested tables
+fn narrow_list(criterion: &mut Criterion) {
+    let list = workloads::list(LIST_ITEMS);
+    let bytes = checked(narrow_items::write(&list));
+    checked(narrow_items::check(&list, &bytes));
+    let name = format!("vector of {LIST_ITEMS} nested tables, narrow offsets");
+
+    group(criterion, &format!("{name}: serialize"), |group| {
+        serialize::<NarrowListShape, _>(group, TaflaGen, &list);
+    });
+    group(criterion, &format!("{name}: deserialize"), |group| {
+        deserialize::<NarrowListShape, _>(group, TaflaGen, &list);
+    });
+    group(criterion, &format!("{name}: read the last item"), |group| {
+        read(group, "tafla-gen", || {
+            narrow_items::last_item(black_box(&bytes))
+        });
+    });
+    group(criterion, &format!("{name}: sum every item"), |group| {
+        read(group, "tafla-gen", || {
+            narrow_items::every_item(black_box(&bytes))
+        });
+    });
+}
+
+/// The vectors of series, which only tafla-gen's code writes: the one whose
+/// items follow one another, and the one whose items are aligned
+fn series_lists(criterion: &mut Criterion) {
+    let name = format!("vector of {LIST_ITEMS} series");
+
+    series_list::<SeriesListShape>(criterion, &name);
+    series_list::<AlignedSeriesListShape>(criterion, &format!("{name}, aligned"));
+}
+
+/// A vector of series, serialized and deserialized, with every field of
+/// every series read, and then read for the last series' array and for
+/// every series' array, each summed
+fn series_list<S: SeriesVector>(criterion: &mut Criterion, name: &str)
+where
+    TaflaGen: Workload<S>,
+{
+    let list = workloads::series_list(LIST_ITEMS);
+    let bytes = checked(S::write(&list));
+    checked(series::check::<S>(&list, &bytes));
+
+    group(criterion, &format!("{name}: serialize"), |group| {
+        serialize::<S, _>(group, TaflaGen, &list);
+    });
+    group(criterion, &format!("{name}: deserialize"), |group| {
+        deserialize::<S, _>(group, TaflaGen, &list);
+    });
+    group(
+        criterion,
+        &format!("{name}: read the last item's array"),
+        |group| {
+            read(group, "tafla-gen", || S::last_series(black_box(&bytes)));
+        },
+    );
+    group(
+        criterion,
+        &format!("{name}: sum every item's array"),
+        |group| {
+            read(group, "tafla-gen", || S::every_series(black_box(&bytes)));
+        },
+    );
 }
 
 fn structs(criterion: &mut Criterion) {

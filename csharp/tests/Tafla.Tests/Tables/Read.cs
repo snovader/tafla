@@ -36,17 +36,29 @@ public sealed class InconsistentReadException(string message) : Exception(messag
 /// </remarks>
 public static class Read
 {
+    private static readonly OffsetType[] OffsetTypes = [OffsetType.UInt8, OffsetType.UInt16, OffsetType.UInt32];
+
     /// <summary>
     /// Reads a table from its own bytes, as the root or a vector item is read: its header, whose size
     /// must be the table's byte length when it's sized, and then its fields.
     /// </summary>
-    public static Table Table(ReadOnlySpan<byte> bytes, Table table)
+    /// <remarks>
+    /// An item of an aligned vector that another follows ends after the padding that aligns the next
+    /// one to <paramref name="alignment"/>, so its bytes are its size and that padding, which is that
+    /// of the size, as the item starts at a multiple of the alignment.
+    /// </remarks>
+    public static Table Table(ReadOnlySpan<byte> bytes, Table table, int alignment = 1)
     {
         var reader = new TableReader(bytes, table.Layout.ToTableLayout());
 
-        if (table.Layout.Sized && reader.GetSize() != bytes.Length)
+        if (table.Layout.Sized)
         {
-            throw new MismatchException($"The header holds the size {reader.GetSize()} of {bytes.Length} bytes");
+            long size = reader.GetSize();
+            long padding = (alignment - size % alignment) % alignment;
+            if (size + padding != bytes.Length)
+            {
+                throw new MismatchException($"The header holds the size {size} of {bytes.Length} bytes");
+            }
         }
 
         var version = table.Layout.Versioned ? reader.GetVersion() : 0;
@@ -167,6 +179,8 @@ public static class Read
             }
         }
 
+        CheckTables(bytes, vector, reader.OffsetType, inOrder, inPlace);
+
         foreach (var error in inOrder.Concat(inPlace).Select(item => item.Error))
         {
             if (error is not null)
@@ -187,12 +201,51 @@ public static class Read
             var table = ReadsInPlace(reader, nested.Table)
                 // At its start, in a reader of its offset type, which is its parent's
                 ? InPlace(new TableReader(inPlace[index].In(bytes), nested.Table.Layout.ToTableLayout()), 0, nested.Table)
-                : Table(inOrder[index].In(bytes), nested.Table);
+                : Table(inOrder[index].In(bytes), nested.Table, index + 1 < items.Items.Count ? items.ItemAlignment : 1);
 
             read.Add(new Nested(nested.From, table));
         }
 
-        return new VectorField(read);
+        return new VectorField(read, items.Alignment);
+    }
+
+    /// <summary>
+    /// Checks that the vector's headerless tables of each offset type, found from their ends and read
+    /// in order, are the items in place for the offset type of the vector's table, and for any other
+    /// the items that end where their ends say
+    /// </summary>
+    private static void CheckTables(ReadOnlySpan<byte> bytes, Vector vector, OffsetType parent, List<Item> inOrder, List<Item> inPlace)
+    {
+        foreach (var offsetType in OffsetTypes)
+        {
+            var expected = offsetType == parent ? inPlace : inOrder;
+            var tables = Items(bytes, vector.Tables(offsetType));
+            if (tables.Count != expected.Count)
+            {
+                throw new InconsistentReadException($"A vector of {expected.Count} items reads {tables.Count} tables of {offsetType} in order");
+            }
+
+            for (var index = 0; index < expected.Count; index++)
+            {
+                if (!SameItem(tables[index], expected[index]) || !SameItem(FindTable(bytes, vector, index, offsetType), expected[index]))
+                {
+                    throw new InconsistentReadException($"Table {index} of {offsetType} isn't the item {(offsetType == parent ? "in place" : "within its end")}");
+                }
+            }
+        }
+    }
+
+    /// <summary>Finds the headerless table of an offset type at <paramref name="index"/> from its ends</summary>
+    private static Item FindTable(ReadOnlySpan<byte> bytes, Vector vector, int index, OffsetType offsetType)
+    {
+        try
+        {
+            return Item.Of(bytes, vector.GetTable(index, offsetType));
+        }
+        catch (DecodeException error)
+        {
+            return Item.Failed(error);
+        }
     }
 
     /// <summary>Reads the items in order, each item's bytes or error, as an enumerator of them moves on past an item that fails</summary>

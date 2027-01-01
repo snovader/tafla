@@ -104,14 +104,58 @@ impl<'a> Vector<'a> {
         Some(bounds.and_then(|(start, end)| self.item_in_place(start, end)))
     }
 
+    /// Returns the bytes to read item `index` from when it's a headerless
+    /// table of `offset_type` offsets, or `None` when the vector has no such
+    /// item: those that [`Vector::get_in_place()`] returns when
+    /// `offset_type` is the vector's own, its parent's, and those that
+    /// [`Vector::get()`] returns, which stop at the item's end, when it's
+    /// another. A view of a table that is an item of vectors in parents of
+    /// several offset types, as tafla-gen generates one, reads either with
+    /// the same code.
+    ///
+    /// # Errors
+    ///
+    /// `Some(Err(_))` as [`Vector::get()`] returns it.
+    #[inline]
+    pub fn get_table(
+        &self,
+        index: usize,
+        offset_type: OffsetType,
+    ) -> Option<Result<&'a [u8], DecodeError>> {
+        if self.offset_type == offset_type {
+            self.get_in_place(index)
+        } else {
+            self.get(index)
+        }
+    }
+
+    /// Iterates over the bytes that [`Vector::get_table()`] returns for
+    /// each item, reading each item's end once
+    #[inline]
+    pub fn tables(
+        &self,
+        offset_type: OffsetType,
+    ) -> impl ExactSizeIterator<Item = Result<&'a [u8], DecodeError>> + use<'a> {
+        let vector = *self;
+        self.ends().map(move |(start, end)| {
+            if vector.offset_type == offset_type {
+                vector.item_in_place(start, end)
+            } else {
+                vector.item(start, end)
+            }
+        })
+    }
+
     /// Iterates over the items' bytes, as [`Vector::get()`] returns them,
     /// reading each item's end once
+    #[inline]
     pub const fn iter(&self) -> Items<'a> {
         Items { ends: self.ends() }
     }
 
     /// Iterates over the items' bytes, as [`Vector::get_in_place()`] returns
     /// them, reading each item's end once
+    #[inline]
     pub const fn iter_in_place(&self) -> ItemsInPlace<'a> {
         ItemsInPlace { ends: self.ends() }
     }
@@ -236,10 +280,14 @@ impl<'a> Vector<'a> {
     }
 }
 
+// At Cargo's release defaults, `#[inline]` on `iter()` alone left
+// `for item in items` and `for item in &items` calling `into_iter()`
+// across crates.
 impl<'a> IntoIterator for Vector<'a> {
     type Item = Result<&'a [u8], DecodeError>;
     type IntoIter = Items<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -249,6 +297,7 @@ impl<'a> IntoIterator for &Vector<'a> {
     type Item = Result<&'a [u8], DecodeError>;
     type IntoIter = Items<'a>;
 
+    #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -265,6 +314,7 @@ pub struct Items<'a> {
 impl<'a> Iterator for Items<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (start, end) = self.ends.next()?;
 
@@ -291,6 +341,7 @@ pub struct ItemsInPlace<'a> {
 impl<'a> Iterator for ItemsInPlace<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let (start, end) = self.ends.next()?;
 
@@ -358,3 +409,5 @@ impl Iterator for Ends<'_> {
         (remaining, Some(remaining))
     }
 }
+
+impl ExactSizeIterator for Ends<'_> {}

@@ -96,6 +96,18 @@ tested, declares the same library with its tests. The workflow checks that
 the two declare the same library, platforms and settings, and a pull request
 that changes either runs a dry run of the Swift package.
 
+Both manifests pass the compiler a flag that makes apps smaller, only to the
+versions of Swift that it was checked with, as `swift/README.md` describes
+under App size. `swift/AppSize/check.sh`, which Swift's workflow runs on
+macOS, fails once the runner's Xcode has a version that they don't name. Then
+raise `#if compiler(<6.5)` in both and in `swift/AppSize/Package.swift`,
+which passes the flag to the app's generated code. Run the check with that
+version. The app must read its table and the linker must leave out
+`TableBuilder`'s methods and the generated serializers. The app depends on
+the package by path, for which SwiftPM accepts unsafe flags from any package.
+The dry run builds the package by version, and fails if SwiftPM no longer
+accepts them.
+
 The tag publishes the package, as Go's does: SwiftPM records the commit of
 each version that it resolves, and fails if the version's tag names another
 commit later, so the workflow pushes the tag, once a package that depends on
@@ -114,7 +126,11 @@ one. The release publishes:
   an `abi3` wheel for CPython 3.14 and later, a `cp314t` wheel for
   free-threaded CPython 3.14, and an `abi3t` wheel for CPython 3.15 and
   later, which loads with the GIL too, and which pip prefers there to the
-  `abi3` one.
+  `abi3` one. They're built with the nightly Rust that
+  `python/core/rust-toolchain.toml` pins, and that Dependabot moves once a
+  month. A pull request that changes the pin builds and tests the wheels of
+  both `tafla` and `tafla-gen`. Merge it once both sets have passed. Dependabot
+  leaves the merge to a person since `main` doesn't require those jobs.
 - A pure-Python `py3-none-any` wheel, which pip installs on any other platform
   or Python.
 - The source distribution, which builds the native module with Rust. pip
@@ -124,6 +140,9 @@ one. The release publishes:
 
 `python/scripts/test-wheels.sh` tests each wheel on its own, in each Python
 that it's for, and the job that publishes them runs once every one has passed.
+Before it, `python/scripts/check-native.sh` fails if a native wheel's module
+was built without the settings that keep it small, and names the one that's
+missing.
 
 ## tafla-gen's Python distributions
 
@@ -133,13 +152,15 @@ Python. The release publishes:
 - A wheel for each of the platforms of `tafla`'s native wheels, Linux as
   manylinux and `musllinux_1_2`, which holds the command built with
   `--locked` from the Rust workspace's lock file. It serves every Python,
-  since the command links none.
-- The source distribution, which holds the crate's sources, and from which
-  pip builds the command with cargo on any other platform. maturin leaves the
-  workspace's other members out of it, so cargo resolves it anew rather than
-  with `--locked`. The command has no dependencies, so it builds the same,
-  but cargo reads the index of crates.io for the tests' dependencies, which
-  it doesn't build.
+  since the command links none. The wheel job uses the nightly pinned in
+  `python/core/rust-toolchain.toml` and its `rust-src` component to rebuild
+  the standard library for size, without backtraces.
+- The source distribution, which holds the crate's sources. On other
+  platforms, pip builds the command with stable Rust and its prebuilt
+  standard library. The crate's `rust-version` sets the minimum Rust version.
+  maturin leaves the workspace's other members out of it, so cargo resolves
+  it anew without `--locked`. The command has no dependencies. Cargo reads
+  the index of crates.io for the tests' dependencies, which it doesn't build.
 
 `python/scripts/test-gen-wheels.sh` tests each wheel on its own: its command
 prints the wheel's version, and generates the golden Python of the example
@@ -155,7 +176,8 @@ release's commit on GitHub. The release builds them with
 `ContinuousIntegrationBuild`, which maps the paths that they record, so that
 the commit builds the same assembly wherever the same SDK builds it.
 `csharp/scripts/test-package.sh` tests the package as a project that uses it
-would, compiled just in time and with Native AOT.
+would, compiled just in time and with Native AOT, which must link none of
+.NET's formatting of enums, as `csharp/README.md` describes.
 
 NuGet's `Tafla.Gen` is tafla-gen for .NET projects, which a release of
 tafla-gen publishes at tafla-gen's version, beside the crate:

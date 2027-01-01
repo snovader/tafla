@@ -44,6 +44,30 @@ cases:
     touch: [python/scripts/test-wheels.sh]
     packages: [python]
 
+  - name: a change to the maturin that builds the native wheels
+    touch: [python/core/pyproject.toml]
+    packages: [python]
+
+  - name: a change to the check of the native wheels' modules
+    touch: [python/scripts/check-native.sh]
+    packages: [python]
+
+  - name: a change to the script that reads the wheels' members
+    touch: [python/scripts/wheel_member.py]
+    packages: [python, tafla-gen]
+
+  - name: a change to the Rust that builds both sets of wheels
+    touch: [python/core/rust-toolchain.toml]
+    packages: [python, tafla-gen]
+
+  - name: a change to the standard library of the native wheels
+    touch: [python/core/.cargo/config.toml]
+    packages: [python]
+
+  - name: a change to the maturin that builds the command wheels
+    touch: [python/gen/pyproject.toml]
+    packages: [tafla-gen]
+
   # The audit's gap: an edit confined to a publish action builds no package,
   # so the Workflows workflow's checks are what test it
   - name: a change to the npm publish action

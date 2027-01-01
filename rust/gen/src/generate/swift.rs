@@ -34,10 +34,11 @@
 //! which its parent calls for each item. The `add(to:)` of a table that's sized
 //! once is left to the optimizer: forced inline, that of a document's columns
 //! made its `serialize()` some 5% slower, though shorter, in the time of the
-//! runtime's array writes that followed it. A table sized per item has its
-//! `add(to:)` forced inline where it's nested once too. A table that holds
-//! itself, or whose code with that of the tables inlined into it writes many
-//! fields, is left to the optimizer, as C++'s are.
+//! runtime's array writes that followed it, before such tables were reserved
+//! whole, as below. A table sized per item has its `add(to:)` forced inline
+//! where it's nested once too. A table that holds itself, or whose code with
+//! that of the tables inlined into it writes many fields, is left to the
+//! optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
@@ -49,8 +50,7 @@
 //! type's layout: a function that takes a view as a parameter, as a caller's
 //! helper that reads an item does, would otherwise load the stored reader's
 //! layout and switch on it at each read, and then grow too large to inline
-//! into its loop. Only messages of `uint32` offsets nest tables, so a table
-//! is read in the default layout.
+//! into its loop. Each nested table has its own constant offset type.
 //!
 //! An enum is a `RawRepresentable` struct of its integer, whose values are
 //! inlinable computed static properties, for the same reason, so that a value
@@ -65,17 +65,24 @@
 //! view and keeps its lifetime, or as a scalar's default, with `has<Field>`.
 //! For a vector of tables of fixed size, the sizer counts all the items
 //! at once. The writer reserves each item's bytes as for a struct, and
-//! stores its offsets and fields where the schema fixes them. Other tables
-//! go through the sizer and the writer field by field.
+//! stores its offsets and fields where the schema fixes them. A nested table
+//! whose fields of fixed size, if any, are followed only by arrays of numbers
+//! whose padding the schema fixes, an [`ArrayTail`], is reserved whole too,
+//! and its arrays stored one after another: through the writer, each array
+//! took a call that padded it, checked its room and switched on the offset
+//! type. Such a table has any offset type: the offsets and counts stored are
+//! as wide as its own, and the sizer checks its length against that type
+//! where a parent has another. Other tables go through the sizer and the
+//! writer field by field.
 
-use super::fixed::FixedSizes;
-use super::inlining::{in_vector_items, inlined_tables};
-use super::prose::indefinite_article;
+use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
+use super::inlining::{in_vector_items, inlined_tables, with_nested_tables};
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -169,7 +176,7 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
-    let fixed = FixedSizes::new(schema, i32::MAX as usize);
+    let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     // A fixed-size item has a separate writer that isn't forced inline,
     // and its vector is sized in one call.
     let per_item = |index| fixed.table(index).is_none();
@@ -177,7 +184,7 @@ pub fn generate(
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS, per_item),
         sized_per_item: in_vector_items(schema, per_item),
-        fixed_items: in_vector_items(schema, |index| fixed.table(index).is_some()),
+        written_at_offsets: written_at_offsets(schema, &fixed),
         fixed,
     };
 
@@ -199,8 +206,8 @@ pub fn generate(
         writer.blank();
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
-            Kind::Struct(_) => generator.structure(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
+            Kind::Struct(_) => generator.structure(&mut writer, index),
         }
         if !definition.is_struct() {
             writer.blank();
@@ -212,7 +219,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, definition);
             } else {
-                vector_view(&mut writer, definition);
+                vector_view(&mut writer, definition, schema.item_bounds(index));
             }
         }
     }
@@ -233,6 +240,11 @@ pub fn generate(
 /// table forced inline.
 const INLINE_FIELDS: usize = 8;
 
+/// The longest table, or part of one before its arrays' elements, that the
+/// generated code lays out itself, whose positions an `Int` holds on a 32-bit
+/// host too
+const MAX_LAID_OUT: usize = i32::MAX as usize;
+
 struct Generator<'a> {
     schema: &'a Schema,
     /// Whether each table's `write(to:)` is forced inline into its parent's,
@@ -241,9 +253,9 @@ struct Generator<'a> {
     /// Whether each table's parent sizes it for each item of a vector, so that
     /// its `add(to:)` is forced inline too if its `write(to:)` is
     sized_per_item: Vec<bool>,
-    /// Tables that need a writer at fixed offsets, including those nested
-    /// in an item, even if they aren't themselves items
-    fixed_items: Vec<bool>,
+    /// Whether each table needs a writer at fixed offsets, and each struct's
+    /// is called by inlined code, as [`written_at_offsets()`] finds
+    written_at_offsets: Vec<bool>,
     /// Table sizes that fit a Swift `Int` even on 32-bit hosts
     fixed: FixedSizes,
 }
@@ -378,13 +390,21 @@ impl Generator<'_> {
         writer.close("}");
 
         writer.blank();
-        // Only messages of `uint32` offsets nest tables, as the checker
-        // requires, so a nested table is read in the default layout
-        reader_property(
-            writer,
-            "TableReader(_bytes)",
-            "The reader of the bytes in the default layout, made where a getter is inlined",
-        );
+        let offsets = definition.offset_type();
+        if offsets == OffsetType::Uint32 {
+            reader_property(
+                writer,
+                "TableReader(_bytes)",
+                "The reader of the bytes in the default layout, made where a getter is inlined",
+            );
+        } else {
+            let layout = layout_expression(Layout::nested(offsets));
+            reader_property(
+                writer,
+                &format!("TableReader(_bytes, layout: {layout})"),
+                "The reader of the table's bytes, made where a getter is inlined",
+            );
+        }
         self.getters(writer, definition, false);
         writer.close("}");
     }
@@ -660,7 +680,7 @@ impl Generator<'_> {
             &[format!("The fields of {}, to write", article(name))],
         );
         writer.open(format!("public struct {name}Fields: Hashable, Sendable {{"));
-        if definition.kind == Kind::Table {
+        if definition.is_table() {
             swift_doc(
                 writer,
                 &[
@@ -684,7 +704,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => self.size_and_write(writer, index),
+            Kind::Table(_) => self.size_and_write(writer, index),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -735,8 +755,12 @@ impl Generator<'_> {
                 format!("Writes {} with every field.", article(name)),
                 String::new(),
                 format!(
-                    "Throws a `BuildError` if it's longer than its offset type, `{}`, addresses.",
-                    layout.offset_type.name()
+                    "Throws a `BuildError` if it's {}.",
+                    length_error(
+                        definition,
+                        &self.fixed,
+                        &format!("`{}`", layout.offset_type.name())
+                    )
                 ),
             ],
         );
@@ -765,6 +789,11 @@ impl Generator<'_> {
         let definition = self.schema.definition(index);
         let name = &definition.name;
         let count = definition.fields.len();
+        let offsets = if self.schema.changes_offsets(index) {
+            format!(", offsetType: .{}", definition.offset_type().name())
+        } else {
+            String::new()
+        };
         // Inlined into their parent's, so that the root's layout stays a
         // constant, but for a table that holds itself, which they'd inline
         // without end, and a table whose code inlined would be long. Sizing
@@ -783,9 +812,17 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
-        writer.line(format!("let parent = sizer.startTable(fields: {count})"));
-        self.adds(writer, definition);
-        writer.line("sizer.endTable(parent)");
+        let tail = self.fixed.array_tail(self.schema, definition, MAX_LAID_OUT);
+        if let Some(tail) = &tail {
+            let checked = self.schema.changes_offsets(index);
+            add_array_table(writer, definition, tail, checked);
+        } else {
+            writer.line(format!(
+                "let parent = sizer.startTable(fields: {count}{offsets})"
+            ));
+            self.adds(writer, definition);
+            writer.line("sizer.endTable(parent)");
+        }
         writer.close("}");
         writer.blank();
 
@@ -800,19 +837,25 @@ impl Generator<'_> {
             always_inline(writer);
         }
         writer.open("public func write(to writer: inout TableWriter) {");
-        writer.line(format!("let parent = writer.startTable(fields: {count})"));
-        self.writes(writer, definition);
-        writer.line("writer.endTable(parent)");
+        if let Some(tail) = &tail {
+            write_array_table(writer, definition, tail);
+        } else {
+            writer.line(format!(
+                "let parent = writer.startTable(fields: {count}{offsets})"
+            ));
+            self.writes(writer, definition);
+            writer.line("writer.endTable(parent)");
+        }
         writer.close("}");
 
-        if self.fixed_items[index] {
+        if self.written_at_offsets[index] {
             writer.blank();
             self.fixed_table_writer(writer, definition);
         }
     }
 
-    /// The offsets and fields of a vector item, or a table within it.
-    /// Only messages with uint32 offsets can hold nested tables.
+    /// The offsets and fields of a table of fixed size, at any offset of the
+    /// bytes reserved for a vector's item or a table that ends in arrays.
     fn fixed_table_writer(&self, writer: &mut CodeWriter, definition: &Definition) {
         let prefix = self
             .fixed
@@ -824,38 +867,13 @@ impl Generator<'_> {
                 "Stores the table's offsets and fields in `bytes` starting at `offset`, little-endian",
             ],
         );
-        // A table's public @inline(always) writer can call this method
-        // from the vector loop. Such a caller is @inlinable in Swift 6.3.
+        // A table's public @inline(always) writer can call this method, in
+        // the loop over a vector or for a table that ends in arrays, as it
+        // can a struct's. Such a caller is @inlinable in Swift 6.3.
         writer.line("@usableFromInline");
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
-        for (index, position) in prefix.positions().iter().enumerate() {
-            let slot = fixed_offset(prefix.slot(index));
-            writer.line(format!("bytes.store(UInt32({position}), at: {slot})"));
-        }
-        for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
-            Self::store_fixed(writer, field, &fixed_offset(position));
-        }
+        store_prefix(writer, definition, &prefix, "bytes", fixed_offset);
         writer.close("}");
-    }
-
-    /// One field of a struct or a fixed-size table
-    fn store_fixed(writer: &mut CodeWriter, field: &Field, at: &str) {
-        let field_name = identifier(&field.name);
-        writer.line(match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
-            }
-            FieldType::Scalar(Scalar::Float16) => {
-                format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
-            }
-            FieldType::Scalar(_) => {
-                format!("bytes.store({}, at: {at})", scalar_integer(field))
-            }
-            FieldType::Struct(_) | FieldType::Table(_) => {
-                format!("self.{field_name}.write(to: bytes, at: {at})")
-            }
-            _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
-        });
     }
 
     /// Adds each field to `sizer`, with what decides its length. An optional
@@ -865,7 +883,7 @@ impl Generator<'_> {
         for field in &definition.fields {
             let name = identifier(&field.name);
             if !field.optional {
-                self.add(writer, field.field_type, &format!("self.{name}"));
+                self.add(writer, field, &format!("self.{name}"));
                 continue;
             }
 
@@ -879,14 +897,14 @@ impl Generator<'_> {
             } else {
                 writer.open(format!("if let value = self.{name} {{"));
             }
-            self.add(writer, field.field_type, "value");
+            self.add(writer, field, "value");
             writer.close("}");
         }
     }
 
     /// Adds a field of `value` to `sizer`
-    fn add(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str) {
-        match field_type {
+    fn add(&self, writer: &mut CodeWriter, field: &Field, value: &str) {
+        match field.field_type {
             FieldType::StringVector => writer.line(format!("sizer.addStringVector({value})")),
             FieldType::Scalar(scalar) => {
                 writer.line(format!("sizer.add{}()", method(scalar.stored())));
@@ -929,6 +947,9 @@ impl Generator<'_> {
                 } else {
                     writer.line(format!("sizer.addVector(count: {value}.count)"));
                     writer.open(format!("for item in {value} {{"));
+                    if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                        writer.line(format!("sizer.addTable(alignment: {alignment})"));
+                    }
                     writer.line("item.add(to: &sizer)");
                     writer.close("}");
                 }
@@ -1012,9 +1033,22 @@ impl Generator<'_> {
             FieldType::Vector(table) => {
                 // Named after the field's index, since a table may hold
                 // several vectors
-                writer.line(format!(
-                    "let vector{index} = writer.setVector({index}, count: {value}.count)"
-                ));
+                let mut start = vec![
+                    text(index.to_string()),
+                    text(format!("count: {value}.count")),
+                ];
+                let mut end = vec![text(format!("vector{index}")), text("item: index")];
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    start.push(text(format!("alignment: {alignment}")));
+                    end.push(text(format!("count: {value}.count")));
+                    end.push(text(format!("alignment: {alignment}")));
+                }
+                writer.statement(
+                    &STYLE,
+                    &format!("let vector{index} = "),
+                    &call("writer.setVector", start),
+                    "",
+                );
                 writer.open(format!("for (index, item) in {value}.enumerated() {{"));
                 if let Some(size) = self.fixed.table(table) {
                     writer.line(format!(
@@ -1023,14 +1057,15 @@ impl Generator<'_> {
                 } else {
                     writer.line("item.write(to: &writer)");
                 }
-                writer.line(format!("writer.setItemEnd(vector{index}, item: index)"));
+                writer.statement(&STYLE, "", &call("writer.setItemEnd", end), "");
                 writer.close("}");
             }
         }
     }
 
     #[allow(clippy::too_many_lines)]
-    fn structure(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn structure(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let layout = definition.struct_layout();
 
@@ -1150,9 +1185,12 @@ impl Generator<'_> {
             writer,
             &["Stores the scalars into `bytes` at `offset`, little-endian"],
         );
+        if self.written_at_offsets[index] {
+            writer.line("@usableFromInline");
+        }
         writer.open("func write(to bytes: StructWriter, at offset: Int) {");
         for (field, at) in self.struct_offsets(definition) {
-            Self::store_fixed(writer, field, &at);
+            store_fixed(writer, field, "bytes", &at);
         }
         writer.close("}");
         writer.close("}");
@@ -1230,6 +1268,167 @@ fn fixed_offset(position: usize) -> String {
     } else {
         format!("offset + {position}")
     }
+}
+
+/// The offsets and values of the fields of `prefix`, the first of
+/// `definition`, stored into `bytes`, an expression of a `StructWriter`, at
+/// the expressions that `at` gives of their positions in the table
+fn store_prefix(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    prefix: &FixedPrefix,
+    bytes: &str,
+    at: impl Fn(usize) -> String,
+) {
+    let bits = prefix.width() * 8;
+    for (index, position) in prefix.positions().iter().enumerate() {
+        let slot = at(prefix.slot(index));
+        writer.line(format!("{bytes}.store(UInt{bits}({position}), at: {slot})"));
+    }
+    for (field, &position) in definition.fields.iter().zip(prefix.positions()) {
+        store_fixed(writer, field, bytes, &at(position));
+    }
+}
+
+/// One field of a struct or of a table's fixed fields, stored into `bytes`,
+/// an expression of a `StructWriter`, at `at`
+fn store_fixed(writer: &mut CodeWriter, field: &Field, bytes: &str, at: &str) {
+    let field_name = identifier(&field.name);
+    writer.line(match field.field_type {
+        FieldType::Scalar(Scalar::Bool) => {
+            format!("{bytes}.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
+        }
+        FieldType::Scalar(Scalar::Float16) => {
+            format!("{bytes}.store(Float16Bits(self.{field_name}), at: {at})")
+        }
+        FieldType::Scalar(_) => {
+            format!("{bytes}.store({}, at: {at})", scalar_integer(field))
+        }
+        FieldType::Struct(_) | FieldType::Table(_) => {
+            format!("self.{field_name}.write(to: {bytes}, at: {at})")
+        }
+        _ => unreachable!("fixed fields hold scalars, structs or fixed tables"),
+    });
+}
+
+/// The calls that add a nested table of fixed fields and then arrays to its
+/// parent's sizer: its length while its arrays are empty, and then each
+/// array's elements. The sizer adds them up without overflowing.
+///
+/// A table of its parent's offset type is no longer than its parent, whose
+/// length the sizer checks. One that some parent holds in another offset type
+/// is `checked` against its own: the sizer starts and ends it as it does a
+/// table added field by field, with the same error for one too long, around
+/// its offsets, which the start adds, and the rest of its length.
+fn add_array_table(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    tail: &ArrayTail,
+    checked: bool,
+) {
+    let mut empty = tail.length();
+    if checked {
+        let fields = definition.fields.len();
+        writer.line(format!(
+            "let parent = sizer.startTable(fields: {fields}, offsetType: .{})",
+            definition.offset_type().name()
+        ));
+        empty -= tail.prefix().slot(fields);
+    }
+
+    writer.line(format!("sizer.addStruct(size: {empty})"));
+    for array in tail.arrays() {
+        writer.line(format!(
+            "sizer.addStruct(size: {})",
+            elements_size(definition, array)
+        ));
+    }
+    if checked {
+        writer.line("sizer.endTable(parent)");
+    }
+}
+
+/// The lines that write a nested table of fixed fields and then arrays into
+/// bytes that its parent's writer reserves in one call, of the length that
+/// [`add_array_table()`] added.
+fn write_array_table(writer: &mut CodeWriter, definition: &Definition, tail: &ArrayTail) {
+    let prefix = tail.prefix();
+
+    // The sizer checked the sum of the same terms, so it doesn't overflow.
+    // Each array adds its elements in a statement of its own: Swift's type
+    // checker took some 6 s for an expression of 8 of them.
+    let empty = tail.length() - prefix.end();
+    let (first, rest) = tail.arrays().split_first().expect("a tail has an array");
+    let keyword = if rest.is_empty() { "let" } else { "var" };
+    writer.line(format!(
+        "{keyword} arrays = {empty} &+ {}",
+        elements_size(definition, first)
+    ));
+    for array in rest {
+        writer.line(format!("arrays &+= {}", elements_size(definition, array)));
+    }
+    writer.blank();
+    writer.line(format!(
+        "var table = writer.writeArrayTable(fixed: {}, arrays: arrays)",
+        prefix.end()
+    ));
+
+    store_prefix(writer, definition, prefix, "table.fixed", |position| {
+        position.to_string()
+    });
+    for array in tail.arrays() {
+        let field = &definition.fields[array.field()];
+        let mut arguments = vec![text(format!("self.{}", identifier(&field.name)))];
+        if array.padding() > 0 {
+            arguments.push(text(format!("padding: {}", array.padding())));
+        }
+        arguments.push(text(format!("offsetAt: {}", prefix.slot(array.field()))));
+        // The runtime's default is the default offset type's integer
+        if definition.offset_type() != OffsetType::Uint32 {
+            arguments.push(text(format!("offsets: UInt{}.self", prefix.width() * 8)));
+        }
+
+        let method = match field.field_type {
+            FieldType::Array(Scalar::Float16) => "table.storeFloat16Array",
+            _ => "table.storeArray",
+        };
+        writer.statement(&STYLE, "", &call(method, arguments), "");
+    }
+}
+
+/// The byte length of the elements of an array of an [`ArrayTail`], which
+/// fits in an `Int`, as an array's length in memory does
+fn elements_size(definition: &Definition, array: &TailArray) -> String {
+    let count = format!(
+        "self.{}.count",
+        identifier(&definition.fields[array.field()].name)
+    );
+    match array.size() {
+        1 => count,
+        size => format!("{size} &* {count}"),
+    }
+}
+
+/// The tables and structs that code inlined into other modules writes at
+/// fixed offsets: the items of vectors of tables of fixed size, and the
+/// fields before the arrays of a table that's reserved whole, with the tables
+/// nested in either, which these write in turn
+fn written_at_offsets(schema: &Schema, fixed: &FixedSizes) -> Vec<bool> {
+    let items = (0..schema.definitions.len())
+        .filter(|&index| schema.is_item(index) && fixed.table(index).is_some());
+    let before_arrays = schema.definitions.iter().flat_map(|definition| {
+        let tail = fixed.array_tail(schema, definition, MAX_LAID_OUT);
+        let fields = tail.map_or(0, |tail| tail.prefix().positions().len());
+
+        definition.fields[..fields]
+            .iter()
+            .filter_map(|field| match field.field_type {
+                FieldType::Table(index) | FieldType::Struct(index) => Some(index),
+                _ => None,
+            })
+    });
+
+    with_nested_tables(schema, items.chain(before_arrays))
 }
 
 /// The integer of a scalar field of `self`, which the runtime writes: an
@@ -1368,7 +1567,7 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
 
 /// The view of a vector of a table, which reads each item in place when it's
 /// asked for
-fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
+fn vector_view(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
     let name = &definition.name;
 
     swift_doc(
@@ -1413,10 +1612,19 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.open(format!("public subscript(index: Int) -> {name} {{"));
     writer.line("@_lifetime(copy self)");
     writer.open("get throws(DecodeError) {");
-    // In place, from the item's bytes and those after it in its parent's
-    writer.line(format!(
-        "try {name}(bytes: vector.itemInPlace(at: index), position: 0)"
-    ));
+    let item = match bounds {
+        ItemBounds::InPlace => "vector.itemInPlace(at: index)".to_owned(),
+        ItemBounds::Bounded => "vector.item(at: index)".to_owned(),
+        ItemBounds::ByOffsetType => format!(
+            "vector.item(at: index, offsetType: .{})",
+            definition.offset_type().name()
+        ),
+    };
+    let read = call(
+        name.clone(),
+        vec![text(format!("bytes: {item}")), text("position: 0")],
+    );
+    writer.statement(&STYLE, "try ", &read, "");
     writer.close("}");
     writer.close("}");
     writer.close("}");
@@ -1826,8 +2034,8 @@ mod tests {
 
     #[test]
     fn test_keywords_are_sorted_and_distinct() {
-        assert!(KEYWORDS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(MEMBERS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(KEYWORDS.array_windows().all(|[left, right]| left < right));
+        assert!(MEMBERS.array_windows().all(|[left, right]| left < right));
         assert!(MEMBERS.iter().all(|member| !KEYWORDS.contains(member)));
     }
 

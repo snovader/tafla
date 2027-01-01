@@ -6,7 +6,7 @@ name = "tafla-python"
 version = "0.0.0"
 description = "The native implementation of the classes of tafla's Python runtime that generated code uses"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.101"
 license = "MIT"
 publish = false
 
@@ -41,6 +41,21 @@ unnecessary_wraps = { level = "allow", priority = 1 }
 # TableBuilder's helpers, and PyO3's code calls the functions that bear them
 used_underscore_items = { level = "allow", priority = 1 }
 
+# The module aborts on a panic rather than unwinding: its code panics only
+# where an invariant of its own is broken, and Python can't go on with the
+# state that such a panic leaves. Without the code and tables that unwind,
+# and PyO3's that catch a panic at each call from Python, the abi3 module was
+# 698 KB rather than 798 KB on macOS arm64 with Rust 1.100, and its wheel
+# 346 KB rather than 374 KB, and the benchmarks' rows took from 0.90 to 1.02
+# of their times, within the spread of two runs of one wheel. A panic prints its message, and then ends the
+# process, rather than raise PyO3's PanicException. The development
+# environment and the benchmarks build with this profile too, so they run the
+# module that the wheels hold.
+#
+# It's stripped of its symbols, a fifth of its size. ../.cargo/config.toml
+# builds the standard library with it.
 [profile.release]
 codegen-units = 1
 lto = true
+panic = "abort"
+strip = true

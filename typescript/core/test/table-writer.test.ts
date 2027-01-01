@@ -1,11 +1,30 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
-    copyScratchStrings,
-    encodeScratchString,
-    encodeScratchUtf8,
-    holdsScratchStrings,
-    takeStringScratch,
+    addFloat16Array,
+    addFloat32Array,
+    addInt8Array,
+    addInt64Array,
+    addString,
+    addStringVector,
+    addStruct,
+    addStructArray,
+    addTable,
+    addUint8Array,
+    addUint16Array,
+    addVector,
+    setFloat16Array,
+    setFloat32Array,
+    setInt64Array,
+    setItemEnd,
+    setString,
+    setStringVector,
+    setStruct,
+    setStructArray,
+    setTable,
+    setUint8Array,
+    setUint16Array,
+    setVector,
     BuildError,
     TableBuilder,
     TableLayout,
@@ -13,6 +32,24 @@ import {
     TableSizer,
     TableWriter
 } from 'tafla';
+import {
+    addStringRun,
+    addTableBytes,
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    newTableBytes,
+    reserveStringRun,
+    reserveStructArray,
+    reserveTableBytes,
+    reserveTableVector,
+    setItemEndAligned,
+    setVectorAligned,
+    stringScratchWriter,
+    takeStringScratch,
+    withStringScratch
+} from 'tafla/generated';
 import { growing } from './array-likes.ts';
 import {
     fitsItsLayout,
@@ -26,24 +63,25 @@ import {
 } from './conformance/arbitraries.ts';
 import {
     elementTypeOf,
-    fromJsonNumber,
     isArrayField,
-    type ArrayField,
     type FieldDescription,
+    type NestedTable,
     type OffsetType,
     type TableDescription
 } from './conformance/description.ts';
 import { OFFSET_SIZES } from './conformance/format.ts';
 import {
     buildTable,
+    nestedAsBytes,
     nestedInPlace,
     readTable,
     structAlignment,
+    writeArrayField,
     writeTable,
+    writeTableForward,
     writeTableFromScratch,
     writeTableInto,
     writeTableReserving,
-    writeTableThrough,
     writeTableWithStringScratch,
     writtenLayoutOf,
     ELEMENT_SIZES
@@ -53,6 +91,16 @@ import { LONG_STRINGS, SHORTFALL_STRINGS } from './long-strings.ts';
 /** Tables whose nested tables a TableWriter writes in place */
 function inPlaceTables(offsetTypes?: OffsetType[]): fc.Arbitrary<TableDescription> {
     return tables({ offsetTypes }).map(nestedInPlace).filter(fitsItsLayout);
+}
+
+function changesOffsets({ layout, fields }: TableDescription): boolean {
+    const changes = (child: NestedTable): boolean =>
+        child.table.layout.offsetType !== layout.offsetType;
+    return fields.some(
+        field =>
+            (field.type === 'table' && changes(field)) ||
+            (field.type === 'vector' && field.items.some(changes))
+    );
 }
 
 /** The bytes that `write` returns, or the class of the error that it throws */
@@ -75,6 +123,41 @@ it.prop([inPlaceTables()])(
         expect(writeTable(table)).toStrictEqual(buildTable(table).bytes());
     }
 );
+
+it.prop([tables({ minFields: 1 }).filter(changesOffsets).map(nestedAsBytes).filter(fitsItsLayout)])(
+    'should match separately built children across changes of offset type',
+    table => {
+        const expected = buildTable(table).bytes();
+        const bytes = new Uint8Array(expected.length);
+
+        expect(writeTable(table)).toStrictEqual(expected);
+        expect(writeTableForward(table, bytes)).toStrictEqual(expected);
+    }
+);
+
+it('should let a subclass define its own offset and length setters', () => {
+    class SliceWriter extends TableWriter {
+        setOffset(offset: number): void {
+            this.setUint32(0, offset);
+        }
+
+        setLength(length: number): void {
+            this.setUint32(1, length);
+        }
+    }
+
+    const builder = new TableBuilder(3);
+    builder.setUint32(10);
+    builder.setUint32(20);
+    builder.setString('slice');
+    const expected = builder.bytes();
+
+    const writer = new SliceWriter(new Uint8Array(expected.length), 3);
+    writer.setOffset(10);
+    writer.setLength(20);
+    setString(writer, 2, 'slice');
+    expect(writer.bytes()).toStrictEqual(expected);
+});
 
 it('should count the padding of a struct array, a nested table and a vector as TableBuilder does', () => {
     // A uint8 leaves a uint32[] 3 bytes short of its alignment, and a uint16
@@ -181,6 +264,7 @@ describe('tables longer than the offsets address', () => {
     const unpaddedFields = FIELDS.filter(
         field =>
             field.type !== 'table' &&
+            !(field.type === 'vector' && field.alignment != null) &&
             !(isArrayField(field) && ELEMENT_SIZES[elementTypeOf(field.type)] > 1) &&
             !(field.type === 'struct[]' && structAlignment(field.fields) > 1)
     ).map(field => nestedInPlace({ layout: UINT8_LAYOUT, fields: [field] }).fields[0]);
@@ -234,7 +318,7 @@ describe('tables longer than the offsets address', () => {
     it('should reject a table of uint32 offsets past 4 GiB before allocating it', () => {
         // The table would hold its offset, its length and 2^32 elements
         const sizer = new TableSizer(1);
-        sizer.addInt8Array(MAX_VALUES.uint32 + 1);
+        addInt8Array(sizer, MAX_VALUES.uint32 + 1);
 
         expect(() => sizer.writer()).toThrow(
             new BuildError({ kind: 'too-long', length: 4_294_967_304, offsetType: 'uint32' })
@@ -286,7 +370,7 @@ describe('versions', () => {
         ['uint16', 65_535],
         ['uint32', 0xffff_ffff]
     ] as const)(
-        "should write a %s layout's version (%s) from the builder, the sizer's writer, a writer and tableBytes()",
+        "should write a %s layout's version (%s) from the builder, the sizer's writer, a writer and newTableBytes()",
         (offsetType, version) => {
             const layout = TableLayout.create({ version, offsetType });
             const size = layout.offsetSize();
@@ -295,7 +379,7 @@ describe('versions', () => {
                 new TableBuilder(0, layout).bytes(),
                 new TableSizer(0, layout).writer().bytes(),
                 new TableWriter(new Uint8Array(size), 0, layout).bytes(),
-                TableWriter.tableBytes(0, layout, size)
+                newTableBytes(0, layout, size)
             ];
 
             for (const table of tables) {
@@ -315,10 +399,10 @@ describe('versions', () => {
 
         expect(() => new TableBuilder(-1, layout)).toThrow(count);
         expect(() => new TableSizer(-1, layout)).toThrow(count);
-        expect(() => TableWriter.tableBytes(-1, layout, 1)).toThrow(count);
+        expect(() => newTableBytes(-1, layout, 1)).toThrow(count);
         expect(() => new TableBuilder(300, layout)).toThrow(header);
         expect(() => new TableSizer(300, layout)).toThrow(header);
-        expect(() => TableWriter.tableBytes(300, layout, 1)).toThrow(header);
+        expect(() => newTableBytes(300, layout, 1)).toThrow(header);
     });
 });
 
@@ -342,18 +426,21 @@ describe('counts and sizes', () => {
         'should reject a count that is not a non-negative integer, and leave the sizer and writer as they were',
         count => {
             const sizer = new TableSizer(2);
-            expect(() => sizer.addUint16Array(count)).toThrow(RangeError);
-            expect(() => sizer.addStructArray(count, 2, 2)).toThrow(RangeError);
-            expect(() => sizer.addVector(count)).toThrow(RangeError);
+            expect(() => addUint16Array(sizer, count)).toThrow(RangeError);
+            expect(() => addStructArray(sizer, count, 2, 2)).toThrow(RangeError);
+            expect(() => addVector(sizer, count)).toThrow(RangeError);
             expect(() => sizer.startTable(count)).toThrow(RangeError);
-            sizer.addUint16Array(1);
-            sizer.addVector(0);
+            expect(() => sizer.startTable(count, 'uint8')).toThrow(RangeError);
+            addUint16Array(sizer, 1);
+            addVector(sizer, 0);
 
             const writer = sizer.writer();
-            expect(() => writer.setVector(1, count)).toThrow(RangeError);
+            expect(() => setVector(writer, 1, count)).toThrow(RangeError);
+            expect(() => setVectorAligned(writer, 1, count, 8)).toThrow(RangeError);
             expect(() => writer.startTable(count)).toThrow(RangeError);
-            writer.setUint16Array(0, [7]);
-            writer.setVector(1, 0);
+            expect(() => writer.startTable(count, 'uint8')).toThrow(RangeError);
+            setUint16Array(writer, 0, [7]);
+            setVector(writer, 1, 0);
 
             const builder = new TableBuilder(2);
             builder.setUint16Array([7]);
@@ -372,9 +459,9 @@ describe('counts and sizes', () => {
                     ? new BuildError({ kind: 'not-whole-structs', length: 0, size })
                     : new RangeError(`A struct's size must be a positive integer, not ${size}`);
 
-            expect(() => new TableSizer(1).addStructArray(1, size, 1)).toThrow(error);
+            expect(() => addStructArray(new TableSizer(1), 1, size, 1)).toThrow(error);
             expect(() =>
-                new TableSizer(1).writer().setStructArray(0, new Uint8Array(0), size, 1)
+                setStructArray(new TableSizer(1).writer(), 0, new Uint8Array(0), size, 1)
             ).toThrow(error);
         }
     );
@@ -382,7 +469,7 @@ describe('counts and sizes', () => {
     it.each([-2, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
         'should reject a struct of %s bytes',
         size => {
-            expect(() => new TableSizer(1).addStruct(size)).toThrow(
+            expect(() => addStruct(new TableSizer(1), size)).toThrow(
                 new RangeError(`A struct's size must be a non-negative integer, not ${size}`)
             );
         }
@@ -390,10 +477,10 @@ describe('counts and sizes', () => {
 
     it('should write a struct of 0 bytes as TableBuilder does', () => {
         const sizer = new TableSizer(2);
-        sizer.addStruct(0);
+        addStruct(sizer, 0);
         sizer.addUint8();
         const writer = sizer.writer();
-        writer.setStruct(0, new Uint8Array(0));
+        setStruct(writer, 0, new Uint8Array(0));
         writer.setUint8(1, 7);
 
         const builder = new TableBuilder(2);
@@ -416,21 +503,35 @@ const STRUCT = Uint8Array.of(1, 2, 3, 4);
 const ALIGNED_KINDS: FieldKind[] = [
     {
         name: 'struct[]',
-        add: sizer => sizer.addStructArray(1, STRUCT.length, 4),
-        set: (writer, index) => writer.setStructArray(index, STRUCT, STRUCT.length, 4),
+        add: sizer => addStructArray(sizer, 1, STRUCT.length, 4),
+        set: (writer, index) => setStructArray(writer, index, STRUCT, STRUCT.length, 4),
         build: builder => builder.setStructArray(STRUCT, STRUCT.length, 4)
     },
     {
         name: 'table',
         add: sizer => {
-            sizer.addTable(8);
+            addTable(sizer, 8);
             sizer.endTable(sizer.startTable(0));
         },
         set: (writer, index) => {
-            writer.setTable(index, 8);
+            setTable(writer, index, 8);
             writer.endTable(writer.startTable(0));
         },
         build: builder => builder.setTable(new TableBuilder(0), 8)
+    },
+    {
+        name: 'vector',
+        add: sizer => {
+            addVector(sizer, 1);
+            addTable(sizer, 8);
+            sizer.endTable(sizer.startTable(0));
+        },
+        set: (writer, index) => {
+            const vector = setVectorAligned(writer, index, 1, 8);
+            writer.endTable(writer.startTable(0));
+            setItemEndAligned(writer, vector, 0, 1, 8);
+        },
+        build: builder => builder.setVector([new TableBuilder(0)], 8)
     }
 ];
 
@@ -469,10 +570,11 @@ describe('alignments', () => {
             const error = new RangeError(`An alignment of ${alignment} isn't 1, 2, 4 or 8 bytes`);
             const invalid = alignment as 1;
 
-            expect(() => new TableSizer(1).addTable(invalid)).toThrow(error);
-            expect(() => new TableSizer(1).addStructArray(1, 4, invalid)).toThrow(error);
+            expect(() => addTable(new TableSizer(1), invalid)).toThrow(error);
+            expect(() => addStructArray(new TableSizer(1), 1, 4, invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setTable(new Uint8Array(0), invalid)).toThrow(error);
             expect(() => new TableBuilder(1).setStructArray(STRUCT, 4, invalid)).toThrow(error);
+            expect(() => new TableBuilder(1).setVector([], invalid)).toThrow(error);
         }
     );
 
@@ -484,9 +586,11 @@ describe('alignments', () => {
 
             writeAround(kind, writer => {
                 if (kind.name === 'table') {
-                    expect(() => writer.setTable(1, invalid)).toThrow(error);
+                    expect(() => setTable(writer, 1, invalid)).toThrow(error);
+                } else if (kind.name === 'vector') {
+                    expect(() => setVectorAligned(writer, 1, 0, invalid)).toThrow(error);
                 } else {
-                    expect(() => writer.setStructArray(1, STRUCT, STRUCT.length, invalid)).toThrow(
+                    expect(() => setStructArray(writer, 1, STRUCT, STRUCT.length, invalid)).toThrow(
                         error
                     );
                 }
@@ -585,11 +689,35 @@ describe('bytes that are part of a larger buffer', () => {
         }
     );
 
+    it.prop([fc.constantFrom(...OFFSET_TYPES), SLICES])(
+        'should leave the writer and its target untouched when only the unpadded vector fits',
+        (offsetType, slice) => {
+            // The field offset, count and item end take three slots.
+            // No offset type puts the item on an eight-byte boundary.
+            const layout = TableLayout.create({ offsetType });
+            const builder = new TableBuilder(1, layout);
+            builder.setVector([new TableBuilder(0, layout)]);
+            const expected = builder.bytes();
+
+            const bytes = sliceOf(new Uint8Array(expected.length).fill(99), slice);
+            const writer = new TableWriter(bytes, 1, layout);
+            const before = new Uint8Array(bytes.buffer.slice(0));
+
+            expect(() => setVectorAligned(writer, 0, 1, 8)).toThrow(RangeError);
+            expect(new Uint8Array(bytes.buffer)).toStrictEqual(before);
+
+            const vector = setVector(writer, 0, 1);
+            writer.endTable(writer.startTable(0));
+            setItemEnd(writer, vector, 0);
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    );
+
     it('should throw RangeError for an array past the slice before writing it', () => {
         const buffer = new Uint8Array(32).fill(99);
         const writer = new TableWriter(buffer.subarray(0, 8), 1);
 
-        expect(() => writer.setUint8Array(0, Uint8Array.of(42, 43, 44, 45))).toThrow(
+        expect(() => setUint8Array(writer, 0, Uint8Array.of(42, 43, 44, 45))).toThrow(
             new RangeError("The fields need 12 bytes, more than the table's 8")
         );
         expect(buffer.subarray(8)).toStrictEqual(new Uint8Array(24).fill(99));
@@ -614,11 +742,12 @@ describe('arrays that grow after they are counted', () => {
             const writer = new TableWriter(bytes, 1, TableLayout.create({ offsetType }));
             const before = new Uint8Array(bytes.buffer.slice(0));
 
-            const grown = growing(valuesOf(field), counted.value.length);
-            expect(() => setArray(writer, field, grown)).toThrow(RangeError);
+            expect(() =>
+                writeArrayField(writer, 0, field, values => growing(values, counted.value.length))
+            ).toThrow(RangeError);
             expect(new Uint8Array(bytes.buffer)).toStrictEqual(before);
 
-            setArray(writer, counted, valuesOf(counted));
+            writeArrayField(writer, 0, counted);
             expect(writer.bytes()).toStrictEqual(expected);
         }
     );
@@ -628,7 +757,7 @@ describe('arrays that grow after they are counted', () => {
         const writer = new TableWriter(buffer.subarray(0, 9), 1);
         const values = growing([42, 43, 44, 45], 1);
 
-        expect(() => writer.setUint8Array(0, values)).toThrow(RangeError);
+        expect(() => setUint8Array(writer, 0, values)).toThrow(RangeError);
         expect(buffer.subarray(4)).toStrictEqual(new Uint8Array(20).fill(99));
     });
 });
@@ -636,14 +765,14 @@ describe('arrays that grow after they are counted', () => {
 describe('fields that differ from those sized', () => {
     it('should throw RangeError for an array longer than the one sized, and write none of it', () => {
         const sizer = new TableSizer(2);
-        sizer.addUint16Array(1);
+        addUint16Array(sizer, 1);
         sizer.addUint8();
         const writer = sizer.writer();
 
-        expect(() => writer.setUint16Array(0, [1, 2, 3])).toThrow(
+        expect(() => setUint16Array(writer, 0, [1, 2, 3])).toThrow(
             new RangeError("The fields need 18 bytes, more than the table's 15")
         );
-        writer.setUint16Array(0, [7]);
+        setUint16Array(writer, 0, [7]);
         writer.setUint8(1, 8);
 
         const builder = new TableBuilder(2);
@@ -654,17 +783,17 @@ describe('fields that differ from those sized', () => {
 
     it('should throw RangeError for a string longer than the one sized', () => {
         const sizer = new TableSizer(1);
-        sizer.addString('a');
+        addString(sizer, 'a');
         const writer = sizer.writer();
 
-        expect(() => writer.setString(0, 'ab')).toThrow(RangeError);
+        expect(() => setString(writer, 0, 'ab')).toThrow(RangeError);
     });
 
     it('should throw BuildError from bytes() for fields shorter than those sized', () => {
         const sizer = new TableSizer(1);
-        sizer.addString('ab');
+        addString(sizer, 'ab');
         const writer = sizer.writer();
-        writer.setString(0, 'a');
+        setString(writer, 0, 'a');
 
         expect(() => writer.bytes()).toThrow(
             new BuildError({ kind: 'not-as-sized', written: 9, length: 10 })
@@ -679,105 +808,80 @@ describe('indices and item ends outside their table', () => {
         fc.integer({ min: -(2 ** 33), max: 2 ** 33 })
     );
 
+    it('should report the missing padding when the first aligned item is marked last', () => {
+        // A 4-byte offset, 12 bytes for the count and ends, two items
+        // of 5 bytes each and 3 padding bytes between them.
+        const writer = new TableWriter(new Uint8Array(29), 1);
+        const vector = setVectorAligned(writer, 0, 2, 4);
+        for (const value of [1, 2]) {
+            const parent = writer.startTable(1);
+            writer.setUint8(0, value);
+            writer.endTable(parent);
+            setItemEndAligned(writer, vector, 1, 2, 4);
+        }
+
+        expect(() => writer.bytes()).toThrow(
+            new BuildError({ kind: 'not-as-sized', written: 26, length: 29 })
+        );
+    });
+
     it.prop([inPlaceTables(), SLICES, fc.nat(), positions])(
         'should write nothing outside the bytes, whatever the index of a field or the item of an end',
         (table, slice, call, position) => {
             const length = writeTable(table).length;
-            const counter = new IndexReplacer(-1, 0);
-            writeTableThrough(table, new Uint8Array(length), writer => counter.wrap(writer));
-            fc.pre(counter.calls() > 0);
+            let count = 0;
+            writeTableInto(table, new Uint8Array(length), index => {
+                count++;
+                return index;
+            });
+            fc.pre(count > 0);
 
-            const replacer = new IndexReplacer(call % counter.calls(), position);
+            const changed = call % count;
+            let current = 0;
+            let mayChangePadding = false;
             const bytes = sliceOf(new Uint8Array(length), slice);
-            const outcome = outcomeOf(() =>
-                writeTableThrough(table, bytes, writer => replacer.wrap(writer))
-            );
 
-            expect(outcome instanceof Uint8Array || outcome === 'RangeError').toBe(true);
+            function replaceIndex(index: number, alignedCount?: number): number {
+                if (current++ !== changed) {
+                    return index;
+                }
+
+                // Only an aligned vector uses the index to decide
+                // whether the writer should pad before the next item.
+                if (alignedCount != null) {
+                    const hadNext = index + 1 < alignedCount;
+                    const hasNext = position + 1 < alignedCount;
+                    mayChangePadding = hadNext !== hasNext;
+                }
+
+                return position;
+            }
+
+            try {
+                writeTableInto(table, bytes, replaceIndex);
+            } catch (error) {
+                if (!(error instanceof RangeError)) {
+                    throw error;
+                }
+
+                if (mayChangePadding && error instanceof BuildError) {
+                    expect(error.constructor).toBe(BuildError);
+                    expect(error.detail).toMatchObject({ kind: 'not-as-sized', length });
+                } else {
+                    expect(error.constructor).toBe(RangeError);
+                }
+            }
+
             expect(bytesAround(bytes)).toStrictEqual(filled(bytes, slice.fill));
         }
     );
 });
-
-/**
- * Passes a writer its calls, with the index of one field or the item of one
- * end replaced by another, as a caller other than the generated code might
- * pass it
- */
-class IndexReplacer {
-    readonly #call: number;
-    readonly #value: number;
-    #calls = 0;
-
-    /** Replaces the index or item of call `call` of those that take one */
-    constructor(call: number, value: number) {
-        this.#call = call;
-        this.#value = value;
-    }
-
-    /** The calls that took an index or item */
-    calls(): number {
-        return this.#calls;
-    }
-
-    wrap(writer: TableWriter): TableWriter {
-        return new Proxy(writer, {
-            get: (target, name) => {
-                const member: unknown = Reflect.get(target, name);
-                if (typeof member !== 'function') {
-                    return member;
-                }
-
-                const method = member as (...args: unknown[]) => unknown;
-                return (...args: unknown[]) => this.#forward(target, method, name, args);
-            }
-        });
-    }
-
-    #forward(
-        writer: TableWriter,
-        method: (...args: unknown[]) => unknown,
-        name: string | symbol,
-        args: unknown[]
-    ): unknown {
-        // setItemEnd(vector, item), and every other setter set*(index, ...)
-        const argument = name === 'setItemEnd' ? 1 : String(name).startsWith('set') ? 0 : -1;
-        if (argument >= 0 && this.#calls++ === this.#call) {
-            args[argument] = this.#value;
-        }
-
-        return method.apply(writer, args);
-    }
-}
 
 const UINT8_LAYOUT = { sized: false, versioned: false, offsetType: 'uint8' } as const;
 
 /** A uint8[] of `length` bytes */
 function bytesField(length: number): FieldDescription {
     return { type: 'uint8[]', value: new Array<number>(length).fill(0) };
-}
-
-/** The values of an array field, as its setter takes them */
-function valuesOf({ type, value }: ArrayField): Array<number | bigint> {
-    return type === 'int64[]' || type === 'uint64[]'
-        ? value.map(element => BigInt(element))
-        : value.map(fromJsonNumber);
-}
-
-/** Writes an array field, field 0, with its type's setter */
-function setArray(
-    writer: TableWriter,
-    { type }: ArrayField,
-    values: ArrayLike<number | bigint>
-): void {
-    const element = elementTypeOf(type);
-    const setter = `set${element[0].toUpperCase()}${element.slice(1)}Array`;
-
-    (writer[setter as keyof TableWriter] as (index: number, values: unknown) => void).call(
-        writer,
-        0,
-        values
-    );
 }
 
 /** The bytes of the buffer before and after `bytes` */
@@ -831,8 +935,8 @@ describe("conversions, as the README's table states them", () => {
         }
         expect(
             written(
-                sizer => sizer.addUint8Array(2),
-                writer => writer.setUint8Array(0, [300, -1]),
+                sizer => addUint8Array(sizer, 2),
+                writer => setUint8Array(writer, 0, [300, -1]),
                 builder => builder.setUint8Array([300, -1])
             )
         ).toStrictEqual([2, 0, 0, 0, 44, 255]);
@@ -848,8 +952,8 @@ describe("conversions, as the README's table states them", () => {
     it('should truncate a fraction or NaN for an integer field', () => {
         expect(
             written(
-                sizer => sizer.addUint8Array(2),
-                writer => writer.setUint8Array(0, [1.5, Number.NaN]),
+                sizer => addUint8Array(sizer, 2),
+                writer => setUint8Array(writer, 0, [1.5, Number.NaN]),
                 builder => builder.setUint8Array([1.5, Number.NaN])
             )
         ).toStrictEqual([2, 0, 0, 0, 1, 0]);
@@ -881,8 +985,8 @@ describe("conversions, as the README's table states them", () => {
         ).toStrictEqual(infinity);
         expect(
             written(
-                sizer => sizer.addFloat32Array(1),
-                writer => writer.setFloat32Array(0, [-1e300]),
+                sizer => addFloat32Array(sizer, 1),
+                writer => setFloat32Array(writer, 0, [-1e300]),
                 builder => builder.setFloat32Array([-1e300])
             )
         ).toStrictEqual([1, 0, 0, 0, ...negativeInfinity]);
@@ -901,8 +1005,8 @@ describe("conversions, as the README's table states them", () => {
             ).toStrictEqual([0x00, 0x7c]);
             expect(
                 written(
-                    sizer => sizer.addFloat16Array(1),
-                    writer => writer.setFloat16Array(0, [-value]),
+                    sizer => addFloat16Array(sizer, 1),
+                    writer => setFloat16Array(writer, 0, [-value]),
                     builder => builder.setFloat16Array([-value])
                 )
             ).toStrictEqual([1, 0, 0, 0, 0x00, 0xfc]);
@@ -940,8 +1044,8 @@ describe("conversions, as the README's table states them", () => {
         for (const values of [float64s, float32s, [...float64s]]) {
             expect(
                 written(
-                    sizer => sizer.addFloat16Array(3),
-                    writer => writer.setFloat16Array(0, values),
+                    sizer => addFloat16Array(sizer, 3),
+                    writer => setFloat16Array(writer, 0, values),
                     builder => builder.setFloat16Array(values)
                 )
             ).toStrictEqual([3, 0, 0, 0, 0x00, 0x7e, 0x00, 0x3e, 0x00, 0x7e]);
@@ -960,8 +1064,8 @@ describe("conversions, as the README's table states them", () => {
 
                 expect(
                     written(
-                        sizer => sizer.addFloat16Array(count),
-                        writer => writer.setFloat16Array(0, values),
+                        sizer => addFloat16Array(sizer, count),
+                        writer => setFloat16Array(writer, 0, values),
                         builder => builder.setFloat16Array(values)
                     )
                 ).toStrictEqual([count, 0, 0, 0, ...expected]);
@@ -975,8 +1079,8 @@ describe("conversions, as the README's table states them", () => {
 
         expect(
             written(
-                sizer => sizer.addFloat16Array(2),
-                writer => writer.setFloat16Array(0, values),
+                sizer => addFloat16Array(sizer, 2),
+                writer => setFloat16Array(writer, 0, values),
                 builder => builder.setFloat16Array(values)
             )
         ).toStrictEqual([2, 0, 0, 0, 0x01, 0x7d, 0xff, 0xff]);
@@ -985,8 +1089,8 @@ describe("conversions, as the README's table states them", () => {
     it('should write a lone surrogate as U+FFFD', () => {
         expect(
             written(
-                sizer => sizer.addString('\ud800'),
-                writer => writer.setString(0, '\ud800'),
+                sizer => addString(sizer, '\ud800'),
+                writer => setString(writer, 0, '\ud800'),
                 builder => builder.setString('\ud800')
             )
         ).toStrictEqual([3, 0, 0, 0, 0xef, 0xbf, 0xbd]);
@@ -1018,23 +1122,27 @@ describe("conversions, as the README's table states them", () => {
             writer(sizer => sizer.addFloat64()).setFloat64(0, 1n as unknown as number)
         ).toThrow(TypeError);
         expect(() =>
-            writer(sizer => sizer.addInt64Array(1)).setInt64Array(0, [1] as unknown as bigint[])
+            setInt64Array(
+                writer(sizer => addInt64Array(sizer, 1)),
+                0,
+                [1] as unknown as bigint[]
+            )
         ).toThrow(TypeError);
     });
 });
 
 describe('fields that generated code writes into the room reserved for them', () => {
-    /** The bytes of a table's header, which `tableBytes()` writes */
+    /** The bytes of a table's header, which `newTableBytes()` writes */
     const headerOf = ({ layout }: TableDescription): number =>
         (Number(layout.sized) + Number(layout.versioned)) * OFFSET_SIZES[layout.offsetType];
 
-    /** `tableBytes()` of the table's layout */
+    /** `newTableBytes()` of the table's layout */
     const tableBytesOf = (
         table: TableDescription,
         length: number,
         bytes?: Uint8Array
     ): Uint8Array => {
-        return TableWriter.tableBytes(table.fields.length, writtenLayoutOf(table), length, bytes);
+        return newTableBytes(table.fields.length, writtenLayoutOf(table), length, bytes);
     };
 
     it.prop([inPlaceTables()])(
@@ -1100,15 +1208,15 @@ describe('fields that generated code writes into the room reserved for them', ()
             const max = MAX_VALUES[offsetType];
             const layout = TableLayout.create({ sized: true, offsetType });
             const sizer = new TableSizer(1, layout);
-            sizer.addTableBytes(1, max + 1 - 2 * OFFSET_SIZES[offsetType]);
+            addTableBytes(sizer, 1, max + 1 - 2 * OFFSET_SIZES[offsetType]);
 
             if (offsetType !== 'uint32') {
-                expect(TableWriter.tableBytes(1, layout, max)).toHaveLength(max);
+                expect(newTableBytes(1, layout, max)).toHaveLength(max);
             }
             expect(() => sizer.byteLength()).toThrow(
                 `The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
             );
-            expect(() => TableWriter.tableBytes(1, layout, max + 1)).toThrow(
+            expect(() => newTableBytes(1, layout, max + 1)).toThrow(
                 new BuildError({ kind: 'too-long', length: max + 1, offsetType })
             );
         }
@@ -1118,8 +1226,10 @@ describe('fields that generated code writes into the room reserved for them', ()
         const versioned = TableLayout.create({ version: 9, offsetType: 'uint8' });
         const bytes = new Uint8Array(4).fill(7);
 
-        expect(() => TableWriter.tableBytes(-1, TableLayout.DEFAULT, 1)).toThrow(RangeError);
-        expect(() => TableWriter.tableBytes(1, versioned, 5, bytes)).toThrow(
+        expect(() => newTableBytes(-1, versioned, 1, bytes)).toThrow(RangeError);
+        expect(() => newTableBytes(256, versioned, 4, bytes)).toThrow(BuildError);
+        expect(() => newTableBytes(1, versioned, 256, bytes)).toThrow(BuildError);
+        expect(() => newTableBytes(1, versioned, 5, bytes)).toThrow(
             new RangeError('The table is 5 bytes, longer than the 4 bytes given')
         );
         expect(bytes).toStrictEqual(new Uint8Array(4).fill(7));
@@ -1127,34 +1237,34 @@ describe('fields that generated code writes into the room reserved for them', ()
 
     it('should throw RangeError for a nested table that does not fit, without moving', () => {
         const sizer = new TableSizer(2);
-        sizer.addTable(1);
-        sizer.addTableBytes(1, 4);
+        addTable(sizer, 1);
+        addTableBytes(sizer, 1, 4);
         sizer.addUint8();
         const writer = sizer.writer();
-        writer.setTable(0, 1);
+        setTable(writer, 0, 1);
 
-        expect(() => writer.reserveTableBytes(6)).toThrow(
+        expect(() => reserveTableBytes(writer, 6)).toThrow(
             new RangeError("The fields need 14 bytes, more than the table's 13")
         );
-        expect(writer.reserveTableBytes(4)).toBe(8);
+        expect(reserveTableBytes(writer, 4)).toBe(8);
         writer.setUint8(1, 3);
         expect(writer.bytes()).toHaveLength(13);
     });
 
     it('should throw RangeError for a vector of tables of an invalid count, or one that does not fit, writing none of it', () => {
         const sizer = new TableSizer(1);
-        sizer.addVector(2);
-        sizer.addTableBytes(2, 3);
+        addVector(sizer, 2);
+        addTableBytes(sizer, 2, 3);
         const writer = sizer.writer();
         const before = writer.target().slice();
 
-        expect(() => writer.reserveTableVector(0, -1, 3)).toThrow(RangeError);
-        expect(() => writer.reserveTableVector(0, 0.5, 3)).toThrow(RangeError);
-        expect(() => writer.reserveTableVector(0, 2, 4)).toThrow(RangeError);
-        expect(() => writer.reserveTableVector(0, 3, 3)).toThrow(RangeError);
+        expect(() => reserveTableVector(writer, 0, -1, 3)).toThrow(RangeError);
+        expect(() => reserveTableVector(writer, 0, 0.5, 3)).toThrow(RangeError);
+        expect(() => reserveTableVector(writer, 0, 2, 4)).toThrow(RangeError);
+        expect(() => reserveTableVector(writer, 0, 3, 3)).toThrow(RangeError);
         expect(writer.target()).toStrictEqual(before);
 
-        expect(writer.reserveTableVector(0, 2, 3)).toBe(16);
+        expect(reserveTableVector(writer, 0, 2, 3)).toBe(16);
         expect([...writer.bytes().subarray(0, 16)]).toStrictEqual([
             4, 0, 0, 0, 2, 0, 0, 0, 15, 0, 0, 0, 18, 0, 0, 0
         ]);
@@ -1162,17 +1272,17 @@ describe('fields that generated code writes into the room reserved for them', ()
 
     it('should throw RangeError for an array of structs of an invalid size or alignment, or one that does not fit, writing none of it', () => {
         const sizer = new TableSizer(1);
-        sizer.addStructArray(2, 6, 2);
+        addStructArray(sizer, 2, 6, 2);
         const writer = sizer.writer();
         const before = writer.target().slice();
 
-        expect(() => writer.reserveStructArray(0, 2, 0, 2)).toThrow(RangeError);
-        expect(() => writer.reserveStructArray(0, 2, 6, 3 as never)).toThrow(RangeError);
-        expect(() => writer.reserveStructArray(0, -1, 6, 2)).toThrow(RangeError);
-        expect(() => writer.reserveStructArray(0, 3, 6, 2)).toThrow(RangeError);
+        expect(() => reserveStructArray(writer, 0, 2, 0, 2)).toThrow(RangeError);
+        expect(() => reserveStructArray(writer, 0, 2, 6, 3 as never)).toThrow(RangeError);
+        expect(() => reserveStructArray(writer, 0, -1, 6, 2)).toThrow(RangeError);
+        expect(() => reserveStructArray(writer, 0, 3, 6, 2)).toThrow(RangeError);
         expect(writer.target()).toStrictEqual(before);
 
-        expect(writer.reserveStructArray(0, 2, 6, 2)).toBe(8);
+        expect(reserveStructArray(writer, 0, 2, 6, 2)).toBe(8);
         writer.target().fill(1, 8);
         expect([...writer.bytes()]).toStrictEqual([
             4, 0, 0, 0, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
@@ -1310,14 +1420,14 @@ describe('strings that generated code encodes into the string scratch', () => {
 
     it('should throw RangeError for a run that does not fit, without moving', () => {
         const sizer = new TableSizer(2);
-        expect(sizer.addStringRun(5)).toBe(8);
+        expect(addStringRun(sizer, 5)).toBe(8);
         sizer.addUint8();
         const writer = sizer.writer();
 
-        expect(() => writer.reserveStringRun(7)).toThrow(
+        expect(() => reserveStringRun(writer, 7)).toThrow(
             new RangeError("The fields need 15 bytes, more than the table's 14")
         );
-        expect(writer.reserveStringRun(5)).toBe(8);
+        expect(reserveStringRun(writer, 5)).toBe(8);
         writer.setUint8(1, 3);
         expect(writer.bytes()).toHaveLength(14);
     });
@@ -1388,38 +1498,38 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
 
     it('should count every vector for a take of 0', () => {
         const table = vectorsTable(VECTORS);
-        const sizer = TableSizer.withStringScratch(VECTORS.length, TableLayout.DEFAULT, 0, 0);
+        const sizer = withStringScratch(VECTORS.length, TableLayout.DEFAULT, 0, 0);
         for (const vector of VECTORS) {
-            sizer.addStringVector(vector);
+            addStringVector(sizer, vector);
         }
-        const writer = sizer.stringScratchWriter();
+        const writer = stringScratchWriter(sizer);
         for (const [index, vector] of VECTORS.entries()) {
-            writer.setStringVector(index, vector);
+            setStringVector(writer, index, vector);
         }
 
         expect(writer.bytes()).toStrictEqual(writeTable(table));
     });
 
     it('should write the vectors with each writer of the sizer, into new bytes and into bytes given', () => {
-        const sizer = TableSizer.withStringScratch(
+        const sizer = withStringScratch(
             VECTORS.length,
             TableLayout.DEFAULT,
             takeStringScratch(0, 0),
             0
         );
         for (const vector of VECTORS) {
-            sizer.addStringVector(vector);
+            addStringVector(sizer, vector);
         }
 
         const writers = [
-            sizer.stringScratchWriter(),
+            stringScratchWriter(sizer),
             sizer.writer(new Uint8Array(100).fill(0xaa)),
             sizer.writer(),
-            sizer.stringScratchWriter()
+            stringScratchWriter(sizer)
         ];
         for (const writer of writers) {
             for (const [index, vector] of VECTORS.entries()) {
-                writer.setStringVector(index, vector);
+                setStringVector(writer, index, vector);
             }
         }
 
@@ -1432,19 +1542,19 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
     it('should encode the vectors that the writer is given, from the first that is another array than the sizer was given', () => {
         const sized = [['a', 'b'], ['c'], ['d', 'e']];
         const written = [sized[0], ['x'], sized[2]];
-        const sizer = TableSizer.withStringScratch(
+        const sizer = withStringScratch(
             sized.length,
             TableLayout.DEFAULT,
             takeStringScratch(0, 0),
             0
         );
         for (const vector of sized) {
-            sizer.addStringVector(vector);
+            addStringVector(sizer, vector);
         }
         sized[2][0] = 'f';
-        const writer = sizer.stringScratchWriter();
+        const writer = stringScratchWriter(sizer);
         for (const [index, vector] of written.entries()) {
-            writer.setStringVector(index, vector);
+            setStringVector(writer, index, vector);
         }
 
         expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable(written)));
@@ -1452,37 +1562,27 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
 
     it('should write a vector as the sizer encoded it when the writer is given the same array, changed since', () => {
         const vector = ['a', 'b'];
-        const sizer = TableSizer.withStringScratch(
-            1,
-            TableLayout.DEFAULT,
-            takeStringScratch(0, 0),
-            0
-        );
-        sizer.addStringVector(vector);
+        const sizer = withStringScratch(1, TableLayout.DEFAULT, takeStringScratch(0, 0), 0);
+        addStringVector(sizer, vector);
         vector[1] = 'c';
-        const writer = sizer.stringScratchWriter();
-        writer.setStringVector(0, vector);
+        const writer = stringScratchWriter(sizer);
+        setStringVector(writer, 0, vector);
 
         expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable([['a', 'b']])));
     });
 
     it('should have each writer of the sizer copy the vectors that it is given, whatever the other writes', () => {
         const [a, b] = [['a'], ['b']];
-        const sizer = TableSizer.withStringScratch(
-            2,
-            TableLayout.DEFAULT,
-            takeStringScratch(0, 0),
-            0
-        );
-        sizer.addStringVector(a);
-        sizer.addStringVector(b);
-        const first = sizer.stringScratchWriter();
-        const second = sizer.stringScratchWriter();
+        const sizer = withStringScratch(2, TableLayout.DEFAULT, takeStringScratch(0, 0), 0);
+        addStringVector(sizer, a);
+        addStringVector(sizer, b);
+        const first = stringScratchWriter(sizer);
+        const second = stringScratchWriter(sizer);
 
-        first.setStringVector(0, a);
-        second.setStringVector(0, b);
-        first.setStringVector(1, b);
-        second.setStringVector(1, a);
+        setStringVector(first, 0, a);
+        setStringVector(second, 0, b);
+        setStringVector(first, 1, b);
+        setStringVector(second, 1, a);
 
         expect(first.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['b']])));
         expect(second.bytes()).toStrictEqual(writeTable(vectorsTable([['b'], ['a']])));
@@ -1490,48 +1590,33 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
 
     it('should have every writer of the sizer write an array changed since as the sizer encoded it', () => {
         const vector = ['a', 'b'];
-        const sizer = TableSizer.withStringScratch(
-            1,
-            TableLayout.DEFAULT,
-            takeStringScratch(0, 0),
-            0
-        );
-        sizer.addStringVector(vector);
+        const sizer = withStringScratch(1, TableLayout.DEFAULT, takeStringScratch(0, 0), 0);
+        addStringVector(sizer, vector);
         vector[1] = 'c';
 
         const expected = writeTable(vectorsTable([['a', 'b']]));
         for (let i = 0; i < 3; i++) {
-            const writer = sizer.stringScratchWriter();
-            writer.setStringVector(0, vector);
+            const writer = stringScratchWriter(sizer);
+            setStringVector(writer, 0, vector);
             expect(writer.bytes()).toStrictEqual(expected);
         }
     });
 
     it('should count the vectors added once the scratch was taken since, rather than write over the vectors of whoever took it', () => {
-        const outer = TableSizer.withStringScratch(
-            2,
-            TableLayout.DEFAULT,
-            takeStringScratch(0, 0),
-            0
-        );
-        outer.addStringVector(['a']);
+        const outer = withStringScratch(2, TableLayout.DEFAULT, takeStringScratch(0, 0), 0);
+        addStringVector(outer, ['a']);
 
         const innerVector = ['inner'];
-        const inner = TableSizer.withStringScratch(
-            1,
-            TableLayout.DEFAULT,
-            takeStringScratch(0, 0),
-            0
-        );
-        inner.addStringVector(innerVector);
-        const innerWriter = inner.stringScratchWriter();
+        const inner = withStringScratch(1, TableLayout.DEFAULT, takeStringScratch(0, 0), 0);
+        addStringVector(inner, innerVector);
+        const innerWriter = stringScratchWriter(inner);
 
         const outerVector = ['outer'];
-        outer.addStringVector(outerVector);
-        innerWriter.setStringVector(0, innerVector);
-        const outerWriter = outer.stringScratchWriter();
-        outerWriter.setStringVector(0, ['a']);
-        outerWriter.setStringVector(1, outerVector);
+        addStringVector(outer, outerVector);
+        setStringVector(innerWriter, 0, innerVector);
+        const outerWriter = stringScratchWriter(outer);
+        setStringVector(outerWriter, 0, ['a']);
+        setStringVector(outerWriter, 1, outerVector);
 
         expect(innerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['inner']])));
         expect(outerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['outer']])));

@@ -407,6 +407,7 @@ impl TableReader<'_, true> {
     ///
     /// [`DecodeError::OutOfRange`] if the header doesn't lie within the
     /// bytes.
+    #[inline]
     pub fn version(&self) -> Result<u32, DecodeError> {
         let position = if self.sized {
             self.offset_type().size()

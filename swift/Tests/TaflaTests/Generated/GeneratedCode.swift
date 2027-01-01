@@ -9,8 +9,11 @@ import Testing
 // `build()` walks it with `Mirror`: each field by its Swift type, an enum as
 // its integer, an array of bools with `setBoolArray(_:)`, a float16 by its
 // name, a struct from its scalars' bytes, a nested table from its fields'
-// struct, a vector from an array of them, a vector of strings from an array
-// of strings, and an optional field that's `nil` as absent. Values read back
+// struct, in the offset type that its schema gives it, which the tests
+// declare with `OffsetTypeFields`, a vector from an array of them, aligned
+// where the tests declare its field with `AlignedVectorFields`, a vector of
+// strings from an array of strings, and an optional field that's `nil` as
+// absent. Values read back
 // compare with those written by their bits, so that -0 and NaN count, and
 // strings by their UTF-8.
 
@@ -34,6 +37,10 @@ struct Message: Sendable, CustomTestStringConvertible {
     let read: @Sendable (RawSpan) throws(DecodeError) -> any Sendable
     /// The generated `version(of:)` of a versioned message
     let versionOf: (@Sendable (RawSpan) throws(DecodeError) -> UInt32)?
+    /// Whether the generated code's error is the one that `TableBuilder`
+    /// fails with for the same fields: the same error, unless the message
+    /// says otherwise
+    let failsAlike: @Sendable (BuildError, BuildError) -> Bool
 
     var testDescription: String { name }
 
@@ -44,7 +51,8 @@ struct Message: Sendable, CustomTestStringConvertible {
         firstVersion: UInt32? = nil,
         draw: @escaping @Sendable (inout Draw) -> Fields,
         read: @escaping @Sendable (RawSpan) throws(DecodeError) -> Fields,
-        versionOf: (@Sendable (RawSpan) throws(DecodeError) -> UInt32)? = nil
+        versionOf: (@Sendable (RawSpan) throws(DecodeError) -> UInt32)? = nil,
+        failsAlike: @escaping @Sendable (BuildError, BuildError) -> Bool = { $0 == $1 }
     ) {
         self.name = name
         self.layout = layout
@@ -54,7 +62,43 @@ struct Message: Sendable, CustomTestStringConvertible {
         self.serialize = { fields throws(BuildError) in try (fields as! Fields).serialize() }
         self.read = { bytes throws(DecodeError) in try read(bytes) }
         self.versionOf = versionOf
+        self.failsAlike = failsAlike
     }
+}
+
+/// The struct of the fields of a nested table that its schema gives an offset
+/// type of its own, which `TableBuilder` builds it in. Every other nested
+/// table has the default, `uint32`.
+protocol OffsetTypeFields {
+    static var offsetType: OffsetType { get }
+}
+
+/// The layout of a nested table of `fields`, a struct of its fields: no
+/// header, and its schema's offset type
+func nestedLayout(of fields: Any) -> TableLayout {
+    guard let narrow = type(of: fields) as? any OffsetTypeFields.Type else {
+        return .default
+    }
+
+    return TableLayout(offsetType: narrow.offsetType)
+}
+
+/// The struct of the fields of a table whose schema aligns the items of some
+/// of its vectors, which `TableBuilder` then pads: the alignment of each such
+/// vector's item table, by the field's name. Every other vector is unpadded.
+protocol AlignedVectorFields {
+    static var vectorAlignments: [String: Alignment] { get }
+}
+
+/// The alignment of the items of the vector in field `name` of `fields`, a
+/// struct of a table's fields, or `nil` for a field that isn't an aligned
+/// vector
+func vectorAlignment(of name: String?, in fields: Any) -> Alignment? {
+    guard let name, let aligned = type(of: fields) as? any AlignedVectorFields.Type else {
+        return nil
+    }
+
+    return aligned.vectorAlignments[name]
 }
 
 /// The struct of a message's fields, which writes it
@@ -173,7 +217,8 @@ func builder(of fields: Any, layout: TableLayout, version: UInt32? = nil) throws
     var builder = try TableBuilder(
         fields: children.count, layout: version.map { layout.withVersion($0) } ?? layout)
     for child in children {
-        try builder.set(value: child.value, name: child.label)
+        let alignment = vectorAlignment(of: child.label, in: fields)
+        try builder.set(value: child.value, name: child.label, vectorAlignment: alignment)
     }
 
     return builder
@@ -184,8 +229,10 @@ extension TableBuilder {
     /// the `uint8` 0 or 1, an enum as its integer, a float or an array of
     /// floats named `float16Name` as float16s, a struct of fields as a table
     /// nested from its builder, which it's padded to the alignment of, as a
-    /// fields' struct is, and an optional field that's `nil` as absent
-    mutating func set(value: Any, name: String? = nil) throws(BuildError) {
+    /// fields' struct is, an array of them as a vector, whose items are
+    /// padded to `vectorAlignment` when it has one, and an optional field
+    /// that's `nil` as absent
+    mutating func set(value: Any, name: String? = nil, vectorAlignment: Alignment? = nil) throws(BuildError) {
         let parts = Mirror(reflecting: value)
         if parts.displayStyle == .optional {
             guard let wrapped = parts.children.first?.value else {
@@ -193,7 +240,7 @@ extension TableBuilder {
                 return
             }
 
-            try set(value: wrapped, name: name)
+            try set(value: wrapped, name: name, vectorAlignment: vectorAlignment)
             return
         }
 
@@ -224,11 +271,50 @@ extension TableBuilder {
         case let items as [Any]:
             var tables: [NestedTable] = []
             for item in items {
-                tables.append(.builder(try builder(of: item, layout: .default)))
+                tables.append(.builder(try builder(of: item, layout: nestedLayout(of: item))))
             }
-            try setVector(tables)
+            if let vectorAlignment {
+                try setVector(tables, alignment: vectorAlignment)
+            } else {
+                try setVector(tables)
+            }
         default:
-            try setTable(.builder(builder(of: value, layout: .default)))
+            try setTable(.builder(builder(of: value, layout: nestedLayout(of: value))))
+        }
+    }
+}
+
+/// Checks that an item of the vector in root field `field` of a message of
+/// `layout`, whose items have another offset type than the message, reads
+/// through `read`, which reads every field of item `index` with the generated
+/// getters, as the same values or the same decode error whatever follows the
+/// item, with its own bytes overwritten
+func checkItemReadsTheSameWhateverFollowsIt(
+    in bytes: [UInt8],
+    layout: TableLayout,
+    field: Int,
+    _ corruption: ItemCorruption,
+    read: (RawSpan, _ index: Int) throws(DecodeError) -> any Sendable
+) throws {
+    guard let (index, bytes, followed) = try corruption.apply(to: bytes, layout: layout, field: field) else {
+        return
+    }
+    // In a larger buffer of 0xff, which a read past the bytes would find
+    func outcome(of bytes: [UInt8]) -> Result<any Sendable, DecodeError> {
+        withSpan(of: bytes, atByteOffset: 0) { span in
+            Result { () throws(DecodeError) in try read(span, index) }
+        }
+    }
+
+    let expected = outcome(of: bytes)
+    for bytes in followed {
+        switch (outcome(of: bytes), expected) {
+        case (.success(let read), .success(let expected)):
+            #expect(sameValues(read, expected))
+        case (.failure(let error), .failure(let expected)):
+            #expect(error == expected)
+        case (let read, _):
+            Issue.record("\(read) rather than \(expected)")
         }
     }
 }

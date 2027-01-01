@@ -43,6 +43,42 @@ table Pair {
     second: float32;
 }
 
+/// The items of `ItemList` in tables of uint8 offsets, in a table of uint16
+/// offsets
+message NarrowItemList (offset_type: uint16) {
+    items: [NarrowItem];
+}
+
+/// A float32 and a nested table of two float32s, with uint8 offsets
+table NarrowItem (offset_type: uint8) {
+    value: float32;
+    pair: NarrowPair;
+}
+
+table NarrowPair (offset_type: uint8) {
+    first: float32;
+    second: float32;
+}
+
+/// A table holding a vector of series, whose items follow one another
+/// without padding, so that most of their arrays lie unaligned
+message SeriesList {
+    series: [Series];
+}
+
+/// The same series in a vector that pads each item to its alignment, 8, so
+/// that every array lies aligned in an aligned message
+message AlignedSeriesList {
+    series: [Series] (aligned);
+}
+
+/// An array of float64s and a uint8 after it, which makes the table's length
+/// odd: 81 bytes with eight values
+table Series {
+    values: [float64];
+    id: uint8;
+}
+
 /// A table holding the items as an array of structs
 message Triples {
     items: [Triple];

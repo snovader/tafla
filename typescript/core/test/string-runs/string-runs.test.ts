@@ -10,16 +10,28 @@ import type {
 } from '../conformance/description.ts';
 import { buildTable } from '../conformance/tables.ts';
 import {
-    Labeled,
+    serializeLabeled,
+    serializeLabeledInto,
+    serializeNames,
+    serializeNamesInto,
+    serializeNarrowLabeled,
+    serializeNarrowLabeledInto,
+    serializeNarrowRuns,
+    serializeNarrowRunsInto,
+    serializeNarrowTags,
+    serializeNarrowTagsInto,
+    serializeNested,
+    serializeNestedInto,
+    serializeRuns,
+    serializeRunsInto,
+    serializeShelf,
+    serializeShelfInto,
+    serializeShortRuns,
+    serializeShortRunsInto,
+    serializeShortTags,
+    serializeShortTagsInto,
     Names,
-    NarrowLabeled,
-    NarrowRuns,
-    NarrowTags,
     Nested,
-    Runs,
-    Shelf,
-    ShortRuns,
-    ShortTags,
     type LabeledFields,
     type NamesFields,
     type NestedFields,
@@ -28,11 +40,10 @@ import {
     type SectionFields
 } from './generated/string-runs.ts';
 
-// The code generated from string-runs.tafla, whose `serialize()` encodes a
-// message's strings once, into the runtime's string scratch, and copies
-// them into the table, a run of strings that follow one another at a time.
-// It must write the bytes that `TableBuilder` writes by hand, and that
-// `serializeInto()` writes, which counts each string and then encodes it.
+// The serializers generated from string-runs.tafla encode a message's
+// strings once, into the runtime's string scratch. They copy each run
+// of consecutive strings into the table at once. The result must match
+// both `TableBuilder` and serialization into the caller's bytes.
 
 /** Units of 1 to 4 bytes of UTF-8, and lone surrogates, which take 3 */
 const UNITS = ['a', 'é', '€', '😀', '\ud800', '\udc00'];
@@ -82,20 +93,20 @@ interface RunsMessage {
 const RUNS_MESSAGES: RunsMessage[] = [
     {
         name: 'Runs',
-        serialize: fields => Runs.serialize(fields),
-        serializeInto: (fields, bytes) => Runs.serializeInto(fields, bytes),
+        serialize: serializeRuns,
+        serializeInto: serializeRunsInto,
         layout: { sized: false, versioned: false, offsetType: 'uint32' }
     },
     {
         name: 'NarrowRuns',
-        serialize: fields => NarrowRuns.serialize(fields),
-        serializeInto: (fields, bytes) => NarrowRuns.serializeInto(fields, bytes),
+        serialize: serializeNarrowRuns,
+        serializeInto: serializeNarrowRunsInto,
         layout: { sized: true, versioned: false, offsetType: 'uint8' }
     },
     {
         name: 'ShortRuns',
-        serialize: fields => ShortRuns.serialize(fields),
-        serializeInto: (fields, bytes) => ShortRuns.serializeInto(fields, bytes),
+        serialize: serializeShortRuns,
+        serializeInto: serializeShortRunsInto,
         layout: { sized: false, versioned: true, offsetType: 'uint16' },
         version: 3
     }
@@ -224,12 +235,12 @@ describe.each(RUNS_MESSAGES)('$name', message => {
 
 describe('Names', () => {
     it.prop([NAMES])('should write the bytes that TableBuilder writes', fields => {
-        expect(Names.serialize(fields)).toStrictEqual(buildTable(describeNames(fields)).bytes());
-        expect(Names.serialize(fields)).toStrictEqual(Names.serializeInto(fields, room()));
+        expect(serializeNames(fields)).toStrictEqual(buildTable(describeNames(fields)).bytes());
+        expect(serializeNames(fields)).toStrictEqual(serializeNamesInto(fields, room()));
     });
 
     it.prop([NAMES])('should read back its fields', fields => {
-        const names = new Names(Names.serialize(fields));
+        const names = new Names(serializeNames(fields));
         const wellFormed = (string: string): string => string.toWellFormed();
 
         expect(names.given()).toBe(wellFormed(fields.given));
@@ -241,24 +252,22 @@ describe('Names', () => {
 
 describe('Labeled', () => {
     it.prop([LABELED])('should write the bytes that TableBuilder writes', fields => {
-        expect(Labeled.serialize(fields)).toStrictEqual(
-            buildTable(describeLabeled(fields)).bytes()
-        );
-        expect(Labeled.serialize(fields)).toStrictEqual(Labeled.serializeInto(fields, room()));
+        expect(serializeLabeled(fields)).toStrictEqual(buildTable(describeLabeled(fields)).bytes());
+        expect(serializeLabeled(fields)).toStrictEqual(serializeLabeledInto(fields, room()));
     });
 });
 
 describe('NarrowLabeled', () => {
     it.prop([LABELED])(
-        'should write the bytes that TableBuilder writes, or throw as serializeInto() does for a table too long for uint8 offsets',
+        'should write the bytes that TableBuilder writes, or reject tables too long for uint8 offsets',
         fields => {
             const layout: LayoutDescription = {
                 sized: false,
                 versioned: false,
                 offsetType: 'uint8'
             };
-            const written = outcomeOf(() => NarrowLabeled.serialize(fields));
-            const counted = outcomeOf(() => NarrowLabeled.serializeInto(fields, room()));
+            const written = outcomeOf(() => serializeNarrowLabeled(fields));
+            const counted = outcomeOf(() => serializeNarrowLabeledInto(fields, room()));
             const byHand = outcomeOf(() => buildTable(describeLabeled(fields, layout)).bytes());
 
             expect(written).toStrictEqual(counted);
@@ -283,7 +292,7 @@ describe('strings around the room that the string scratch keeps', () => {
         it.each(AROUND)('should write a Labeled of %i units', units => {
             const fields: LabeledFields = { id: 7, weight: -0, label: stringOf(unit, units) };
 
-            expect(Labeled.serialize(fields)).toStrictEqual(Labeled.serializeInto(fields, room()));
+            expect(serializeLabeled(fields)).toStrictEqual(serializeLabeledInto(fields, room()));
         });
 
         it.each(AROUND)('should write a Names of %i units in all', units => {
@@ -294,7 +303,7 @@ describe('strings around the room that the string scratch keeps', () => {
                 title: ''
             };
 
-            expect(Names.serialize(fields)).toStrictEqual(Names.serializeInto(fields, room()));
+            expect(serializeNames(fields)).toStrictEqual(serializeNamesInto(fields, room()));
         });
     });
 
@@ -310,11 +319,11 @@ describe('strings around the room that the string scratch keeps', () => {
                 values: [1.5]
             };
 
-            expect(Runs.serialize(fields)).toStrictEqual(Runs.serializeInto(fields, room()));
+            expect(serializeRuns(fields)).toStrictEqual(serializeRunsInto(fields, room()));
         }
     );
 
-    it('should throw BuildError for strings in the scratch that make a table too long for uint16 offsets, as serializeInto() does', () => {
+    it('should throw BuildError for strings in the scratch that make a table too long for uint16 offsets', () => {
         // 21,000 units of 3 bytes fit in the scratch, and 2,600 more bytes
         // of float64s make the table longer than 65,535 bytes
         const fields: RunsFields = {
@@ -326,22 +335,22 @@ describe('strings around the room that the string scratch keeps', () => {
             values: new Array<number>(325).fill(1.5)
         };
 
-        const written = outcomeOf(() => ShortRuns.serialize(fields));
+        const written = outcomeOf(() => serializeShortRuns(fields));
         expect(written).toMatch(
             /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
         );
-        expect(written).toStrictEqual(outcomeOf(() => ShortRuns.serializeInto(fields, room())));
+        expect(written).toStrictEqual(outcomeOf(() => serializeShortRunsInto(fields, room())));
     });
 });
 
-// A getter of the fields that `serialize()` is given can serialize another
+// A getter of a field being written can itself serialize another
 // message while the scratch holds the strings of the first
 describe('fields whose getters serialize another message', () => {
     /** Serializes other messages, whose strings take the scratch */
     const serializeOthers = (other: RunsFields): void => {
-        Runs.serialize(other);
-        Labeled.serialize({ id: 1, weight: 1, label: other.first });
-        Names.serialize({ given: other.last, family: other.third, id: 1, title: other.second });
+        serializeRuns(other);
+        serializeLabeled({ id: 1, weight: 1, label: other.first });
+        serializeNames({ given: other.last, family: other.third, id: 1, title: other.second });
     };
 
     const RUNS_KEYS = ['first', 'second', 'third', 'keys', 'last', 'values'] as const;
@@ -375,20 +384,20 @@ describe('fields whose getters serialize another message', () => {
             const inner = {
                 ...other,
                 get keys() {
-                    Runs.serialize(innermost);
+                    serializeRuns(innermost);
                     return other.keys;
                 }
             };
             const outer = {
                 ...fields,
                 get values() {
-                    written = Runs.serialize(inner);
+                    written = serializeRuns(inner);
                     return fields.values;
                 }
             };
 
-            expect(Runs.serialize(outer)).toStrictEqual(Runs.serialize(fields));
-            expect(written).toStrictEqual(Runs.serialize(other));
+            expect(serializeRuns(outer)).toStrictEqual(serializeRuns(fields));
+            expect(written).toStrictEqual(serializeRuns(other));
         }
     );
 
@@ -406,7 +415,7 @@ describe('fields whose getters serialize another message', () => {
                 });
             }
 
-            expect(Labeled.serialize(reentrant)).toStrictEqual(Labeled.serialize(fields));
+            expect(serializeLabeled(reentrant)).toStrictEqual(serializeLabeled(fields));
         }
     );
 
@@ -418,13 +427,13 @@ describe('fields whose getters serialize another message', () => {
             }
         };
 
-        expect(() => Runs.serialize(failing)).toThrow(new TypeError('No keys'));
-        expect(Runs.serialize(next)).toStrictEqual(Runs.serializeInto(next, room()));
+        expect(() => serializeRuns(failing)).toThrow(new TypeError('No keys'));
+        expect(serializeRuns(next)).toStrictEqual(serializeRunsInto(next, room()));
     });
 });
 
 // The strings of nested tables, of the items of vectors of tables, and
-// vectors of strings, which `serialize()` has its sizer encode into the
+// vectors of strings, which `serializeNested()` has its sizer encode into the
 // scratch, after the message's own strings, as it adds them, until one may
 // need more room than the scratch keeps. Its writer copies them, in the
 // same order, while the scratch still holds them.
@@ -501,33 +510,33 @@ describe('strings in tables and vectors', () => {
     const pageOfWords = (words: string[]): PageFields => ({ heading: '', words, sections: [] });
 
     it.prop([NESTED])(
-        'should write the bytes that TableBuilder writes, and that serializeInto() writes',
+        'should write the bytes that TableBuilder writes, and that serializeNestedInto() writes',
         fields => {
-            const written = Nested.serialize(fields);
+            const written = serializeNested(fields);
 
             expect(written).toStrictEqual(buildTable(describeNested(fields)).bytes());
-            expect(written).toStrictEqual(Nested.serializeInto(fields, room()));
+            expect(written).toStrictEqual(serializeNestedInto(fields, room()));
         }
     );
 
     it.prop([fc.array(PAGE, { maxLength: 4 })])(
         'should write the bytes of a message without strings of its own',
         pages => {
-            const written = Shelf.serialize({ pages });
+            const written = serializeShelf({ pages });
 
             expect(written).toStrictEqual(buildTable(describeShelf(pages)).bytes());
-            expect(written).toStrictEqual(Shelf.serializeInto({ pages }, room()));
+            expect(written).toStrictEqual(serializeShelfInto({ pages }, room()));
         }
     );
 
     it.prop([fc.array(STRINGS, { maxLength: 8 }), SCALAR_VALUES.uint32])(
         'should write a vector of strings in a table of uint16 offsets, and in a sized one of uint8 offsets, or throw as serializeInto() does',
         (tags, id) => {
-            expect(outcomeOf(() => ShortTags.serialize({ tags, id }))).toStrictEqual(
-                outcomeOf(() => ShortTags.serializeInto({ tags, id }, room()))
+            expect(outcomeOf(() => serializeShortTags({ tags, id }))).toStrictEqual(
+                outcomeOf(() => serializeShortTagsInto({ tags, id }, room()))
             );
-            expect(outcomeOf(() => NarrowTags.serialize({ tags }))).toStrictEqual(
-                outcomeOf(() => NarrowTags.serializeInto({ tags }, room()))
+            expect(outcomeOf(() => serializeNarrowTags({ tags }))).toStrictEqual(
+                outcomeOf(() => serializeNarrowTagsInto({ tags }, room()))
             );
         }
     );
@@ -542,7 +551,7 @@ describe('strings in tables and vectors', () => {
                 id: 1
             };
 
-            expect(Nested.serialize(fields)).toStrictEqual(
+            expect(serializeNested(fields)).toStrictEqual(
                 buildTable(describeNested(fields)).bytes()
             );
         }
@@ -563,9 +572,7 @@ describe('strings in tables and vectors', () => {
                 pageOfWords(['y'])
             ];
 
-            expect(Shelf.serialize({ pages })).toStrictEqual(
-                Shelf.serializeInto({ pages }, room())
-            );
+            expect(serializeShelf({ pages })).toStrictEqual(serializeShelfInto({ pages }, room()));
         });
 
         it.each(around)('should write a vector of strings of %i units in all', units => {
@@ -577,7 +584,7 @@ describe('strings in tables and vectors', () => {
                 id: 1
             };
 
-            expect(Nested.serialize(fields)).toStrictEqual(Nested.serializeInto(fields, room()));
+            expect(serializeNested(fields)).toStrictEqual(serializeNestedInto(fields, room()));
         });
     });
 
@@ -598,9 +605,7 @@ describe('strings in tables and vectors', () => {
                 sections: [{ text: unit }]
             }));
 
-            expect(Shelf.serialize({ pages })).toStrictEqual(
-                Shelf.serializeInto({ pages }, room())
-            );
+            expect(serializeShelf({ pages })).toStrictEqual(serializeShelfInto({ pages }, room()));
         }
     );
 
@@ -626,28 +631,28 @@ describe('strings in tables and vectors', () => {
         [[10_920, 10_920], false],
         [[10_921, 10_920], true]
     ])(
-        'should write a vector of strings of %j units at the limit of uint16 offsets, or throw BuildError past it, as serializeInto() does',
+        'should write a vector of strings of %j units at the limit of uint16 offsets, or throw BuildError past it',
         (units, tooLong) => {
             const fields = { tags: units.map(count => '€'.repeat(count)), id: 1 };
 
-            const written = outcomeOf(() => ShortTags.serialize(fields));
+            const written = outcomeOf(() => serializeShortTags(fields));
             if (tooLong) {
                 expect(written).toMatch(
                     /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
                 );
             }
-            expect(written).toStrictEqual(outcomeOf(() => ShortTags.serializeInto(fields, room())));
+            expect(written).toStrictEqual(outcomeOf(() => serializeShortTagsInto(fields, room())));
         }
     );
 
-    it('should throw TypeError for a string that is null, as serializeInto() does', () => {
+    it('should throw TypeError for a string that is null in either serializer', () => {
         const pages = [pageOf('a'), pageOf(null as unknown as string)];
         const tags = ['a', null as unknown as string];
 
-        expect(classOf(outcomeOf(() => Shelf.serialize({ pages })))).toBe('TypeError');
-        expect(classOf(outcomeOf(() => Shelf.serializeInto({ pages }, room())))).toBe('TypeError');
-        expect(classOf(outcomeOf(() => ShortTags.serialize({ tags, id: 1 })))).toBe('TypeError');
-        expect(classOf(outcomeOf(() => ShortTags.serializeInto({ tags, id: 1 }, room())))).toBe(
+        expect(classOf(outcomeOf(() => serializeShelf({ pages })))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => serializeShelfInto({ pages }, room())))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => serializeShortTags({ tags, id: 1 })))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => serializeShortTagsInto({ tags, id: 1 }, room())))).toBe(
             'TypeError'
         );
     });
@@ -663,9 +668,9 @@ describe('strings in tables and vectors', () => {
                     Object.defineProperty(fieldsOfPage, key, {
                         enumerable: true,
                         get() {
-                            Nested.serialize(other);
-                            Shelf.serialize({ pages: other.pages });
-                            Runs.serialize(runs);
+                            serializeNested(other);
+                            serializeShelf({ pages: other.pages });
+                            serializeRuns(runs);
                             return page[key];
                         }
                     });
@@ -679,9 +684,9 @@ describe('strings in tables and vectors', () => {
                 pages: fields.pages.map(reentrant)
             };
 
-            expect(Nested.serialize(nested)).toStrictEqual(Nested.serialize(fields));
-            expect(Shelf.serialize({ pages: nested.pages })).toStrictEqual(
-                Shelf.serialize({ pages: fields.pages })
+            expect(serializeNested(nested)).toStrictEqual(serializeNested(fields));
+            expect(serializeShelf({ pages: nested.pages })).toStrictEqual(
+                serializeShelf({ pages: fields.pages })
             );
         }
     );
@@ -699,8 +704,8 @@ describe('strings in tables and vectors', () => {
                 }
             };
 
-            expect(() => Nested.serialize(failing)).toThrow(new TypeError('No sections'));
-            expect(Nested.serialize(next)).toStrictEqual(Nested.serializeInto(next, room()));
+            expect(() => serializeNested(failing)).toThrow(new TypeError('No sections'));
+            expect(serializeNested(next)).toStrictEqual(serializeNestedInto(next, room()));
         }
     );
 
@@ -728,20 +733,16 @@ describe('strings in tables and vectors', () => {
     }
 
     /**
-     * Expects `serialize()` to write what `serializeInto()` writes, or throw
-     * as it does, given the fields that `make()` returns for each, whose
-     * getters may return other values for the writer than for the sizer.
-     * `serializeInto()` writes forward into bytes with room for the most
-     * that the fields first read can take, so where the writer's fields
-     * take other bytes than the sizer counted, and `serialize()` throws for
-     * them, it writes them, as long as they fit. What it writes is the
-     * table of the fields that the writer reads, `seen`.
+     * Check both serializers on getters that change between sizing and
+     * writing. `serializeNested()` can throw if the size changes, while
+     * `serializeNestedInto()` can still write the values seen by the writer
+     * if they fit in the caller's bytes.
      */
     function expectAsSerializeInto(make: () => NestedFields, seen: NestedFields): void {
-        const written = outcomeOf(() => Nested.serialize(make()));
-        const into = outcomeOf(() => Nested.serializeInto(make(), room()));
+        const written = outcomeOf(() => serializeNested(make()));
+        const into = outcomeOf(() => serializeNestedInto(make(), room()));
         if (typeof into !== 'string') {
-            expect(into).toStrictEqual(Nested.serialize(seen));
+            expect(into).toStrictEqual(serializeNested(seen));
         }
         if (typeof written === 'string' && typeof into !== 'string') {
             expect(['RangeError', 'BuildError']).toContain(classOf(written));
@@ -751,7 +752,7 @@ describe('strings in tables and vectors', () => {
         expect(written).toStrictEqual(into);
     }
 
-    it('should write the vector that its getter returns for the writer, of more strings, or throw, as serializeInto() does', () => {
+    it('should write the vector that its getter returns for the writer, of more strings, or throw, as serializeNestedInto() does', () => {
         const fields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
 
         expectAsSerializeInto(() => changing<NestedFields, 'tags'>(fields, 'tags', [], ['aa']), {
@@ -760,7 +761,7 @@ describe('strings in tables and vectors', () => {
         });
     });
 
-    it('should write the vectors that getters return for the writer, of fewer strings and a longer string, or throw, as serializeInto() does', () => {
+    it('should write the vectors that getters return for the writer, of fewer strings and a longer string, or throw, as serializeNestedInto() does', () => {
         const fields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
 
         expectAsSerializeInto(
@@ -776,7 +777,7 @@ describe('strings in tables and vectors', () => {
     });
 
     it.prop([NESTED, fc.array(STRINGS, { maxLength: 4 }), fc.array(STRINGS, { maxLength: 4 })])(
-        'should write the vectors that getters return for the writer, or throw, as serializeInto() does',
+        'should write the vectors that getters return for the writer, or throw, as serializeNestedInto() does',
         (fields, tags, words) => {
             expectAsSerializeInto(
                 () =>
@@ -794,7 +795,7 @@ describe('strings in tables and vectors', () => {
     const OPTIONAL_VECTORS = fc.option(fc.array(STRINGS, { maxLength: 3 }), { nil: undefined });
 
     it.prop([NESTED, OPTIONAL_VECTORS, OPTIONAL_VECTORS])(
-        'should write what serializeInto() writes, or throw as it does, when the getter of a vector that may be left out returns it for one pass and not the other',
+        'should write what serializeNestedInto() writes, or throw as it does, when the getter of a vector that may be left out returns it for one pass and not the other',
         (fields, sized, written) => {
             expectAsSerializeInto(
                 () => ({
@@ -825,7 +826,7 @@ describe('strings in tables and vectors', () => {
             id: 1
         });
 
-        const pages = new Nested(Nested.serialize(make())).pages();
+        const pages = new Nested(serializeNested(make())).pages();
         expect(pages.get(0).words().get(0)).toBe('W1');
         expect(pages.get(0).aliases()?.get(0)).toBe('XXXXX');
         expect(pages.get(1).words().get(0)).toBe('WORDS');
@@ -851,8 +852,8 @@ describe('strings in tables and vectors', () => {
                     ...page,
                     get words(): readonly string[] {
                         if (reads++ === 1) {
-                            Nested.serialize(other);
-                            Shelf.serialize({ pages: other.pages });
+                            serializeNested(other);
+                            serializeShelf({ pages: other.pages });
                         }
                         return page.words;
                     }
@@ -865,13 +866,13 @@ describe('strings in tables and vectors', () => {
                 pages: keys.includes('pages') ? fields.pages.map(reentrantPage) : fields.pages,
                 get tags(): readonly string[] {
                     if (keys.includes('tags') && tagReads++ === 1) {
-                        Nested.serialize(other);
+                        serializeNested(other);
                     }
                     return fields.tags;
                 }
             };
 
-            expect(Nested.serialize(nested)).toStrictEqual(Nested.serializeInto(fields, room()));
+            expect(serializeNested(nested)).toStrictEqual(serializeNestedInto(fields, room()));
         }
     );
 
@@ -883,7 +884,7 @@ describe('strings in tables and vectors', () => {
                 aliases: value
             }));
 
-            expect(Shelf.serialize({ pages })).toStrictEqual(
+            expect(serializeShelf({ pages })).toStrictEqual(
                 buildTable(describeShelf(pages)).bytes()
             );
         }

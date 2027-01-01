@@ -1,0 +1,47 @@
+error: `int8` isn't an offset type
+ --> nested_layouts.tafla:1:26
+  |
+1 | table Page (offset_type: int8, version: 1) {
+  |                          ^^^^ `offset_type` names the offset type: `uint8`, `uint16` or `uint32`
+
+error: a table can't have the attribute `version`
+ --> nested_layouts.tafla:1:32
+  |
+1 | table Page (offset_type: int8, version: 1) {
+  |                                ^^^^^^^ a table has no header and takes only `offset_type`
+
+error: `offset_type` is given twice
+ --> nested_layouts.tafla:5:35
+  |
+5 | table Label (offset_type: uint16, offset_type: uint32) {
+  |                                   ^^^^^^^^^^^
+
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:10:24
+   |
+10 |     strings: [string] (aligned);
+   |                        ^^^^^^^
+
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:11:19
+   |
+11 |     single: Page (aligned);
+   |                   ^^^^^^^
+
+error: only a vector of tables can be `aligned`
+  --> nested_layouts.tafla:12:23
+   |
+12 |     arrays: [uint16] (aligned);
+   |                       ^^^^^^^
+
+error: `aligned` takes no value
+  --> nested_layouts.tafla:13:29
+   |
+13 |     pages: [Page] (aligned: 4);
+   |                             ^
+
+error: `aligned` is given twice
+  --> nested_layouts.tafla:14:31
+   |
+14 |     labels: [Label] (aligned, aligned);
+   |                               ^^^^^^^

@@ -145,6 +145,94 @@ struct Benchmarks {
         }
     }
 
+    /// Adds the groups of the vector of nested tables with narrow offsets,
+    /// which only `codec` writes and reads: the writes and reads of the
+    /// vector of nested tables, and the two ways to read its items
+    mutating func addNarrowList(_ codec: TaflaGenCodec) throws {
+        try checkNarrowList(codec)
+
+        let list = List(items: listItems)
+        let bytes = try codec.serializeNarrowList(list)
+        let benchmark = "vector of \(listItems) nested tables, narrow offsets"
+
+        add("\(benchmark): serialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.serializeNarrowList(list))
+            }
+        }
+        add("\(benchmark): deserialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.deserializeNarrowList(bytes))
+            }
+        }
+        add("\(benchmark): read the last item", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.lastNarrowTable(bytes))
+            }
+        }
+        add("\(benchmark): sum every item", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.everyNarrowTable(bytes))
+            }
+        }
+    }
+
+    /// Adds the groups of the two vectors of series, which only `codec`
+    /// writes and reads: the one whose items follow one another, and the
+    /// aligned one, each written, read, and its arrays summed, the last
+    /// series' alone and every series'
+    mutating func addSeriesLists(_ codec: TaflaGenCodec) throws {
+        try checkSeriesLists(codec)
+
+        let list = SeriesList(series: listItems)
+        let bytes = try codec.serializeSeriesList(list)
+        let aligned = try codec.serializeAlignedSeriesList(list)
+
+        let benchmark = "vector of \(listItems) series"
+        add("\(benchmark): serialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.serializeSeriesList(list))
+            }
+        }
+        add("\(benchmark): deserialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.deserializeSeriesList(bytes))
+            }
+        }
+        add("\(benchmark): read the last item's array", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.lastSeries(bytes))
+            }
+        }
+        add("\(benchmark): sum every item's array", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.everySeries(bytes))
+            }
+        }
+
+        let alignedBenchmark = "vector of \(listItems) series, aligned"
+        add("\(alignedBenchmark): serialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.serializeAlignedSeriesList(list))
+            }
+        }
+        add("\(alignedBenchmark): deserialize", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.deserializeAlignedSeriesList(aligned))
+            }
+        }
+        add("\(alignedBenchmark): read the last item's array", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.lastAlignedSeries(aligned))
+            }
+        }
+        add("\(alignedBenchmark): sum every item's array", codec.name) { calls in
+            for _ in 0..<calls {
+                keep(try codec.everyAlignedSeries(aligned))
+            }
+        }
+    }
+
     /// Adds the groups that time `codec` writing the tables nested in the
     /// documents and the vector: `in place`, as its other benchmarks time it,
     /// and with `separate builders`, a builder of each nested table that its

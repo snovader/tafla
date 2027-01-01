@@ -1,4 +1,27 @@
-export { TableReader } from './table-reader.ts';
+export {
+    TableReader,
+    getArrayLength,
+    getString,
+    getStruct,
+    getStructArray,
+    getVectorItemBytes,
+    getVectorOffsets
+} from './table-reader.ts';
+export {
+    getInt8Array,
+    getUint8Array,
+    getInt16Array,
+    getUint16Array,
+    getInt32Array,
+    getUint32Array,
+    getInt64Array,
+    getUint64Array,
+    getFloat16Array,
+    getFloat32Array,
+    getFloat64Array,
+    getBoolArray
+} from './read-arrays.ts';
+
 export {
     BuildError,
     DecodeError,
@@ -7,8 +30,57 @@ export {
 } from './errors.ts';
 export { TableLayout, type TableLayoutOptions } from './layout.ts';
 export { TableBuilder, type TableItem } from './table-builder.ts';
-export { TableSizer, TableWriter } from './table-writer.ts';
-export { StringVector } from './string-vector.ts';
+export {
+    TableSizer,
+    TableWriter,
+    addString,
+    addStringVector,
+    addStruct,
+    addStructArray,
+    addTable,
+    addVector,
+    setAbsent,
+    setBoolArray,
+    setItemEnd,
+    setString,
+    setStringVector,
+    setStruct,
+    setStructArray,
+    setTable,
+    setVector
+} from './table-writer.ts';
+export {
+    addInt8Array,
+    addUint8Array,
+    addInt16Array,
+    addUint16Array,
+    addInt32Array,
+    addUint32Array,
+    addInt64Array,
+    addUint64Array,
+    addFloat16Array,
+    addFloat32Array,
+    addFloat64Array,
+    addBoolArray,
+    setInt8Array,
+    setUint8Array,
+    setInt16Array,
+    setUint16Array,
+    setInt32Array,
+    setUint32Array,
+    setInt64Array,
+    setUint64Array,
+    setFloat16Array,
+    setFloat32Array,
+    setFloat64Array
+} from './write-arrays.ts';
+
+export {
+    StringVector,
+    getStrings,
+    getStringVector,
+    getStringVectorItem
+} from './string-vector.ts';
 export {
     Int16View,
     Int32View,
@@ -50,12 +122,5 @@ export {
     writeUint64,
     writeUtf8
 } from './utils.ts';
+export { float16Bits } from './scalars.ts';
 export { utf8Length } from './encoding.ts';
-export { arrayRoom, stringVectorRoom } from './table-room.ts';
-export {
-    copyScratchStrings,
-    encodeScratchString,
-    encodeScratchUtf8,
-    holdsScratchStrings,
-    takeStringScratch
-} from './string-scratch.ts';

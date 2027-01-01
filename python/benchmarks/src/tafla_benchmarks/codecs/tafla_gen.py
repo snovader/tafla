@@ -1,11 +1,21 @@
 from collections.abc import Buffer
 
-from tafla_benchmarks.codecs.codec import Codec, DocumentWorkload, Workload
+from tafla_benchmarks.codecs.codec import (
+    Codec,
+    DocumentWorkload,
+    SeriesWorkload,
+    Workload,
+)
 from tafla_benchmarks.generated.tafla.workloads import (
+    AlignedSeriesList,
     Document,
     ItemList,
+    NarrowItemList,
     Record,
     Sample,
+    SeriesFields,
+    SeriesList,
+    SeriesVector,
     Triples,
 )
 from tafla_benchmarks.workloads import (
@@ -15,6 +25,8 @@ from tafla_benchmarks.workloads import (
     ListInput,
     RecordInput,
     SampleInput,
+    SeriesInput,
+    SeriesListInput,
 )
 
 
@@ -74,6 +86,85 @@ def deserialize_list(data: Buffer) -> ListInput:
     return ListInput([ItemInput(*item) for item in values])
 
 
+def serialize_narrow_list(input: ListInput) -> memoryview:
+    """Writes the items' values as ``serialize_list()`` does, into the vector
+    whose tables have narrow offsets"""
+    items = [(item.value, item.first, item.second) for item in input.items]
+
+    return NarrowItemList.serialize_values(items)
+
+
+def deserialize_narrow_list(data: Buffer) -> ListInput:
+    """Reads every item's values at once, as ``deserialize_list()`` does"""
+    values = NarrowItemList(data).items().field_values()
+
+    return ListInput([ItemInput(*item) for item in values])
+
+
+# The two vectors of series differ in the schema alone, so each is written
+# and read by the same calls
+
+
+def _series_fields(input: SeriesListInput) -> list[SeriesFields]:
+    """The series as the generated ``serialize()`` takes them"""
+    return [{"values": series.values, "id": series.id} for series in input.series]
+
+
+def _read_series(series: SeriesVector) -> SeriesListInput:
+    """Every series' array, as its getter returns it, and its id"""
+    return SeriesListInput([SeriesInput(item.values(), item.id()) for item in series])
+
+
+def _sum_values(values: memoryview[float]) -> float:
+    total = 0.0
+    for value in values:
+        total += value
+
+    return total
+
+
+def _sum_every(series: SeriesVector) -> float:
+    total = 0.0
+    for item in series:
+        total += _sum_values(item.values())
+
+    return total
+
+
+def serialize_series_list(input: SeriesListInput) -> memoryview:
+    return SeriesList.serialize(series=_series_fields(input))
+
+
+def deserialize_series_list(data: Buffer) -> SeriesListInput:
+    return _read_series(SeriesList(data).series())
+
+
+def sum_last_series(data: Buffer) -> float:
+    """Sums the array of the last series, which the view finds from its
+    ends, without reading the others"""
+    return _sum_values(SeriesList(data).series()[-1].values())
+
+
+def sum_every_series(data: Buffer) -> float:
+    return _sum_every(SeriesList(data).series())
+
+
+def serialize_aligned_series_list(input: SeriesListInput) -> memoryview:
+    return AlignedSeriesList.serialize(series=_series_fields(input))
+
+
+def deserialize_aligned_series_list(data: Buffer) -> SeriesListInput:
+    return _read_series(AlignedSeriesList(data).series())
+
+
+def sum_last_aligned_series(data: Buffer) -> float:
+    return _sum_values(AlignedSeriesList(data).series()[-1].values())
+
+
+def sum_every_aligned_series(data: Buffer) -> float:
+    return _sum_every(AlignedSeriesList(data).series())
+
+
 def serialize_structs(input: ListInput) -> memoryview:
     """Writes the items themselves, whose attributes are a ``Triple``'s
     fields, as ``TripleFields`` types them"""
@@ -124,3 +215,29 @@ with its view's ``iter_field_values()``, into a tuple of each struct's values
 rather than a struct.
 Reading creates the workloads' dataclasses from the values that the generated
 readers return."""
+
+NARROW_LIST = Workload(serialize_narrow_list, deserialize_narrow_list)
+"""The vector of nested tables with narrow offsets, which only the generated
+code has: ``NarrowItemList``, whose offsets are uint16s, and whose items and
+their pairs have uint8 offsets. It's written and read with the calls that
+write and read ``TAFLA_GEN``'s vector."""
+
+SERIES_LIST = SeriesWorkload(
+    serialize_series_list, deserialize_series_list, sum_last_series, sum_every_series
+)
+"""The vector of series, which only the generated code has: ``SeriesList``,
+whose items follow one another without padding, so that most of their arrays
+of float64s lie unaligned in the message's bytes. Each series is written from
+a ``TypedDict`` of its fields, and read with its getters, its array as a view
+of the bytes."""
+
+ALIGNED_SERIES_LIST = SeriesWorkload(
+    serialize_aligned_series_list,
+    deserialize_aligned_series_list,
+    sum_last_aligned_series,
+    sum_every_aligned_series,
+)
+"""The same series in ``AlignedSeriesList``, whose vector the schema declares
+``(aligned)``: each item is padded to 8, so that every array lies aligned in
+the message's bytes. It's written and read with the calls that write and read
+``SERIES_LIST``."""

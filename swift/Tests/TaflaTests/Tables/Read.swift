@@ -10,7 +10,9 @@ import Tafla
 // Vector.itemInPlace(at:) returns, which end where its parent's do. Any other
 // is read as a table of its own: a field from its position to the end of its
 // parent, since its length isn't written, and a vector item from the bytes
-// that Vector.item(at:) returns. The scalars of structs are read at their
+// that Vector.item(at:) returns. An item without a header is read from the
+// bytes that Vector.item(at:offsetType:) returns for its offset type, which
+// must be those of the two that its offset type chooses. The scalars of structs are read at their
 // offsets in the bytes that struct(at:size:) and structArray(at:size:) return.
 //
 // Every array is read element by element, copied, and in place where its
@@ -48,13 +50,17 @@ struct Mismatch: Error, CustomStringConvertible {
 
 /// Reads a table from its own bytes, as the root or a vector item is read: its
 /// header, whose size must be the table's byte length when it's sized, and
-/// then its fields
-func readTable(_ bytes: RawSpan, _ table: Table) throws -> Table {
+/// then its fields. An item of an aligned vector that another follows is
+/// given its `padding`, the alignment that the next item starts at: its
+/// bytes then end with the fewest bytes that pad its size to a multiple of
+/// it, which the size in its header leaves out.
+func readTable(_ bytes: RawSpan, _ table: Table, padding alignment: Alignment = .one) throws -> Table {
     let reader = TableReader(bytes, layout: table.layout)
 
     if table.layout.isSized {
         let size = try reader.size
-        guard size == bytes.byteCount else {
+        let padding = (alignment.bytes - size % alignment.bytes) % alignment.bytes
+        guard size == bytes.byteCount - padding else {
             throw Mismatch(.size, "The header holds the size \(size) of \(bytes.byteCount) bytes")
         }
     }
@@ -163,8 +169,8 @@ func readField(_ reader: TableReader, at position: Int, _ field: Field) throws -
     case .table(let nested, let alignment):
         .table(
             Nested(from: nested.from, table: try readNested(reader, at: position, nested.table)), alignment: alignment)
-    case .vector(let items):
-        try readVector(reader, at: position, items)
+    case .vector(let items, let alignment):
+        try readVector(reader, at: position, items, alignment: alignment)
     case .stringVector:
         .stringVector(try readStringVector(reader, at: position))
     }
@@ -272,13 +278,16 @@ func readNested(_ reader: TableReader, at position: Int, _ table: Table) throws 
 }
 
 /// Reads a vector's items, after checking that finding each from its ends
-/// in place finds what finding it as a table of its own finds
-func readVector(_ reader: TableReader, at position: Int, _ items: [Nested]) throws -> Field {
+/// in place finds what finding it as a table of its own finds. The items of
+/// a vector aligned to `alignment` end with the padding before the next.
+func readVector(
+    _ reader: TableReader, at position: Int, _ items: [Nested], alignment: Alignment? = nil
+) throws -> Field {
     let vector = try reader.vector(at: position)
 
     var firstError: DecodeError?
     for index in vector.indices {
-        let error = try checkItem(vector, index, within: reader.bytes)
+        let error = try checkItem(vector, index, within: reader)
         firstError = firstError ?? error
     }
     if let firstError {
@@ -292,25 +301,33 @@ func readVector(_ reader: TableReader, at position: Int, _ items: [Nested]) thro
     var read: [Nested] = []
     for (index, nested) in items.enumerated() {
         let table: Table
+        let layout = nested.table.layout
         if readsInPlace(nested.table, within: reader) {
             // At its start, in a reader of its offset type, which is its
             // parent's
-            let item = TableReader(try vector.itemInPlace(at: index), layout: nested.table.layout)
+            let item = TableReader(try vector.item(at: index, offsetType: layout.offsetType), layout: layout)
             table = try readInPlace(item, at: 0, nested.table)
+        } else if layout == headerless(layout.offsetType) {
+            table = try readTable(vector.item(at: index, offsetType: layout.offsetType), nested.table)
         } else {
-            table = try readTable(vector.item(at: index), nested.table)
+            // Every item but the last ends with the padding before the next
+            let padding = index + 1 < items.count ? alignment ?? .one : .one
+            table = try readTable(vector.item(at: index), nested.table, padding: padding)
         }
 
         read.append(Nested(from: nested.from, table: table))
     }
 
-    return .vector(read)
+    return .vector(read, alignment: alignment)
 }
 
 /// Checks that item `index` of a vector fails to read in place as it fails
 /// to read as a table of its own, or that its bytes in place start where its
-/// own do and run on to the end of the reader's, and returns its error
-func checkItem(_ vector: Vector, _ index: Int, within bytes: RawSpan) throws -> DecodeError? {
+/// own do and run on to the end of the reader's, and returns its error. Its
+/// bytes by an offset type must be those in place for the vector's own, and
+/// its own for every other.
+func checkItem(_ vector: Vector, _ index: Int, within reader: TableReader) throws -> DecodeError? {
+    let bytes = reader.bytes
     let item: Range<Int>
     do {
         item = bytes.byteOffsets(of: try vector.item(at: index))!
@@ -321,6 +338,9 @@ func checkItem(_ vector: Vector, _ index: Int, within bytes: RawSpan) throws -> 
             guard inPlaceError == error else {
                 throw Mismatch(.disagreement, "Item \(index) fails with \(error) and \(inPlaceError) in place")
             }
+            for offsetType in OffsetType.allCases where itemError(vector, index, offsetType) != error {
+                throw Mismatch(.disagreement, "Item \(index) fails with \(error), but not as \(offsetType)")
+            }
             return error
         }
         throw Mismatch(.disagreement, "Item \(index) fails with \(error), but not in place")
@@ -330,8 +350,27 @@ func checkItem(_ vector: Vector, _ index: Int, within bytes: RawSpan) throws -> 
     guard inPlace.lowerBound == item.lowerBound, inPlace.upperBound == bytes.byteCount else {
         throw Mismatch(.disagreement, "Item \(index) lies at \(item), and in place at \(inPlace)")
     }
+    for offsetType in OffsetType.allCases {
+        let byType = bytes.byteOffsets(of: try vector.item(at: index, offsetType: offsetType))!
+        guard byType == (offsetType == reader.layout.offsetType ? inPlace : item) else {
+            throw Mismatch(.disagreement, "Item \(index) lies at \(item), and as \(offsetType) at \(byType)")
+        }
+    }
 
     return nil
+}
+
+/// The error that item `index` of a vector fails with, read as a table of
+/// `offsetType`, or `nil` if its bytes are found. A function of its own,
+/// since Swift 6.2's compiler crashes on a `catch` with a `where` clause in
+/// the loop that calls it.
+func itemError(_ vector: Vector, _ index: Int, _ offsetType: OffsetType) -> DecodeError? {
+    do {
+        _ = try vector.item(at: index, offsetType: offsetType)
+        return nil
+    } catch {
+        return error
+    }
 }
 
 /// Whether a nested table is read in place: it has no header, and its

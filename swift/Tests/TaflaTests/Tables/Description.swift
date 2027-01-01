@@ -65,7 +65,10 @@ enum Field: Hashable, Sendable {
     /// A table nested with `setTable(_:alignment:)`, with the alignment that
     /// it's set with when the description gives one
     case table(Nested, alignment: Alignment?)
-    case vector([Nested])
+    /// A vector of tables, with the alignment that its items are padded to
+    /// when the description gives one, and otherwise unpadded, as
+    /// `setVector(_:)` writes it
+    case vector([Nested], alignment: Alignment? = nil)
     /// A vector of strings: a count, the end of each string, and the strings'
     /// UTF-8, one after another
     case stringVector(utf8: [[UInt8]])

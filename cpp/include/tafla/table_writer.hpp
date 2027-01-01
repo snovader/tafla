@@ -13,7 +13,6 @@
 #include <ranges>
 #include <span>
 #include <stdexcept>
-#include <string>
 #include <string_view>
 #include <utility>
 
@@ -21,6 +20,7 @@
 #include "element.hpp"
 #include "errors.hpp"
 #include "float16.hpp"
+#include "float16_blocks.hpp"
 #include "layout.hpp"
 #include "structs.hpp"
 #include "table_length.hpp"
@@ -101,8 +101,7 @@ TAFLA_ALWAYS_INLINE std::uint32_t checked_header(std::size_t fields, TableLayout
 /// Throws the error of bytes given to a writer that are shorter than its
 /// table
 [[noreturn]] TAFLA_COLD inline void throw_too_short(std::size_t length, std::size_t given) {
-    throw std::invalid_argument("The table is " + std::to_string(length) + " bytes, longer than the " +
-                                std::to_string(given) + " bytes given");
+    throw std::invalid_argument(error_message("The table is # bytes, longer than the # bytes given", length, given));
 }
 
 // GCC follows a caller's constant lengths and buffers into the paths of
@@ -279,6 +278,23 @@ private:
     std::uint64_t table_;
 };
 
+/// The table that a nested table or vector item with its own offset type was
+/// started in, and that table's offset type, which `TableSizer::end_table()`
+/// takes back
+class [[nodiscard]] SizerParentWithOffsetType {
+private:
+    friend class TableSizer;
+
+    SizerParentWithOffsetType(std::uint64_t table, OffsetType offset_type, std::size_t fields) noexcept
+        : table_(table), fields_(fields), offset_type_(offset_type) {}
+
+    std::uint64_t table_;
+    /// The number of the nested table's fields, the last of which a table
+    /// too long for its offset type names
+    std::size_t fields_;
+    OffsetType offset_type_;
+};
+
 /// Counts the bytes of a table, so that a `TableWriter` can write it into
 /// bytes of exactly that length.
 ///
@@ -323,7 +339,7 @@ class TableSizer {
 public:
     /// Starts sizing a table of `fields` fields in `layout`, which its
     /// readers must use too, and whose version its writer writes in the
-    /// header when it has one. Nested tables use the default layout.
+    /// header when it has one.
     ///
     /// Throws a `BuildError` if the layout's version doesn't fit in its
     /// offset type, or the header alone is too long for it, as
@@ -414,7 +430,8 @@ public:
     [[nodiscard]] BasicTableWriter<false> unchecked_writer(std::span<std::uint8_t> bytes) const;
 
     /// Starts the fields of a nested table or vector item of `fields` fields,
-    /// after its parent's `add_table()` or `add_vector()`
+    /// after its parent's `add_table()` or `add_vector()`, with the offset
+    /// type of the table that it's nested in
     [[nodiscard]] TAFLA_ALWAYS_INLINE SizerParent start_table(std::size_t fields) noexcept {
         SizerParent parent(table_);
         table_ = position_;
@@ -422,8 +439,37 @@ public:
         return parent;
     }
 
-    /// Ends the fields of the table that `start_table()` started
+    /// Starts the fields of a nested table or vector item of `fields` fields
+    /// with an offset type of its own, `offset_type`, as
+    /// `start_table(fields)` starts one with its parent's. The writer starts
+    /// the table with `TableWriter::start_table(fields, offset_type)`.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE SizerParentWithOffsetType start_table(std::size_t fields,
+                                                                            OffsetType offset_type) noexcept {
+        SizerParentWithOffsetType parent(table_, offset_type_, fields);
+        offset_type_ = offset_type;
+        table_ = position_;
+        add_saturating(detail::saturating_product(fields, width()));
+        return parent;
+    }
+
+    /// Ends the fields of the table that `start_table(fields)` started
     TAFLA_ALWAYS_INLINE void end_table(SizerParent parent) noexcept {
+        table_ = parent.table_;
+    }
+
+    /// Ends the fields of the table that `start_table(fields, offset_type)`
+    /// started, and goes on in its parent's offset type. A table longer than
+    /// its own offset type addresses, 255 bytes, 64 KiB or 4 GiB, is the
+    /// `BuildError` that `byte_length()` throws, which names the table's
+    /// last field and its length, unless a field before it failed.
+    TAFLA_ALWAYS_INLINE void end_table(SizerParentWithOffsetType parent) noexcept {
+        const auto length = position_ - table_;
+        if (!error_ && length > max_value(offset_type_)) [[unlikely]] {
+            const auto index = parent.fields_ == 0 ? 0 : parent.fields_ - 1;
+            error_ = BuildError::Details{BuildError::Kind::too_long, offset_type_, index, length};
+        }
+
+        offset_type_ = parent.offset_type_;
         table_ = parent.table_;
     }
 
@@ -558,6 +604,21 @@ public:
         add(detail::vector_bytes(count, width()));
     }
 
+    /// Adds the padding before an item of a vector whose items each start at
+    /// a multiple of `alignment` from the start of the table that holds the
+    /// vector, which `TableWriter::set_vector(index, count, alignment)`
+    /// writes. It follows `add_vector(count)`, before each item's
+    /// `start_table()`, the first included.
+    ///
+    /// It adds what `add_table(alignment)` adds, without counting a field,
+    /// since the items of a vector in the root belong to one of the root's
+    /// fields, which `add_vector()` counted. `add_table()` would count each
+    /// as a field of the root, and name a later field than the one that
+    /// made a table too long.
+    TAFLA_ALWAYS_INLINE void add_item_padding(Alignment alignment) noexcept {
+        add_saturating(detail::padding(position_ - table_, alignment));
+    }
+
     /// Adds a vector of `count` tables of `byte_length` bytes each, whose
     /// fields' sizes are all fixed, which `TableWriter::set_fixed_vector()`
     /// writes whole. It takes the place of `add_vector()` and each table's
@@ -667,6 +728,7 @@ private:
     friend class BasicTableWriter;
     /// Keeps them in the stack of its walk of the tables nested in place
     friend class detail::TableFields;
+    friend class WriterParentWithOffsetType;
 
     WriterParent() noexcept = default;
 
@@ -674,6 +736,26 @@ private:
 
     std::size_t table_;
     std::size_t fields_;
+};
+
+/// The table that a nested table or vector item with its own offset type was
+/// started in, and that table's offset type, which `TableWriter::end_table()`
+/// takes back. It's a type of its own, so that a `WriterParent` doesn't carry
+/// an offset type that tables of their parent's offset type would restore.
+class [[nodiscard]] WriterParentWithOffsetType {
+private:
+    template <bool>
+    friend class BasicTableWriter;
+    /// Keeps them in the stack of its walk of the tables nested in place
+    friend class detail::TableFields;
+
+    WriterParentWithOffsetType() noexcept = default;
+
+    WriterParentWithOffsetType(WriterParent parent, OffsetType offset_type) noexcept
+        : parent_(parent), offset_type_(offset_type) {}
+
+    WriterParent parent_;
+    OffsetType offset_type_;
 };
 
 /// The position of a vector that `TableWriter::set_vector()` wrote, and its
@@ -831,12 +913,31 @@ public:
         return parent;
     }
 
-    /// Ends the fields of the table that `start_table()` started
+    /// Starts the fields of a nested table or vector item of `fields`
+    /// fields with an offset type of its own, `offset_type`, as
+    /// `start_table(fields)` starts one with its parent's. The sizer counted
+    /// the table from `TableSizer::start_table(fields, offset_type)`, and
+    /// checked that the offset type addresses it.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE WriterParentWithOffsetType start_table(std::size_t fields,
+                                                                             OffsetType offset_type) noexcept {
+        const auto previous = std::exchange(offset_type_, offset_type);
+        return {start_table(fields), previous};
+    }
+
+    /// Ends the fields of the table that `start_table(fields)` started
     TAFLA_ALWAYS_INLINE void end_table(WriterParent parent) noexcept {
         table_ = parent.table_;
         fields_ = parent.fields_;
         // Only the root starts at 0, and only its offsets follow a header
         slots_ = parent.table_ == 0 ? header_size_ : parent.table_;
+    }
+
+    /// Ends the fields of the table that `start_table(fields, offset_type)`
+    /// started, and goes on in its parent's offset type, in which a
+    /// vector's `set_item_end()` then writes the item's end
+    TAFLA_ALWAYS_INLINE void end_table(WriterParentWithOffsetType parent) noexcept {
+        offset_type_ = parent.offset_type_;
+        end_table(parent.parent_);
     }
 
     /// Writes `std::int8_t` field `index`. So do the other scalars' setters.
@@ -934,6 +1035,30 @@ public:
             return;
         }
 
+#if defined(TAFLA_FLOAT16_AVX2)
+        if (values.size() >= detail::float16_blocks::kSize && detail::float16_blocks::supported()) {
+            const std::span output(cursor_, values.size() * sizeof(Float16));
+            if (!detail::float16_blocks::overlap(output, values)) {
+                const auto count = detail::float16_blocks::write(std::as_writable_bytes(output), values);
+                cursor_ += count * sizeof(Float16);
+                values = values.subspan(count);
+            }
+        }
+#endif
+
+        if (detail::use_neon_float16(values.size())) {
+            for (const float value : values) {
+                detail::store(cursor_, detail::round_float16_element(value));
+                cursor_ += sizeof(Float16);
+            }
+            return;
+        }
+
+#if defined(__clang__) && defined(__aarch64__) && defined(__ARM_NEON)
+        // With at most seven floats left to handle, Apple Clang 21 inlined
+        // seven copies of the scalar conversion, costing 1,232 extra bytes.
+#pragma clang loop unroll(disable)
+#endif
         for (const float value : values) {
             detail::store(cursor_, Float16(value));
             cursor_ += sizeof(Float16);
@@ -1133,6 +1258,47 @@ public:
         const std::size_t slot = vector.position_ + (item + 1) * offset_size(offset_type_);
         const std::size_t end = written() > vector.position_ ? written() - vector.position_ : 0;
         set_slot(slot, end);
+    }
+
+    /// Writes the offset and count of vector field `index`, of `count`
+    /// tables, as `set_vector(index, count)` does, for a vector whose items
+    /// each start at a multiple of `alignment` from the start of the table
+    /// that holds the vector, so that a reader borrows the arrays of every
+    /// item in place. `alignment` is the largest alignment of the arrays of
+    /// an item and of the tables nested in it, as `SPEC.md`'s "Alignment of
+    /// nested tables" describes. Each item's end is then written with
+    /// `set_item_end(vector, item, alignment)`.
+    ///
+    /// It pads before the vector's count, so that the first item, which
+    /// follows the count and the ends, is aligned. A vector of no items
+    /// isn't padded, and `Alignment::one` writes what
+    /// `set_vector(index, count)` writes.
+    ///
+    /// The sizer adds the vector with `TableSizer::add_vector(count)`, and
+    /// then `TableSizer::add_item_padding(alignment)` before each item's
+    /// `start_table()`, the first included. It pads the first item after the
+    /// count and the ends, and the writer before them, which is the same
+    /// number of bytes, since the count and the ends lie between.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE VectorPosition set_vector(std::size_t index, std::size_t count,
+                                                                Alignment alignment) noexcept {
+        if (count != 0) {
+            // Wrapping, since only the remainder matters
+            const std::size_t first = written() + (count + 1) * offset_size(offset_type_) - table_;
+            push_zeros(detail::padding(first, alignment));
+        }
+        return set_vector(index, count);
+    }
+
+    /// Writes the end of item `item` of a vector that
+    /// `set_vector(index, count, alignment)` started, after padding that
+    /// brings the next item to a multiple of `alignment` from the start of
+    /// the table that holds the vector. The padding lies within the item's
+    /// end, and the last item has none.
+    TAFLA_ALWAYS_INLINE void set_item_end(VectorPosition vector, std::size_t item, Alignment alignment) noexcept {
+        if (item + 1 < vector.count_) {
+            push_zeros(detail::padding(written() - table_, alignment));
+        }
+        set_item_end(vector, item);
     }
 
     /// Writes field `index`, a vector of a `T` for each of `tables`, which

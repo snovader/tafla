@@ -5,7 +5,7 @@ their descriptions in ``cases.json``."""
 
 import struct
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from tafla import (
@@ -29,7 +29,24 @@ from tests.tables import (
     layout_of,
     read_table,
     to_json,
+    write_table,
 )
+
+# The valid cases whose nested tables have another offset type than their
+# parent's, which a TableWriter writes in place too
+OTHER_OFFSET_TYPES = {
+    "mixed-width-readings",
+    "wide-items-in-narrow-table",
+    "nested-table-widths",
+}
+
+# The valid cases with an aligned vector whose tables have no header, which
+# a TableWriter writes with its aligned calls
+ALIGNED_VECTORS = {
+    "aligned-pages",
+    "aligned-narrow-arrays",
+    "missing-fields-aligned-vector",
+}
 
 
 class TestConformance(unittest.TestCase):
@@ -48,6 +65,29 @@ class TestConformance(unittest.TestCase):
                 with self.subTest(suite=name, case=case["name"]):
                     built = bytes(build_table(case["table"]).bytes())
                     self.assertEqual(built, suite.bytes_of(case["file"]))
+
+    def test_table_writer_writes_every_valid_table_without_nested_headers(
+        self,
+    ) -> None:
+        """A ``TableWriter`` writes a nested table in place, without a
+        header, with ``start_table()`` or, for another offset type than its
+        parent's, ``start_table_with_offset_type()``: the same bytes,
+        whether the case nests it as a builder or as bytes"""
+        written = set()
+        for name, suite in SUITES.items():
+            for case in suite.cases["valid"]:
+                table = case["table"]
+                if any(has_header(nested) for nested in nested_tables(table)):
+                    continue
+
+                written.add(case["name"])
+                with self.subTest(suite=name, case=case["name"]):
+                    self.assertEqual(
+                        bytes(write_table(table)), suite.bytes_of(case["file"])
+                    )
+
+        self.assertLessEqual(OTHER_OFFSET_TYPES, written)
+        self.assertLessEqual(ALIGNED_VECTORS, written)
 
     def test_reads_every_equivalent_table_as_its_valid_case(self) -> None:
         """Readers accept more than writers write, such as any byte other than
@@ -164,6 +204,25 @@ class TestConformance(unittest.TestCase):
         self.assertGreater(len(conformance["rejections"]), 0)
 
 
+def nested_tables(table: Description) -> Iterator[Description]:
+    """Every table nested in a table, at any depth"""
+    for field in table["fields"]:
+        if field["type"] == "table":
+            children = [field["table"]]
+        elif field["type"] == "vector":
+            children = [item["table"] for item in field["items"]]
+        else:
+            continue
+
+        for child in children:
+            yield child
+            yield from nested_tables(child)
+
+
+def has_header(table: Description) -> bool:
+    return table["layout"]["sized"] or table["layout"]["versioned"]
+
+
 def describe_decode_error(error: DecodeError) -> Description:
     """A decode error as the suite describes it: its kind and numbers"""
     numbers = {
@@ -261,6 +320,12 @@ def _vector_item(
     test.assertEqual(among_every, found)
 
     item = _outcome(lambda: list(reader.get_vector_item_bytes(position)[index]))
+    one = _outcome(
+        lambda: list(
+            reader.get_vector_item(position, reader.get_vector_length(position), index)
+        )
+    )
+    test.assertEqual(one, item)
     if found[0] == "error":
         test.assertEqual(item, found)
     return item

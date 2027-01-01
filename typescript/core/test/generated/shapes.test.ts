@@ -36,13 +36,13 @@ describe.each(TARGETS)('%s', target => {
 
     it('should read the stored offsets even when the fields lie in another order', () => {
         const point = { x: -0, y: 1.25, id: -1n, name: 'Å🦀' };
-        const bytes = shapes.Point.serialize(point);
+        const bytes = shapes.serializePoint(point);
         const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         const x = view.getUint32(0, true);
         view.setUint32(0, view.getUint32(4, true), true);
         view.setUint32(4, x, true);
 
-        const read = shapes.Point.read(bytes);
+        const read = shapes.readPoint(bytes);
         expect(read.x).toBe(point.y);
         expect(read.y).toBe(-0);
         expect(read).toEqual(new shapes.Point(bytes).fields());
@@ -52,41 +52,49 @@ describe.each(TARGETS)('%s', target => {
         const bytes = new Uint8Array(16);
         bytes.buffer.transfer();
 
-        expect(() => shapes.Point.read(bytes)).toThrow(DecodeError);
-        expect(() => shapes.ItemList.read(bytes)).toThrow(DecodeError);
+        expect(() => shapes.readPoint(bytes)).toThrow(DecodeError);
+        expect(() => shapes.readItemList(bytes)).toThrow(DecodeError);
+        expect(() => shapes.versionOfDocument(bytes)).toThrow(DecodeError);
+        expect(() => shapes.versionOfDocument(bytes)).toThrow(
+            expect.objectContaining({
+                detail: { kind: 'out-of-range', position: 0, byteLength: 0, available: 0 },
+                message: 'Cannot read from a detached buffer',
+                cause: expect.any(TypeError)
+            })
+        );
     });
 
     describe('bytes of the caller', () => {
         const point = { x: 1.5, y: 2.5, id: 1n, name: 'Å🦀'.repeat(16) };
 
         it('should serialize into a fresh plain Uint8Array of exactly the table length', () => {
-            const first = shapes.Point.serialize(point);
-            const second = shapes.Point.serialize(point);
+            const first = shapes.serializePoint(point);
+            const second = shapes.serializePoint(point);
 
             expect(Object.getPrototypeOf(first)).toBe(Uint8Array.prototype);
             expect(first.byteOffset).toBe(0);
             expect(first.buffer.byteLength).toBe(first.length);
             expect(first.buffer).not.toBe(second.buffer);
             first.fill(0);
-            expect(shapes.Point.read(second)).toEqual(point);
+            expect(shapes.readPoint(second)).toEqual(point);
         });
 
         it.each([0, 256])(
             'should write into a slice of a Node Buffer with %s extra bytes and leave the rest untouched',
             extra => {
-                const table = shapes.Point.serialize(point);
+                const table = shapes.serializePoint(point);
                 const buffer = Buffer.alloc(7 + table.length + extra + 9, 0xa5);
                 const target = buffer.subarray(7, -9);
                 const expected = Buffer.from(buffer);
                 expected.set(table, 7);
 
-                const written = shapes.Point.serializeInto(point, target);
+                const written = shapes.serializePointInto(point, target);
 
                 expect(written.buffer).toBe(target.buffer);
                 expect(written.byteOffset).toBe(target.byteOffset);
                 expect(written).toHaveLength(table.length);
                 expect(buffer).toStrictEqual(expected);
-                expect(shapes.Point.read(written)).toEqual(point);
+                expect(shapes.readPoint(written)).toEqual(point);
             }
         );
 
@@ -95,10 +103,10 @@ describe.each(TARGETS)('%s', target => {
             const second = { x: 3.5, y: 4.5, id: 2n, name: 'b' };
             const bytes = new Uint8Array(64);
 
-            const written = shapes.Point.serializeInto(first, bytes);
+            const written = shapes.serializePointInto(first, bytes);
             expect(readPoint(new shapes.Point(written))).toEqual(first);
 
-            shapes.Point.serializeInto(second, bytes);
+            shapes.serializePointInto(second, bytes);
             expect(readPoint(new shapes.Point(written))).toEqual(second);
         });
     });
@@ -107,7 +115,7 @@ describe.each(TARGETS)('%s', target => {
         it.prop([ITEM_LIST_FIELDS, CORRUPTIONS, BYTE_OFFSETS])(
             'should read each Item of a corrupted ItemList through its view as values or throw DecodeError, within its bytes',
             (fields, corruption, byteOffset) => {
-                const bytes = shapes.ItemList.serialize(fields);
+                const bytes = shapes.serializeItemList(fields);
                 const corrupted = corrupt(bytes, corruptionOf(corruption, bytes.length));
 
                 expectViewReadsWithin(bytes => new shapes.ItemList(bytes), corrupted, byteOffset);
@@ -126,7 +134,7 @@ describe.each(TARGETS)('%s', target => {
                 { value: 1.5, pair: { first: 2.5, second: 3.5 } },
                 { value: 4.5, pair: { first: 5.5, second: 6.5 } }
             ];
-            const bytes = shapes.ItemList.serialize({ items });
+            const bytes = shapes.serializeItemList({ items });
             // The vector at 4 holds its count and its items' ends, the second's
             // at 12, which then ends past the bytes
             expect(bytes.subarray(4, 8)).toStrictEqual(new Uint8Array([2, 0, 0, 0]));
@@ -140,7 +148,7 @@ describe.each(TARGETS)('%s', target => {
 
         it('should read an Item in place, past its end, within the bytes of its ItemList', () => {
             const item = { value: 1.5, pair: { first: 2.5, second: 3.5 } };
-            const bytes = shapes.ItemList.serialize({ items: [item] });
+            const bytes = shapes.serializeItemList({ items: [item] });
             // The vector at 4 holds its count and the item's end, 36, and then
             // the item at 12: its two offsets, its value at 20 and its Pair at
             // 24. An end of 16 leaves the item only its offsets, which point
@@ -155,9 +163,9 @@ describe.each(TARGETS)('%s', target => {
 
     describe('struct', () => {
         it("should throw an out-of-range DecodeError for the first field of a Sample that the bytes don't hold", () => {
-            const bytes = shapes.Sample.serialize({ key: 1, a: 2.5, b: 3.5 }).subarray(0, 10);
+            const bytes = shapes.serializeSample({ key: 1, a: 2.5, b: 3.5 }).subarray(0, 10);
 
-            expect(() => shapes.Sample.read(bytes)).toThrow(
+            expect(() => shapes.readSample(bytes)).toThrow(
                 expect.objectContaining({
                     detail: { kind: 'out-of-range', position: 8, byteLength: 4, available: 10 }
                 })
@@ -175,8 +183,8 @@ describe.each(TARGETS)('%s', target => {
                     }
                 };
 
-                expect(() => shapes.Sample.serialize(unreadable)).toThrow('An unreadable field');
-                expect(shapes.Sample.serialize(second)).toStrictEqual(sampleBytes(second));
+                expect(() => shapes.serializeSample(unreadable)).toThrow('An unreadable field');
+                expect(shapes.serializeSample(second)).toStrictEqual(sampleBytes(second));
             }
         );
 
@@ -188,12 +196,12 @@ describe.each(TARGETS)('%s', target => {
                 const reentrant = {
                     ...outer,
                     get b(): number {
-                        innerBytes = shapes.Sample.serialize(inner);
+                        innerBytes = shapes.serializeSample(inner);
                         return outer.b;
                     }
                 };
 
-                expect(shapes.Sample.serialize(reentrant)).toStrictEqual(sampleBytes(outer));
+                expect(shapes.serializeSample(reentrant)).toStrictEqual(sampleBytes(outer));
                 expect(innerBytes).toStrictEqual(sampleBytes(inner));
             }
         );
@@ -205,13 +213,13 @@ describe.each(TARGETS)('%s', target => {
                 // The setter converts `a` once `key` is written
                 const a = {
                     valueOf(): number {
-                        innerBytes = shapes.Sample.serialize(inner);
+                        innerBytes = shapes.serializeSample(inner);
                         return outer.a;
                     }
                 };
                 const reentrant = { ...outer, a: a as unknown as number };
 
-                expect(shapes.Sample.serialize(reentrant)).toStrictEqual(sampleBytes(outer));
+                expect(shapes.serializeSample(reentrant)).toStrictEqual(sampleBytes(outer));
                 expect(innerBytes).toStrictEqual(sampleBytes(inner));
             }
         );
@@ -228,15 +236,15 @@ describe.each(TARGETS)('%s', target => {
                 const reentrant = {
                     ...outer,
                     get b(): number {
-                        expect(() => shapes.Sample.serialize(unreadable)).toThrow(
+                        expect(() => shapes.serializeSample(unreadable)).toThrow(
                             'An unreadable field'
                         );
                         return outer.b;
                     }
                 };
 
-                expect(shapes.Sample.serialize(reentrant)).toStrictEqual(sampleBytes(outer));
-                expect(shapes.Sample.serialize(inner)).toStrictEqual(sampleBytes(inner));
+                expect(shapes.serializeSample(reentrant)).toStrictEqual(sampleBytes(outer));
+                expect(shapes.serializeSample(inner)).toStrictEqual(sampleBytes(inner));
             }
         );
     });

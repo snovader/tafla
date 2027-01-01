@@ -39,6 +39,24 @@ func TestGeneratesTheTypeScriptVectorOfNestedTables(t *testing.T) {
 	check(t, bits(items[99]), [3]uint32{0x4193_d915, 0x3f97_9e05, 0x418f_26e1})
 }
 
+// The values are (8*i + j) / 4, which the other languages' comparisons
+// write too
+func TestGeneratesTheSeriesOfExactValues(t *testing.T) {
+	list := NewSeriesList(ListItems)
+
+	every := 0.0
+	for index, series := range list.Series {
+		check(t, int(series.ID), index)
+		check(t, len(series.Values), SeriesValues)
+		every += SumValues(series.Values)
+	}
+
+	check(t, len(list.Series), 100)
+	check(t, list.Series[1].Values[2], 2.5)
+	check(t, SumValues(list.Series[99].Values), 1591)
+	check(t, every, 79900)
+}
+
 func check[T comparable](t *testing.T, got, expected T) {
 	t.Helper()
 

@@ -1,5 +1,4 @@
 use std::iter;
-use std::mem::MaybeUninit;
 
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout,
@@ -86,7 +85,7 @@ macro_rules! array_adders {
 impl TableSizer {
     /// Starts sizing a table of `fields` fields in `layout`, which its
     /// readers must use too, and whose version its writer writes in the
-    /// header when it has one. Nested tables use [`TableLayout::DEFAULT`].
+    /// header when it has one.
     ///
     /// # Errors
     ///
@@ -131,6 +130,9 @@ impl TableSizer {
     /// name, as Java's and C#'s sizers do.
     /// [`BuildError::NotWholeStructs`] if an array of 0-byte structs was
     /// added, whether or not the table is too long.
+    // Let the generated code in another crate check the length against
+    // its constant offset type without storing the sizer for a call.
+    #[inline]
     pub fn byte_length(&self) -> Result<usize, BuildError> {
         if self.not_whole_structs {
             return Err(BuildError::NotWholeStructs { length: 0, size: 0 });
@@ -242,7 +244,10 @@ impl TableSizer {
     /// Adds a string field, of its UTF-8 bytes
     #[inline]
     pub const fn add_str(&mut self, string: &str) {
-        self.add(self.width().saturating_add(string.len() as u64));
+        // A string is at most `isize::MAX` bytes, so it and its length
+        // slot of at most four bytes fit in `u64`. `add()` saturates the
+        // running total, which can still overflow.
+        self.add(self.width() + string.len() as u64);
     }
 
     /// Adds a struct field of `size` bytes
@@ -527,10 +532,39 @@ impl TableWriter {
     /// [`TableWriter::set_vector()`]
     #[inline]
     pub fn start_table(&mut self, fields: usize) -> WriterParent {
+        self.start_table_with_offset_type(fields, self.offset_type)
+    }
+
+    /// Starts the fields of a nested table or vector item that has an
+    /// offset type of its own, as [`TableWriter::start_table()`] starts one
+    /// of its parent's. The table's offsets, and the counts, lengths and
+    /// ends within it, are of `offset_type`, until
+    /// [`TableWriter::end_table()`] returns to the parent's.
+    ///
+    /// The writer doesn't check the table's length against `offset_type`:
+    /// the sizer does. Size the table with a [`TableSizer`] of its own, of a
+    /// headerless layout of `offset_type`, whose
+    /// [`TableSizer::byte_length()`] fails when the table is too long for
+    /// it, and add that length to the parent's sizer with
+    /// [`TableSizer::add_table_bytes()`]. A table written longer than its
+    /// offset type addresses, without that check, has offsets that readers
+    /// misread.
+    // Each field has a slot in a table of at most u32::MAX bytes. Keeping
+    // its count in a u32 leaves room for the offset type in two words on
+    // 64-bit hosts.
+    #[allow(clippy::cast_possible_truncation)]
+    #[inline]
+    pub fn start_table_with_offset_type(
+        &mut self,
+        fields: usize,
+        offset_type: OffsetType,
+    ) -> WriterParent {
         let parent = WriterParent {
             table: self.table,
-            fields: self.fields,
+            fields: self.fields as u32,
+            offset_type: self.offset_type,
         };
+        self.offset_type = offset_type;
 
         let start = self.bytes.len();
         self.table = start;
@@ -556,7 +590,8 @@ impl TableWriter {
     #[inline]
     pub const fn end_table(&mut self, parent: WriterParent) {
         self.table = parent.table;
-        self.fields = parent.fields;
+        self.fields = parent.fields as usize;
+        self.offset_type = parent.offset_type;
         // Only the root starts at 0, and only its offsets follow a header
         self.slots = if parent.table == 0 {
             self.header_size
@@ -812,8 +847,73 @@ impl TableWriter {
         VectorPosition { position, count }
     }
 
+    /// Writes the offset and count of vector field `index`, of `count`
+    /// tables, as [`TableWriter::set_vector()`] does, for a vector whose
+    /// items each start at a multiple of `alignment` from the table's
+    /// start, so that a reader borrows their typed arrays in place.
+    /// `alignment` is the items' own: the largest element size of the arrays
+    /// that they and the tables nested in them hold.
+    ///
+    /// The padding of the first item lies before the vector's count, so
+    /// that the item still follows the ends, where readers look for it. Each
+    /// item then ends with [`TableWriter::set_item_end_aligned()`], which
+    /// pads before the next one. An empty vector takes no padding, and
+    /// neither does one of [`Alignment::One`], which is written as
+    /// `set_vector()` writes it.
+    ///
+    /// The sizer takes no call of its own for it: add the vector with
+    /// [`TableSizer::add_vector()`], and then call
+    /// [`TableSizer::add_table()`] with `alignment` before each item's
+    /// [`TableSizer::start_table()`], the first included. The sizer then
+    /// pads the first item after the count and the ends, and the writer
+    /// before them, which is the same number of bytes.
+    ///
+    /// A vector whose padding, count and ends don't fit in the bytes that
+    /// the sizer counted fails as one that `set_vector()` has no room for,
+    /// before any of them is written.
+    #[inline]
+    pub fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: Alignment,
+    ) -> VectorPosition {
+        if count != 0 && alignment != Alignment::One {
+            let Some(padding) = self.vector_padding(count, alignment) else {
+                self.set_offset(index);
+                self.fail();
+
+                return VectorPosition {
+                    position: self.bytes.len(),
+                    count: 0,
+                };
+            };
+            self.push_zeros(padding);
+        }
+
+        self.set_vector(index, count)
+    }
+
+    /// Writes the end of item `item` of a vector that
+    /// [`TableWriter::set_vector_aligned()`] started with `alignment`, as
+    /// [`TableWriter::set_item_end()`] does, after the padding that the
+    /// next item needs, which the end includes. The last item takes none,
+    /// so the vector ends where its last item does.
+    #[inline]
+    pub fn set_item_end_aligned(
+        &mut self,
+        vector: VectorPosition,
+        item: usize,
+        alignment: Alignment,
+    ) {
+        if alignment != Alignment::One && item < vector.count.saturating_sub(1) {
+            self.push_zeros(alignment.padding(self.bytes.len().wrapping_sub(self.table)));
+        }
+        self.set_item_end(vector, item);
+    }
+
     /// Writes field `index`, a vector of tables of `N` bytes each.
-    /// `to_bytes` returns one whole table using this writer's offset type.
+    /// `to_bytes` returns one whole table, including its own offsets.
     /// If the vector fits, it runs for each item in order, even if `N` is 0.
     ///
     /// For generated code, which has called [`TableSizer::add_vector()`]
@@ -894,7 +994,7 @@ impl TableWriter {
     /// It's for the tables that tafla-gen's code writes whole, those of
     /// fields whose sizes the schema fixes, as C++'s `copy_table()` writes
     /// them, and for those that `TableBuilder` can't write in place: tables
-    /// nested as bytes, and builders with a header or another offset type.
+    /// nested as bytes, and builders with a header.
     /// Like [`TableSizer::add_table_bytes()`], it's outside the compatibility
     /// promise of the rest of the API.
     #[inline]
@@ -913,6 +1013,28 @@ impl TableWriter {
         } else {
             self.fail();
         }
+    }
+
+    /// The padding before the count of a vector of `count` items, which
+    /// brings the first item, after the count and the ends, to a multiple of
+    /// `alignment` from the table's start, or `None` when the table has no
+    /// room for the padding, the count and the ends together. It's found
+    /// before the padding is written, so that a vector that doesn't fit
+    /// fails where it would start: with room for its padding alone,
+    /// `set_vector()` would fail after it.
+    #[inline]
+    fn vector_padding(&self, count: usize, alignment: Alignment) -> Option<usize> {
+        let width = self.offset_type.size();
+        let slots = count.checked_add(1)?.checked_mul(width)?;
+        // Wrapping, since only the remainder matters
+        let first = self
+            .bytes
+            .len()
+            .wrapping_sub(self.table)
+            .wrapping_add(slots);
+        let padding = alignment.padding(first);
+
+        (slots.checked_add(padding)? <= self.room()).then_some(padding)
     }
 
     /// Pads an array so that its elements, after its count, are aligned, and
@@ -987,15 +1109,11 @@ impl TableWriter {
         };
         let (ends, bodies) = output.split_at_mut(count * W);
         if W != 0 {
-            // Ends include the count slot and all the end slots. With
-            // for_each, Rust 1.88 can store whole offsets in this loop.
+            // Ends include the count slot and all the end slots.
             let mut end = W + ends.len();
             ends.as_chunks_mut::<W>().0.iter_mut().for_each(|slot| {
                 end += N;
-                let bytes = end.to_le_bytes();
-                for i in 0..W {
-                    slot[i].write(bytes[i]);
-                }
+                slot.write_copy_of_slice(&end.to_le_bytes()[..W]);
             });
         }
 
@@ -1006,10 +1124,7 @@ impl TableWriter {
         } else {
             let bodies = bodies.as_chunks_mut::<N>().0;
             items.iter().zip(bodies).for_each(|(item, body)| {
-                let bytes = to_bytes(item);
-                for i in 0..N {
-                    body[i].write(bytes[i]);
-                }
+                body.write_copy_of_slice(&to_bytes(item));
             });
         }
 
@@ -1021,9 +1136,19 @@ impl TableWriter {
         unsafe { self.bytes.set_len(start + length) };
     }
 
-    /// Appends `bytes` if the table has room for them
+    /// Appends `bytes` if the writer hasn't failed and the table has room
+    // After an error, `into_bytes()` discards the bytes. Returning here
+    // lets LLVM share failure paths across fields. Without this check,
+    // inlining `byte_length()` added register moves even between successful
+    // string writes.
     #[inline]
     fn push(&mut self, bytes: &[u8]) {
+        if self.error.is_some() {
+            // This return bypasses the cold call to `fail()`.
+            std::hint::cold_path();
+            return;
+        }
+
         if bytes.len() <= self.room() {
             self.bytes.extend_from_slice(bytes);
         } else {
@@ -1075,8 +1200,7 @@ impl TableWriter {
     #[inline(always)]
     fn push_ends<const N: usize>(&mut self, bytes: &[u8]) {
         let length = bytes.len();
-        let (Some(&first), Some(&last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>())
-        else {
+        let (Some(first), Some(last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>()) else {
             return;
         };
         let spare = self.bytes.spare_capacity_mut();
@@ -1085,10 +1209,10 @@ impl TableWriter {
         };
 
         if let Some(to_first) = to.first_chunk_mut::<N>() {
-            *to_first = first.map(MaybeUninit::new);
+            to_first.write_copy_of_slice(first);
         }
         if let Some(to_last) = to.last_chunk_mut::<N>() {
-            *to_last = last.map(MaybeUninit::new);
+            to_last.write_copy_of_slice(last);
         }
 
         // SAFETY: The `length` bytes past the length lie within the
@@ -1149,6 +1273,12 @@ impl TableWriter {
 
     /// Records that the fields differ from those sized, where the first that
     /// did was written
+    // Generated code in another crate calls this after every checked write.
+    // Without its body, which such a crate has only with `#[inline]` or
+    // link-time optimization, LLVM must assume that the call changes any
+    // field of the writer. A generated `serialize()` of fixed fields then
+    // had up to twice the instructions, and took 1.1 to 1.4 times as long.
+    #[inline]
     #[cold]
     fn fail(&mut self) {
         self.error.get_or_insert(BuildError::NotAsSized {
@@ -1164,7 +1294,8 @@ impl TableWriter {
 #[must_use = "end_table() takes it back"]
 pub struct WriterParent {
     table: usize,
-    fields: usize,
+    fields: u32,
+    offset_type: OffsetType,
 }
 
 /// The position of a vector that [`TableWriter::set_vector()`] wrote, and

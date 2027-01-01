@@ -30,7 +30,7 @@ describe.each([
     };
 
     it('should read arrays of structs as the views that it exports', () => {
-        const message = new views.Structs(views.Structs.serialize(structs));
+        const message = new views.Structs(views.serializeStructs(structs));
 
         expect(message.uint8()).toBeInstanceOf(views.Uint8Array);
         expect(message.uint16()).toBeInstanceOf(views.Uint16Array);
@@ -44,11 +44,12 @@ describe.each([
     });
 
     it('should write structs into a built-in Uint8Array', () => {
-        const { Uint8 } = views;
         const [point] = structs.uint8;
 
-        expect(Uint8.serialize(point)).toStrictEqual(Uint8Array.of(255, 1));
-        expect(Uint8.serializeArray([point, point])).toStrictEqual(Uint8Array.of(255, 1, 255, 1));
+        expect(views.serializeUint8(point)).toStrictEqual(Uint8Array.of(255, 1));
+        expect(views.serializeUint8Array([point, point])).toStrictEqual(
+            Uint8Array.of(255, 1, 255, 1)
+        );
     });
 
     it('should read arrays of scalars as built-in typed arrays', () => {
@@ -63,19 +64,19 @@ describe.each([
             float64: Float64Array.of(0.1),
             modes: Uint8Array.of(views.DataView.Off, views.DataView.On)
         };
-        const message = new views.Scalars(views.Scalars.serialize(fields));
+        const message = new views.Scalars(views.serializeScalars(fields));
 
         expect(message.fields()).toStrictEqual(fields);
     });
 
     it('should read and write a versioned message with a string and a table of fixed size', () => {
         const fields = { id: 1, name: 'record', pair: { x: 1.5, count: 2 } };
-        const bytes = views.Record.serialize(fields);
+        const bytes = views.serializeRecord(fields);
         const message = new views.Record(bytes);
 
-        expect(views.Record.versionOf(bytes)).toBe(views.Record.FORMAT_VERSION);
+        expect(views.versionOfRecord(bytes)).toBe(views.RECORD_FORMAT_VERSION);
         expect(message.fields()).toStrictEqual(fields);
-        expect(views.Record.serializeInto(fields, new Uint8Array(64))).toStrictEqual(bytes);
+        expect(views.serializeRecordInto(fields, new Uint8Array(64))).toStrictEqual(bytes);
     });
 });
 

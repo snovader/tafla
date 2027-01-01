@@ -29,8 +29,11 @@ async function runWithBundle(command: string[]): Promise<number> {
         throw new Error('Expected a command to run with the bundle');
     }
 
-    const path = join(BUNDLE_DIRECTORY, 'index.js');
-    await build(bundleOptions(path, portable ? 'neutral' : 'node'));
+    const options = bundleOptions(
+        BUNDLE_DIRECTORY,
+        portable ? 'neutral' : 'node'
+    );
+    await Promise.all(options.map(option => build(option)));
 
     try {
         return await run(file, args);

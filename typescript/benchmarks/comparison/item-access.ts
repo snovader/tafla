@@ -1,5 +1,19 @@
-import { readFloat32, SIZEOF_32, TableReader } from 'tafla';
-import { ItemList, Triples } from './generated/tafla/workloads.ts';
+import {
+    getStructArray,
+    getVectorOffsets,
+    readFloat32,
+    SIZEOF_32,
+    TableReader
+} from 'tafla';
+import {
+    serializeItemList,
+    serializeNarrowItemList,
+    serializeTriples,
+    ItemList,
+    NarrowItemList,
+    Triples,
+    type ItemFields
+} from './generated/tafla/workloads.ts';
 import type { ItemInput, ListInput } from './workloads.ts';
 
 /**
@@ -15,23 +29,35 @@ export interface ItemAccess {
     everyTable(bytes: Uint8Array): number;
     lastStruct(bytes: Uint8Array): number;
     everyStruct(bytes: Uint8Array): number;
+    /**
+     * The same reads of the vector whose tables have narrow offsets, which
+     * only tafla-gen's getters read
+     */
+    lastNarrowTable?: (bytes: Uint8Array) => number;
+    everyNarrowTable?: (bytes: Uint8Array) => number;
 }
 
-/** The bytes of the list as a vector of nested tables and as an array of structs */
+/**
+ * The bytes of the list as a vector of nested tables, as the same vector
+ * with narrow offsets, and as an array of structs
+ */
 export interface ItemBytes {
     tables: Uint8Array;
+    narrowTables: Uint8Array;
     structs: Uint8Array;
 }
 
 export function writeItems({ items }: ListInput): ItemBytes {
-    const tables = ItemList.serialize({
-        items: items.map(({ value, first, second }) => ({
-            value,
-            pair: { first, second }
-        }))
-    });
+    const fields = items.map(({ value, first, second }): ItemFields => ({
+        value,
+        pair: { first, second }
+    }));
 
-    return { tables, structs: Triples.serialize({ items }) };
+    return {
+        tables: serializeItemList({ items: fields }),
+        narrowTables: serializeNarrowItemList({ items: fields }),
+        structs: serializeTriples({ items })
+    };
 }
 
 /** The sum of an item's three float32s, in the order that every access adds them */
@@ -57,7 +83,7 @@ export const tableReaderAccess: ItemAccess = {
     },
     everyTable(bytes) {
         const reader = new TableReader(bytes);
-        const offsets = reader.getVectorOffsets(reader.rootOffset(0));
+        const offsets = getVectorOffsets(reader, reader.rootOffset(0));
 
         // The reads are in the loop, as the codec's deserialize() has them:
         // V8 didn't inline sumTable() here, which then boxed each item's sum
@@ -75,13 +101,13 @@ export const tableReaderAccess: ItemAccess = {
     },
     lastStruct(bytes) {
         const reader = new TableReader(bytes);
-        const structs = reader.getStructArray(reader.rootOffset(0), ITEM_SIZE);
+        const structs = getStructArray(reader, reader.rootOffset(0), ITEM_SIZE);
 
         return sumStruct(structs, structs.length - ITEM_SIZE);
     },
     everyStruct(bytes) {
         const reader = new TableReader(bytes);
-        const structs = reader.getStructArray(reader.rootOffset(0), ITEM_SIZE);
+        const structs = getStructArray(reader, reader.rootOffset(0), ITEM_SIZE);
 
         let sum = 0;
         for (let offset = 0; offset < structs.length; offset += ITEM_SIZE) {
@@ -125,6 +151,25 @@ export const getterAccess: ItemAccess = {
     },
     everyTable(bytes) {
         const items = new ItemList(bytes).items();
+
+        let sum = 0;
+        for (let i = 0; i < items.length(); i++) {
+            const item = items.get(i);
+            const pair = item.pair();
+            sum += item.value() + pair.first() + pair.second();
+        }
+
+        return sum;
+    },
+    lastNarrowTable(bytes) {
+        const items = new NarrowItemList(bytes).items();
+        const item = items.get(items.length() - 1);
+        const pair = item.pair();
+
+        return item.value() + pair.first() + pair.second();
+    },
+    everyNarrowTable(bytes) {
+        const items = new NarrowItemList(bytes).items();
 
         let sum = 0;
         for (let i = 0; i < items.length(); i++) {

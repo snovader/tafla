@@ -30,6 +30,13 @@ internal static class Comparison
     /// <summary>The report's table of tafla's ways of writing nested tables</summary>
     public const string Writes = "nested writes";
 
+    /// <summary>The workload of the vector's items in narrow offset types, as every language's comparison names it</summary>
+    private const string NarrowList = "vector of 100 nested tables, narrow offsets";
+
+    /// <summary>The workloads of the vectors of series, the one whose items follow one another and the aligned one, as every language's comparison names them</summary>
+    private const string SeriesVector = "vector of 100 series";
+    private const string AlignedSeriesVector = "vector of 100 series, aligned";
+
     /// <summary>The rows of the document that's also written into reused bytes: the large one.</summary>
     private const int ReusedRows = 100_000;
 
@@ -37,6 +44,7 @@ internal static class Comparison
     {
         var record = Workloads.TheRecord;
         var list = Workloads.NewList(Workloads.ListItems);
+        var series = Workloads.NewSeriesList(Workloads.ListItems);
         var sample = Workloads.TheSample;
         var documents = Array.ConvertAll(Workloads.DocumentRows, Workloads.NewDocument);
 
@@ -48,6 +56,8 @@ internal static class Comparison
         }
 
         all.AddRange(Lists(list));
+        all.AddRange(NarrowLists(list));
+        all.AddRange(SeriesLists(series));
         all.AddRange(Structs(list));
         all.AddRange(Samples(sample));
 
@@ -58,6 +68,8 @@ internal static class Comparison
         }
 
         all.AddRange(ListItems(list));
+        all.AddRange(NarrowListItems(list));
+        all.AddRange(SeriesArrays(series));
         all.AddRange(StructItems(list));
 
         foreach (var document in documents)
@@ -218,6 +230,39 @@ internal static class Comparison
         ];
     }
 
+    /// <summary>
+    /// The vector's items in a table of uint16 offsets, with uint8 offsets of their own and their
+    /// pairs', which only tafla has, so tafla-gen's code is the reference and its own A/A copy.
+    /// </summary>
+    private static Benchmark[] NarrowLists(ItemList list)
+    {
+        var bytes = default(TaflaGenNarrowCodec).SerializeList(list);
+
+        return
+        [
+            new(Codecs, $"{NarrowList}: serialize", Loops.WithCopy(new SerializeList<TaflaGenNarrowCodec>(list))),
+            new(Codecs, $"{NarrowList}: deserialize", Loops.WithCopy(new DeserializeList<TaflaGenNarrowCodec>(bytes, list))),
+        ];
+    }
+
+    /// <summary>
+    /// The vectors of series, the one whose items follow one another and then the aligned one, which
+    /// only tafla has, so tafla-gen's code is the reference and its own A/A copy.
+    /// </summary>
+    private static Benchmark[] SeriesLists(SeriesList series)
+    {
+        var bytes = default(TaflaGenSeriesCodec).SerializeSeries(series);
+        var aligned = default(TaflaGenAlignedSeriesCodec).SerializeSeries(series);
+
+        return
+        [
+            new(Codecs, $"{SeriesVector}: serialize", Loops.WithCopy(new SerializeSeries<TaflaGenSeriesCodec>(series))),
+            new(Codecs, $"{SeriesVector}: deserialize", Loops.WithCopy(new DeserializeSeries<TaflaGenSeriesCodec>(bytes, series))),
+            new(Codecs, $"{AlignedSeriesVector}: serialize", Loops.WithCopy(new SerializeSeries<TaflaGenAlignedSeriesCodec>(series))),
+            new(Codecs, $"{AlignedSeriesVector}: deserialize", Loops.WithCopy(new DeserializeSeries<TaflaGenAlignedSeriesCodec>(aligned, series))),
+        ];
+    }
+
     private static Benchmark[] Structs(ItemList list)
     {
         var tafla = default(TaflaCodec).SerializeStructs(list);
@@ -326,6 +371,36 @@ internal static class Comparison
                     Loops.Of<Read<TaflaGenReads.EveryTable>, Original>(new(bytes, every)),
                 ]
             ),
+        ];
+    }
+
+    private static Benchmark[] NarrowListItems(ItemList list)
+    {
+        var bytes = default(TaflaGenNarrowCodec).SerializeList(list);
+        var last = TaflaReads.LastTable.Expected(list);
+        var every = TaflaReads.EveryTable.Expected(list);
+
+        return
+        [
+            new(Reads, $"{NarrowList}: read the last item", Loops.WithCopy(new Read<TaflaGenReads.NarrowLastTable>(bytes, last))),
+            new(Reads, $"{NarrowList}: sum every item", Loops.WithCopy(new Read<TaflaGenReads.NarrowEveryTable>(bytes, every))),
+        ];
+    }
+
+    /// <summary>The reads of the series' arrays, the last one's alone and every one's, each summed, from each vector of series</summary>
+    private static Benchmark[] SeriesArrays(SeriesList series)
+    {
+        var bytes = default(TaflaGenSeriesCodec).SerializeSeries(series);
+        var aligned = default(TaflaGenAlignedSeriesCodec).SerializeSeries(series);
+        var last = TaflaGenReads.LastSeries.Expected(series);
+        var every = TaflaGenReads.EverySeries.Expected(series);
+
+        return
+        [
+            new(Reads, $"{SeriesVector}: read the last item's array", Loops.WithCopy(new Read<TaflaGenReads.LastSeries>(bytes, last))),
+            new(Reads, $"{SeriesVector}: sum every item's array", Loops.WithCopy(new Read<TaflaGenReads.EverySeries>(bytes, every))),
+            new(Reads, $"{AlignedSeriesVector}: read the last item's array", Loops.WithCopy(new Read<TaflaGenReads.AlignedLastSeries>(aligned, last))),
+            new(Reads, $"{AlignedSeriesVector}: sum every item's array", Loops.WithCopy(new Read<TaflaGenReads.AlignedEverySeries>(aligned, every))),
         ];
     }
 

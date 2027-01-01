@@ -29,7 +29,9 @@
 //     is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
 //   - Offsets count from the table's start. A table nested with
 //     [TableBuilder.SetTable] has no header, and its offsets count from its
-//     own start.
+//     own start. It can have an offset type of its own, which limits its own
+//     length: its parent writes the field's offset, or a vector's count and
+//     ends, in the parent's offset type.
 //   - A struct is its scalars, one after another without padding.
 //   - Arrays, strings and arrays of structs start with their count. Arrays
 //     are padded so that their elements are aligned to their size from the
@@ -47,7 +49,11 @@
 //     which [TableReader.GetFloat16Array] reads in place, as other arrays.
 //   - A vector starts with its item count, then the end of each item, counted
 //     from the vector's start, and then the items, so [Vector.Get] finds any
-//     item from two ends without reading the others.
+//     item from two ends without reading the others. [Vector.GetTable]
+//     reads a headerless item in place if its offset type is its parent's,
+//     and within its own end otherwise. [TableBuilder.SetVectorAligned] pads
+//     each item to start at a multiple of an alignment from the table's
+//     start, so that its arrays are read in place wherever the table's are.
 //   - A vector of strings is laid out as a vector is, with its strings' UTF-8
 //     as its items, one after another without padding. [StringVector.Get]
 //     finds any string from two ends, and [StringVector.Strings] reads every
@@ -86,13 +92,15 @@
 // [AppendTable], [TableSizer.AddFields], [TableSizer.AddTableBytes],
 // [TableWriter.ReserveFields], [TableWriter.ReserveTableBytes] and
 // [TableWriter.ReserveFixedVector] are for the code that tafla-gen generates,
-// which lays out the fields and vector items whose sizes the schema fixes.
-// Its getters use [Uint32FieldOffset] when they know a field's slot, and
-// its arrays of structs use [StructsInPlace] when they know the structs'
-// layouts in memory. These functions and methods are exported because the
-// generated code lies in its user's package. They fall outside the rest of
-// the API's compatibility promise and may change with the generator in any
-// release.
+// which lays out the fields and vector items whose sizes the schema fixes,
+// and the numeric arrays after them, whose elements [PutElements] writes.
+// Its getters use [Uint32FieldOffset], [Uint16FieldOffset] or
+// [Uint8FieldOffset], by the table's offset type, since they know a field's
+// slot, and its arrays of structs use [StructsInPlace] and [CopyStructs] when they know
+// the structs' layouts in memory. These functions and methods are exported
+// because the generated code lies in its user's package. They fall outside
+// the rest of the API's compatibility promise and may change with the
+// generator in any release.
 //
 // # Errors and panics
 //

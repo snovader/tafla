@@ -15,6 +15,81 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables with an offset type of their own, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes them, written in place and read within their bounds:
+  - `TableWriter.StartTableWithOffsetType(fields, offsetType)` starts a
+    nested table or vector item whose offsets, counts and item ends are of
+    `offsetType`, which may differ from its parent's. The parent's own slots,
+    the field's offset or the vector's count and ends, keep the parent's
+    offset type. `StartTable()` still starts a table of its parent's offset
+    type, in the instructions that it took before.
+  - `TableWriter.EndTable()` ends a table that either call started, and
+    returns to the parent's offset type after one of its own. It restores
+    that only for a parent that `StartTableWithOffsetType()` returned, so
+    that the code generated for a schema of `uint32` offsets alone compiles
+    to the instructions that it did.
+  - `TableSizer.StartTableWithOffsetType(fields, offsetType)` mirrors the
+    writer's call, and `TableSizer.EndTable()` then checks the table's length
+    against its own offset type, which the writer doesn't check, and returns
+    to the parent's. `ByteLength()`, `Writer()` and `AppendWriter()` fail
+    with `TooLong` for the first such table that's too long, naming its last
+    field, the length of all its fields and its own offset type, whether or
+    not its parent has room for it. `TableSizer.StartTable()` is unchanged.
+    `EndTable()` costs the inliner 70 of its budget of 80 rather than 5: its
+    check folds away where it's inlined after `StartTable()`, but a function
+    that calls it and was within the budget, as the code that sizes a nested
+    table of one string, no longer inlines into its caller.
+  - `Vector.GetTable(index, offsetType)` and `Vector.Tables(offsetType)`
+    return a headerless item of `offsetType`: in place, running on to the end
+    of the table's bytes, as `GetInPlace()` and `ItemsInPlace()` return it,
+    where that's the offset type of the vector's table, and bounded by the
+    item's own end, as `Get()` and `Items()` return it, where it's another.
+    `TableBuilder` already wrote a nested builder of another offset type,
+    from its bytes.
+  - The code that tafla-gen generates reserves a nested table that ends in
+    numeric arrays whole, with one `ReserveTableBytes()`, in a table of any
+    offset type, whichever its parent's is, with the bytes that the writer's
+    setters write. Its sizer starts and ends a table of another offset type
+    than its parent's with `StartTableWithOffsetType()` and `EndTable()`
+    around the table's `AddTableBytes()`, for the check of its length.
+    `CopyStructs()` isn't limited by the offset type either: an array of
+    structs is copied whole in a table of any.
+- `Uint16FieldOffset()` and `Uint8FieldOffset()` read the offset of a field
+  of a table whose offsets are uint16s or uint8s, as `Uint32FieldOffset()`
+  reads a uint32 one, with the positions and errors of
+  `TableReader.FieldOffset()` and `RootOffset()`. They inline, at 54 and 42
+  of the compiler's budget of 80, into the getters that tafla-gen generates
+  for such tables, which called `FieldOffset()` or `RootOffset()` before.
+  `check-inlining.sh` lists them.
+- Aligned vectors of tables, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes them: each item starts at a multiple of an alignment from the
+  start of the table that holds the vector, so that the arrays in every item
+  are read in place wherever that table's are. The first item's padding lies
+  before the vector's count, each later item's within the end of the item
+  before it, and the last item has none after it:
+  - `TableBuilder.SetVectorAligned(alignment, items...)` and
+    `Item.SetVectorAligned(alignment, items...)` write a vector as
+    `SetVector()` does, with its items aligned to 1, 2, 4 or 8 bytes, and
+    align the table that holds it in turn, where it's nested from its
+    builder. They fail with `TooLong` where the padding makes the table too
+    long for its offset type, and panic for another alignment. An alignment
+    of 1 writes what `SetVector()` writes.
+  - `TableWriter.SetVectorAligned(index, count, alignment)` writes the
+    padding before the count, and the offset and count as `SetVector()`
+    does, and `TableWriter.SetItemEndAligned(vector, item, count, alignment)`
+    writes the padding after each item but the last, and its end, as
+    `SetItemEnd()` does. The code that tafla-gen generates calls them for a
+    vector that its schema declares `(aligned)`.
+  - `TableSizer` has no new call: an aligned vector is added with
+    `AddVector(count)`, and each of its items with `AddTable(alignment)`
+    before its fields, which pads after the ends as many bytes as the writer
+    pads before the count.
+  - `SetVector()`, `SetItemEnd()` and `AddVector()` are unchanged, and write
+    every other vector in the instructions that they took before.
+    `Vector`'s reads are unchanged too: an item's end includes the padding
+    after it, which no read of the item reaches.
 - `TableWriter.ReserveFixedVector()` returns the ends and the table bytes
   of a vector of fixed-size tables for generated code to write together.
 - `TableBuilder.SetAbsent()`, `Item.SetAbsent()` and
@@ -65,6 +140,15 @@ first commits, for code built from its source before the release.
   in place, where they're aligned to the struct in memory on a little-endian
   host, for the code that tafla-gen generates, which calls it only for
   structs that lie in memory as their bytes do.
+- `CopyStructs()` writes an array of such structs as one copy of their
+  memory on a little-endian host, at any alignment, for the code that
+  tafla-gen generates, which writes each struct itself on other hosts.
+- `PutElements()` writes the elements of a numeric array into bytes, at any
+  alignment, for the code that tafla-gen generates, which reserves a nested
+  table that ends in numeric arrays with one `TableWriter.ReserveTableBytes()`
+  and lays out the arrays in it itself. It copies them in bulk on a
+  little-endian host, and stores them one by one on a big-endian one and with
+  the build tag `tafla_portable`.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.SetBoolArray()`, `Item.SetBoolArray()`,
   `TableSizer.AddBoolArray()`, `TableWriter.SetBoolArray()` and

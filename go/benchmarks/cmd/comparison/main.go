@@ -11,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -29,6 +30,7 @@ var (
 	sinkRecord   workloads.Record
 	sinkDocument workloads.Document
 	sinkList     workloads.List
+	sinkSeries   workloads.SeriesList
 	sinkSample   workloads.Sample
 	sinkFloat    float64
 )
@@ -69,15 +71,18 @@ func keepResults() {
 	runtime.KeepAlive(sinkRecord)
 	runtime.KeepAlive(sinkDocument)
 	runtime.KeepAlive(sinkList)
+	runtime.KeepAlive(sinkSeries)
 	runtime.KeepAlive(sinkSample)
 	runtime.KeepAlive(sinkFloat)
 }
 
 // benchmarks returns every benchmark, after checking that each codec reads
-// back exactly what it wrote, and sums column a to the same bits
+// back exactly what it wrote, and sums column a to the same bits, and the
+// arrays of the series to the sums of their values
 func benchmarks() ([]benchmark, error) {
 	record := workloads.TheRecord
 	list := workloads.NewList(workloads.ListItems)
+	series := workloads.NewSeriesList(workloads.ListItems)
 	sample := workloads.TheSample
 
 	documents := make([]workloads.Document, len(workloads.DocumentRows))
@@ -91,6 +96,8 @@ func benchmarks() ([]benchmark, error) {
 		all = append(all, documentBenchmarks(document)...)
 	}
 	all = append(all, listBenchmarks(list)...)
+	all = append(all, narrowListBenchmarks(list)...)
+	all = append(all, seriesBenchmarks(series)...)
 	all = append(all, structsBenchmarks(list)...)
 	all = append(all, sampleBenchmarks(sample)...)
 
@@ -102,6 +109,9 @@ func benchmarks() ([]benchmark, error) {
 	all = append(all, nestedWriteBenchmarks(documents, list)...)
 
 	if err := check(record, list, sample); err != nil {
+		return nil, err
+	}
+	if err := checkSeries(series); err != nil {
 		return nil, err
 	}
 
@@ -226,6 +236,146 @@ func listBenchmarks(list workloads.List) []benchmark {
 	return []benchmark{serialize, deserialize}
 }
 
+// narrowListBenchmarks are the vector of nested tables in tables of narrow
+// offsets, which only tafla-gen's code writes
+func narrowListBenchmarks(list workloads.List) []benchmark {
+	name := fmt.Sprintf("vector of %d nested tables, narrow offsets", len(list.Items))
+	serialize := benchmark{name: name + ": serialize"}
+	deserialize := benchmark{name: name + ": deserialize"}
+
+	for _, codec := range codecs.All() {
+		codec, ok := codec.(codecs.NarrowListCodec)
+		if !ok {
+			continue
+		}
+		bytes, _ := codec.SerializeNarrowList(list)
+
+		serialize.variants = append(serialize.variants, harness.Variant{Name: codec.Name(), Loop: func(n int) {
+			for range n {
+				sinkBytes, sinkErr = codec.SerializeNarrowList(list)
+			}
+		}})
+		deserialize.variants = append(deserialize.variants, harness.Variant{Name: codec.Name(), Loop: func(n int) {
+			for range n {
+				sinkList, sinkErr = codec.DeserializeNarrowList(bytes)
+			}
+		}})
+	}
+
+	return []benchmark{serialize, deserialize}
+}
+
+// seriesVector is one of the two vectors of series, as a codec writes and
+// reads it
+type seriesVector struct {
+	codec             string
+	serialize         func(workloads.SeriesList) ([]byte, error)
+	deserialize       func([]byte) (workloads.SeriesList, error)
+	sumLast, sumEvery func([]byte) (float64, error)
+}
+
+// seriesWorkload is a vector of series, by the name of its rows, and how to
+// find it in a codec that has it
+type seriesWorkload struct {
+	name string
+	of   func(codec codecs.Codec) (seriesVector, bool)
+}
+
+// seriesWorkloads are the vector whose items follow one another, and the
+// one that the schema declares aligned
+func seriesWorkloads(count int) []seriesWorkload {
+	return []seriesWorkload{
+		{fmt.Sprintf("vector of %d series", count), unalignedSeries},
+		{fmt.Sprintf("vector of %d series, aligned", count), alignedSeries},
+	}
+}
+
+func unalignedSeries(codec codecs.Codec) (seriesVector, bool) {
+	series, ok := codec.(codecs.SeriesCodec)
+	if !ok {
+		return seriesVector{}, false
+	}
+
+	return seriesVector{
+		codec:       codec.Name(),
+		serialize:   series.SerializeSeries,
+		deserialize: series.DeserializeSeries,
+		sumLast:     series.SumLastSeries,
+		sumEvery:    series.SumEverySeries,
+	}, true
+}
+
+func alignedSeries(codec codecs.Codec) (seriesVector, bool) {
+	series, ok := codec.(codecs.AlignedSeriesCodec)
+	if !ok {
+		return seriesVector{}, false
+	}
+
+	return seriesVector{
+		codec:       codec.Name(),
+		serialize:   series.SerializeAlignedSeries,
+		deserialize: series.DeserializeAlignedSeries,
+		sumLast:     series.SumLastAlignedSeries,
+		sumEvery:    series.SumEveryAlignedSeries,
+	}, true
+}
+
+// vectors returns the workload's vector of each codec that has it, which is
+// tafla-gen's alone
+func (w seriesWorkload) vectors() []seriesVector {
+	var vectors []seriesVector
+	for _, codec := range codecs.All() {
+		if vector, ok := w.of(codec); ok {
+			vectors = append(vectors, vector)
+		}
+	}
+
+	return vectors
+}
+
+// seriesBenchmarks are each vector of series, written and read by the codecs
+// that have it: every field of every series, then the array of the last
+// series, and then the arrays of them all, each summed
+func seriesBenchmarks(series workloads.SeriesList) []benchmark {
+	var all []benchmark
+
+	for _, workload := range seriesWorkloads(len(series.Series)) {
+		serialize := benchmark{name: workload.name + ": serialize"}
+		deserialize := benchmark{name: workload.name + ": deserialize"}
+		last := benchmark{name: workload.name + ": read the last item's array"}
+		every := benchmark{name: workload.name + ": sum every item's array"}
+
+		for _, vector := range workload.vectors() {
+			bytes, _ := vector.serialize(series)
+
+			serialize.variants = append(serialize.variants, harness.Variant{Name: vector.codec, Loop: func(n int) {
+				for range n {
+					sinkBytes, sinkErr = vector.serialize(series)
+				}
+			}})
+			deserialize.variants = append(deserialize.variants, harness.Variant{Name: vector.codec, Loop: func(n int) {
+				for range n {
+					sinkSeries, sinkErr = vector.deserialize(bytes)
+				}
+			}})
+			last.variants = append(last.variants, harness.Variant{Name: vector.codec, Loop: func(n int) {
+				for range n {
+					sinkFloat, sinkErr = vector.sumLast(bytes)
+				}
+			}})
+			every.variants = append(every.variants, harness.Variant{Name: vector.codec, Loop: func(n int) {
+				for range n {
+					sinkFloat, sinkErr = vector.sumEvery(bytes)
+				}
+			}})
+		}
+
+		all = append(all, serialize, deserialize, last, every)
+	}
+
+	return all
+}
+
 func structsBenchmarks(list workloads.List) []benchmark {
 	name := fmt.Sprintf("array of %d structs", len(list.Items))
 	serialize := benchmark{name: name + ": serialize"}
@@ -317,7 +467,37 @@ func itemBenchmarks(list workloads.List) ([]benchmark, error) {
 		benchmarks = append(benchmarks, benchmark)
 	}
 
-	return benchmarks, nil
+	narrow, err := narrowItemBenchmarks(list)
+
+	return append(benchmarks, narrow...), err
+}
+
+// narrowItemBenchmarks are the groups that read the items of the vector of
+// nested tables in narrow offsets, in the ways that read them: tafla-gen's
+func narrowItemBenchmarks(list workloads.List) ([]benchmark, error) {
+	bytes, err := codecs.TaflaGen{}.SerializeNarrowList(list)
+	if err != nil {
+		return nil, err
+	}
+
+	name := fmt.Sprintf("vector of %d nested tables, narrow offsets", len(list.Items))
+	last := benchmark{name: name + ": read the last item"}
+	every := benchmark{name: name + ": sum every item"}
+
+	for _, way := range itemaccess.NarrowWays() {
+		last.variants = append(last.variants, harness.Variant{Name: way.Name(), Loop: func(n int) {
+			for range n {
+				sinkFloat, sinkErr = way.LastNarrowTable(bytes)
+			}
+		}})
+		every.variants = append(every.variants, harness.Variant{Name: way.Name(), Loop: func(n int) {
+			for range n {
+				sinkFloat, sinkErr = way.EveryNarrowTable(bytes)
+			}
+		}})
+	}
+
+	return []benchmark{last, every}, nil
 }
 
 // nestedWriteBenchmarks are the groups that time tafla's writes of nested
@@ -391,6 +571,11 @@ func check(record workloads.Record, list workloads.List, sample workloads.Sample
 				return err
 			}
 		}
+		if codec, ok := codec.(codecs.NarrowListCodec); ok {
+			if err := roundTrip(codec, "the vector in narrow offsets", list, codec.SerializeNarrowList, codec.DeserializeNarrowList, workloads.List.Same); err != nil {
+				return err
+			}
+		}
 		if codec, ok := codec.(codecs.StructsCodec); ok {
 			if err := roundTrip(codec, "the structs", list, codec.SerializeStructs, codec.DeserializeStructs, workloads.List.Same); err != nil {
 				return err
@@ -399,6 +584,40 @@ func check(record workloads.Record, list workloads.List, sample workloads.Sample
 		if codec, ok := codec.(codecs.SampleCodec); ok {
 			if err := roundTrip(codec, "the fixed-size record", sample, codec.SerializeSample, codec.DeserializeSample, workloads.Sample.Same); err != nil {
 				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+// checkSeries checks that each vector of series reads back what was written,
+// and that its sums are those of the values written, which are exact, before
+// any is timed. The bytes are new, so they're aligned in memory, as the
+// aligned vector's arrays then are.
+func checkSeries(series workloads.SeriesList) error {
+	last := workloads.SumValues(series.Series[len(series.Series)-1].Values)
+	every := 0.0
+	for _, item := range series.Series {
+		every += workloads.SumValues(item.Values)
+	}
+
+	for _, workload := range seriesWorkloads(len(series.Series)) {
+		for _, vector := range workload.vectors() {
+			bytes, err := vector.serialize(series)
+			if err != nil {
+				return fmt.Errorf("%s can't write the %s: %w", vector.codec, workload.name, err)
+			}
+			read, err := vector.deserialize(bytes)
+			if err != nil || !read.Same(series) {
+				return fmt.Errorf("%s doesn't read back the %s: %v", vector.codec, workload.name, err)
+			}
+
+			lastSum, lastErr := vector.sumLast(bytes)
+			everySum, everyErr := vector.sumEvery(bytes)
+			if lastErr != nil || everyErr != nil || lastSum != last || everySum != every {
+				return fmt.Errorf("%s sums the %s to %v and %v: %v", vector.codec, workload.name, lastSum, everySum,
+					errors.Join(lastErr, everyErr))
 			}
 		}
 	}

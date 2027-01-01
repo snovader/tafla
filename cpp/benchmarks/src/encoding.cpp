@@ -68,6 +68,17 @@ int main() {
         std::printf("\n");
     });
 
+    // Only tafla-gen's code writes the vector with narrow offsets
+    std::printf("  %-12s%12s  the vector with narrow offsets\n", std::string(TaflaGen::name).c_str(),
+                size_of<NarrowListShape>(TaflaGen(), inputs.list).c_str());
+
+    // And the vectors of series
+    std::printf("  %-12s%12s  the %s\n", std::string(TaflaGen::name).c_str(),
+                size_of<SeriesListShape>(TaflaGen(), inputs.series).c_str(), std::string(kSeriesVector).c_str());
+    std::printf("  %-12s%12s  the %s\n", std::string(TaflaGen::name).c_str(),
+                size_of<AlignedSeriesListShape>(TaflaGen(), inputs.series).c_str(),
+                std::string(kAlignedSeriesVector).c_str());
+
     std::printf("\nTruncated document of 100000 rows: deserialize()\n");
     for_each_codec([&](const auto& codec) {
         using Codec = std::decay_t<decltype(codec)>;

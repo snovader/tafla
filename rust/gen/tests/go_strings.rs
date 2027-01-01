@@ -48,7 +48,7 @@ fn only_the_trailing_strings_count_towards_the_limit() {
 }
 
 #[test]
-fn other_layouts_and_fields_keep_their_writers() {
+fn other_fields_and_layouts_with_a_header_keep_their_writers() {
     for fields in [
         "a: string; b: string?;",
         "a: string; b: uint16; c: string;",
@@ -60,7 +60,12 @@ fn other_layouts_and_fields_keep_their_writers() {
         );
     }
 
-    for layout in [" (sized)", " (offset_type: uint16)", " (version: 1)"] {
+    for layout in [
+        " (sized)",
+        " (version: 1)",
+        " (sized, offset_type: uint16)",
+        " (version: 1, offset_type: uint8)",
+    ] {
         assert!(
             writer(layout, "a: string; b: string;").contains("tafla.NewTableSizer("),
             "{layout}"
@@ -69,5 +74,57 @@ fn other_layouts_and_fields_keep_their_writers() {
             writer(layout, "id: uint16; a: string;").contains("tafla.AppendTable("),
             "{layout}"
         );
+    }
+}
+
+/// The loop writes each string's offset and count at the width of the
+/// message's offset type, after the offsets of any fixed fields
+#[test]
+fn the_strings_of_narrow_offsets_are_laid_out_at_their_width() {
+    let cases = [
+        (
+            " (offset_type: uint8)",
+            "a: string; b: string;",
+            "table[i] = uint8(position)\n",
+            "table[position] = uint8(len(value))\n",
+            "position += 1\n",
+        ),
+        (
+            " (offset_type: uint8)",
+            "id: uint16; a: string; b: string;",
+            "table[1+i] = uint8(position)\n",
+            "table[position] = uint8(len(value))\n",
+            "position += 1\n",
+        ),
+        (
+            " (offset_type: uint16)",
+            "a: string; b: string;",
+            "binary.LittleEndian.PutUint16(table[2*i:], uint16(position))\n",
+            "binary.LittleEndian.PutUint16(table[position:], uint16(len(value)))\n",
+            "position += 2\n",
+        ),
+        (
+            " (offset_type: uint16)",
+            "id: uint16; a: string; b: string;",
+            "binary.LittleEndian.PutUint16(table[2+2*i:], uint16(position))\n",
+            "binary.LittleEndian.PutUint16(table[position:], uint16(len(value)))\n",
+            "position += 2\n",
+        ),
+        (
+            "",
+            "id: uint16; a: string; b: string;",
+            "binary.LittleEndian.PutUint32(table[4+4*i:], uint32(position))\n",
+            "binary.LittleEndian.PutUint32(table[position:], uint32(len(value)))\n",
+            "position += 4\n",
+        ),
+    ];
+
+    for (layout, fields, offset, count, advance) in cases {
+        let body = writer(layout, fields);
+        assert!(body.contains("tafla.AppendTable("), "{layout} {fields}");
+        assert!(!body.contains("tafla.NewTableSizer("), "{layout} {fields}");
+        for line in [offset, count, advance] {
+            assert!(body.contains(line), "{layout} {fields}: {line}\n{body}");
+        }
     }
 }

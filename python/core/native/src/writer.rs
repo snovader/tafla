@@ -9,8 +9,10 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PySlice, PyString, PyTuple, PyType};
 
+use tafla::OffsetType;
+
 use crate::fixed_fields::{Description, FixedFields, Format, Plan};
-use crate::layout::{Layout, Shape, shape_of};
+use crate::layout::{Layout, OffsetTypeName, Shape, shape_of};
 use crate::python::{build_error_from, objects, utf8, with_buffer, with_bytes};
 use crate::values::{self, Kind};
 use crate::{elements, little_endian_host};
@@ -111,6 +113,17 @@ impl Bytes {
     #[inline]
     fn extend_from_slice(&mut self, bytes: &[u8]) -> PyResult<()> {
         self.replace_from(self.len, bytes)
+    }
+
+    /// Grows the capacity to hold `additional` bytes after the length, when
+    /// the bytes may grow. One that the allocator refuses is left to the
+    /// appends, which raise for it.
+    #[inline]
+    fn reserve(&mut self, additional: usize) {
+        let required = self.len.saturating_add(additional);
+        if required > self.capacity && self.exports == 0 {
+            let _ = self.grow(required);
+        }
     }
 
     #[inline]
@@ -226,8 +239,15 @@ fn frozen() -> PyErr {
 /// Fields are set in order, each with its index in its table. A nested table
 /// follows its parent's ``set_table()``, between ``start_table()`` and
 /// ``end_table()``; the items of a vector follow its ``set_vector()`` the same
-/// way, each followed by ``set_item_end()``, which writes where it ends. Each
-/// field's offset is written as the writer reaches the field.
+/// way, each followed by ``set_item_end()``, which writes where it ends. A
+/// vector whose items are aligned starts with ``set_vector_aligned()``
+/// instead, and each item is followed by ``set_item_end_aligned()``, which
+/// pad the items. A nested table or item of another offset type than its
+/// parent's lies between ``start_table_with_offset_type()`` and
+/// ``end_table_with_offset_type()`` instead, or is written whole by
+/// ``write_table_with_offset_type()`` or
+/// ``write_array_table_with_offset_type()``. Each field's offset is written
+/// as the writer reaches the field.
 ///
 /// An array from a list or tuple of ``int``, ``float`` and ``bool`` values
 /// holds them as they are at one moment, whatever another thread does to the
@@ -238,8 +258,10 @@ fn frozen() -> PyErr {
 ///
 /// ``set_fields()`` writes a table's leading fields whose offsets depend on no
 /// value, which a ``FixedFields`` describes, in one call. ``write_table()``
-/// writes a nested table of only those fields whole. Both write the bytes
-/// that the setters would, and raise what they would.
+/// writes a nested table of only those fields whole, and
+/// ``write_array_table()`` one of such fields, if any, and then only arrays
+/// of numbers. They write the bytes that the setters would, and raise what
+/// they would.
 ///
 /// It's the target of the code that tafla-gen generates, whose calls follow
 /// from the schema, so it doesn't check them again: every field is set, in
@@ -267,20 +289,32 @@ fn frozen() -> PyErr {
 #[pyclass(module = "tafla._native", name = "TableWriter")]
 pub struct TableWriter {
     data: Bytes,
-    shape: Shape,
+    /// Only the root has a header. A one-call write can return to it
+    /// before restoring the root's offset type.
+    header_size: usize,
+    sized: bool,
+    /// The offset type of the table being written
+    offset_type: OffsetType,
     /// The start of the table being written, which its offsets count from
     table: usize,
     /// The position of the table's first offset, after the root's header
     slots: usize,
+    /// Where the length of a `BuildError` counts from: the start of the
+    /// nearest table that was started with an offset type, or 0, the root's
+    origin: usize,
 }
 
 impl TableWriter {
     fn create(shape: Shape, length: usize) -> PyResult<Self> {
+        let header_size = shape.header_size();
         let mut writer = Self {
             data: Bytes::zeroed(length)?,
-            shape,
+            header_size,
+            sized: shape.sized,
+            offset_type: shape.offset_type,
             table: 0,
-            slots: shape.header_size(),
+            slots: header_size,
+            origin: 0,
         };
 
         // The layout checked that the version fits, and the header holds
@@ -300,7 +334,12 @@ impl TableWriter {
 
     #[inline]
     const fn size(&self) -> usize {
-        self.shape.size()
+        self.offset_type.size()
+    }
+
+    #[inline]
+    const fn max_length(&self) -> usize {
+        self.offset_type.max_value() as usize
     }
 
     /// The offset of a field that starts at the end, from the table's start.
@@ -332,7 +371,7 @@ impl TableWriter {
     #[inline]
     fn set_slot(&mut self, position: Option<usize>, value: usize) -> PyResult<()> {
         let len = self.len();
-        if value > self.shape.max_length() {
+        if value > self.max_length() {
             return Err(self.too_long(len));
         }
         let size = self.size();
@@ -355,8 +394,8 @@ impl TableWriter {
         let py = unsafe { Python::assume_attached() };
         build_error_from(py, "too_long", |keywords| {
             keywords.set_item("index", py.None())?;
-            keywords.set_item("length", length)?;
-            keywords.set_item("offset_type", self.shape.offset_type.name())
+            keywords.set_item("length", length.saturating_sub(self.origin))?;
+            keywords.set_item("offset_type", self.offset_type.name())
         })
     }
 
@@ -403,7 +442,7 @@ impl TableWriter {
     #[inline]
     fn set_count(&mut self, count: usize, byte_length: usize) -> PyResult<()> {
         let size = self.size();
-        if count > self.shape.max_length() {
+        if count > self.max_length() {
             let length = self.len().saturating_add(size).saturating_add(byte_length);
             return Err(self.too_long(length));
         }
@@ -537,7 +576,7 @@ impl TableWriter {
     fn start(&mut self, fields: usize) -> PyResult<usize> {
         let slots = fields
             .checked_mul(self.size())
-            .filter(|&slots| slots <= self.shape.max_length())
+            .filter(|&slots| slots <= self.max_length())
             .ok_or_else(|| {
                 self.too_long(
                     fields
@@ -554,10 +593,34 @@ impl TableWriter {
         Ok(parent)
     }
 
+    /// Makes `offset_type` the offset type of the tables that follow, the
+    /// first of which starts at the end, and returns the parent's offset
+    /// type and origin, which `restore_offset_type()` takes back
+    const fn use_offset_type(&mut self, offset_type: OffsetType) -> (OffsetType, usize) {
+        let parent = (self.offset_type, self.origin);
+        self.offset_type = offset_type;
+        self.origin = self.len();
+        parent
+    }
+
+    /// Checks the length of the table that `use_offset_type()` preceded
+    /// against its offset type, which only its last field's bytes can pass,
+    /// since each setter checks the offset or count that it writes, and
+    /// restores its parent's
+    fn restore_offset_type(&mut self, parent: (OffsetType, usize)) -> PyResult<()> {
+        let len = self.len();
+        if len.saturating_sub(self.origin) > self.max_length() {
+            return Err(self.too_long(len));
+        }
+
+        (self.offset_type, self.origin) = parent;
+        Ok(())
+    }
+
     const fn end(&mut self, parent: usize) {
         // Only the root starts at 0, and only its offsets follow a header
         self.slots = if parent == 0 {
-            self.shape.header_size()
+            self.header_size
         } else {
             parent
         };
@@ -590,7 +653,7 @@ impl TableWriter {
 
         // The ends grow to the last, which is the vector's length, and the
         // count is less than the first, so the last fits if any end does
-        if count > 0 && length > self.shape.max_length() {
+        if count > 0 && length > self.max_length() {
             return Err(self.too_long(self.len().saturating_add(length)));
         }
 
@@ -667,7 +730,7 @@ impl TableWriter {
             },
             _ => &[],
         };
-        if encoded.len() > self.shape.max_length() {
+        if encoded.len() > self.max_length() {
             return Ok(false);
         }
 
@@ -783,6 +846,49 @@ impl TableWriter {
         let description = fields.description();
         let parent = self.start(description.fields)?;
         self.set_each(description, &mut Values::first(values, count), string)?;
+        self.end(parent);
+
+        Ok(())
+    }
+
+    /// Writes a nested table of `fields`, from its fixed fields' values and
+    /// then its arrays, as `write_array_table()` does
+    fn write_arrays(&mut self, fields: &FixedFields, values: &Bound<'_, PyTuple>) -> PyResult<()> {
+        let plan = fields.plan(self.size())?;
+        let description = fields.description();
+        let arrays = &description.arrays;
+        let fixed = plan.values.len();
+        if values.len() != fixed + arrays.len() {
+            return Err(PyValueError::new_err(format!(
+                "The table takes {} values, not {}",
+                fixed + arrays.len(),
+                values.len()
+            )));
+        }
+
+        // Room for the table at once, which each array would otherwise grow
+        // the bytes for
+        let mut length = plan.len;
+        for (index, &(_, item_size)) in arrays.iter().enumerate() {
+            let count = elements::count_hint(&tuple_item(values, fixed + index));
+            // The padding is less than an element
+            length = length
+                .saturating_add(self.size() + item_size)
+                .saturating_add(count.saturating_mul(item_size));
+        }
+        if length <= self.max_length() {
+            self.data.reserve(length);
+        }
+
+        let parent = self.start(description.fields)?;
+        if !self.write_fixed(plan, self.slots, values, fixed, None)? {
+            self.set_each(description, &mut Values::first(values, fixed), None)?;
+        }
+        let first = description.formats.len();
+        for (index, &(code, item_size)) in arrays.iter().enumerate() {
+            let array = tuple_item(values, fixed + index);
+            self.set_array(first + index, code, item_size, &array)?;
+        }
         self.end(parent);
 
         Ok(())
@@ -921,16 +1027,7 @@ fn check_items(length: usize, count: usize) -> PyResult<()> {
 /// Writes `bytes` into the capacity `spare` at `at`, where they fit
 #[inline]
 fn write_into(spare: &mut [MaybeUninit<u8>], at: usize, bytes: &[u8]) {
-    let destination = &mut spare[at..at + bytes.len()];
-    // SAFETY: the destination is as long as the bytes, and u8 has no
-    // invalid values
-    unsafe {
-        ptr::copy_nonoverlapping(
-            bytes.as_ptr(),
-            destination.as_mut_ptr().cast::<u8>(),
-            bytes.len(),
-        );
-    }
+    spare[at..at + bytes.len()].write_copy_of_slice(bytes);
 }
 
 /// The order of a C-contiguous buffer, as `PyBuffer_IsContiguous()` takes it
@@ -1179,12 +1276,13 @@ impl TableWriter {
         let py = slf.py();
         let mut writer = slf.try_borrow_mut()?;
         let len = writer.len();
-        if len > writer.shape.max_length() {
+        if len > writer.max_length() {
             return Err(writer.too_long(len));
         }
-        // The header holds the length's slot
-        if writer.shape.sized {
-            writer.write_slot(0, len);
+        // The header holds the length's slot, unless a table of a wider
+        // offset type hasn't ended, whose slot the bytes may be shorter than
+        if writer.sized {
+            writer.set_slot(Some(0), len)?;
         }
 
         let buffer = writer.data.pointer.as_ptr().cast();
@@ -1222,6 +1320,56 @@ impl TableWriter {
     /// rather than allocating them.
     fn start_table(&mut self, fields: usize) -> PyResult<usize> {
         self.start(fields)
+    }
+
+    /// Starts the fields of a nested table or vector item as
+    /// ``start_table()`` does, for a table of ``offset_type``, which may be
+    /// another than its parent's: its offsets, counts and item ends, and
+    /// those of the tables that ``start_table()`` starts within it, are of
+    /// that offset type until ``end_table_with_offset_type()`` ends it. It
+    /// returns the parent's start and offset type, which that call takes
+    /// back. The parent's own slots keep its offset type: the table's offset
+    /// from ``set_table()``, and its end from ``set_item_end()``. The
+    /// writer's offset type is the table's until that call, which
+    /// ``bytes()`` follows.
+    ///
+    /// The writer has no sizer, so a setter raises ``BuildError`` when an
+    /// offset, count or item end doesn't fit in ``offset_type``, and
+    /// ``end_table_with_offset_type()`` when the table's last field makes it
+    /// longer than ``offset_type`` addresses. The error holds the length of
+    /// this table rather than the message's, and its offset type.
+    ///
+    /// Raises ``ValueError`` if ``offset_type`` isn't ``"uint8"``,
+    /// ``"uint16"`` or ``"uint32"``, and ``BuildError`` if the table's slots
+    /// alone are longer than it addresses.
+    fn start_table_with_offset_type(
+        &mut self,
+        fields: usize,
+        offset_type: OffsetTypeName,
+    ) -> PyResult<(usize, usize, usize)> {
+        let (parent, origin) = self.use_offset_type(offset_type.0);
+        Ok((self.start(fields)?, parent.size(), origin))
+    }
+
+    /// Ends the fields of the table that
+    /// ``start_table_with_offset_type()`` started, and restores its parent's
+    /// offset type.
+    ///
+    /// Raises ``BuildError`` if the table is longer than its offset type
+    /// addresses, which only its last field's bytes can make it, since each
+    /// setter checks the offset or count that it writes.
+    fn end_table_with_offset_type(&mut self, parent: (usize, usize, usize)) -> PyResult<()> {
+        let (table, size, origin) = parent;
+        let offset_type = match size {
+            1 => OffsetType::Uint8,
+            2 => OffsetType::Uint16,
+            4 => OffsetType::Uint32,
+            _ => return Err(PyValueError::new_err("The parent has no offset type")),
+        };
+
+        self.restore_offset_type((offset_type, origin))?;
+        self.end(table);
+        Ok(())
     }
 
     /// Ends the fields of the table that ``start_table()`` started
@@ -1308,6 +1456,83 @@ impl TableWriter {
     ) -> PyResult<()> {
         let values = Self::fixed_values(values)?;
         self.write_item(fields.get(), &values, values.len(), string)
+    }
+
+    /// Writes a nested table of the fields that ``fields`` describes and the
+    /// arrays after them, which are all its fields, from the fixed fields'
+    /// values, as ``write_table()`` takes them, followed by each array, in
+    /// place of ``start_table()``, their setters and ``end_table()``, and
+    /// raises what they raise.
+    fn write_array_table(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let values = Self::fixed_values(values)?;
+        self.write_arrays(fields.get(), &values)
+    }
+
+    /// Writes a nested table whose fields ``fields`` describes whole, as
+    /// ``write_table()`` does, for a table of the offset type of the layout
+    /// that ``fields`` was created with, which may be another than its
+    /// parent's: in place of ``start_table_with_offset_type()``,
+    /// ``set_fields()`` and ``end_table_with_offset_type()``. It writes the
+    /// bytes that they write, and raises ``BuildError`` as they do, for a
+    /// table longer than its offset type addresses, with that table's
+    /// length and offset type. The writer's offset type is its parent's
+    /// again when it returns.
+    ///
+    /// Raises ``TypeError`` if the layout of ``fields`` has a header, which
+    /// only a message's has. Fields without a layout are a table of this
+    /// table's offset type, as ``write_table()`` writes them, but checked
+    /// against it.
+    ///
+    /// Generated code calls it to write such a table of an offset type of
+    /// its own.
+    #[pyo3(signature = (fields, values, string = None))]
+    fn write_table_with_offset_type(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+        string: Option<&Bound<'_, PyString>>,
+    ) -> PyResult<()> {
+        let fields = fields.get();
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let values = Self::fixed_values(values)?;
+
+        let parent = self.use_offset_type(offset_type);
+        self.write_item(fields, &values, values.len(), string)?;
+        self.restore_offset_type(parent)
+    }
+
+    /// Writes a nested table of the fields that ``fields`` describes and
+    /// the arrays after them, as ``write_array_table()`` does, for a table
+    /// of the offset type of the layout that ``fields`` was created with,
+    /// which may be another than its parent's: in place of
+    /// ``start_table_with_offset_type()``, the fields' setters and
+    /// ``end_table_with_offset_type()``. It writes the bytes that they
+    /// write, and raises what they raise: ``BuildError`` for an offset or
+    /// count that doesn't fit the table's offset type, or for a last array
+    /// that makes the table longer than it addresses, with that table's
+    /// length and offset type. The writer's offset type is its parent's
+    /// again when it returns, and the table's when it raises.
+    ///
+    /// Raises ``TypeError`` if the layout of ``fields`` has a header.
+    ///
+    /// Generated code calls it to write such a table of an offset type of
+    /// its own.
+    fn write_array_table_with_offset_type(
+        &mut self,
+        fields: &Bound<'_, FixedFields>,
+        values: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let fields = fields.get();
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let values = Self::fixed_values(values)?;
+
+        let parent = self.use_offset_type(offset_type);
+        self.write_arrays(fields, &values)?;
+        self.restore_offset_type(parent)
     }
 
     /// Writes an array of bools as a ``uint8`` array: 1 for each value
@@ -1470,6 +1695,63 @@ impl TableWriter {
         self.start_vector(index, count)
     }
 
+    /// Writes the offset and count of a vector of ``count`` tables as
+    /// ``set_vector()`` does, for a vector whose items each start at a
+    /// multiple of ``alignment`` from the start of the table that holds it,
+    /// so that the arrays of every item can be read in place. Each item is
+    /// then followed by ``set_item_end_aligned()`` rather than
+    /// ``set_item_end()``. Returns the vector's position, which that call
+    /// takes.
+    ///
+    /// It pads before the count, so that the first item, which follows the
+    /// count and the ``count`` ends, is aligned, and writes no padding for
+    /// an empty vector. The writer has no sizer to count the padding with,
+    /// as the other runtimes' ``add_vector()`` and ``add_table()`` do: it
+    /// appends the zeros, here and in ``set_item_end_aligned()``, and
+    /// checks the offsets, ends and lengths that follow them as it checks
+    /// any other, so padding that makes the table too long for its offset
+    /// type raises ``BuildError`` from the call whose value doesn't fit.
+    ///
+    /// Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8. An
+    /// alignment of 1 writes what ``set_vector()`` does.
+    fn set_vector_aligned(
+        &mut self,
+        index: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<usize> {
+        let alignment = self::alignment(alignment)?;
+        if count > 0 {
+            // A count whose ends wrap fits no offset type, which
+            // start_vector() raises for
+            let ends = count.wrapping_add(1).wrapping_mul(self.size());
+            self.pad(self.len().wrapping_add(ends), alignment)?;
+        }
+
+        self.start_vector(index, count)
+    }
+
+    /// Writes the end of item ``item`` of a vector of ``count`` items that
+    /// ``set_vector_aligned()`` started, which was just written, after the
+    /// zeros that pad the next item to ``alignment``, so that the end is
+    /// where the next item starts. The last item is followed by no padding.
+    ///
+    /// Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
+    fn set_item_end_aligned(
+        &mut self,
+        vector: usize,
+        item: usize,
+        count: usize,
+        alignment: usize,
+    ) -> PyResult<()> {
+        let alignment = self::alignment(alignment)?;
+        if item.saturating_add(1) < count {
+            self.pad(self.len(), alignment)?;
+        }
+
+        self.set_item_end(vector, item)
+    }
+
     /// Writes the end of item ``item`` of the vector, which was just
     /// written
     fn set_item_end(&mut self, vector: usize, item: usize) -> PyResult<()> {
@@ -1492,6 +1774,11 @@ impl TableWriter {
     /// Raises ``ValueError`` if iterating ``items`` gives more or fewer than
     /// their ``len()``, after which the table is undefined.
     ///
+    /// Items whose ``fields`` has a layout are tables of its offset type,
+    /// which each item is checked against as
+    /// ``end_table_with_offset_type()`` checks it, while the vector's count
+    /// and ends are of this table's.
+    ///
     /// Generated code calls it to write a vector of such tables.
     fn set_vector_tables(
         &mut self,
@@ -1503,11 +1790,21 @@ impl TableWriter {
         let vector = self.start_vector(index, length)?;
         let fields = fields.get();
         let has_string = fields.description().string;
+        // Items of another offset type than the table's, which each is
+        // checked against, as end_table_with_offset_type() checks it
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let bounded = offset_type != self.offset_type;
 
         let mut iterated = 0;
         for (item, values) in items.try_iter()?.enumerate() {
             iterated = item + 1;
-            self.write_vector_item(fields, &values?, has_string)?;
+            if bounded {
+                let parent = self.use_offset_type(offset_type);
+                self.write_vector_item(fields, &values?, has_string)?;
+                self.restore_offset_type(parent)?;
+            } else {
+                self.write_vector_item(fields, &values?, has_string)?;
+            }
 
             let position = vector + (item + 1) * self.size();
             self.set_slot(Some(position), self.len() - vector)?;

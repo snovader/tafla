@@ -9,7 +9,9 @@
 //! `Vector::iter_in_place()` returns, which end where its parent's do. Any
 //! other is read as a table of its own: a field from its position to the end
 //! of its parent, since its length isn't written, and a vector item from the
-//! bytes that `Vector` iterates over. The scalars of structs are read at their
+//! bytes that `Vector` iterates over. An item without a header is read from
+//! the bytes that `Vector::get_table()` returns for its offset type, which
+//! are the ones or the others. The scalars of structs are read at their
 //! offsets in the bytes that `get_struct()` and `get_struct_array()` return.
 //!
 //! A vector of strings is read whole with `StringVector::to_vec()`, and each
@@ -21,7 +23,7 @@
 //! start, and a table described with `missing` fields has its count of the
 //! fields that a reader of a later revision finds missing in its place.
 
-use tafla::{DecodeError, F16, TableLayout, TableReader};
+use tafla::{Alignment, DecodeError, F16, OffsetType, TableLayout, TableReader};
 
 use super::description::{Field, Layout, Nested, ScalarType, Table, struct_size, struct_types};
 
@@ -39,8 +41,9 @@ pub enum ReadError {
         iterated: usize,
         described: usize,
     },
-    /// `Vector::get()` or `Vector::get_in_place()` found item `index` other
-    /// than iterating did, or `StringVector::get()` or
+    /// `Vector::get()`, `Vector::get_in_place()` or `Vector::get_table()`
+    /// found item `index` other than iterating did, or `Vector::tables()`
+    /// iterated over other items, or `StringVector::get()` or
     /// `TableReader::get_str_vector_item()` found string `index` so
     Get { index: usize },
     /// A field described as absent has `offset` from its table's start,
@@ -76,15 +79,28 @@ macro_rules! with_reader {
 /// its header, whose size must be the table's byte length when it's sized,
 /// and then its fields
 pub fn read_table(bytes: &[u8], table: &Table) -> Result<Table, ReadError> {
+    read_padded_table(bytes, table, Alignment::One)
+}
+
+/// Reads a table as [`read_table()`] does, from bytes that end with the
+/// padding that brings its length to a multiple of `end_alignment`, as those
+/// of an item of an aligned vector do before the next item. The item starts
+/// at such a multiple from its parent's start, so the padding that brings
+/// the next item to one brings the item's length to one too.
+fn read_padded_table(
+    bytes: &[u8],
+    table: &Table,
+    end_alignment: Alignment,
+) -> Result<Table, ReadError> {
     let layout = table.layout.unversioned();
 
     let (version, (fields, missing)) = if table.layout.versioned {
         let reader = Reader(TableReader::new(bytes, layout.with_version(0)));
-        reader.check_size(table.layout)?;
+        reader.check_size(table.layout, end_alignment)?;
         (Some(reader.0.version()?), reader.read_root(table)?)
     } else {
         let reader = Reader(TableReader::new(bytes, layout));
-        reader.check_size(table.layout)?;
+        reader.check_size(table.layout, end_alignment)?;
         (None, reader.read_root(table)?)
     };
 
@@ -117,14 +133,48 @@ pub fn read_field(
     with_reader!(bytes, layout, reader => reader.read_field(position, field))
 }
 
+/// Reads each field of item `item` of the vector that is root field `index`
+/// of a table of `layout`, a headerless table that `table` describes, from
+/// the bytes that `Vector::get_table()` returns for its offset type, as a
+/// generated view of the item reads them. A field's read fails alone.
+pub fn read_item_fields(
+    bytes: &[u8],
+    layout: Layout,
+    index: usize,
+    item: usize,
+    table: &Table,
+) -> Result<Vec<Result<Field, ReadError>>, ReadError> {
+    let item_layout = table.layout.unversioned();
+    let vector = with_reader!(bytes, layout, reader => {
+        reader.0.get_vector(reader.0.root_offset(index)?)?
+    });
+    let Some(bytes) = vector.get_table(item, table.layout.offset_type) else {
+        return Err(ReadError::Get { index: item });
+    };
+
+    let reader = Reader(TableReader::new(bytes?, item_layout));
+    let read_field = |(index, field): (usize, &Field)| {
+        let offset = reader.0.field_offset(0, index)?;
+
+        match field {
+            Field::Absent => read_absent(offset),
+            _ => reader.read_field(offset, field),
+        }
+    };
+
+    Ok(table.fields.iter().enumerate().map(read_field).collect())
+}
+
 struct Reader<'a, const V: bool>(TableReader<'a, V>);
 
 impl<const V: bool> Reader<'_, V> {
-    fn check_size(&self, layout: Layout) -> Result<(), ReadError> {
+    /// Checks that a sized table's size is the length of its bytes, without
+    /// the padding to `end_alignment` that they end with
+    fn check_size(&self, layout: Layout, end_alignment: Alignment) -> Result<(), ReadError> {
         let length = self.0.bytes().len();
         if layout.sized {
             let size = self.0.size()?;
-            if size != length {
+            if size.checked_next_multiple_of(end_alignment.bytes()) != Some(length) {
                 return Err(ReadError::Size { size, length });
             }
         }
@@ -209,7 +259,9 @@ impl<const V: bool> Reader<'_, V> {
                 },
                 alignment: *alignment,
             },
-            Field::Vector(items) => Field::Vector(self.read_vector(position, items)?),
+            Field::Vector(items, alignment) => {
+                Field::Vector(self.read_vector(position, items, *alignment)?, *alignment)
+            }
             Field::StringVector(_) => Field::StringVector(self.read_strings(position)?),
         })
     }
@@ -254,8 +306,15 @@ impl<const V: bool> Reader<'_, V> {
     }
 
     /// Reads a vector's items, after checking that finding each from its
-    /// ends alone, and none past the last, finds what iterating finds
-    fn read_vector(&self, position: usize, items: &[Nested]) -> Result<Vec<Nested>, ReadError> {
+    /// ends alone, and none past the last, finds what iterating finds. Each
+    /// item of a vector of `alignment` but the last ends with the padding
+    /// that aligns the next.
+    fn read_vector(
+        &self,
+        position: usize,
+        items: &[Nested],
+        alignment: Option<Alignment>,
+    ) -> Result<Vec<Nested>, ReadError> {
         let vector = self.0.get_vector(position)?;
         let iterated: Vec<_> = vector.iter().collect();
         let in_place: Vec<_> = vector.iter_in_place().collect();
@@ -268,8 +327,27 @@ impl<const V: bool> Reader<'_, V> {
             }
         }
 
+        // By its offset type, an item is read in place or from its own bytes
+        for offset_type in [OffsetType::Uint8, OffsetType::Uint16, OffsetType::Uint32] {
+            let expected = if offset_type == self.0.offset_type() {
+                &in_place
+            } else {
+                &iterated
+            };
+            let tables: Vec<_> = vector.tables(offset_type).collect();
+
+            for index in 0..=expected.len() {
+                let item = expected.get(index);
+                if vector.get_table(index, offset_type).as_ref() != item
+                    || tables.get(index) != item
+                {
+                    return Err(ReadError::Get { index });
+                }
+            }
+        }
+
         let bytes = iterated.into_iter().collect::<Result<Vec<_>, _>>()?;
-        let in_place = in_place.into_iter().collect::<Result<Vec<_>, _>>()?;
+        in_place.into_iter().collect::<Result<Vec<_>, _>>()?;
         if vector.len() != items.len() || bytes.len() != items.len() {
             return Err(ReadError::Items {
                 count: vector.len(),
@@ -278,14 +356,22 @@ impl<const V: bool> Reader<'_, V> {
             });
         }
 
-        let read_item = |((bytes, in_place), item): ((&[u8], &[u8]), &Nested)| {
-            let table = if self.reads_in_place(&item.table) {
-                // At its start, with a reader of its offset type, which is its
-                // parent's
-                let reader = TableReader::new(in_place, item.table.layout.unversioned());
-                Reader(reader).read_in_place(0, &item.table)?
+        let read_item = |(index, (bytes, item)): (usize, (&[u8], &Nested))| {
+            let layout = item.table.layout;
+            let table = if layout.sized || layout.versioned {
+                let end_alignment = alignment
+                    .filter(|_| index + 1 < items.len())
+                    .unwrap_or(Alignment::One);
+                read_padded_table(bytes, &item.table, end_alignment)?
             } else {
-                read_table(bytes, &item.table)?
+                // At its start, with a reader of its offset type, within the
+                // bytes that the vector returns for that offset type, as a
+                // generated view of the item reads it in any parent
+                let bytes = vector
+                    .get_table(index, layout.offset_type)
+                    .expect("as many items as were iterated over")?;
+                let reader = TableReader::new(bytes, layout.unversioned());
+                Reader(reader).read_in_place(0, &item.table)?
             };
 
             Ok(Nested {
@@ -296,8 +382,8 @@ impl<const V: bool> Reader<'_, V> {
 
         bytes
             .into_iter()
-            .zip(in_place)
             .zip(items)
+            .enumerate()
             .map(read_item)
             .collect()
     }

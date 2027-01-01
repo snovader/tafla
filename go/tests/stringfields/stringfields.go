@@ -170,3 +170,333 @@ func (f LabelFields) AppendBinary(bytes []byte) ([]byte, error) {
 
 	return bytes, nil
 }
+
+// Three strings after a fixed field, at offsets and counts of a byte each
+type ShortLabel struct {
+	bytes []byte
+}
+
+// NewShortLabel reads a [ShortLabel] from bytes, which it keeps rather than
+// copying them.
+func NewShortLabel(bytes []byte) ShortLabel {
+	return ShortLabel{bytes: bytes}
+}
+
+// layout returns the layout of a [ShortLabel], which its getters read it in
+func (ShortLabel) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t ShortLabel) Id() (uint16, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint16(position)
+}
+
+// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t ShortLabel) Name() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 1)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Text fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t ShortLabel) Text() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 2)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Unit fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t ShortLabel) Unit() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint8FieldOffset(t.bytes, 0, 3)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Fields reads every field of a [ShortLabel] at once, into the
+// [ShortLabelFields] that it's written from, as its getters read them, and its
+// nested tables and the items of its vectors as their Fields() reads them. Its
+// strings, and its arrays and arrays of structs as their Slice() returns them,
+// share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
+// the bytes.
+func (t ShortLabel) Fields() (ShortLabelFields, error) {
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
+
+		table := t.bytes
+		if len(table) < 4 {
+			goto checked
+		}
+
+		position := int(table[0])
+		if position < 0 || position > len(table)-2 {
+			goto checked
+		}
+		value1 := binary.LittleEndian.Uint16(table[position:])
+
+		position = int(table[1])
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		var err error
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
+
+		position = int(table[2])
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value3 string
+		if value3, err = reader.GetString(position); err != nil {
+			goto checked
+		}
+
+		position = int(table[3])
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value4 string
+		if value4, err = reader.GetString(position); err != nil {
+			goto checked
+		}
+
+		return ShortLabelFields{
+			Id:   value1,
+			Name: value2,
+			Text: value3,
+			Unit: value4,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [ShortLabel] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t *ShortLabel) checkedFields() (ShortLabelFields, error) {
+	var fields ShortLabelFields
+	var err error
+
+	if fields.Id, err = t.Id(); err != nil {
+		return ShortLabelFields{}, err
+	}
+
+	if fields.Name, err = t.Name(); err != nil {
+		return ShortLabelFields{}, err
+	}
+
+	if fields.Text, err = t.Text(); err != nil {
+		return ShortLabelFields{}, err
+	}
+
+	if fields.Unit, err = t.Unit(); err != nil {
+		return ShortLabelFields{}, err
+	}
+
+	return fields, nil
+}
+
+// ShortLabelFields are the fields of a [ShortLabel], to write.
+type ShortLabelFields struct {
+	Id   uint16
+	Name string
+	Text string
+	Unit string
+}
+
+// MarshalBinary writes a [ShortLabel] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint8, addresses.
+func (f ShortLabelFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [ShortLabel] with every field to bytes, as
+// [ShortLabelFields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f ShortLabelFields) AppendBinary(bytes []byte) ([]byte, error) {
+	values := []string{
+		f.Name,
+		f.Text,
+		f.Unit,
+	}
+	length := uint64(9)
+	for _, value := range values {
+		length = min(length+uint64(len(value)), 1<<62)
+	}
+
+	bytes, table, err := tafla.AppendTable(bytes, 4, ShortLabel{}.layout(), length)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = table[5]
+	table[0] = 4
+	binary.LittleEndian.PutUint16(table[4:], f.Id)
+	position := 6
+	for i, value := range values {
+		table[1+i] = uint8(position)
+		table[position] = uint8(len(value))
+		position += 1
+		position += copy(table[position:position+len(value)], value)
+	}
+
+	return bytes, nil
+}
+
+// Two strings alone, at offsets and counts of two bytes each
+type Caption struct {
+	bytes []byte
+}
+
+// NewCaption reads a [Caption] from bytes, which it keeps rather than copying
+// them.
+func NewCaption(bytes []byte) Caption {
+	return Caption{bytes: bytes}
+}
+
+// layout returns the layout of a [Caption], which its getters read it in
+func (Caption) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+}
+
+// Title fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Caption) Title() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Body fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Caption) Body() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint16FieldOffset(t.bytes, 0, 2)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Fields reads every field of a [Caption] at once, into the [CaptionFields]
+// that it's written from, as its getters read them, and its nested tables and
+// the items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Caption) Fields() (CaptionFields, error) {
+	{
+		reader := tafla.NewTableReader(t.bytes, t.layout())
+
+		table := t.bytes
+		if len(table) < 4 {
+			goto checked
+		}
+
+		position := int(binary.LittleEndian.Uint16(table))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value1 string
+		var err error
+		if value1, err = reader.GetString(position); err != nil {
+			goto checked
+		}
+
+		position = int(binary.LittleEndian.Uint16(table[2:]))
+		if position < 0 || position > len(table) {
+			goto checked
+		}
+		var value2 string
+		if value2, err = reader.GetString(position); err != nil {
+			goto checked
+		}
+
+		return CaptionFields{
+			Title: value1,
+			Body:  value2,
+		}, nil
+	}
+checked:
+	return t.checkedFields()
+}
+
+// checkedFields reads every field of a [Caption] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t *Caption) checkedFields() (CaptionFields, error) {
+	var fields CaptionFields
+	var err error
+
+	if fields.Title, err = t.Title(); err != nil {
+		return CaptionFields{}, err
+	}
+
+	if fields.Body, err = t.Body(); err != nil {
+		return CaptionFields{}, err
+	}
+
+	return fields, nil
+}
+
+// CaptionFields are the fields of a [Caption], to write.
+type CaptionFields struct {
+	Title string
+	Body  string
+}
+
+// MarshalBinary writes a [Caption] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint16, addresses.
+func (f CaptionFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Caption] with every field to bytes, as
+// [CaptionFields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f CaptionFields) AppendBinary(bytes []byte) ([]byte, error) {
+	values := []string{
+		f.Title,
+		f.Body,
+	}
+	length := uint64(8)
+	for _, value := range values {
+		length = min(length+uint64(len(value)), 1<<62)
+	}
+
+	bytes, table, err := tafla.AppendTable(bytes, 2, Caption{}.layout(), length)
+	if err != nil {
+		return nil, err
+	}
+
+	position := 4
+	for i, value := range values {
+		binary.LittleEndian.PutUint16(table[2*i:], uint16(position))
+		binary.LittleEndian.PutUint16(table[position:], uint16(len(value)))
+		position += 2
+		position += copy(table[position:position+len(value)], value)
+	}
+
+	return bytes, nil
+}

@@ -30,6 +30,12 @@ namespace tafla::benchmarks {
 /// with the generated generic fields structs, which convert each item as they
 /// write it, rather than collecting the items into the generated types first.
 ///
+/// It alone writes and reads the vectors of series, the one whose items
+/// follow one another and the one that the schema declares `(aligned)`, with
+/// the same calls: a series' array is a view of the bytes where it lies
+/// aligned in them, as every array of the aligned vector does in bytes that
+/// are themselves aligned, and a copy otherwise.
+///
 /// The strings suite's table is the code that tafla-gen generates from
 /// `strings.tafla`, in `generated/strings/`, which writes the 16 strings from
 /// the generated fields, which view them, and reads each with its getter.
@@ -93,6 +99,68 @@ struct TaflaGen {
             *into++ = {item.value(), pair.first(), pair.second()};
         }
         return list;
+    }
+
+    /// Writes the items as `NarrowItemList`'s, with the calls that write
+    /// `ItemList`'s
+    [[nodiscard]] Bytes serialize(NarrowListShape, const List& input) const {
+        const auto items = input.items | std::views::transform(narrow_item_fields_of);
+        return ::workloads::generic::NarrowItemListFields{.items = items}.serialize();
+    }
+
+    /// Reads the items as the vector of `ItemList` is read, each within its
+    /// own bytes, since its offset type isn't that of the table that holds it
+    [[nodiscard]] List deserialize(NarrowListShape, std::span<const std::uint8_t> bytes) const {
+        const auto items = ::workloads::NarrowItemList(bytes).items();
+
+        List list{std::vector<Item>(items.size())};
+        auto into = list.items.begin();
+        for (const auto item : items) {
+            const auto pair = item.pair();
+            *into++ = {item.value(), pair.first(), pair.second()};
+        }
+        return list;
+    }
+
+    [[nodiscard]] Bytes serialize(SeriesListShape, const SeriesList& input) const {
+        const auto series = input.series | std::views::transform(series_fields_of);
+        return ::workloads::generic::SeriesListFields{.series = series}.serialize();
+    }
+
+    [[nodiscard]] Bytes serialize(AlignedSeriesListShape, const SeriesList& input) const {
+        const auto series = input.series | std::views::transform(series_fields_of);
+        return ::workloads::generic::AlignedSeriesListFields{.series = series}.serialize();
+    }
+
+    /// Reads every series' array through its getter, in place where it's
+    /// aligned and as a copy otherwise, and its id
+    template <SeriesShape Shape>
+    [[nodiscard]] SeriesList deserialize(Shape shape, std::span<const std::uint8_t> bytes) const {
+        const auto series = series_of(shape, bytes);
+
+        SeriesList list{std::vector<Series>(series.size())};
+        auto into = list.series.begin();
+        for (const auto item : series) {
+            *into++ = {Tafla::column_of(item.values()), item.id()};
+        }
+        return list;
+    }
+
+    /// Reads the array of the last series alone, and sums its values
+    template <SeriesShape Shape>
+    [[nodiscard]] double sum_last(Shape shape, std::span<const std::uint8_t> bytes) const {
+        const auto series = series_of(shape, bytes);
+        return sum_values(series.get(series.size() - 1).values());
+    }
+
+    /// Reads the array of every series, and sums the values of them all
+    template <SeriesShape Shape>
+    [[nodiscard]] double sum_every(Shape shape, std::span<const std::uint8_t> bytes) const {
+        double sum = 0;
+        for (const auto item : series_of(shape, bytes)) {
+            sum += sum_values(item.values());
+        }
+        return sum;
     }
 
     [[nodiscard]] Bytes serialize(StructsShape, const List& input) const {
@@ -161,6 +229,25 @@ private:
     static constexpr auto item_fields_of = [](const Item& item) noexcept -> ::workloads::ItemFields {
         return {.value = item.value, .pair = {.first = item.first, .second = item.second}};
     };
+
+    /// The generated fields of an item of the vector with narrow offsets
+    static constexpr auto narrow_item_fields_of = [](const Item& item) noexcept -> ::workloads::NarrowItemFields {
+        return {.value = item.value, .pair = {.first = item.first, .second = item.second}};
+    };
+
+    /// The generated fields of a series, which view its values
+    static constexpr auto series_fields_of = [](const Series& series) noexcept -> ::workloads::SeriesFields {
+        return {.values = series.values.span(), .id = series.id};
+    };
+
+    /// The series of a message of either vector, which the same view reads
+    static ::workloads::SeriesVector series_of(SeriesListShape, std::span<const std::uint8_t> bytes) {
+        return ::workloads::SeriesList(bytes).series();
+    }
+
+    static ::workloads::SeriesVector series_of(AlignedSeriesListShape, std::span<const std::uint8_t> bytes) {
+        return ::workloads::AlignedSeriesList(bytes).series();
+    }
 
     /// The generated struct of an item of the array
     static constexpr auto triple_of = [](const Item& item) noexcept -> ::workloads::Triple {

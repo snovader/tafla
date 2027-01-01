@@ -90,8 +90,7 @@ public sealed partial class TableBuilder
     /// <summary>
     /// Starts a table of <paramref name="fields"/> fields in <paramref name="layout"/>, which its
     /// readers must use too, with the layout's version in its header when it has one, which readers
-    /// can check with <see cref="TableReader.GetVersion"/> before reading any field. Nested tables use
-    /// the default layout.
+    /// can check with <see cref="TableReader.GetVersion"/> before reading any field.
     /// </summary>
     /// <exception cref="BuildException">
     /// The layout's version doesn't fit in its offset type, or the header alone is too long for it.
@@ -466,9 +465,8 @@ public sealed partial class TableBuilder
     /// builder may be nested again, or elsewhere.
     /// </summary>
     /// <remarks>
-    /// Readers find its fields with <see cref="TableReader.FieldOffset"/> from the field's position,
-    /// which reads offsets of the parent's offset type, so the table should have no header and its
-    /// parent's offset type: that's the default layout in a parent of the default layout.
+    /// Read a headerless table of the same offset type with <see cref="TableReader.FieldOffset"/>.
+    /// For another layout, give a new reader the bytes from the field's position to the parent's end.
     /// </remarks>
     /// <exception cref="BuildException">
     /// The table has fields left to set, or as <see cref="SetInt8"/> throws it.
@@ -608,11 +606,11 @@ public sealed partial class TableBuilder
         int width = _layout.OffsetSize;
         long itemsStart = (items.Length + 1L) * width;
 
-        // Every item is at most as long as an array, so their sum fits in a long
+        // Every item's length fits in an int, so their sum fits in a long
         long length = itemsStart;
-        foreach (var item in items)
+        foreach (ref readonly var item in items)
         {
-            length += item.Bytes.Length;
+            length += item.ByteLength;
         }
 
         var vector = AddField(0, length, 1);
@@ -627,6 +625,56 @@ public sealed partial class TableBuilder
             WriteSlot(vector[((index + 1) * width)..], (uint)end);
         }
     }
+
+    /// <summary>
+    /// Sets an aligned vector of tables, as <see cref="SetVector(ReadOnlySpan{NestedTable})"/> sets a
+    /// vector, with each item padded to start at a multiple of <paramref name="alignment"/> from this
+    /// table's start: the largest alignment of the items' arrays and nested tables, so that a reader
+    /// takes those arrays in place. The first item's padding goes before the vector's count, and that
+    /// of each later item after the item before it, within that item's end. The last item has no
+    /// padding after it, and an empty vector has none. The padding counts towards this table's length.
+    /// An alignment of 1 writes the bytes that <see cref="SetVector(ReadOnlySpan{NestedTable})"/> writes.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetVector(ReadOnlySpan{NestedTable})"/> throws it.</exception>
+    /// <exception cref="InvalidOperationException">A table or vector is being recorded in place in a builder.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> isn't 1, 2, 4 or 8.</exception>
+    public void SetVector(ReadOnlySpan<NestedTable> items, int alignment)
+    {
+        TableLayout.CheckAlignment(alignment);
+
+        int width = _layout.OffsetSize;
+        long itemsStart = (items.Length + 1L) * width;
+        int padding = items.IsEmpty ? 0 : TableLayout.Padding(_length - _table.Start + itemsStart, alignment);
+
+        // An item in external memory can be int.MaxValue bytes long. Count its
+        // padding in a long too, before adding the item to the vector's length.
+        long length = itemsStart;
+        for (var index = 0; index < items.Length; index++)
+        {
+            length += PaddedLength(items[index].ByteLength, alignment, last: index + 1 == items.Length);
+        }
+
+        var vector = AddField(padding, length, alignment);
+        WriteSlot(vector, (uint)items.Length);
+
+        long end = itemsStart;
+        for (var index = 0; index < items.Length; index++)
+        {
+            var item = items[index].Bytes;
+            item.CopyTo(vector[(int)end..]);
+
+            // The field's bytes are zero, and so is the padding
+            end += PaddedLength(item.Length, alignment, last: index + 1 == items.Length);
+            WriteSlot(vector[((index + 1) * width)..], (uint)end);
+        }
+    }
+
+    /// <summary>
+    /// Each item starts at a multiple of the alignment, so the padding before the next
+    /// item depends only on this one's length. The last item has no padding after it.
+    /// </summary>
+    private static long PaddedLength(long length, int alignment, bool last) =>
+        last ? length : length + TableLayout.Padding(length, alignment);
 
     /// <summary>
     /// Records a vector of <paramref name="count"/> tables of <paramref name="fields"/> fields each

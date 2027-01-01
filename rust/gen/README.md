@@ -39,10 +39,11 @@ A schema declares messages, tables, structs and enums, in any order:
   it: `sized` puts the table's length in its header, `version: <n>` puts a
   version there, which readers check, and `offset_type: uint8`, `uint16` or
   `uint32`, the default, sets the offset type, the unsigned integer type of
-  its offsets and lengths, which limits the table to 255 bytes, 64 KiB or
-  4 GiB.
+  its offsets and lengths, which limits the table to 255, 65,535 or
+  4,294,967,295 bytes.
 - A **table** is nested in a message or another table, as a field of its type
-  or in a vector of them. It has no header, and the offset type `uint32`.
+  or in a vector of them. It has no header. Its `offset_type` defaults to
+  `uint32`, independently of the table or message that holds it.
 - A **struct** holds scalars and other structs at fixed offsets, without a
   header, offsets or padding. It's read and written on its own, such as the
   frames of a stream, and tables hold it in place, like a scalar, and in
@@ -225,6 +226,56 @@ enum        = doc* "enum" NAME ":" NAME "{" value* "}"
 value       = doc* NAME "=" "-"? INTEGER ";"
 ```
 
+### Choosing offsets and alignment
+
+```text
+message Batch (sized, offset_type: uint16) {
+    tag: uint8;
+    pages: [Page] (aligned);
+    tail: uint8;
+}
+
+table Page (offset_type: uint8) {
+    values: [float64];
+    label: string? (since: 2);
+    children: [Page]? (aligned, since: 2);
+}
+```
+
+In this example from `schemas/layouts.tafla`, the batch has two-byte
+offsets, including its length, the number of pages and the ends of the
+pages. Every page has one-byte offsets, including the lengths of its array
+and string and the count and ends of its children. The same page nested
+in a message of another offset type has the same bytes. Each page must
+fit in 255 bytes, including all its children. The batch with all its pages
+must fit in 65,535 bytes. Leave room for fields added in later revisions.
+Changing an offset type requires readers and writers to agree on a new
+layout.
+
+Choose a struct array for fixed rows that don't need their own revisions,
+optional fields or variable-length values. A struct has neither field
+offsets nor an end per item. For rows that do need them, choosing the
+offset type of the row separately lets a large message hold many small
+tables. No reader has to discover their width from the bytes.
+
+By default, the items of a vector follow one another without padding.
+Use `(aligned)` when the message starts at a known alignment and a consumer
+needs typed slices of the arrays in each item. It aligns the pages above
+to 8, including pages with an empty array, whatever the lengths of the
+labels. It counts even arrays that may be absent, tables nested as fields
+and further aligned vectors. The checker rejects `(aligned)` when the
+item's alignment is one byte, as when its only array is a `[uint8]`.
+Add the attribute when an array first needs a larger alignment.
+See the format's
+[alignment rules](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables).
+
+Alignment costs up to seven bytes per item. It can save a copy when a
+getter returns typed storage, at the cost of retaining the message while
+a borrowed slice lives. Views that read one element at a time can already
+read unaligned bytes. If a transport shifts the whole message, even the
+aligned pages can need copies. A sized message's length doesn't include
+padding to align the next message in a stream.
+
 ### Rules
 
 The checker rejects a schema that breaks a rule, since tafla couldn't write
@@ -242,8 +293,9 @@ or read its tables, or a target couldn't generate its code:
   the boxes `Boolean`, `Long`, `Float` and `Double`, and `JSpecify`'s
   `Nullable` in Java, `Option` in Rust and `Int`, `RawSpan`, `Hashable` and
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
-  fields, the types of a float16's bits, `F16` in Rust and `Float16Bits` in
-  Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
+  fields, and its constants, such as `SIZE` and `INT32`, the types of a
+  float16's bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such
+  as `None` in Python and `Self` in Rust and Swift,
   and the members that C#'s generated types declare, which a type of the
   same name can't, such as a struct's `Size` and `Write()`, a record's
   `ToString()` and the `ToArray()` of the view of an array of `To`s,
@@ -274,12 +326,18 @@ or read its tables, or a target couldn't generate its code:
   beside the enum, `<Enum><Value>` in `PascalCase`, such as `PriorityHigh`
   for `high` of `Priority`, where a declaration, a function or constant of
   the generated Go, or a value of another enum takes it.
-- Only messages have attributes, each at most once.
+- Each attribute can occur at most once on a declaration or field.
+  A table takes only `offset_type`, with the same choices as a message.
+  Structs have no attributes.
 - A message's attributes are `sized`, `version: INTEGER`, `since: INTEGER`
   and `offset_type: NAME`, where the name is `uint8`, `uint16` or `uint32`.
   `since` is the first version that the reader reads, and needs a `version`
   no earlier than it.
-- A field's only attribute is `since: INTEGER`, the version of its message
+- A vector of tables takes `aligned`, without a value, if its item table
+  has an alignment above 1: an array of elements wider than a byte in
+  itself, in a table nested in it, or in the items of an aligned vector of
+  its own. A vector of strings always stores its strings back to back.
+- A field can take `since: INTEGER`, the version of its message
   that added it, after the message's `since` and up to its `version`, or the
   revision of a table or a message without a version, from 2. Every field
   after one with `since` has one too, no earlier, so that versions only
@@ -297,9 +355,6 @@ or read its tables, or a target couldn't generate its code:
   `uint16` and 4,294,967,295 for `uint32`.
 - Messages can't be nested; declare a table to nest it.
 - A table can't contain itself, except in a vector, which can be empty.
-- A message of the offset type `uint8` or `uint16` can't nest tables, since
-  readers read a nested table's offsets as of its message's offset type, and
-  tables have `uint32` offsets.
 - Structs hold scalars and structs only, and a struct can't contain itself,
   even within another struct.
 - A definition's fields fit in a Java constructor, which takes at most 254
@@ -371,7 +426,18 @@ it writes a table's leading fields of fixed size, whose offsets depend on no
 value, and a string after them, in one call that packs them with a `struct`,
 from a `FixedFields` that describes them: a nested table of only those fields
 is written whole, in its parent's call or in one of its own, and a vector of
-such tables in one call. Every table has `field_values()`, which reads its
+such tables in one call. A nested table whose fields of fixed size, if any,
+are followed only by required numeric arrays is written in one call too,
+`TableWriter.write_array_table()`, from a `FixedFields` that also names the
+type of each array's elements. The runtime pads the arrays as it writes them,
+so their elements can be of any sizes in any order. A table whose offset type
+differs from a parent's is written in one call as well, under every parent,
+when it's one of those two: `TableWriter.write_table_with_offset_type()` or
+`write_array_table_with_offset_type()`, which take the offset type from the
+layout of its `FixedFields` and check the table's length against it. Any
+other such table is written between
+`TableWriter.start_table_with_offset_type()` and
+`end_table_with_offset_type()`. Every table has `field_values()`, which reads its
 fields' values into a tuple, `<Name>FieldValues`, each as its getter returns
 it, but a nested table's: its values, in place of it when they're all of
 fixed size, and in a tuple of their own otherwise. It reads the leading fields of fixed size in
@@ -414,10 +480,19 @@ fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
 whole, and a message of only those fields and a string after them is
 written into the bytes that the runtime's `AppendTable()` returns, without a
-sizer and a writer. In the default layout, 2 to 32 required strings can
-follow zero or more fixed fields. The writer counts their bytes together
-and writes their offsets, counts and bytes in a loop. The limit bounds the
-string headers on the stack to 512 bytes on 64-bit hosts.
+sizer and a writer. A nested table whose fields of fixed size, if any, are
+followed only by required numeric arrays of non-increasing element size has
+constant padding, so its writer reserves it once too, for a length that it
+adds up from the arrays', and writes each array's elements with the runtime's
+`PutElements()`. `ArrayTail` in `src/generate/fixed.rs` works out which tables
+those are, and their padding, for Go, C# and Swift. All three reserve the
+table with its own offset type, even when its parent uses another. They
+use the ordinary field setters if the table's offsets, fixed fields, padding
+and array counts already exceed that type's limit with every array empty.
+In Go, a message without a header can end in 2 to 32 required strings after
+zero or more fixed fields at any offset width. The writer counts their bytes
+together and writes their offsets, counts and bytes in a loop. The limit
+bounds the string headers on the stack to 512 bytes on 64-bit hosts.
 
 C++ also writes fixed fields and a trailing string whole, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
@@ -436,55 +511,35 @@ all items of a vector of them at once. For items of up to 128 bytes,
 `TableWriter::set_fixed_vector()` reserves the ends and the tables together
 and writes each `to_bytes()` result into its slot. For larger items the
 writer copies each table and records its end separately.
-TypeScript and JavaScript write such a message
-whole too, into the bytes that the runtime's `TableWriter.tableBytes()`
-returns with its header, with the runtime's write functions. A nested table
-of only those fields has a `SIZE` and a `writeAt()`, which writes it at an
-offset in the bytes that its parent's writer reserves for it, and its parent's
-sizer adds the `SIZE` of every item of a vector of them at once. The items of
-such a vector, and the structs of an array of them, are written one after
-another where the writer reserves them, rather than into bytes of their own:
-a run of fewer than 128 bytes with `writeAt()`, and a longer one through a
-`DataView` with `writeView()`, which writes each scalar faster but takes
-longer to create, the longest for bytes of up to 64 that V8 keeps on its heap.
-A TypeScript or JavaScript message's `serialize()` encodes the message's own
-strings once, into the runtime's string scratch, bytes that it keeps between
-calls, which gives each string's UTF-8 length, and so the table's, without
-counting it first. It reads every string, takes the scratch with
-`takeStringScratch()`, and encodes each with `encodeScratchString()`, the
-strings of fields that follow one another as they lie in the table, each as
-its count and its UTF-8. The sizer adds such a run with `addStringRun()`,
-which returns its position, one copy with `copyScratchStrings()` moves it
-into the table's bytes, the generated code writes each string's offset, and
-the writer's `reserveStringRun()` moves past the run. A message that's
-written whole, with one string after its fields of fixed size, encodes the
-string's UTF-8 alone, with `encodeScratchUtf8()`, and writes its count. The strings are copied before any other field is written,
-and if sizing the table read the fields, whose getters could serialize
-another message, `holdsScratchStrings()` first tells whether the scratch
-still holds them. The scratch has room for 3 bytes for each UTF-16 code unit,
-and keeps up to 64 KiB: a message whose strings may need more, or whose
-strings the scratch no longer holds, is written by its private
-`#serializeSized()`, which counts each string with the sizer and then encodes
-it, as `serializeInto()` does into bytes that may be too short for it. A message's vectors of strings, its own and
-those of its nested tables and vectors' items, are encoded into the scratch
-too, after its own strings, by its sizer, which `serialize()` makes with the
-scratch with `TableSizer.withStringScratch()`, taking it for no strings of its
-own with `takeStringScratch(0, 0)` if it has none. The sizer encodes each
-vector, with its count and ends, as `size()` adds it, and the
-`setStringVector()` of the writer that its `stringScratchWriter()` returns
-copies the next vector that the sizer encoded as `write()` writes it, so the
-nested tables' code is the same as `serializeInto()`'s. It copies a vector only
-when it's given the array that the sizer encoded, so a getter that returns
-another vector for the writer than for the sizer, or leaves one out for one
-pass, gets what `serializeInto()` writes. Their number is known only as they're added, so the sizer
-encodes a vector only if the most that it may take, 3 bytes for each code unit,
-fits in what's left of the scratch's 64 KiB, lengthening the scratch for it,
-and counts the first vector that may not fit and every vector after it, and
-the writer encodes every vector once the scratch was taken since. Messages
-without vectors of strings make their sizer and writer as before. The strings
-of nested tables are counted: encoding each into the scratch and copying it
-took longer than encoding it into the table. The bytes and the errors are the
-same either way.
+TypeScript and JavaScript also write such a message whole. The runtime's
+`newTableBytes()` supplies bytes with the header in place. For a fixed-size
+nested table such as `Pair`, the parent reserves `PAIR_SIZE` bytes and
+calls `writePairAt()` at their offset. The parent's sizer adds the size
+of all items in a vector of pairs at once. The writer reserves the items
+of a vector or the structs of an array together and writes them in place.
+For a run of at least 128 bytes, the writer uses a `DataView`. That makes
+each scalar faster to write and pays for the cost of making the view.
+
+For example, `serializeDocument()` encodes the message's own strings once,
+into scratch space shared by the runtime. Each run of consecutive strings
+includes the counts that the table stores. `addStringRun()` records where
+a run goes, `copyScratchStrings()` moves it, and `reserveStringRun()`
+advances the writer. A message written whole encodes just the UTF-8 of its
+final string and writes the count separately. If the strings could take
+more than 64 KiB, or a getter serializes another message and takes the
+scratch space, the serializer counts the strings first and then encodes
+them into the table.
+
+A message that holds vectors of strings, directly or in a nested table,
+uses `withStringScratch()` and `stringScratchWriter()`. Its sizer encodes
+the vectors after the message's own strings, with counts and ends. It
+counts the first vector that might exceed the remaining space and every
+vector after it. The writer copies the encoded vectors in order as long
+as the scratch space still holds them and the caller supplies the same
+arrays. If a getter supplies a different array, the writer encodes that
+vector and all subsequent vectors into the table. Both paths write the
+same bytes and report the same errors.
+
 C# writes such a message whole too, into the bytes that the runtime's
 `TableWriter.CreateTableBytes()` returns with its header, once its string's
 length in UTF-8 is known, and a nested table of only
@@ -496,17 +551,44 @@ item of a vector of them at once. For items of up to 128 bytes,
 writer asks the JIT to inline the item's `PutTo()` so it can see which
 stores fit. For a table with many such vectors, the serializers share one
 loop per item type to limit the size of the compiled methods. The generator
-counts one item and its four-byte end per eligible vector and shares the
-loops at 256 bytes in all. Larger items keep their per-item reservations.
+counts one item and its end in the parent's offset type per eligible
+vector and shares the loops at 256 bytes in all. Larger items keep their
+per-item reservations.
 Where a message isn't written whole, as `SerializeInto()` never writes one,
 its first fixed fields, when there are two or more, are written with a
 private `PutTo()` into the bytes that `TableWriter.ReservePrefix()` returns,
-at constant positions, which the JIT inlines to drop the bounds checks. A nested table whose fixed fields are
-followed only by required numeric arrays of non-increasing element size
-has constant padding, so its `WriteTo()` reserves it whole and calls
-`TableWriter.WriteArray()` for each array, at the position that the one
-before returned. A table with an optional field, an array of bools or an
-array of larger elements after smaller ones keeps the field-by-field writer.
+at constant positions, which the JIT inlines to drop the bounds checks.
+A nested table whose fixed fields are followed only by required numeric
+arrays of non-increasing element size has constant padding. Its `WriteTo()`
+reserves it whole and calls `TableWriter.WriteArray()` for each array at
+the position that the previous one returned, with the table's offset type
+when that's `uint8` or `uint16`, whatever offset types its parents have. A
+table whose parent has another offset type still checks its length with a
+sizer of its own, which adds its bytes in the same calls. A table with an
+optional field, an array of bools or increasing element alignment keeps the
+field-by-field array writes, and so does one that is longer than its offset
+type addresses while its arrays are empty, which no writer can write.
+Java writes a vector of tables of only fixed fields in one call, the
+runtime's `TableWriter.setFixedVector()`, to which it passes the table's
+`writeItems()`. That loops over the items once, and writes each at the
+positions that the schema fixes in the writer's bytes, with `VarHandle`s, as
+a struct writes itself, and then its end. The sizer adds the table's `SIZE`
+for every item at once, with `addFixedVector()`. The loop is in the generated
+code, rather than in the runtime with a call for each item, so that the JIT
+compiles it for one type of item: a shared loop was slower than writing the
+items field by field once a program wrote vectors of several types.
+Items longer than 1,024 bytes are written field by field to keep the extra
+`write()` within `HotSpot`'s default compilation limit. With uint32 offsets,
+at most 204 fields fit in that space. Narrow offsets allow more fields, so
+to limit class size and JVM warm-up time the generator also writes an item
+field by field if it or any table nested in it has narrow offsets and more
+than 128 fields.
+`writeItems()` writes each end in the offset type of the table that holds
+the vector, and an item's `write()` each offset in the item's own, so a
+vector is written this way whatever the offset types of its parent, of its
+items and of the tables nested in them are. If tables of two offset types
+hold vectors of the same item, they write it field by field because its one
+`writeItems()` can only write ends of one width.
 A C# message's `Serialize()` encodes the message's own strings once,
 as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
 for the table's length and then encoding them. Each nested
@@ -523,38 +605,86 @@ a field that may be missing isn't read whole, as
 
 | Target     | Files                                    | Messages and tables                                                      | Structs                                              |
 | ---------- | ---------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
-| TypeScript | `<schema>.ts`, in kebab-case             | Classes, written from interfaces of their fields                         | Classes, read eagerly and written at any offset      |
+| TypeScript | `<schema>.ts`, in kebab-case             | Lazy views and functions that read and write fields                     | Eager values and functions to write at any offset   |
 | JavaScript | `<schema>.js`, an ES module with `JSDoc` | As in TypeScript, with `@typedef`s of their fields                       | As in TypeScript                                     |
 | Python     | `<schema>.py`                            | Classes, written from `TypedDict`s of their fields as keyword arguments  | Frozen dataclasses, read and written with `struct`   |
 | Java       | `<package>/<Name>.java`                  | Final classes, written from a nested `Fields` record                     | Records, read and written in place with `VarHandle`s |
 | Rust       | `<schema>.rs`                            | `Copy` views that borrow strings and arrays, written from `<Name>Fields` | Plain structs, read and written as arrays of bytes   |
 | Go         | `<package>.go`, a package of its name    | Readers that hold their bytes, written from `<Name>Fields` structs       | Plain structs, read and written at fixed offsets     |
-| C++        | `<schema>.hpp`, a header of C++20        | Views of their bytes, written from aggregates, `<Name>Fields`            | Aggregates, read and written at their offsets        |
+| C++        | `<schema>.hpp`, a header of C++23        | Views of their bytes, written from aggregates, `<Name>Fields`            | Aggregates, read and written at their offsets        |
 | Swift      | `<schema>.swift`                         | Nonescapable views of their bytes, written from `<Name>Fields` structs   | Structs, read and written at their offsets           |
 | C#         | `<Schema>.cs`, of C# 14 for .NET 10      | `readonly ref struct`s over a span, written from `<Name>Fields` records  | `readonly record struct`s, read and written as spans |
 
 A table's getter of a vector or an array of structs returns a view of its
 items, which reads an item only when it's asked for, as [Views](#views)
 describes, and a caller that wants every item at once collects the view, as
-with `iter().collect()` in Rust or `to_vector()` in C++. Every target reads a
-vector's tables in place, within the message's bytes, as `SPEC.md` describes,
-so that it reads the same fields from the same bytes as the others, even
-where a corrupted item's offsets lead past its end. Each struct writes an
-array of them with `serializeArray()`, `serialize_array()` or
-`array_to_bytes()`.
+with `iter().collect()` in Rust or `to_vector()` in C++. Every target uses the
+[same bounds](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+for a vector's items, even where a corrupted item's offsets lead past its
+end. Each struct writes an array of them with `serializeArray()`,
+`serialize_array()` or `array_to_bytes()`.
 
-In TypeScript and JavaScript, use `Message.read(bytes)` to read every field
-once. Keep a reader for repeated access or to read only some fields. Each
-static `read` returns the fields of its type from the given starting point.
+### TypeScript and JavaScript exports
 
-- `Message.read(bytes)` reads the root of a message that has `fields()`.
-  For one to eight required scalars and strings in the default layout it
-  reads the offsets and values directly. Other messages with `fields()`
-  delegate to `new Message(bytes).fields()`.
-- `Table.read(reader, position)` reads a nested table at its position in
-  a reader, without constructing a reader for the table.
-- `Struct.read(bytes, offset)` reads a struct at a byte offset, zero by
-  default, without constructing the struct.
+Import the operations you need. A bundler can discard each unused
+function, class and constant independently. When upgrading, regenerate
+the modules and use a matching `tafla` runtime.
+For example, the following exports replace the former static members of
+the classes in `shapes`.
+
+| Operation | Import and call |
+| --- | --- |
+| Write a message to new bytes | `serializeDocument(fields)` |
+| Write into a buffer | `serializeDocumentInto(fields, bytes)` |
+| Read every field | `readDocument(bytes)` |
+| Read selected fields | `new Document(bytes)` and its getters |
+| Inspect the header | `versionOfDocument(bytes)` and `DOCUMENT_FORMAT_VERSION` |
+| Read a nested table | `readColumns(reader, position)` |
+| Write a struct or an array of structs | `serializeSample(fields)` or `serializeSampleArray(items)` |
+| Read or write a struct in place | `readSample(bytes, offset)` or `writeSampleAt(bytes, offset, fields)` |
+| Find a struct's size and alignment | `SAMPLE_SIZE` and `SAMPLE_ALIGNMENT` |
+
+A whole-message reader is available for each message with `fields()`.
+It checks the same bounds and versions as the view and reads nested
+values directly, without constructing generated views. For one to eight
+required scalars and strings in the default layout it reads offsets and
+values from the bytes without creating a runtime reader either. A struct
+read defaults to offset zero.
+
+`versionOfDocument(bytes)` reads just the version slot, even for a
+version that `Document` can't read. An application can import it alone
+to choose a reader without bundling the readers for every version.
+
+When a fixed table's offset type differs from its parent's, pass its
+end as the third argument to its reader, as in `readPair(reader, position,
+end)`. Omit the end only where the schema lets the table read to the end of
+the reader's bytes. A table used both ways accepts both forms.
+
+Constants put an underscore before each capital after the first. For
+example, `ItemList` gives `ITEM_LIST`.
+
+The generator emits some functions, such as `writePairItemsAt`, only
+when the schema needs them. Adding a declaration never renames an
+existing export. The generator reserves operation endings even when
+only one name is present.
+
+- If a name ends in `Into` or `Array`, its serializer for new bytes takes
+  a trailing underscore. `serializeRowInto(fields, bytes)` writes a `Row`
+  into a buffer. `serializeRowInto_(fields)` writes a `RowInto` to new
+  bytes. Likewise, `serializePairArray(items)` writes an array of `Pair`
+  and `serializePairArray_(fields)` writes one `PairArray`.
+- If a name ends in `At` or `View`, its function for writing through a
+  writer takes a trailing underscore. For example,
+  `writePairAt_(writer, fields)` writes a `PairAt` and
+  `writePairView_(writer, fields)` writes a `PairView`.
+- If a name ends in `Items`, its byte-offset writer takes an underscore
+  before `At`. `writePairItems_At(bytes, offset, fields)` writes one
+  `PairItems`, `writePairItemsAt(bytes, offset, items)` writes a run of
+  `Pair` and `writePairItemsAt_(writer, fields)` writes a `PairItemsAt`.
+
+The private helpers for nested tables use `_InPlace` and `_Within`.
+For example, the reader for a table named `RowWithin` is always
+`readRowWithin`.
 
 The instance method `fields()` reads every field of a message or table into
 the `<Name>Fields` that it's written from, including nested tables and the
@@ -572,21 +702,31 @@ the view's own members, `length`, `get` or `fields`, takes a `_`. The view of
 a vector has none, since each would find the item again, which takes longer
 than finding it once for `get(i)`.
 
-A TypeScript or JavaScript message creates its layout once, as its class is
-defined, in a private static `#LAYOUT`, from an arrow function that it calls
-at once and marks with a `/* @__PURE__ */` annotation. A
-bundler then leaves the message's class out of a consumer's bundle that
-imports any other class of the module, with the runtime's code that only the
-message reads, as it couldn't with the layout created unmarked: reading
-`TableLayout.DEFAULT` or the class's `FORMAT_VERSION`, or calling
-`TableLayout.create()`, may have side effects for all that it knows. A class
-that the bundle keeps creates its layout as before, and so does every class
-where a build leaves out the annotations. With rolldown 1.5, a bundle that
-imports only `Sample` from the code generated from `schemas/shapes.tafla` is
-0.08 of the size of one that imports every export, rather than nearly all of
-it, and one that imports only `Point`, 0.66. Only tafla's runtime promises that creating
-a layout has no side effects, so the code that imports another `--runtime`
-creates its layouts unmarked.
+In TypeScript and JavaScript, the view and the functions that need a layout
+share a private module constant. tafla-gen checks the options before
+emitting the call to `schemaLayout()`. The helpers that open a reader or
+construct a sizer accept this layout, so a reader's bundle can omit the
+option checks and build errors of `TableLayout.create()`.
+
+A nested table that needs its own reader also exports a `TableLayout`.
+For example, importing `Batch` alone lets a bundler drop `PAGE_LAYOUT`
+even though `Batch` reads pages with a different offset type. Importing
+both keeps two layouts for `Page`, one for the reader and one with the
+public API, including `withVersion()`.
+
+For tafla's own runtime, the initializer is marked `/* @__PURE__ */` so a
+bundler can drop an unused layout, even a property read such as
+`TableLayout.DEFAULT`. With a custom `--runtime`, the generator still
+uses that module's `TableLayout.DEFAULT` and `TableLayout.create()` for
+every layout and leaves them unmarked, since they can have side effects.
+
+`yarn package:check` measures minified consumers of `schemas/shapes.tafla`
+against a bundle that keeps every export. With Rolldown 1.6, the shares
+round to the same percentages for both targets. Reading and writing a
+`Sample` takes 5%, a `Point` 36% and a versioned `Document` 61%. Reading
+alone takes 10% for `Point` and 24% for `Document`. Reading just the
+version takes 3%. For `ItemList`, a whole-message read takes 15%,
+a view 17% and both together 18%.
 
 ### Enums
 
@@ -652,11 +792,13 @@ A view of a vector or an array of structs reads an item only when it's asked
 for: a `<Table>Vector` or a `<Struct>Array`, which the generated code
 declares for each table that a vector holds and each struct that an array
 holds. The field's getter returns it. A view finds item `i` without reading the
-others: a vector's from the ends of that item and the one before it, with the
-runtime's `getVectorOffset()`, `getVectorItemOffset()` and the count that the
-view read in Java, TypeScript and JavaScript, `Vector::get_in_place()` in
-Rust or `Vector.GetInPlace()` in Go, and an array's at `i` times its struct's
-size. When it's made, it checks that the bytes hold the vector's count and an
+others. In an array the item starts at `i` times its struct's size. In a
+vector the count and the ends give the item's start and end. A table with
+its parent's offset type reads in place within its parent's bytes. With a
+different offset type, its reads, including those of any nested tables, stop
+at the item's end. The same view can serve both kinds of parent.
+
+When it's made, it checks that the bytes hold the vector's count and an
 end for each item, or the array's structs, so that its length is never more
 than the bytes can hold. It reads each item when it's asked for, which fails
 with the decode error if the item's bytes are corrupt. So a getter that
@@ -668,7 +810,8 @@ integer. A Go `<Struct>Array` also returns all of its structs at once, as the
 runtime's `ArrayView` returns arrays: `AsSlice()` in place, where the struct
 lies in memory as its bytes do, without a bool or a float16, and the bytes are aligned to
 it on a little-endian host, and `Slice()` in place where it can, and
-otherwise a copy.
+otherwise a copy. The writer copies an array of such structs at once on a
+little-endian host, whatever the bytes' alignment.
 
 Since a view reads an item without the items before it, it reads an item
 that corrupted ends start at the vector's count, where reading every item in
@@ -769,15 +912,16 @@ its other characters as they are, such as `point-cloud.ts` of
 generated code reads and writes a document like this:
 
 ```ts
-import { Document } from './shapes.ts';
+import { readDocument, serializeDocument, Document } from './shapes.ts';
 
-const bytes = Document.serialize({
+const bytes = serializeDocument({
     x: 1.5,
     y: 2,
     name: 'a',
     columns: { base: 0n, keys: [1, 2], a: [0.5, 1.5], b: [2.5, 3.5] }
 });
-const document = new Document(bytes); // checks the version
+const fields = readDocument(bytes); // checks the version and reads all fields
+const document = new Document(bytes); // checks the version, defers field reads
 document.columns().a(); // a Float32Array
 ```
 
@@ -893,6 +1037,20 @@ It also has a default constructor, of no bytes, whose getters throw a
 `tafla::DecodeError`, so that `to_vector()` of a vector's view can size its
 `std::vector` before reading the items into it.
 
+Keep the bytes alive while using a C++ reader or a view from it. With
+`__cpp_range_based_for >= 202211L`, a range-based `for` keeps the temporary
+bytes in its range expression alive through the loop. This loop reads the
+tags of `all_types::StringVectorsFields fields` from `schemas/all_types.tafla`.
+
+```cpp
+for (const auto tag : all_types::StringVectors(fields.serialize()).tags()) {
+    // Use tag here, or copy it into a std::string to keep it.
+}
+```
+
+Saving `tags()` in a variable instead doesn't extend the bytes' lifetime.
+In that case, or on an older compiler, save `fields.serialize()` first.
+
 Swift's messages and tables are nonescapable views of a `RawSpan`, as the
 runtime's `TableReader` is, so the compiler keeps them, and the arrays and
 views that their getters return, within the lifetime of the bytes that
@@ -929,22 +1087,32 @@ A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`. For a vector
 of fixed-size tables, the sizer counts all items in one call. Each item's
 `write(to:at:)` writes its fields at the offsets known from the schema.
-It's `@usableFromInline` so an inlinable parent can call it. A nested table's
-`write(to:)` is forced inline into its parent's, with `@inline(always)` from
-Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
-6.2, so that the message's layout is a constant in the writes of the tables
-nested in it, rather than loaded from the writer at each field. Its
-`add(to:)` is forced inline too if it's a variable-size vector item or a
-table nested in such an item. This applies at every call to the method,
-even where the same table occurs once. For tables only ever sized once,
-the optimizer decides. Forcing a document's columns inline made its
-serialization some 5% slower. A table that holds itself, or whose methods
+It's `@usableFromInline` so an inlinable parent can call it. A nested table
+that ends in numeric arrays whose padding the schema fixes, which `ArrayTail`
+works out, is reserved whole with the runtime's `writeArrayTable()`, for a
+length that its `write(to:)` adds up from the arrays', in a statement for
+each: Swift's type checker took some 6 s for one expression of 8 arrays. The
+fields before the arrays are stored at the offsets known from the schema too,
+and each array where the one before it ends. A table of any offset type is
+written so: the offsets and counts stored are as wide as its own, which each
+array's store names, and the sizer checks the length of a table whose offset
+type differs from a parent's between its `startTable(fields:offsetType:)` and
+`endTable(_:)`. A nested table's `write(to:)` is
+forced inline into its parent's, with `@inline(always)` from Swift 6.3, which
+makes it `@inlinable` too, and `@inline(__always)` in Swift 6.2, so that the
+message's layout is a constant in the writes of the tables nested in it,
+rather than loaded from the writer at each field. Its `add(to:)` is forced
+inline too if it's a variable-size vector item or a table nested in such an
+item. This applies at every call to the method, even where the same table
+occurs once. For tables only ever sized once, the optimizer decides. Forcing a
+document's columns inline made its serialization some 5% slower, before their
+arrays were reserved together. A table that holds itself, or whose methods
 write more than 8 fields with those of the tables inlined into them, is left
-to the optimizer, so the code of deeply nested tables grows linearly. A
-vector of fixed-size tables counts as one field because its item writer
-isn't forced inline. A struct reads itself from the start of bytes with
-`init(_:)`, writes itself with `serialize()` and writes an array of structs
-with `serializeArray(_:)`.
+to the optimizer, so the code of deeply nested tables grows linearly. A vector
+of fixed-size tables counts as one field because its item writer isn't forced
+inline. A struct reads itself from the start of bytes with `init(_:)`, writes
+itself with `serialize()` and writes an array of structs with
+`serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
 its runs of ASCII letters and digits, each from a capital letter, after
@@ -983,10 +1151,10 @@ big-endian hosts keep the field-by-field conversion.
 
 ### Writing into reused bytes
 
-In TypeScript and JavaScript, a message's `serializeInto(fields, bytes)`
-writes it into the start of the caller's bytes rather than new ones, through
-the runtime's `TableSizer.writer(bytes)`, or `TableWriter.tableBytes()` for
-a message written whole, and returns the view of them that holds it. The
+In TypeScript and JavaScript, `serializeDocumentInto(fields, bytes)`
+writes a document into the start of the caller's bytes and returns the
+view that holds it. When a message needs sizing first, the code uses
+`TableSizer.writer(bytes)` or `newTableBytes()` for a whole message. The
 bytes stay the caller's, so the view, and what's read from it, change when
 they're written again, as by the next message written into them. Reusing
 bytes saves allocating and zeroing new ones: in Node 27, about 0.2 µs for a
@@ -995,18 +1163,17 @@ for one of 1.2 MB, but nothing for a table of up to 64 bytes. Bytes shorter
 than the table throw a `RangeError` before any of them is written.
 
 When the bytes hold the most that the message's fields may take, and its
-offset type reaches past that, `serializeInto()` writes the message forward
-into them, through `TableWriter.forward()`, without sizing it first: the
-most is 3 bytes for each UTF-16 code unit of its strings, the arrays'
-elements with the most padding before each, and the same of its nested
-tables, which their `room()` works out. So bytes of a few KiB, or of 64 KiB,
-that a program keeps for its messages skip the count of each string's UTF-8
+offset type reaches past that, `serializeDocumentInto()` writes the message
+forward with `forwardWriter()`. It allows 3 bytes per UTF-16 code unit, 4
+spare bytes, the arrays' elements with the most padding before each, and
+the same for nested tables, computed by functions such as `roomColumns()`.
+A buffer of a few KiB or 64 KiB can skip counting each string's UTF-8
 and the sizer's pass over the fields. In Node 24, 26 and 27, that wrote the
 comparison's record in 0.77–0.81 times the time, 16 strings of 8 to 256
 characters in 0.55–0.84, vectors of 10 and 100 strings in 0.55–0.71, and the
 document of 100 rows in 0.91–0.96, against A/A copies of 0.99–1.03. Shorter
 bytes, such as bytes only as long as the table, are written as before, by
-the message's `#serializeSized()`, the sizer and its writer, which with the
+a helper that sizes the message first. This path with the
 count of the room took 0.98–1.07 times the time. The bytes written are the
 same either way, and those past the table keep their values. A message
 written field by field reads its fields' getters for the room and again to
@@ -1309,6 +1476,22 @@ const auto items = rows | std::views::transform(fields_of);
 const auto bytes = shapes::generic::ItemListFields{.items = items}.serialize();
 ```
 
+For data held in columns, `std::views::zip_transform` can supply the items
+as they're written, without an intermediate vector. Keep the columns alive
+through `serialize()`. The view stops at the shortest column, so check the
+lengths first if the columns can differ.
+
+```cpp
+const float values[]{1, 2};
+const float first[]{0.5F, 1.5F};
+const float second[]{1.5F, 2.5F};
+const auto item = [](float value, float a, float b) {
+    return shapes::ItemFields{.value = value, .pair = {.first = a, .second = b}};
+};
+const auto items = std::views::zip_transform(item, values, first, second);
+const auto bytes = shapes::generic::ItemListFields{.items = items}.serialize();
+```
+
 TypeScript's and JavaScript's fields are interfaces, which any object with
 their properties satisfies, so they take the caller's objects as they are.
 
@@ -1349,6 +1532,12 @@ since a writer writes its own version:
 | Swift                  | `nil`, of a `T?`, the nonescapable views too                                | Its default, and `hasX`         | `T?`, `nil` by default                  |
 | C#                     | `null` for a string or struct; an empty span or view, or a default reader, which `HasX` tells apart | Its default, and `HasX` | `T?`, not `required`                    |
 
+For a C++ `presence::Record record` from `schemas/presence.tafla`,
+`record.origin().and_then(&presence::Point::label)` reads the label of the
+origin. A missing origin or label gives `std::nullopt`. A present label,
+even an empty one, gives a string view that borrows the record's bytes.
+Invalid UTF-8 still throws `tafla::DecodeError`.
+
 A message that reads earlier versions has `FIRST_VERSION`, as
 [versions](#versions) describes, `<Message>FirstVersion` in Go and
 `FirstVersion` in C# and `firstVersion` in Swift. A version outside them
@@ -1364,14 +1553,14 @@ since those reads skip the getters' checks.
 
 ### Versions
 
-A versioned message has a `FORMAT_VERSION`, which its writer writes and its
-reader checks, and a static function that returns the version in the header
+A versioned message has a format version that its writer writes and its
+reader checks, and a function that returns the version in the header
 of bytes without checking it, which fails with the decode error when the
 bytes don't hold the header:
 
 | Target                 | Version of bytes                                             |
 | ---------------------- | ------------------------------------------------------------ |
-| TypeScript, JavaScript | `Document.versionOf(bytes)`, a `number`                      |
+| TypeScript, JavaScript | `versionOfDocument(bytes)`, a `number`                      |
 | Python                 | `Document.version_of(data)`, an `int`                        |
 | Java                   | `Document.versionOf(bytes)`, a `long`                        |
 | Rust                   | `Document::version_of(&bytes)`, a `Result<u32, DecodeError>` |
@@ -1409,10 +1598,10 @@ the same slot, dispatches on the version without constructing a reader of
 the wrong fields:
 
 ```ts
-switch (Document.versionOf(bytes)) {
-    case DocumentV1.FORMAT_VERSION:
+switch (versionOfDocument(bytes)) {
+    case DOCUMENT_V1_FORMAT_VERSION:
         return fromV1(new DocumentV1(bytes));
-    case Document.FORMAT_VERSION:
+    case DOCUMENT_FORMAT_VERSION:
         return fromV2(new Document(bytes));
     default:
         throw new Error('Unknown document version');
@@ -1430,9 +1619,9 @@ message without a version does the same.
 tafla-gen <typescript|javascript|python|java|rust|go|cpp|swift|csharp> <schema>... [--out <dir>] [--runtime <module>] [--package <package>]
 ```
 
-`cargo install tafla-gen` installs the command from crates.io. On npm,
-`@tafla/gen` holds the same command, which `npx @tafla/gen` runs without a
-Rust toolchain, as
+`cargo install tafla-gen` installs the command from crates.io with Rust
+1.101 or later. On npm, `@tafla/gen` holds the same command, which
+`npx @tafla/gen` runs without a Rust toolchain, as
 [its README](https://github.com/snovader/tafla/tree/main/typescript/gen#readme)
 describes.
 
@@ -1474,6 +1663,13 @@ they share.
   | C#                                   | `Tafla`, a namespace            |
 
   Go imports it as `tafla`, whatever its path's last element.
+
+  TypeScript and JavaScript import `tafla` and use `tafla/generated` for
+  private layouts, version queries, scratch storage, reservations,
+  sizing, forward writes and nested layouts.
+  With `--runtime` they import every name from that one module,
+  so a vendored runtime is a copy of the package's `dist/runtime.js`,
+  which exports both entries' names.
 
   C++ includes `tafla/generated.hpp`, the runtime but `TableBuilder`, which
   the generated code doesn't call, so that a translation unit compiles
@@ -1559,10 +1755,18 @@ rustup target add wasm32-unknown-unknown
 cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm
 ```
 
-The build writes `target/wasm32-unknown-unknown/wasm/tafla_gen.wasm`, of
-about 740 KB. It has no imports, so any host runs it with an empty import
-object, without WASI or bindings. The `wasm` profile in the workspace's
-`Cargo.toml` optimizes for size and aborts on a panic.
+The `wasm` profile in the workspace's `Cargo.toml` optimizes for size and
+aborts on a panic. With Rust 1.101.0 the module is about 918 KB, or 305 KB
+gzipped. These commands give both sizes in bytes for your build.
+
+```sh
+module=target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+wc -c < "$module"
+gzip -9n < "$module" | wc -c
+```
+
+The module has no imports, so any host runs it with an empty import object,
+without WASI or bindings.
 
 | Export                                             | Does                                                                |
 | -------------------------------------------------- | ------------------------------------------------------------------- |
@@ -1656,21 +1860,40 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/go_strings.rs` checks the Go writers on either side of the
   trailing string limit and the code generated from `go/tests/string_fields.tafla`
   in `go/tests/stringfields`. The Go suite runs the message properties on it.
+- `tests/go_arrays.rs` checks which nested tables the Go writers reserve with
+  their arrays, and the code generated from `go/tests/array_tails.tafla` in
+  `go/tests/arraytails`, whose tests write it.
+- `tests/python_arrays.rs` checks the code generated from
+  `python/core/tests/array_tables.tafla` in `python/core/tests/array_tables`,
+  whose nested tables end in numeric arrays. The Python tests run the message
+  properties on it.
 - `tests/fixed_vectors.rs` checks the code generated from
   `tests/fixed_vectors.tafla` for the targets whose writers reserve a
   vector of fixed-size tables in one call: the Rust beside it, the Go in
-  `go/tests/fixedvectors` and the C# in `csharp/tests/fixed_vectors`, whose
-  tests run it. Its items of 32, 33, 128 and 129 bytes lie on either side
-  of Go's limit and of C#'s and Rust's, and its `Pair` of two vectors of
+  `go/tests/fixedvectors`, the C# in `csharp/tests/fixed_vectors` and the
+  Java in the package `fixed_vectors` of Java's test module, whose tests run
+  it. Its items of 32, 33, 128 and 129 bytes lie on either side of Go's
+  limit and of C#'s and Rust's, and its `Pair` of two vectors of
   128-byte items, 264 bytes, lies just past the 256 from which C#'s
   serializers share one loop per item type. It runs the Rust, whose
-  conversions from borrowed rows write every vector of `Batch`.
+  conversions from borrowed rows write every vector of `Batch`. It also
+  checks the Java of `tests/java_item_limit.tafla`, in the package
+  `item_limit` of Java's test module, whose items of 1,024 and 1,025 bytes
+  lie on either side of Java's limit, far past the others', and the Java of
+  `tests/java_narrow_vectors.tafla`, in the package `narrow_vectors`, whose
+  vectors have ends and items of each offset type. It checks the 128-field
+  limit for narrow tables both as items and nested in them, and that a
+  table of 204 fields with uint32 offsets is still written at once.
 - `tests/cli.rs` and `tests/compile.rs`: the command, its arguments,
   output and exit codes, and the library's options. The tests of
   `typescript/gen` run the command's cases that a host of the WebAssembly
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
+- `tests/swift_arrays.rs` checks the code generated from
+  `swift/Tests/array_tails.tafla` in `swift/Tests/array_tails`, whose nested
+  tables end in numeric arrays. The Swift tests run the message properties on
+  it.
 - `tests/swift_inlining.rs` checks the inlining limit and the output of
   `swift/Tests/inlining.tafla`. The Swift tests compile and run its nested
   vector writer in a separate module.
@@ -1744,6 +1967,11 @@ The Java is generated in the package of its directory under
 fields and versions, whose schema,
 `typescript/benchmarks/presence/presence.tafla`, lies beside its generated
 code in `typescript/benchmarks/presence/generated/tafla/`.
+
+The Rust suite in `rust/benchmarks/benches/packed_items/` compares the
+usual writer of `packed_items.tafla` in `generated/` with the same schema
+written field by field in `unpacked/`. The Rust target's unit tests
+generate the second copy. The command below updates both.
 
 After a change to the generator or the schemas, rewrite the golden files,
 the suites' generated code and the expected errors, review their diff, and

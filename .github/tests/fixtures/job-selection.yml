@@ -74,7 +74,7 @@ cases:
 
   - workflow: go.yml
     name: a change to the release of Yarn that installs the reporter
-    paths: [typescript/.yarn/releases/yarn-4.18.1.cjs]
+    paths: [typescript/.yarn/releases/yarn-4.19.0.cjs]
     runs: [benchmark]
 
   - workflow: go.yml
@@ -135,7 +135,7 @@ cases:
   - workflow: cpp.yml
     name: a runtime change
     paths: [cpp/include/tafla/table_reader.hpp]
-    runs: [formatting, test, big-endian, fuzz, benchmark]
+    runs: [formatting, test, emulated, fuzz, benchmark]
 
   - workflow: cpp.yml
     name: a change to the benchmarks' reporter alone

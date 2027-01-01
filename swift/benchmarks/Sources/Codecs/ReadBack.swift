@@ -1,7 +1,9 @@
 // The checks that every codec reads back exactly what it wrote, with floats
-// compared by their bits, and sums column a to the same bits, and that tafla's
-// separate builders write the bytes of its writes in place, which the
-// comparison runs before timing them, and the tests run too.
+// compared by their bits, and sums column a to the same bits, that tafla-gen
+// reads back the vector with narrow offsets and sums its items to the same
+// bits, and each vector of series and sums its arrays to the sums of the
+// values, and that tafla's separate builders write the bytes of its writes in
+// place, which the comparison runs before timing them, and the tests run too.
 
 import Workloads
 
@@ -82,6 +84,69 @@ public func checkItemAccess(_ access: some ItemAccess, name: String) throws {
     ]
     for (items, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
         throw ReadBackError(description: "\(name) sums \(items) to \(sum) rather than \(expected)")
+    }
+}
+
+/// Checks that `codec` reads back the vector of nested tables with narrow
+/// offsets, and sums its last item and every item to the sums of the list's
+/// items, with the same bits
+public func checkNarrowList(_ codec: TaflaGenCodec) throws {
+    let list = List(items: listItems)
+    try checkRoundTrip(
+        codec, "the vector with narrow offsets", list, codec.serializeNarrowList, codec.deserializeNarrowList
+    ) {
+        $0.isSame(as: $1)
+    }
+
+    let bytes = try codec.serializeNarrowList(list)
+    let sums = list.items.map { sumItem($0.value, $0.first, $0.second) }
+    guard let lastSum = sums.last else {
+        throw NoItems()
+    }
+
+    let reads = [
+        ("the last item", try codec.lastNarrowTable(bytes), lastSum),
+        ("every item", try codec.everyNarrowTable(bytes), sums.reduce(0, +)),
+    ]
+    for (items, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
+        let vector = "the vector with narrow offsets"
+        throw ReadBackError(description: "\(codec.name) sums \(items) of \(vector) to \(sum) rather than \(expected)")
+    }
+}
+
+/// Checks that `codec` reads back each vector of series, the one whose items
+/// aren't padded and the aligned one, and sums the array of its last series
+/// and of every series to the sums of the list's values, which are exact
+public func checkSeriesLists(_ codec: TaflaGenCodec) throws {
+    let list = SeriesList(series: listItems)
+    let sums = list.series.map { $0.values.reduce(0, +) }
+    guard let lastSum = sums.last else {
+        throw NoItems()
+    }
+    let everySum = sums.reduce(0, +)
+
+    try checkRoundTrip(
+        codec, "the vector of series", list, codec.serializeSeriesList, codec.deserializeSeriesList
+    ) {
+        $0.isSame(as: $1)
+    }
+    try checkRoundTrip(
+        codec, "the aligned vector of series", list, codec.serializeAlignedSeriesList,
+        codec.deserializeAlignedSeriesList
+    ) {
+        $0.isSame(as: $1)
+    }
+
+    let bytes = try codec.serializeSeriesList(list)
+    let aligned = try codec.serializeAlignedSeriesList(list)
+    let reads = [
+        ("the last array of the vector of series", try codec.lastSeries(bytes), lastSum),
+        ("every array of the vector of series", try codec.everySeries(bytes), everySum),
+        ("the last array of the aligned vector of series", try codec.lastAlignedSeries(aligned), lastSum),
+        ("every array of the aligned vector of series", try codec.everyAlignedSeries(aligned), everySum),
+    ]
+    for (arrays, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
+        throw ReadBackError(description: "\(codec.name) sums \(arrays) to \(sum) rather than \(expected)")
     }
 }
 

@@ -2,7 +2,7 @@
 // `message_properties.hpp` and `struct_properties.hpp` check every property
 // of, and the pieces that their entries are written with.
 //
-// C++20 can't list a type's members, so an entry writes by hand what it takes
+// C++23 can't list a type's members, so an entry writes by hand what it takes
 // to compare the generated code with the tests' descriptions of tables. Each
 // schema's entries lie in `<schema>_messages.hpp`:
 //
@@ -255,21 +255,26 @@ auto try_read(Read read) -> std::optional<decltype(read())> {
 
 // The pieces of the descriptions
 
-/// A table nested with `set_table()` or in a vector, which has no header
-inline Nested item(std::vector<Field> fields) {
-    return {Source::builder, {Layout::headerless(OffsetType::uint32), std::nullopt, std::move(fields)}};
+/// A table nested with `set_table()` or in a vector, which has no header,
+/// and the offset type that its schema declares
+inline Nested item(std::vector<Field> fields, OffsetType offset_type = OffsetType::uint32) {
+    return {Source::builder, {Layout::headerless(offset_type), std::nullopt, std::move(fields)}};
 }
 
 inline Field nested(std::vector<Field> fields) {
     return {TableField{item(std::move(fields)), std::nullopt}};
 }
 
-/// A vector of the tables that `describe` describes each of `items` as
+/// A vector of the tables that `describe` describes each of `items` as, of
+/// `offset_type` offsets, aligned to `alignment` where its schema declares
+/// it `(aligned)`
 template <class Range, class Describe>
-Field vector_field(const Range& items, Describe describe) {
+Field vector_field(const Range& items, Describe describe, OffsetType offset_type = OffsetType::uint32,
+                   std::optional<Alignment> alignment = std::nullopt) {
     VectorField vector;
+    vector.alignment = alignment;
     for (const auto& value : items) {
-        vector.items.push_back(item(describe(value)));
+        vector.items.push_back(item(describe(value), offset_type));
     }
     return {std::move(vector)};
 }
@@ -338,13 +343,6 @@ inline Field float16_read(float value) {
         throw std::logic_error("A float16 read as a float that no float16 widens to");
     }
     return {float16};
-}
-
-/// The integer that stores an enum's value, as C++23's `std::to_underlying()`
-/// gives it
-template <class E>
-constexpr std::underlying_type_t<E> integer(E value) {
-    return static_cast<std::underlying_type_t<E>>(value);
 }
 
 /// The scalars of a struct, as its entry `S` gives them

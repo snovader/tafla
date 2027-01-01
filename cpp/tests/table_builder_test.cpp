@@ -561,6 +561,49 @@ Bytes nest_as_bytes(std::uint32_t depth, bool in_vector) {
     return table.to_bytes();
 }
 
+/// Each level writes two item ends and a scalar in its own offset type after
+/// returning from an item of another, deeper than the levels that the walk
+/// holds without allocating
+TEST(TableBuilder, RestoresTheParentsOffsetTypeAfterEachItemAtAnyDepth) {
+    const auto layout = [](std::uint32_t level) {
+        if (level == 0) {
+            return TableLayout().with_offset_type(OffsetType::uint8);
+        }
+        return TableLayout().with_offset_type(level % 2 == 0 ? OffsetType::uint32 : OffsetType::uint16);
+    };
+
+    constexpr std::uint32_t depth = 40;
+    TableBuilder child(1, layout(0));
+    child.set_uint8(7);
+    for (std::uint32_t level = 1; level <= depth; ++level) {
+        TableBuilder last(1, layout(level - 1));
+        last.set_uint8(9);
+        std::vector<NestedTable> items;
+        items.emplace_back(std::move(child));
+        items.emplace_back(last);
+
+        TableBuilder parent(2, layout(level));
+        parent.set_vector(std::move(items));
+        parent.set_uint32(level);
+        child = std::move(parent);
+    }
+
+    const auto bytes = child.to_bytes();
+    auto current = bytes.span();
+    for (std::uint32_t level = depth; level > 0; --level) {
+        const TableReader reader(current, layout(level));
+        EXPECT_EQ(reader.get_uint32(reader.root_offset(1)), level);
+        const auto items = reader.get_vector(reader.root_offset(0));
+        ASSERT_EQ(items.size(), 2U);
+
+        const TableReader last(items.get(1), layout(level - 1));
+        EXPECT_EQ(last.get_uint8(last.root_offset(0)), 9);
+        current = items.get(0);
+    }
+    const TableReader first(current, layout(0));
+    EXPECT_EQ(first.get_uint8(first.root_offset(0)), 7);
+}
+
 /// Tables nested in place, however deep, write what they write as bytes
 TEST(TableBuilder, WritesTablesNestedInPlaceAtAnyDepth) {
     constexpr std::uint32_t depth = 40;
@@ -627,6 +670,21 @@ TEST(TableBuilder, DescribesBuildErrors) {
         {BuildError::incomplete(2, 3), "Only 2 of the table's 3 fields were set"},
         {BuildError::not_whole_structs(5, 2), "5 bytes aren't a whole number of 2-byte structs"},
         {BuildError::not_whole_structs(4, 0), "A struct can't be 0 bytes"},
+        {BuildError::not_as_sized(9, 10), "The fields wrote 9 of the table's 10 bytes"},
+        // Every offset type's name
+        {BuildError::version_too_large(70'000, OffsetType::uint16), "Version 70000 doesn't fit in a uint16 slot"},
+        {BuildError::header_too_long(70'000, OffsetType::uint16),
+         "A header of 70000 fields doesn't fit in uint16 offsets"},
+        {BuildError::too_long(0, 1ULL << 32, OffsetType::uint32),
+         "Field 1 makes the table 4294967296 bytes, too long for uint32 offsets"},
+        // The smallest number, and the largest, which a size_t of 32 bits
+        // can't hold
+        {BuildError({BuildError::Kind::incomplete, OffsetType::uint32, 0, UINT64_MAX}),
+         "Only 0 of the table's 18446744073709551615 fields were set"},
+        {BuildError({BuildError::Kind::not_whole_structs, OffsetType::uint32, UINT64_MAX, 10}),
+         "18446744073709551615 bytes aren't a whole number of 10-byte structs"},
+        {BuildError({BuildError::Kind::not_whole_structs, OffsetType::uint32, UINT64_MAX, 0}),
+         "A struct can't be 0 bytes"},
     };
 
     for (const auto& [error, message] : cases) {

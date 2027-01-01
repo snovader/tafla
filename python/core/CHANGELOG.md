@@ -14,6 +14,82 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- Nested tables of an offset type of their own, written in place and read
+  within their bytes, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)
+  describes, natively too:
+  - `TableWriter.start_table_with_offset_type(fields, offset_type)` and
+    `end_table_with_offset_type(parent)` start and end a nested table or
+    vector item of another offset type than its parent's, in place of
+    `start_table()` and `end_table()`. The table's offsets, counts and item
+    ends are of `offset_type`, and its offset in its parent, or its end in
+    the vector, of its parent's. The first returns what the second takes
+    back, and raises `ValueError` for what isn't an offset type, as
+    `TableLayout` does. The writer has no sizer, so a setter raises
+    `BuildError` for an offset, count or item end that doesn't fit the
+    table's offset type, and `end_table_with_offset_type()` for a last field
+    that makes the table longer than it addresses. The error's `length` is
+    that table's, counted from its own start, with its `offset_type`, rather
+    than the message's length. `bytes()` follows the end of every such
+    table.
+  - `TableBuilder.set_table()` and `set_vector()` write a builder of another
+    offset type than its parent's in place, between those calls, rather
+    than into bytes of its own that they copy. The bytes are the same.
+  - `TableReader.get_vector_item(position, count, index)` returns the bytes
+    of a vector's item, from its start to its end, which a `TableReader` of
+    the item's own layout reads, so that no read of an item of another
+    offset type passes the item's end. `TableReader.offset_size()` returns
+    the width of the reader's offsets, which a view of a vector compares
+    with its items'.
+  - `FixedFields` takes the `layout` of a vector's items, without a header,
+    when their offset type is their own. `TableWriter.set_vector_tables()`
+    then writes each item with that offset type and checks its length
+    against it, and `TableReader.get_vector_fields()` and
+    `iter_vector_fields()` read each item up to its end. With
+    `by_index=True`, `iter_vector_fields()` passes the index of an item
+    that its getters must read, rather than the item's position, from which
+    a view finds both of its ends.
+  - `TableWriter.write_table_with_offset_type(fields, values, string="")`
+    and `write_array_table_with_offset_type(fields, values)` write a nested
+    table or vector item of an offset type of its own whole, as
+    `write_table()` and `write_array_table()` write one of its parent's,
+    from a `FixedFields` that was created with the table's `layout`, which
+    has no header: in place of `start_table_with_offset_type()`, the
+    fields' setters or `set_fields()`, and `end_table_with_offset_type()`.
+    They write the same bytes and raise the same `BuildError`, with the
+    table's own length and offset type, and `TypeError` for fields whose
+    layout has a header. A table or string that's too long doesn't cause
+    the pure-Python writer to convert the preceding fixed fields twice.
+    The code that tafla-gen generates calls them for
+    a table of another offset type than a parent's that is of fixed fields,
+    with or without a string, or ends in arrays of numbers.
+    `write_table()` and `write_array_table()` are unchanged.
+- Aligned vectors of tables, whose items each start at a multiple of an
+  alignment from the start of the table that holds the vector, so that
+  readers in every language can read the items' arrays in place, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#alignment-of-nested-tables)
+  describes, natively too:
+  - `TableWriter.set_vector_aligned(index, count, alignment)` starts a
+    vector in place of `set_vector()`, and
+    `TableWriter.set_item_end_aligned(vector, item, count, alignment)` ends
+    each of its items in place of `set_item_end()`. The first pads before
+    the vector's count, so that the first item is aligned, and the second
+    after every item but the last, whose end counts the zeros. An empty
+    vector isn't padded, and an alignment of 1 writes the bytes of
+    `set_vector()` and `set_item_end()`. The writer has no sizer: it appends
+    the padding, and a setter or `bytes()` raises `BuildError` where the
+    padding makes the table too long for its offset type. Both raise
+    `ValueError` for an alignment other than 1, 2, 4 or 8.
+  - `TableBuilder.set_vector(items, alignment=...)` takes the alignment of a
+    vector's items, 2, 4 or 8, counts their padding in the table's length,
+    and writes them with those calls. The builder is then aligned to it in
+    turn where `set_table()` nests it. Without `alignment`, or with 1, it
+    records and writes the vector as before. The alignment must be one of
+    the `int` values 1, 2, 4 or 8. Other values, including `True` and `1.0`,
+    raise `ValueError`.
+  - Readers read an aligned vector as any other. The code that tafla-gen
+    generates for a vector that a schema declares `(aligned)` makes the
+    writer's two calls.
 - `TableBuilder.set_absent()` and `TableWriter.set_absent()`, natively too,
   which leave a field out of a table with the offset 0 and no value, for a
   format that lets it be absent, as
@@ -71,6 +147,11 @@ repository's first commits, for code built from its source before the release.
   a message of only the fields that a `FixedFields` describes into bytes of
   its own, and read their values back, each in one call and without a
   writer or a reader, for the code that tafla-gen generates.
+- `TableWriter.write_array_table()` and the `arrays` of `FixedFields`, which
+  write a nested table of fixed fields, if any, and then only arrays of
+  numbers in one call, for the code that tafla-gen generates. They write the
+  bytes that the setters write, and raise what they raise. The native writer
+  makes room for the whole table at once, rather than for each array.
 - `TableReader.iter_vector_fields()`, which iterates over the values of a
   vector's items as `get_fields()` reads each, reading each item's end when
   it reaches the item, so that the code that tafla-gen generates iterates
@@ -117,6 +198,41 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- Building the native module from source now requires Rust 1.101 or later,
+  up from 1.88, to match the Rust runtime it uses. Installing a wheel
+  still requires no Rust toolchain.
+- `tafla` imports `TableBuilder` when it's first used, rather than when
+  `tafla` is imported, so a program that only uses generated code loads less.
+  In CPython 3.14 with the native classes, that left 34 KB of bytecode without
+  docstrings rather than 91 KB, or 43 KB once it reads a vector of tables,
+  converts an array that isn't a list, a tuple or a buffer of its type, or
+  raises a decode error, and with the pure-Python ones 153 KB rather than
+  192 KB. With the native classes, `import tafla` took 1.9 ms rather than
+  2.4 ms, and 4.5 ms rather than 9.1 ms without cached bytecode. A program
+  that uses `TableBuilder` loads what it did, and imports it as before. In
+  Python 3.14, though not in 3.15, looking a name up in the module each time,
+  as `tafla.TableReader`, takes 15 ns rather than 5 ns until the program
+  first uses `TableBuilder`, and 5 ns from then on. A name imported from it,
+  as the generated code imports its names, takes no longer.
+- With the native classes, `import tafla` also defers loading the module
+  that defines `float16_bits`. In CPython 3.14 that leaves 25 KB of bytecode
+  without docstrings, down from 34 KB, even after writing and reading a
+  generated `Record`. Using `float16_bits` or `TableBuilder` loads the module,
+  as does the pure-Python writer on import.
+- The native module aborts on a panic rather than unwinding, in the wheels
+  and in a build from the source distribution. On macOS arm64 the abi3
+  wheel's module is 698 KB rather than 798 KB, and the wheel 346 KB rather
+  than 374 KB. The module panics only where an invariant of its own is
+  broken: such a panic prints its message as before, and then ends the
+  process, rather than raise PyO3's `PanicException`. The errors that the
+  classes raise are unchanged.
+- The wheels' native module is stripped of its symbols, and built with a
+  standard library without the code that prints backtraces, by a nightly
+  Rust that the repository pins. On macOS arm64 the abi3 wheel's module is
+  360 KB rather than 698 KB, and the wheel 205 KB rather than 346 KB. A
+  panic in the module prints its message without a backtrace, whatever
+  `RUST_BACKTRACE` is. A build from the source distribution is stripped too,
+  and uses the installed Rust toolchain's standard library.
 - The pure-Python `TableReader` uses the known offset size and header
   size of `TableLayout.DEFAULT` directly when constructed with it.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists, in
@@ -191,6 +307,10 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- The native `TableWriter` keeps a sized or versioned message's field
+  offsets after its header when it writes a nested table of another offset
+  type in one call. Writing the next field could overwrite an earlier
+  offset or part of the header.
 - `set_float16_array()` finds the NaNs of a list or tuple among the float16s
   that it packed, rather than converting its items to floats again to look
   for them, so that it writes a NaN as the quiet NaN even for an object whose

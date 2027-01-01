@@ -69,13 +69,16 @@ def byte_swapped_arrays(data: memoryview[int], table: Description) -> bytes:
         if not is_typed_array(kind):
             return
 
+        # The view that the field was found in, which is of the copy's bytes
+        # from where a table of another offset type than its parent's starts
+        view = placement.data
         size = ELEMENT_SIZES[kind.removesuffix("[]")]
         start = placement.position + placement.offset_size
         for element in range(len(placement.field["value"])):
             at = start + element * size
-            swapped[at : at + size] = swapped[at : at + size][::-1]
+            view[at : at + size] = bytes(view[at : at + size])[::-1]
 
-    read_table(data, table, swap)
+    read_table(swapped, table, swap)
     return bytes(swapped)
 
 
@@ -675,6 +678,9 @@ class TestAlignments(unittest.TestCase):
                     writer.set_table(0, cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 with self.assertRaises(ValueError) as raised:
+                    writer.set_vector_aligned(0, 0, cast(Any, alignment))
+                self.assertEqual(str(raised.exception), message)
+                with self.assertRaises(ValueError) as raised:
                     writer.set_struct_array(0, b"\x01", 1, cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 self.assertEqual(second_uint8(writer), second_uint8(TableWriter(2)))
@@ -682,6 +688,9 @@ class TestAlignments(unittest.TestCase):
                 builder = TableBuilder(1)
                 with self.assertRaises(ValueError) as raised:
                     builder.set_table(b"", cast(Any, alignment))
+                self.assertEqual(str(raised.exception), message)
+                with self.assertRaises(ValueError) as raised:
+                    builder.set_vector([], alignment=cast(Any, alignment))
                 self.assertEqual(str(raised.exception), message)
                 with self.assertRaises(ValueError) as raised:
                     builder.set_struct_array(b"\x01", 1, cast(Any, alignment))

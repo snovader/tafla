@@ -80,7 +80,8 @@ struct TableWriterTests {
         // uint8 after it a byte longer
         var nested = try TableSizer(fields: 2, layout: TableLayout(offsetType: .uint8))
         nested.addTable(alignment: .one)
-        nested.add(nested: Table(layout: .default, fields: [.uint8Array(Array(repeating: 7, count: 252))]))
+        nested.add(
+            nested: Table(layout: table.layout, fields: [.uint8Array(Array(repeating: 7, count: 252))]), in: .uint8)
         nested.addUInt8()
         #expect(throws: BuildError.tooLong(index: 1, length: 2 + 1 + 1 + 252 + 1, offsetType: .uint8)) {
             try nested.byteLength
@@ -449,6 +450,175 @@ struct TableWriterTests {
             let reader = TableReader(bytes)
             #expect(try reader.float64(at: reader.rootOffset(0)) == 59.3293)
             #expect(try reader.string(at: reader.rootOffset(1)) == "Europe/Stockholm")
+        }
+    }
+
+    // A table reserved whole, as generated code writes one that ends in
+    // arrays, after a string that leaves it unaligned in the message's bytes
+    @Test func writesATableThatEndsInArraysAsTableBuilderWritesIt() throws {
+        let keys: [UInt64] = [1, .max]
+        let ratios: [Float] = [0.5, -0.0, .infinity]
+        let bytes: [UInt8] = [1, 2, 3]
+
+        var nested = try TableBuilder(fields: 4)
+        try nested.setUInt8(0xff)
+        try nested.setArray(keys)
+        try nested.setFloat16Array(ratios)
+        try nested.setArray(bytes)
+        var builder = try TableBuilder(fields: 2)
+        try builder.setString("abc")
+        try builder.setTable(.builder(nested))
+
+        var sizer = try TableSizer(fields: 2)
+        sizer.addString("abc")
+        sizer.addTable(alignment: .eight)
+        sizer.addStruct(size: 32)
+        sizer.addStruct(size: 8 * keys.count)
+        sizer.addStruct(size: 2 * ratios.count)
+        sizer.addStruct(size: bytes.count)
+        let written = try sizer.bytes { writer in
+            writer.setString(0, "abc")
+            writer.setTable(1, alignment: .eight)
+            var table = writer.writeArrayTable(fixed: 17, arrays: 15 + 8 * 2 + 2 * 3 + 3)
+            table.fixed.store(UInt32(16), at: 0)
+            table.fixed.store(UInt8(0xff), at: 16)
+            table.storeArray(keys, padding: 3, offsetAt: 4)
+            table.storeFloat16Array(ratios, offsetAt: 8)
+            table.storeArray(bytes, offsetAt: 12)
+        }
+
+        #expect(try written == builder.bytes())
+    }
+
+    // A table of uint8 offsets reserved whole in one of uint16 offsets, whose
+    // offsets and counts are a byte each, and whose length the sizer checks
+    // against its own offset type, and one of uint16 offsets, as its
+    // parent's, with a float16 array after 2 bytes of padding
+    @Test func writesATableOfNarrowOffsetsThatEndsInArraysAsTableBuilderWritesIt() throws {
+        let layout = TableLayout(offsetType: .uint16)
+        let ratios: [Float] = [0.5, -0.0, .infinity]
+        func write(keys: [UInt8]) throws(BuildError) -> [UInt8] {
+            var sizer = try TableSizer(fields: 2, layout: layout)
+            sizer.addTable(alignment: .one)
+            let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+            sizer.addStruct(size: 5)
+            sizer.addStruct(size: keys.count)
+            sizer.endTable(parent)
+            sizer.addTable(alignment: .two)
+            sizer.addStruct(size: 8)
+            sizer.addStruct(size: 2 * ratios.count)
+
+            return try sizer.bytes { writer in
+                writer.setTable(0, alignment: .one)
+                do {
+                    var table = writer.writeArrayTable(fixed: 6, arrays: 1 + keys.count)
+                    table.fixed.store(UInt8(2), at: 0)
+                    table.fixed.store(UInt32.max, at: 2)
+                    table.storeArray(keys, offsetAt: 1, offsets: UInt8.self)
+                }
+                writer.setTable(1, alignment: .two)
+                var table = writer.writeArrayTable(fixed: 5, arrays: 3 + 2 * ratios.count)
+                table.fixed.store(UInt16(4), at: 0)
+                table.fixed.store(UInt8(7), at: 4)
+                table.storeFloat16Array(ratios, padding: 1, offsetAt: 2, offsets: UInt16.self)
+            }
+        }
+        func build(keys: [UInt8]) throws(BuildError) -> [UInt8] {
+            var narrow = try TableBuilder(fields: 2, layout: TableLayout(offsetType: .uint8))
+            try narrow.setUInt32(.max)
+            try narrow.setArray(keys)
+            var same = try TableBuilder(fields: 2, layout: layout)
+            try same.setUInt8(7)
+            try same.setFloat16Array(ratios)
+            var builder = try TableBuilder(fields: 2, layout: layout)
+            try builder.setTable(.builder(narrow))
+            try builder.setTable(.builder(same))
+            return try builder.bytes()
+        }
+
+        // No keys, some, and as many as make the table 255 bytes
+        for count in [0, 3, 248] {
+            let keys = (0..<count).map { UInt8(truncatingIfNeeded: $0 &+ 1) }
+            #expect(try write(keys: keys) == build(keys: keys), "\(count) keys")
+        }
+        #expect(throws: BuildError.tooLong(index: 1, length: 256, offsetType: .uint8)) {
+            try write(keys: Array(repeating: 1, count: 249))
+        }
+    }
+
+    /// Writes a table of `fixed` bytes before its arrays, reserved whole with
+    /// `arrays` bytes of them, and then a scalar, where the sizer added the
+    /// table's 20 bytes and the scalar's 4
+    static func writeArrayTable(
+        fixed: Int = 8, arrays: Int = 12, _ store: (inout ArrayTableWriter) -> Void
+    ) throws -> [UInt8] {
+        var sizer = try TableSizer(fields: 2)
+        sizer.addStruct(size: 20)
+        sizer.addUInt32()
+        return try sizer.bytes { writer in
+            writer.setStruct(0)
+            do {
+                var table = writer.writeArrayTable(fixed: fixed, arrays: arrays)
+                store(&table)
+            }
+            writer.setUInt32(1, .max)
+        }
+    }
+
+    // Each store stays within the table that was reserved, even where the
+    // message's bytes go on, and no byte of its arrays is left unwritten
+    @Test func stopsTheProgramForArraysThatDontFitTheirTable() async {
+        // These arrays fit, so that each exit below is for its own mistake
+        #expect(throws: Never.self) {
+            try Self.writeArrayTable { $0.storeArray([1, 2] as [UInt32], offsetAt: 4) }
+        }
+
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([1, 2, 3] as [UInt32], offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeFloat16Array([1, 2, 3, 4, 5], offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([1] as [UInt32], offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { _ in }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([1, 2] as [UInt32], offsetAt: 5) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([1, 2] as [UInt32], offsetAt: -1) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([] as [UInt32], padding: 8, offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { $0.storeArray([1, 2, 3] as [UInt32], padding: -4, offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable { table in
+                table.fixed.store(UInt32(1), at: 8)
+                table.storeArray([1, 2] as [UInt32], offsetAt: 0)
+            }
+        }
+    }
+
+    @Test func stopsTheProgramForATableOfArraysOfNoValidLength() async {
+        // A byte past the message, negative lengths that add up to the 20
+        // bytes that were sized, and a sum past `Int.max`
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable(arrays: 17) { $0.storeArray([1, 2, 3] as [UInt32], padding: 1, offsetAt: 0) }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable(fixed: -4, arrays: 24) { _ in }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable(fixed: 24, arrays: -4) { _ in }
+        }
+        await #expect(processExitsWith: .failure) {
+            _ = try Self.writeArrayTable(arrays: .max) { _ in }
         }
     }
 

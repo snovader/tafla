@@ -93,7 +93,7 @@ func (a Alignment) mustBeValid() {
 // A format creates its layout once and passes it to both the [TableBuilder]
 // that writes the table and the [TableReader] that reads it, so that the two
 // can't disagree. The zero TableLayout is the default: no header slots, and
-// offsets of the offset type [Uint32]. Nested tables use it.
+// offsets of the offset type [Uint32]. A nested table may use another type.
 //
 //	// The response's length and format version, then its field offsets
 //	var layout = tafla.TableLayout{}.Sized().WithVersion(1)

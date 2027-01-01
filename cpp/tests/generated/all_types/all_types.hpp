@@ -7,6 +7,7 @@
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <tafla/generated.hpp>
@@ -157,7 +158,7 @@ struct Point {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads a `Point` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Point read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Point read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -165,7 +166,7 @@ struct Point {
     }
 
     /** Reads a `Point` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Point from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Point from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .x = ::tafla::load_le<float>(bytes),
             .y = ::tafla::load_le<float>(bytes + 4),
@@ -173,13 +174,13 @@ struct Point {
     }
 
     /** Writes the `SIZE` bytes of a `Point` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, x);
         ::tafla::store_le(bytes_ + 4, y);
     }
 
     /** Writes `Point`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Point> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Point> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -202,7 +203,7 @@ struct Segment {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::four;
 
     /** Reads a `Segment` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Segment read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Segment read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -210,7 +211,7 @@ struct Segment {
     }
 
     /** Reads a `Segment` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Segment from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Segment from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .start = Point::from_bytes(bytes),
             .end = Point::from_bytes(bytes + 8),
@@ -218,13 +219,13 @@ struct Segment {
     }
 
     /** Writes the `SIZE` bytes of a `Segment` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         start.to_bytes(bytes_);
         end.to_bytes(bytes_ + 8);
     }
 
     /** Writes `Segment`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Segment> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Segment> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -260,7 +261,7 @@ struct Packed {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `Packed` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Packed read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Packed read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -268,7 +269,7 @@ struct Packed {
     }
 
     /** Reads a `Packed` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Packed from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Packed from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .int8 = ::tafla::load_le<std::int8_t>(bytes),
             .uint8 = ::tafla::load_le<std::uint8_t>(bytes + 1),
@@ -286,7 +287,7 @@ struct Packed {
     }
 
     /** Writes the `SIZE` bytes of a `Packed` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, int8);
         ::tafla::store_le(bytes_ + 1, uint8);
         ::tafla::store_le(bytes_ + 2, int16);
@@ -302,7 +303,7 @@ struct Packed {
     }
 
     /** Writes `Packed`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Packed> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Packed> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -344,7 +345,7 @@ struct Documented {
     /**
      * Reads a `Documented` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE`
      */
-    [[nodiscard]] static Documented read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Documented read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -352,7 +353,7 @@ struct Documented {
     }
 
     /** Reads a `Documented` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Documented from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Documented from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .one = ::tafla::load_le<std::uint8_t>(bytes),
             .two = ::tafla::load_le<std::uint16_t>(bytes + 1),
@@ -361,14 +362,14 @@ struct Documented {
     }
 
     /** Writes the `SIZE` bytes of a `Documented` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
         ::tafla::store_le(bytes_, one);
         ::tafla::store_le(bytes_ + 1, two);
         ::tafla::store_le(bytes_ + 3, undocumented);
     }
 
     /** Writes `Documented`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Documented> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Documented> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -390,7 +391,7 @@ struct Turn {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `Turn` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Turn read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Turn read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -398,7 +399,7 @@ struct Turn {
     }
 
     /** Reads a `Turn` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Turn from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Turn from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .direction = static_cast<Direction>(::tafla::load_le<std::int8_t>(bytes)),
             .mask = static_cast<Mask>(::tafla::load_le<std::uint64_t>(bytes + 1)),
@@ -406,13 +407,13 @@ struct Turn {
     }
 
     /** Writes the `SIZE` bytes of a `Turn` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
-        ::tafla::store_le(bytes_, static_cast<std::int8_t>(direction));
-        ::tafla::store_le(bytes_ + 1, static_cast<std::uint64_t>(mask));
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
+        ::tafla::store_le(bytes_, std::to_underlying(direction));
+        ::tafla::store_le(bytes_ + 1, std::to_underlying(mask));
     }
 
     /** Writes `Turn`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Turn> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Turn> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -441,7 +442,7 @@ struct Mark {
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
 
     /** Reads a `Mark` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
-    [[nodiscard]] static Mark read(std::span<const std::uint8_t> bytes) {
+    [[nodiscard]] static constexpr Mark read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
             ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
@@ -449,7 +450,7 @@ struct Mark {
     }
 
     /** Reads a `Mark` from its `SIZE` bytes at `bytes`, such as those of an array of them */
-    [[nodiscard]] static Mark from_bytes(const std::uint8_t* bytes) noexcept {
+    [[nodiscard]] static constexpr Mark from_bytes(const std::uint8_t* bytes) noexcept {
         return {
             .level = static_cast<Level>(::tafla::load_le<std::uint8_t>(bytes)),
             .change = static_cast<Change>(::tafla::load_le<std::int16_t>(bytes + 1)),
@@ -460,16 +461,16 @@ struct Mark {
     }
 
     /** Writes the `SIZE` bytes of a `Mark` at `bytes_` */
-    void to_bytes(std::uint8_t* bytes_) const noexcept {
-        ::tafla::store_le(bytes_, static_cast<std::uint8_t>(level));
-        ::tafla::store_le(bytes_ + 1, static_cast<std::int16_t>(change));
+    constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {
+        ::tafla::store_le(bytes_, std::to_underlying(level));
+        ::tafla::store_le(bytes_ + 1, std::to_underlying(change));
         ::tafla::store_le(bytes_ + 3, weight);
-        ::tafla::store_le(bytes_ + 7, static_cast<std::int64_t>(extent));
+        ::tafla::store_le(bytes_ + 7, std::to_underlying(extent));
         turn.to_bytes(bytes_ + 15);
     }
 
     /** Writes `Mark`s one after another, as an array of them holds them */
-    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const Mark> items) {
+    [[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const Mark> items) {
         std::vector<std::uint8_t> bytes(items.size() * SIZE);
         for (std::size_t index = 0; index < items.size(); ++index) {
             items[index].to_bytes(bytes.data() + index * SIZE);
@@ -2889,23 +2890,23 @@ inline ::tafla::Bytes EnumsFields::serialize() const {
     }
 
     auto writer_ = sizer_.unchecked_writer();
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs(18, marks);
     const auto vector19_ = writer_.set_vector(19, steps.size());
@@ -2944,23 +2945,23 @@ inline std::size_t EnumsFields::serialize_into(std::span<std::uint8_t> bytes_) c
     }
 
     auto writer_ = sizer_.unchecked_writer(bytes_);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs(18, marks);
     const auto vector19_ = writer_.set_vector(19, steps.size());
@@ -3004,23 +3005,23 @@ inline ::tafla::Bytes generic::EnumsFields<T, U>::serialize() const {
     }
 
     auto writer_ = sizer_.writer();
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs<Mark>(18, marks);
     const auto vector19_ = writer_.set_vector(19, std::ranges::size(steps));
@@ -3066,23 +3067,23 @@ inline std::size_t generic::EnumsFields<T, U>::serialize_into(std::span<std::uin
     }
 
     auto writer_ = sizer_.writer(bytes_);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_uint8_array(1, levels);
-    writer_.set_int8(2, static_cast<std::int8_t>(direction));
+    writer_.set_int8(2, std::to_underlying(direction));
     writer_.set_int8_array(3, directions);
-    writer_.set_uint16(4, static_cast<std::uint16_t>(unit));
+    writer_.set_uint16(4, std::to_underlying(unit));
     writer_.set_uint16_array(5, units);
-    writer_.set_int16(6, static_cast<std::int16_t>(change));
+    writer_.set_int16(6, std::to_underlying(change));
     writer_.set_int16_array(7, changes);
-    writer_.set_uint32(8, static_cast<std::uint32_t>(status));
+    writer_.set_uint32(8, std::to_underlying(status));
     writer_.set_uint32_array(9, statuses);
-    writer_.set_int32(10, static_cast<std::int32_t>(sign));
+    writer_.set_int32(10, std::to_underlying(sign));
     writer_.set_int32_array(11, signs);
-    writer_.set_uint64(12, static_cast<std::uint64_t>(mask));
+    writer_.set_uint64(12, std::to_underlying(mask));
     writer_.set_uint64_array(13, masks);
-    writer_.set_int64(14, static_cast<std::int64_t>(extent));
+    writer_.set_int64(14, std::to_underlying(extent));
     writer_.set_int64_array(15, extents);
-    writer_.set_uint8(16, static_cast<std::uint8_t>(word));
+    writer_.set_uint8(16, std::to_underlying(word));
     writer_.set_struct(17, mark);
     writer_.set_structs<Mark>(18, marks);
     const auto vector19_ = writer_.set_vector(19, std::ranges::size(steps));
@@ -3125,7 +3126,7 @@ inline void StepFields::size(::tafla::TableSizer& sizer_) const {
 template <bool Checked>
 inline void StepFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
-    writer_.set_uint8(0, static_cast<std::uint8_t>(level));
+    writer_.set_uint8(0, std::to_underlying(level));
     writer_.set_struct(1, mark);
     writer_.set_string(2, name);
     writer_.end_table(parent_);

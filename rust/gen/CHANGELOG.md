@@ -3,8 +3,8 @@
 The changes in each release of tafla-gen, tafla's schema compiler: the crate
 `tafla-gen` on crates.io, `@tafla/gen` on npm, which runs its WebAssembly
 module, `io.github.snovader.tafla:tafla-gen` on Maven Central, a jar of the
-module, and `Tafla.Gen` on NuGet, which holds its command. Each of tafla's
-packages has a version and a changelog of its own, as
+module, and `tafla-gen` on PyPI and `Tafla.Gen` on NuGet, which hold its
+command. Each of tafla's packages has a version and a changelog of its own, as
 [RELEASING.md](https://github.com/snovader/tafla/blob/main/RELEASING.md)
 describes. When the code that tafla-gen generates for a language needs a
 newer release of that language's runtime, its entry names the release. The
@@ -19,6 +19,82 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- C++ structs can be read and written in constant expressions, including
+  structs nested in other structs. Regenerated code needs the C++ runtime
+  with `constexpr` `load_le()` and `store_le()` for compile-time use.
+- A nested table takes `offset_type: uint8`, `uint16` or `uint32`, with
+  `uint32` still the default. Messages and tables of any offset type can
+  nest it. The parent writes a vector's count and ends, and each table
+  must fit its own offset type. Generated code that changes offset types
+  needs the matching runtime changes in this release: each target starts
+  such a table with its runtime's call that takes the offset type, as
+  `API.md` lists, and reads a vector's item of another offset type within
+  the item's end. TypeScript and JavaScript keep reading fixed fields
+  and writing variable-size tables in place when the parent's offset
+  type matches, even if another parent uses a different type. A read
+  inside a bounded item keeps its end through every nested table.
+  Rust's whole-table writes take every offset type, and so do the
+  one-call writers of Go, C#, Swift, Python and Java, as the entries
+  below describe. Generated C++ keeps `TableVector<T>` for items that
+  always have the vector's offset type, so regenerating an existing
+  schema still works with the earlier runtime.
+- The Go target reserves a nested table that ends in numeric arrays in one
+  call at `uint8` and `uint16` offsets too, under a parent of any offset
+  type, with the sizer's check of its length against its own offset type.
+  It lays out the several strings that end a message without a header in
+  one `AppendTable()` at any offset type, and reads the offset of each
+  field of a table of narrow offsets with the runtime's
+  `Uint16FieldOffset()` or `Uint8FieldOffset()`, which inline, as
+  `Uint32FieldOffset()` does. The bytes are unchanged. The Go generated for
+  a table or message of `uint8` or `uint16` offsets needs the release of
+  the Go runtime with those two functions.
+- The C# target reserves a nested table that ends in numeric arrays whole
+  at every offset type: a table of `uint8` or `uint16` offsets, or one
+  nested in a table of another offset type, writes its arrays with the
+  overload of `TableWriter.WriteArray()` that takes the offset type, which
+  needs the runtime of this release. The bytes are unchanged.
+- The Swift target's writers of array tables take every offset type. They
+  store offsets and counts as wide as the table's own, and their sizer
+  checks the length of a table that a parent of another offset type holds
+  against its own, with the error of a table written field by field. As in
+  Go and C#, a table too long even with empty arrays uses the ordinary
+  field setters. The writers need the `offsets` argument of
+  `ArrayTableWriter`'s stores in this release of the Swift runtime. The
+  bytes are unchanged.
+- The Python target writes a nested table of another offset type than a
+  parent's in one call too, when it's a table that it writes in one call
+  with its parent's offset type: one of fixed fields, with or without a
+  string after them, with `TableWriter.write_table_with_offset_type()`, in
+  place of `start_table_with_offset_type()`, `set_fields()` and
+  `end_table_with_offset_type()`, and one that ends in arrays of numbers
+  with `write_array_table_with_offset_type()`, in place of those calls
+  around a setter for each field. Such a table's `FixedFields` has its
+  layout, which the call takes the offset type from, and describes its
+  arrays. The bytes are the same, and so is the `BuildError` of a table too
+  long for its offset type. The generated code needs the runtime of this
+  release. The code for a schema whose tables have their parents' offset
+  types is unchanged. A table with other fields is still started and ended
+  with its offset type, and a nested table of fixed fields isn't described
+  with the fields of a parent of another offset type, whose `FixedFields`
+  packs offsets of one width: it's written by its own call.
+- A vector field of tables takes `(aligned)`, as `pages: [Page] (aligned)`.
+  Its items are then padded so that each starts at a multiple of the item
+  table's alignment from the start of the table that holds the vector, as
+  `SPEC.md` describes under "Alignment of nested tables", so that their
+  arrays can be read in place when the message is aligned. The item's
+  alignment is the largest element size of its arrays, of the tables nested
+  in it and of its own aligned vectors, counting fields that may be absent.
+  Every target writes such a vector with its runtime's aligned calls, as
+  `API.md` lists under "Writing for generated code", and sizes it with the
+  sizer's `addVector()` and an `addTable(alignment)` before each item, or
+  `add_item_padding(alignment)` in C++. They need the matching runtime
+  changes in this release. A vector without `aligned` keeps its bytes, and
+  the code for a schema without it is unchanged.
+- The checker rejects `aligned` on a field that isn't a vector of tables,
+  with a value, or given twice, and on a vector whose item table has an
+  alignment of 1. This includes items whose arrays need only one-byte
+  alignment. Adding an array with a larger alignment later would otherwise
+  change the vector's bytes without a change to the field that asks for it.
 - TypeScript and JavaScript offer `<field>View()` for arrays of multibyte
   scalars. The view reads the count once and individual elements without
   copying an unaligned array. A missing field has no view. These getters
@@ -267,6 +343,97 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- **Breaking for TypeScript and JavaScript.** Serializers, whole-message
+  readers and constants are module exports. For example, replace
+  `Point.serialize(fields)` with `serializePoint(fields)` and
+  `Point.read(bytes)` with `readPoint(bytes)`. Whole-message reads no longer
+  construct message and collection views. Keep `new Point(bytes)` for lazy
+  access. Regenerate with this tafla-gen and use the matching `tafla`
+  runtime on npm, which exports bulk operations as functions.
+- In TypeScript and JavaScript, `versionOfDocument(bytes)` and other
+  version queries read the version slot without constructing a
+  `TableReader`. Regenerating a versioned message needs the matching
+  runtime in this release, which exports `readVersion` from `tafla/generated`.
+- TypeScript and JavaScript now call `schemaLayout()` from `tafla/generated`
+  for private layouts of messages and nested tables. A reader's bundle can
+  leave out the public factory and its option checks even when the module
+  exports a nested layout. Exported layouts and layouts from a custom
+  runtime still use `TableLayout`. Regenerated code needs the matching runtime.
+- TypeScript and JavaScript reserve function endings independently of the
+  other declarations. For example, `serializeRowInto` always writes a
+  `Row` into a buffer and `serializeRowInto_` writes a `RowInto` to new
+  bytes. Adding either message leaves calls to the other unchanged.
+- Generated TypeScript and JavaScript getters reuse a local reader for
+  the offset and value of a required field when both need the reader.
+  Getters still read the field on demand.
+- The C++ target and the header-only runtime now require C++23, up from
+  C++20. The CMake target `tafla::tafla` carries that requirement to its
+  users. Generated writers use `std::to_underlying()` to write enums.
+  Unnamed values still round-trip and the format is unchanged.
+- Building `tafla-gen` from source now requires Rust 1.101 or later, up
+  from 1.88. This includes `cargo install` and builds from the PyPI source
+  distribution. The prebuilt wheels still run without Rust.
+- Generated Java writes a vector of fixed-size tables in one call, with
+  `TableWriter.setFixedVector()`, whatever the offset types of the table
+  that holds it, of its items and of the tables nested in them are: the
+  item's `writeItems()` writes each end in the offset type of the vector's
+  table, and `write()` each offset in the table's own. It used to write
+  such a vector field by field unless all of them had `uint32` offsets. The
+  bytes are the same, and so is the code of a schema whose tables all have
+  `uint32` offsets. To limit class size and JVM warm-up time, the generator
+  writes an item field by field if any table in it, including the item
+  itself, has narrow offsets and more than 128 fields. It also writes an
+  item field by field if tables of two offset types hold vectors of it.
+- The Rust target writes the fields of fixed size of a whole table and of a
+  whole message with one function, rather than with a loop in each. The
+  generated code is unchanged.
+- Swift writers reserve a nested table with one call when only required
+  numeric arrays follow its fixed fields and the schema determines their
+  padding, as Go's and C#'s do, rather than set each of its fields with the
+  writer. The tables' bytes and the errors are unchanged. In Swift 6.4 on an
+  Apple M2 Pro, the benchmarks' document of 100 rows takes about 88 ns to
+  write rather than 121, and one of 100,000 as long as before. A message of
+  4 such tables of 3 arrays, of 10 elements each, takes 0.64 of the time, and
+  one of 20 takes 0.49. Regenerated code needs the release of the Swift
+  runtime with `TableWriter.writeArrayTable(fixed:arrays:)`.
+- Python writers write a nested table in one call when only required numeric
+  arrays follow its fixed fields, of any element sizes, rather than set each
+  of its fields with the writer. The tables' bytes and the exceptions are
+  unchanged. In CPython 3.14 on an Apple M2 Pro, the benchmarks' document of
+  100 rows takes about 875 ns to write rather than 1,088 with the native
+  classes, and 3,395 rather than 3,659 with the pure-Python ones. Regenerated
+  code needs the release of the Python runtime with
+  `TableWriter.write_array_table()`.
+- The README gives the size of the WebAssembly module built with Rust
+  1.101.0 and how to measure it before and after gzip compression.
+- The `tafla-gen` command in the wheels on PyPI and in `Tafla.Gen` on NuGet
+  is built for size, and to abort on a panic rather than unwind, with the
+  workspace's new `command` profile, which the wheels, a build from the
+  source distribution and `Tafla.Gen`'s commands use. When the profile was
+  introduced on macOS arm64, it cut the command from 1,543 KB to 869 KB.
+  Running it over the example schemas took about 6.3 ms, up from 5.4 ms. A panic
+  prints its message as before, and then ends the process with an abort
+  rather than with exit code 101. The code that the command generates is
+  unchanged, and so are the WebAssembly module, which was already built for
+  size, and a build with `cargo install`.
+- The `tafla-gen` wheels on PyPI now use a Rust standard library built for
+  size. On macOS arm64 this cuts the download from 488 KB to 361 KB and the
+  installed command from 885 KB to 652 KB. Generating Python for the five
+  example schemas on an Apple M2 Pro takes about 7.5 ms, up from 6.9 ms.
+  A panic still prints its message and location, but `RUST_BACKTRACE` can
+  no longer add a backtrace. Building from the source distribution still
+  works with the crate's minimum supported Rust version.
+- The `tafla-gen` command in Windows' wheel on PyPI links the C runtime
+  statically, as the one in `Tafla.Gen` on NuGet does, so it runs on a host
+  without Visual C++'s `vcruntime140.dll`.
+- Go writers reserve a nested table with one call when only required numeric
+  arrays follow its fixed fields and the schema determines their padding, as
+  C#'s do, rather than set each of its fields with the writer. The tables'
+  bytes and the errors are unchanged. In Go 1.27 on an Apple M2 Pro, the
+  benchmarks' document of 100 rows takes about 143 ns to write rather than
+  167, and one of 100,000 as long as before. Regenerated code needs the
+  release of the Go runtime with `PutElements()`. The generator plans such
+  tables once for both languages, and the C# that it generates is unchanged.
 - C# writers group a message's leading fixed fields, also in the
   `SerializeInto()` of a message that `Serialize()` writes whole, and
   reserve a nested table in one step when only required numeric arrays
@@ -293,6 +460,38 @@ first commits, for code built from its source before the release.
   loops, and check them in
   `tests/fixed_vectors.rs`, in place of a schema of each language's limit
   and `tests/go_vectors.rs`. The generated code is unchanged.
+- Generated Rust writes a fixed-size vector item of up to 16 bytes with
+  narrow offsets as four-byte words when a field straddles words. This
+  applies to items of whole words that contain nested tables and fields of
+  four or eight bytes. Combining offsets and field bits in each word lets
+  LLVM vectorize writes across 16-byte items on arm64. When a field
+  crosses the first word boundary, one eight-byte store writes both
+  words on WebAssembly, and on x86-64 for 16-byte items.
+  Larger items keep their field-by-field writes.
+  The bytes are unchanged.
+- TypeScript and JavaScript import the runtime's functions for changes of
+  offset type and for aligned vectors only where needed, from
+  `tafla/generated`, or with `--runtime`, from that one module. The
+  generated code
+  saves the parent's start and offset size without an object per child.
+  A vector of fixed tables with explicit bounds reads its fields in one pass.
+  Each table reads its offsets with the getter for its declared type.
+  When the vectors of a fixed table all use one offset type different
+  from the table's, indexed access reads the item's ends with the getter
+  for that vector type.
+  A variable-size vector item reuses its parent's reader when their offset
+  types match, even if another parent uses a different offset type.
+  Use the matching TypeScript runtime when regenerating these schemas.
+- Generated Java writes a vector of tables of up to 1,024 bytes whose fields'
+  sizes the schema fixes in one call, with the runtime's
+  `TableWriter.setFixedVector()`, rather than field by field: the table's
+  `writeItems()` writes each item at the positions that the schema fixes, and
+  then its end. The sizer adds all the items at once, with
+  `TableSizer.addFixedVector()`, without reading them. The bytes are the
+  same. On JDK 25, the benchmarks' 100 nested tables took 0.24 µs to write
+  from their fields rather than 0.47, 8 of them 26 ns rather than 42, and
+  one 10 ns rather than 13. The code needs the Java runtime with these
+  methods.
 - C# asks the JIT to inline `PutTo()` for fixed-size vector items
   of up to 128 bytes so it can see which stores fit the span. For wide
   tables the serializers share one loop per item type to limit code size.
@@ -696,6 +895,13 @@ first commits, for code built from its source before the release.
   after zero or more fixed fields in the default layout with `AppendTable()`.
   One loop counts the strings' bytes and another writes them into new or
   reused storage.
+- Generated Go writes an array of structs that lie in memory as their bytes
+  do on every platform, those that `AsSlice()` can return in place, as one
+  copy on a little-endian host, through the Go runtime's `CopyStructs()`,
+  which regenerated code needs, rather than each struct's scalars in turn.
+  The bytes are the same. Structs with a bool or a float16, or whose scalars
+  Go would pad, are still written one by one, as every struct is on a
+  big-endian host.
 - Generated Go readers share one return through `checkedFields()` in each
   `Fields()` method. This shrinks the compiled code for the bounds and read
   checks while preserving the error of the first invalid field.
@@ -901,6 +1107,16 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- Generated Python imports the runtime's `FixedFields` as `_FixedFields`.
+  The fields of a message, table or struct named `Fixed` are a class
+  named `FixedFields` too, which hid the runtime's, so that the module
+  failed to load with a `TypeError`. A schema can now declare `Fixed`,
+  and `FixedFields`, which the checker used to reject for every target.
+  Regenerate to get the import; code generated before still runs.
+- Generated TypeScript and JavaScript write every float16 NaN as `0x7e00`
+  in arrays of structs and vectors of fixed-size tables, including nested
+  fields. The `DataView` used for long runs could keep a sign or payload.
+  Regenerate with a runtime that exports `float16Bits()`.
 - Generated Rust puts the `{` of a method whose parameters lie on lines of
   their own on a line of its own when the line of its result is wider than
   rustfmt allows it to share, as for the `iter()` of a vector of a table
@@ -917,6 +1133,14 @@ first commits, for code built from its source before the release.
   that doesn't fit on a line of its own takes a block too. The vectors of
   `tests/fixed_vectors.tafla`'s `Pair`, now `optional_items` and
   `required_items`, check it.
+- A declaration named `Infinity` no longer hides the numeric infinity that
+  generated TypeScript and JavaScript return when a nested table's size
+  estimate exceeds its offset limit. The generated code now type-checks
+  and `room()` returns a number for these schemas.
+- tafla-gen keeps declarations from taking the names of the constants of the
+  generated Java classes, `ALIGNMENT`, `LAYOUT`, `SIZE` and those of the
+  `VarHandle`s, such as `INT32`. A constant hid a table or struct of its name
+  within the class, so that the code of a table that nested it didn't compile.
 - tafla-gen keeps declarations from taking the names `SerializeInto` and
   `SerializeCounted`, the methods of a C# message's fields, which a type of
   that name hid within them, so that its code didn't compile.

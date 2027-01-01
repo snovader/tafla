@@ -3,7 +3,8 @@ import Tafla
 import Testing
 
 // The examples of README.md, which write a table and read it back, record
-// nested tables in place, and leave a field out
+// nested tables in place, leave a field out, and write an aligned vector
+// without a builder
 
 @Suite("Example")
 struct ExampleTests {
@@ -108,5 +109,54 @@ struct ExampleTests {
         try fromBuilders.setVector(items)
 
         #expect(try list.bytes() == fromBuilders.bytes())
+    }
+
+    // The sizer's addTable(alignment:) before each item counts the padding
+    // that the writer's calls write, so that each item's float64s are
+    // aligned from the table's start, as setVector(_:alignment:) writes them
+    @Test func writesAnAlignedVectorWithoutABuilder() throws {
+        let series: [[Double]] = [[21.75], [], [18.5, 19.25]]
+
+        var sizer = try TableSizer(fields: 1)
+        sizer.addVector(count: series.count)
+        for values in series {
+            sizer.addTable(alignment: .eight)
+            let parent = sizer.startTable(fields: 1)
+            sizer.addFloat64Array(count: values.count)
+            sizer.endTable(parent)
+        }
+
+        let bytes = try sizer.bytes { writer in
+            let vector = writer.setVector(0, count: series.count, alignment: .eight)
+            for (index, values) in series.enumerated() {
+                let parent = writer.startTable(fields: 1)
+                writer.setFloat64Array(0, values)
+                writer.endTable(parent)
+                writer.setItemEnd(vector, item: index, count: series.count, alignment: .eight)
+            }
+        }
+
+        var items: [NestedTable] = []
+        for values in series {
+            var item = try TableBuilder(fields: 1)
+            try item.setFloat64Array(values)
+            items.append(.builder(item))
+        }
+        var builder = try TableBuilder(fields: 1)
+        try builder.setVector(items, alignment: .eight)
+        #expect(try builder.bytes() == bytes)
+
+        // After the offset, 4 bytes of padding, and the count and three
+        // ends: each item of an offset, a count and its float64s
+        let starts = try withSpan(of: bytes) { span throws in
+            let reader = TableReader(span)
+            let vector = try reader.vector(at: reader.rootOffset(0))
+
+            return try vector.indices.map { index in
+                span.byteOffsets(of: try vector.item(at: index))!.lowerBound
+            }
+        }
+        #expect(starts == [24, 40, 48])
+        #expect(bytes.count == 48 + 8 + 16)
     }
 }

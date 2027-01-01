@@ -10,13 +10,13 @@ import Testing
 // stopping the program. Its structs are written at fixed offsets, and read
 // back from the start of their bytes.
 
-/// Every message of the example schemas, and of the schema of optional
-/// fields and versions
-let generatedMessages = shapesMessages + allTypesMessages + layoutsMessages + fixedFieldsMessages + presenceMessages
+/// Every message of the example schemas, of the schema of optional fields and
+/// versions, and of the tests' schema of tables that end in arrays
+let generatedMessages =
+    shapesMessages + allTypesMessages + layoutsMessages + fixedFieldsMessages + presenceMessages + arrayTailsMessages
 
-/// Every struct of the example schemas, and of the schema of optional fields
-/// and versions
-let generatedStructs = shapesStructs + allTypesStructs + fixedFieldsStructs + presenceStructs
+/// Every struct of the same schemas
+let generatedStructs = shapesStructs + allTypesStructs + fixedFieldsStructs + presenceStructs + arrayTailsStructs
 
 @Suite("Generated code")
 struct GeneratedTests {
@@ -34,7 +34,7 @@ struct GeneratedTests {
             case (.success(let written), .success(let built)):
                 #expect(written == built)
             case (.failure(let written), .failure(let built)):
-                #expect(written == built)
+                #expect(message.failsAlike(written, built), "\(written) rather than \(built)")
             default:
                 Issue.record("\(written) rather than \(built)")
             }

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -157,6 +158,49 @@ func TestUint32FieldOffsetReadsTheOffsetsThatTheBufferReads(t *testing.T) {
 	})
 }
 
+// Uint16FieldOffset and Uint8FieldOffset, with which the generated code
+// reads narrow offsets, read what FieldOffset reads of a nested table of
+// their offset type at any position, and what RootOffset reads of a root
+// after its header, from any bytes, and fail with the same error
+func TestTheNarrowFieldOffsetsReadTheOffsetsThatTheBufferReads(t *testing.T) {
+	narrow := []struct {
+		offsetType  tafla.OffsetType
+		fieldOffset func(bytes []byte, table, slot int) (int, error)
+	}{
+		{tafla.Uint16, tafla.Uint16FieldOffset},
+		{tafla.Uint8, tafla.Uint8FieldOffset},
+	}
+
+	rapid.Check(t, func(t *rapid.T) {
+		bytes := drawBytes(t, 64, "bytes")
+		table := max(drawLarge(t, 80, "table"), 0)
+		index := rapid.IntRange(0, 20).Draw(t, "index")
+
+		for _, offsets := range narrow {
+			width := offsets.offsetType.Size()
+			headerless := tafla.TableLayout{}.WithOffsetType(offsets.offsetType)
+
+			nested := tafla.NewTableReader(bytes, headerless)
+			position, err := offsets.fieldOffset(bytes, table, table+width*index)
+			expected, expectedErr := nested.FieldOffset(table, index)
+			if position != expected || !reflect.DeepEqual(err, expectedErr) {
+				t.Fatalf("%v: read %d, %v rather than %d, %v", offsets.offsetType, position, err, expected, expectedErr)
+			}
+
+			for _, layout := range []tafla.TableLayout{
+				headerless, headerless.Sized(), headerless.WithVersion(0), headerless.Sized().WithVersion(0),
+			} {
+				root := tafla.NewTableReader(bytes, layout)
+				position, err := offsets.fieldOffset(bytes, 0, layout.HeaderSize()+width*index)
+				expected, expectedErr := root.RootOffset(index)
+				if position != expected || !reflect.DeepEqual(err, expectedErr) {
+					t.Fatalf("%+v: read %d, %v rather than %d, %v", layout, position, err, expected, expectedErr)
+				}
+			}
+		}
+	})
+}
+
 // Uint32Offsets reads what RootOffset and FieldOffset read, and fails as they
 // do, from any bytes, in every layout of uint32 offsets: with the same error,
 // and with OutOfRange at a negative table position, where they name the
@@ -263,8 +307,12 @@ func checkReadError(t *rapid.T, err error) {
 		t.Fatalf("%v", err)
 	}
 
-	if errors.Is(err, tables.ErrMismatch) && bytes.Contains([]byte(err.Error()), []byte("Get finds")) {
-		t.Fatalf("%v", err)
+	// A vector's reads that disagree with each other, rather than with the
+	// description
+	for _, disagreement := range []string{"Get finds", "GetTable finds", "Tables finds", "Tables iterates"} {
+		if errors.Is(err, tables.ErrMismatch) && strings.Contains(err.Error(), disagreement) {
+			t.Fatalf("%v", err)
+		}
 	}
 }
 

@@ -1,4 +1,4 @@
-//! C++ for `tafla`'s header-only runtime, in a header of C++20. Messages and
+//! C++ for `tafla`'s header-only runtime, in a header of C++23. Messages and
 //! tables are views that read fields lazily from bytes that the caller owns,
 //! as `std::string_view`s, `tafla::ArrayView`s and `tafla::StringVector`s of
 //! strings, arrays and vectors of strings; they're written from structs of
@@ -9,11 +9,12 @@
 //! namespace `generic` takes them as views of any items that convert into
 //! theirs, rather than as spans of their own, and writes them with a
 //! `TableWriter`, which checks each write.
-//! Structs are aggregates read and written at fixed offsets.
+//! Structs are aggregates read and written at fixed offsets, including in
+//! constant expressions.
 //!
 //! An enum is an `enum class` of its integer type, which holds any value of
-//! that type, named or not, so that its fields read any integer. They're
-//! `static_cast` from and to that type as they're read and written. An array
+//! that type, named or not, so that its fields read any integer. A reader
+//! uses `static_cast` and a writer uses `std::to_underlying()`. An array
 //! of enums is read and written as an array of their integer type, since a
 //! view or a span of integers can't be read as one of enums without a copy.
 //!
@@ -52,12 +53,12 @@ use std::collections::HashSet;
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::inlining::inlined_tables;
-use super::prose::indefinite_article;
+use super::prose::{indefinite_article, length_error};
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
-    ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
+    Scalar, ScalarValue, Schema,
 };
 
 /// The runtime's header, unless [`Options::runtime`] names another: the
@@ -71,7 +72,7 @@ const INDENT: &str = "    ";
 /// which comments stay
 const WIDTH: usize = 120;
 
-/// C++20's keywords and alternative tokens, which names take a `_` after
+/// C++23's keywords and alternative tokens, which names take a `_` after
 const KEYWORDS: [&str; 96] = [
     "alignas",
     "alignof",
@@ -336,7 +337,7 @@ pub fn generate(
         let definition = schema.definition(index);
         match definition.kind {
             Kind::Message(layout) => generator.message(&mut writer, definition, layout),
-            Kind::Table => generator.table(&mut writer, definition),
+            Kind::Table(_) => generator.table(&mut writer, definition),
             Kind::Struct(_) => unreachable!("structs are written before tables"),
         }
         writer.blank();
@@ -437,8 +438,9 @@ impl Generator<'_> {
     /// `std::optional` holds an optional field to write and a field that a
     /// getter may find missing, but for a scalar, which reads as its default,
     /// and `std::ranges::size()` counts the items of a generic fields
-    /// struct's views. A schema of only enums includes only `<cstdint>`, of
-    /// their integer types.
+    /// struct's views. Writers of enums use `std::to_underlying()` from
+    /// `<utility>`. A schema of only enums includes only `<cstdint>`, of their
+    /// integer types.
     fn includes(&self, writer: &mut CodeWriter, runtime: &str) {
         if self.schema.definitions.is_empty() {
             writer.line("#include <cstdint>");
@@ -461,11 +463,13 @@ impl Generator<'_> {
             "ranges",
             "span",
             "string_view",
+            "utility",
             "vector",
         ] {
             let included = match include {
                 "optional" => any_optional,
                 "ranges" => any_generic,
+                "utility" => !self.schema.enums.is_empty(),
                 _ => true,
             };
             if included {
@@ -490,11 +494,11 @@ impl Generator<'_> {
         for &in_generic in forms {
             match definition.kind {
                 Kind::Message(layout) => self.serialize(writer, index, layout, in_generic),
-                Kind::Table => self.size_and_write(writer, index, in_generic),
+                Kind::Table(_) => self.size_and_write(writer, index, in_generic),
                 Kind::Struct(_) => unreachable!("structs are written before tables"),
             }
         }
-        if definition.kind == Kind::Table && self.fixed.table(index).is_some() {
+        if definition.is_table() && self.fixed.table(index).is_some() {
             self.table_to_bytes(writer, definition);
         }
     }
@@ -608,6 +612,14 @@ impl Generator<'_> {
         writer.line(format!("class {name} {{"));
         writer.line("public:");
         writer.indent();
+        if definition.offset_type() != OffsetType::Uint32 {
+            assignment(
+                writer,
+                "static constexpr auto LAYOUT",
+                &layout_expression(Layout::nested(definition.offset_type())),
+            );
+            writer.blank();
+        }
         cpp_doc(
             writer,
             &[
@@ -708,7 +720,7 @@ impl Generator<'_> {
     fn getter_definitions(&self, writer: &mut CodeWriter, definition: &Definition) {
         let class = &type_name(&definition.name);
         let is_root = matches!(definition.kind, Kind::Message(_));
-        let reader = if is_root {
+        let reader = if is_root || definition.offset_type() != OffsetType::Uint32 {
             "const ::tafla::TableReader reader(bytes_, LAYOUT);"
         } else {
             "const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());"
@@ -864,7 +876,7 @@ impl Generator<'_> {
             )],
         );
         writer.line(format!(
-            "[[nodiscard]] static {name} from_bytes(const std::uint8_t* bytes) noexcept {{"
+            "[[nodiscard]] static constexpr {name} from_bytes(const std::uint8_t* bytes) noexcept {{"
         ));
         writer.indent();
         writer.line("return {");
@@ -910,7 +922,7 @@ impl Generator<'_> {
                 article(name)
             )],
         );
-        writer.line("void to_bytes(std::uint8_t* bytes_) const noexcept {");
+        writer.line("constexpr void to_bytes(std::uint8_t* bytes_) const noexcept {");
         writer.indent();
         let mut offset = 0;
         for field in &definition.fields {
@@ -1052,10 +1064,13 @@ impl Generator<'_> {
                 cpp_doc(
                     writer,
                     &[format!(
-                        "Writes {} with every field, or throws a `tafla::BuildError` if it's longer \
-                         than its offset type, `{}`, addresses",
+                        "Writes {} with every field, or throws a `tafla::BuildError` if it's {}",
                         article(name),
-                        layout.offset_type.name()
+                        length_error(
+                            definition,
+                            &self.fixed,
+                            &format!("`{}`", layout.offset_type.name())
+                        )
                     )],
                 );
                 writer.line(format!(
@@ -1077,7 +1092,7 @@ impl Generator<'_> {
                     "[[nodiscard]] {inline}std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;"
                 ));
             }
-            Kind::Table => {
+            Kind::Table(_) => {
                 cpp_doc(
                     writer,
                     &[format!(
@@ -1378,7 +1393,15 @@ impl Generator<'_> {
     /// The functions with which a nested table's parent sizes and writes it
     fn size_and_write(&self, writer: &mut CodeWriter, index: usize, in_generic: bool) {
         let class = self.fields_class(index, in_generic);
-        let fields = self.schema.definition(index).fields.len();
+        let definition = self.schema.definition(index);
+        let fields = definition.fields.len();
+        // A table that only tables of its own offset type hold starts with
+        // its parent's, as the runtime's default does
+        let offset_type = if self.schema.changes_offsets(index) {
+            format!(", ::tafla::OffsetType::{}", definition.offset_type().name())
+        } else {
+            String::new()
+        };
 
         writer.blank();
         self.member_template(writer, index, in_generic);
@@ -1388,7 +1411,7 @@ impl Generator<'_> {
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
-            "const auto parent_ = sizer_.start_table({fields});"
+            "const auto parent_ = sizer_.start_table({fields}{offset_type});"
         ));
         self.sizes(writer, index, in_generic);
         writer.line("sizer_.end_table(parent_);");
@@ -1410,7 +1433,7 @@ impl Generator<'_> {
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
-            "const auto parent_ = writer_.start_table({fields});"
+            "const auto parent_ = writer_.start_table({fields}{offset_type});"
         ));
         self.writes(writer, index, in_generic);
         writer.line("writer_.end_table(parent_);");
@@ -1511,6 +1534,9 @@ impl Generator<'_> {
                     writer.line(format!("sizer_.add_vector({});", value.member("size()")));
                     writer.line(format!("for (const auto& item_ : {}) {{", value.get()));
                 }
+                if let Some(alignment) = self.schema.item_alignment(field).map(alignment) {
+                    writer.line(format!("{INDENT}sizer_.add_item_padding({alignment});"));
+                }
                 writer.line(format!("{INDENT}item_.size(sizer_);"));
                 writer.line("}");
             }
@@ -1565,7 +1591,7 @@ impl Generator<'_> {
             FieldType::Scalar(scalar) => writer.line(format!(
                 "writer_.set_{}({position}, {});",
                 scalar.name(),
-                as_integer(field, scalar, &get)
+                as_integer(field, &get)
             )),
             FieldType::Array(scalar) => writer.line(format!(
                 "writer_.set_{}_array({position}, {get});",
@@ -1607,9 +1633,14 @@ impl Generator<'_> {
                 // Named by the field's position, so that the vectors of a
                 // table don't clash
                 let vector = format!("vector{position}_");
+                let padding = self
+                    .schema
+                    .item_alignment(field)
+                    .map(alignment)
+                    .map_or_default(|name| format!(", {name}"));
                 if let Some(generic) = generic {
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}));"
+                        "const auto {vector} = writer_.set_vector({position}, std::ranges::size({get}){padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; const auto& element_ : {get}) {{"
@@ -1617,19 +1648,19 @@ impl Generator<'_> {
                     writer.indent();
                     writer.line(format!("const {}& item_ = element_;", generic.item));
                     writer.line("item_.write(writer_);");
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                     writer.line("++index_;");
                 } else {
                     let size = value.member("size()");
                     writer.line(format!(
-                        "const auto {vector} = writer_.set_vector({position}, {size});"
+                        "const auto {vector} = writer_.set_vector({position}, {size}{padding});"
                     ));
                     writer.line(format!(
                         "for (std::size_t index_ = 0; index_ < {size}; ++index_) {{"
                     ));
                     writer.indent();
                     writer.line(format!("{}[index_].write(writer_);", value.indexed()));
-                    writer.line(format!("writer_.set_item_end({vector}, index_);"));
+                    writer.line(format!("writer_.set_item_end({vector}, index_{padding});"));
                 }
                 writer.dedent();
                 writer.line("}");
@@ -1925,7 +1956,7 @@ impl<'a> MissingChecks<'a> {
     fn of(definition: &Definition, index: usize, missing: &'a str) -> Self {
         let first = match definition.kind {
             Kind::Message(_) => "reader.root_offset(0)",
-            Kind::Table | Kind::Struct(_) => "reader.field_offset(0, 0)",
+            Kind::Table(_) | Kind::Struct(_) => "reader.field_offset(0, 0)",
         };
 
         Self {
@@ -2276,12 +2307,11 @@ fn put_fields(writer: &mut CodeWriter, fields: &[Field], positions: &[usize]) {
     }
 }
 
-/// `value`, a scalar field's member, as the integer that stores it: an
-/// enum's with a `static_cast` to its integer type, which the runtime's
-/// setters and `store_le()` take, or as it is for a field of no enum
-fn as_integer(field: &Field, scalar: Scalar, value: &str) -> String {
+/// The runtime's setters and `store_le()` take an enum's underlying integer
+/// and every other scalar as it is.
+fn as_integer(field: &Field, value: &str) -> String {
     if field.enumeration.is_some() {
-        format!("static_cast<{}>({value})", scalar_type(scalar))
+        format!("std::to_underlying({value})")
     } else {
         value.to_owned()
     }
@@ -2293,7 +2323,7 @@ fn as_stored(field: &Field, scalar: Scalar, value: &str) -> String {
     if scalar == Scalar::Float16 {
         format!("::tafla::Float16({value})")
     } else {
-        as_integer(field, scalar, value)
+        as_integer(field, value)
     }
 }
 
@@ -2407,7 +2437,7 @@ fn struct_read(writer: &mut CodeWriter, name: &str) {
         )],
     );
     writer.line(format!(
-        "[[nodiscard]] static {name} read(std::span<const std::uint8_t> bytes) {{"
+        "[[nodiscard]] static constexpr {name} read(std::span<const std::uint8_t> bytes) {{"
     ));
     writer.indent();
     writer.line("if (bytes.size() < SIZE) {");
@@ -2430,7 +2460,7 @@ fn struct_array_to_bytes(writer: &mut CodeWriter, name: &str) {
         )],
     );
     writer.line(format!(
-        "[[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const {name}> items) {{"
+        "[[nodiscard]] static constexpr std::vector<std::uint8_t> array_to_bytes(std::span<const {name}> items) {{"
     ));
     writer.indent();
     writer.line("std::vector<std::uint8_t> bytes(items.size() * SIZE);");
@@ -2471,9 +2501,18 @@ fn view_aliases(writer: &mut CodeWriter, schema: &Schema) {
                     "A vector of `{name}`s, which reads each item when it's asked for"
                 )],
             );
-            writer.line(format!(
-                "using {name}Vector = ::tafla::TableVector<{name}>;"
-            ));
+            // The one-argument form reads items in place and also works
+            // with runtimes from before tables had their own offset types.
+            if schema.item_bounds(index) == ItemBounds::InPlace {
+                writer.line(format!(
+                    "using {name}Vector = ::tafla::TableVector<{name}>;"
+                ));
+            } else {
+                let width = definition.offset_type().size();
+                writer.line(format!(
+                    "using {name}Vector = ::tafla::TableVector<{name}, {width}>;"
+                ));
+            }
         }
     }
 }

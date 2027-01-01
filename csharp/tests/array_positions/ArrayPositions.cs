@@ -399,3 +399,1225 @@ public readonly record struct SummaryFields
     /// <summary>Returns the exact number of bytes that a <see cref="Summary"/> takes in its parent, after the field or vector that holds it.</summary>
     internal long MaxByteLength() => 36L + 8L * Totals.Length + 4L * Counts.Length + 2L * Ratios.Length + Levels.Length;
 }
+
+public readonly ref struct PacketList
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, OffsetType = global::Tafla.OffsetType.UInt16 };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="PacketList"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public PacketList(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+    }
+
+    public byte Tag => _reader.GetUInt8(_reader.RootOffset(0));
+
+    public ushort Source => _reader.GetUInt16(_reader.RootOffset(1));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public PacketVector Packets => new(_reader.GetVector(_reader.RootOffset(2)));
+}
+
+/// <summary>The fields of a <see cref="PacketList"/>, to write.</summary>
+public readonly record struct PacketListFields
+{
+    public required byte Tag { get; init; }
+
+    public required ushort Source { get; init; }
+
+    public required global::System.ReadOnlyMemory<PacketFields> Packets { get; init; }
+
+    /// <summary>Writes a <see cref="PacketList"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(3, PacketList.TableLayout);
+        sizer.AddTableBytes(1, 3);
+        sizer.AddVector(Packets.Length);
+        foreach (ref readonly var item in Packets.Span)
+        {
+            sizer.AddTable(alignment: 8);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter();
+        PutTo(writer.ReservePrefix(11));
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="PacketList"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(3, PacketList.TableLayout);
+        sizer.AddTableBytes(1, 3);
+        sizer.AddVector(Packets.Length);
+        foreach (ref readonly var item in Packets.Span)
+        {
+            sizer.AddTable(alignment: 8);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter(bytes);
+        PutTo(writer.ReservePrefix(11));
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
+        }
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="PacketList"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 13L + 9L * Packets.Length;
+        foreach (ref readonly var item in Packets.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, PacketList.TableLayout);
+        PutTo(writer.ReservePrefix(11));
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVectorAligned(2, items2.Length, 8);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector2, item, items2.Length, 8);
+        }
+
+        return table.Finish(in writer, 3, PacketList.TableLayout);
+    }
+
+    /// <summary>Writes the leading fixed fields and their offsets.</summary>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[4..], 9);
+        bytes[8] = Tag;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[9..], Source);
+    }
+}
+
+public readonly ref struct Packet
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt8 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Packet(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public byte Channel => _reader.GetUInt8(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<double> Samples => _reader.GetFloat64Array(_reader.FieldOffset(_position, 1));
+
+    public global::System.ReadOnlySpan<byte> Flags => _reader.GetUInt8Array(_reader.FieldOffset(_position, 2));
+}
+
+/// <summary>The fields of a <see cref="Packet"/>, to write.</summary>
+public readonly record struct PacketFields
+{
+    public required byte Channel { get; init; }
+
+    public required global::System.ReadOnlyMemory<double> Samples { get; init; }
+
+    public required global::System.ReadOnlyMemory<byte> Flags { get; init; }
+
+    /// <summary>Adds a <see cref="Packet"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer parent)
+    {
+        var sizer = new global::Tafla.TableSizer(3, Packet.TableLayout);
+        sizer.AddTableBytes(1, 6);
+        sizer.AddTableBytes(Samples.Length, 8);
+        sizer.AddTableBytes(Flags.Length, 1);
+        parent.AddTableBytes(1, sizer.GetByteLength());
+    }
+
+    /// <summary>Writes a <see cref="Packet"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        bytes[0] = 3;
+        bytes[3] = Channel;
+        var position = global::Tafla.TableWriter.WriteArray(
+            bytes,
+            global::Tafla.OffsetType.UInt8,
+            1,
+            4,
+            Samples.Span,
+            padding: 3
+        );
+        global::Tafla.TableWriter.WriteArray(bytes, global::Tafla.OffsetType.UInt8, 2, position, Flags.Span);
+    }
+
+    /// <summary>Returns the exact number of bytes that a <see cref="Packet"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength()
+    {
+        var room = 9L + 8L * Samples.Length + Flags.Length;
+
+        return room <= 255 ? room : global::Tafla.BufferWriterTable.MaxRoom + 1L;
+    }
+}
+
+/// <summary>A vector of <see cref="Packet"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct PacketVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal PacketVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public Packet this[int index] => new(new global::Tafla.TableReader(_vector.Get(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.Items().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="PacketVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public Packet Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new Packet(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}
+
+public readonly ref struct Capture
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = global::Tafla.TableLayout.Default;
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="Capture"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public Capture(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes);
+    }
+
+    public Packet Packet => new(_reader, _reader.RootOffset(0));
+
+    public Frame Frame => new(_reader, _reader.RootOffset(1));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public PacketVector Packets => new(_reader.GetVector(_reader.RootOffset(2)));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public FrameVector Frames => new(_reader.GetVector(_reader.RootOffset(3)));
+}
+
+/// <summary>The fields of a <see cref="Capture"/>, to write.</summary>
+public readonly record struct CaptureFields
+{
+    public required PacketFields Packet { get; init; }
+
+    public required FrameFields Frame { get; init; }
+
+    public required global::System.ReadOnlyMemory<PacketFields> Packets { get; init; }
+
+    public required global::System.ReadOnlyMemory<FrameFields> Frames { get; init; }
+
+    /// <summary>Writes a <see cref="Capture"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint32 offsets or a nested table is too long for its own.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(4, Capture.TableLayout);
+        sizer.AddTable(alignment: 8);
+        Packet.AddTo(ref sizer);
+        sizer.AddTable(alignment: 8);
+        Frame.AddTo(ref sizer);
+        sizer.AddVector(Packets.Length);
+        foreach (ref readonly var item in Packets.Span)
+        {
+            item.AddTo(ref sizer);
+        }
+        sizer.AddVector(Frames.Length);
+        foreach (ref readonly var item in Frames.Span)
+        {
+            sizer.AddTable(alignment: 8);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter();
+        writer.SetTable(0, alignment: 8);
+        Packet.WriteTo(ref writer);
+        writer.SetTable(1, alignment: 8);
+        Frame.WriteTo(ref writer);
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVector(2, items2.Length);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector2, item);
+        }
+        var items3 = Frames.Span;
+        var vector3 = writer.SetVectorAligned(3, items3.Length, 8);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector3, item, items3.Length, 8);
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Capture"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint32 offsets or a nested table is too long for its own.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(4, Capture.TableLayout);
+        sizer.AddTable(alignment: 8);
+        Packet.AddTo(ref sizer);
+        sizer.AddTable(alignment: 8);
+        Frame.AddTo(ref sizer);
+        sizer.AddVector(Packets.Length);
+        foreach (ref readonly var item in Packets.Span)
+        {
+            item.AddTo(ref sizer);
+        }
+        sizer.AddVector(Frames.Length);
+        foreach (ref readonly var item in Frames.Span)
+        {
+            sizer.AddTable(alignment: 8);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetTable(0, alignment: 8);
+        Packet.WriteTo(ref writer);
+        writer.SetTable(1, alignment: 8);
+        Frame.WriteTo(ref writer);
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVector(2, items2.Length);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector2, item);
+        }
+        var items3 = Frames.Span;
+        var vector3 = writer.SetVectorAligned(3, items3.Length, 8);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector3, item, items3.Length, 8);
+        }
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Capture"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint32 offsets or a nested table is too long for its own.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 38L + Packet.MaxByteLength() + Frame.MaxByteLength() + 4L * Packets.Length + 11L * Frames.Length;
+        foreach (ref readonly var item in Packets.Span)
+        {
+            room += item.MaxByteLength();
+        }
+        foreach (ref readonly var item in Frames.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(4, Capture.TableLayout);
+        writer.SetTable(0, alignment: 8);
+        Packet.WriteTo(ref writer);
+        writer.SetTable(1, alignment: 8);
+        Frame.WriteTo(ref writer);
+        var items2 = Packets.Span;
+        var vector2 = writer.SetVector(2, items2.Length);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector2, item);
+        }
+        var items3 = Frames.Span;
+        var vector3 = writer.SetVectorAligned(3, items3.Length, 8);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector3, item, items3.Length, 8);
+        }
+
+        return table.Finish(in writer, 4, Capture.TableLayout);
+    }
+}
+
+public readonly ref struct Frame
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt16 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Frame(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public byte Tag => _reader.GetUInt8(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<double> Samples => _reader.GetFloat64Array(_reader.FieldOffset(_position, 1));
+
+    public global::System.ReadOnlySpan<byte> Marks => _reader.GetUInt8Array(_reader.FieldOffset(_position, 2));
+}
+
+/// <summary>The fields of a <see cref="Frame"/>, to write.</summary>
+public readonly record struct FrameFields
+{
+    public required byte Tag { get; init; }
+
+    public required global::System.ReadOnlyMemory<double> Samples { get; init; }
+
+    public required global::System.ReadOnlyMemory<byte> Marks { get; init; }
+
+    /// <summary>Adds a <see cref="Frame"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer parent)
+    {
+        var sizer = new global::Tafla.TableSizer(3, Frame.TableLayout);
+        sizer.AddTableBytes(1, 12);
+        sizer.AddTableBytes(Samples.Length, 8);
+        sizer.AddTableBytes(Marks.Length, 1);
+        parent.AddTableBytes(1, sizer.GetByteLength());
+    }
+
+    /// <summary>Writes a <see cref="Frame"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 6);
+        bytes[6] = Tag;
+        var position = global::Tafla.TableWriter.WriteArray(
+            bytes,
+            global::Tafla.OffsetType.UInt16,
+            2,
+            7,
+            Samples.Span,
+            padding: 7
+        );
+        global::Tafla.TableWriter.WriteArray(bytes, global::Tafla.OffsetType.UInt16, 4, position, Marks.Span);
+    }
+
+    /// <summary>Returns the exact number of bytes that a <see cref="Frame"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength()
+    {
+        var room = 18L + 8L * Samples.Length + Marks.Length;
+
+        return room <= 65535 ? room : global::Tafla.BufferWriterTable.MaxRoom + 1L;
+    }
+}
+
+/// <summary>A vector of <see cref="Frame"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct FrameVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal FrameVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public Frame this[int index] => new(new global::Tafla.TableReader(_vector.Get(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.Items().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="FrameVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public Frame Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new Frame(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}
+
+public readonly ref struct Bursts
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt16 };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="Bursts"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public Bursts(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+    }
+
+    public Wide Wide => new(_reader, _reader.RootOffset(0));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public WideVector Wides => new(_reader.GetVector(_reader.RootOffset(1)));
+
+    public Burst First => new(_reader, _reader.RootOffset(2));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public BurstVector Others => new(_reader.GetVector(_reader.RootOffset(3)));
+}
+
+/// <summary>The fields of a <see cref="Bursts"/>, to write.</summary>
+public readonly record struct BurstsFields
+{
+    public required WideFields Wide { get; init; }
+
+    public required global::System.ReadOnlyMemory<WideFields> Wides { get; init; }
+
+    public required BurstFields First { get; init; }
+
+    public required global::System.ReadOnlyMemory<BurstFields> Others { get; init; }
+
+    /// <summary>Writes a <see cref="Bursts"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(4, Bursts.TableLayout);
+        sizer.AddTable(alignment: 4);
+        Wide.AddTo(ref sizer);
+        sizer.AddVector(Wides.Length);
+        foreach (ref readonly var item in Wides.Span)
+        {
+            sizer.AddTable(alignment: 4);
+            item.AddTo(ref sizer);
+        }
+        sizer.AddTable(alignment: 4);
+        First.AddTo(ref sizer);
+        sizer.AddVector(Others.Length);
+        foreach (ref readonly var item in Others.Span)
+        {
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter();
+        writer.SetTable(0, alignment: 4);
+        Wide.WriteTo(ref writer);
+        var items1 = Wides.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 4);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 4);
+        }
+        writer.SetTable(2, alignment: 4);
+        First.WriteTo(ref writer);
+        var items3 = Others.Span;
+        var vector3 = writer.SetVector(3, items3.Length);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector3, item);
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Bursts"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(4, Bursts.TableLayout);
+        sizer.AddTable(alignment: 4);
+        Wide.AddTo(ref sizer);
+        sizer.AddVector(Wides.Length);
+        foreach (ref readonly var item in Wides.Span)
+        {
+            sizer.AddTable(alignment: 4);
+            item.AddTo(ref sizer);
+        }
+        sizer.AddTable(alignment: 4);
+        First.AddTo(ref sizer);
+        sizer.AddVector(Others.Length);
+        foreach (ref readonly var item in Others.Span)
+        {
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetTable(0, alignment: 4);
+        Wide.WriteTo(ref writer);
+        var items1 = Wides.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 4);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 4);
+        }
+        writer.SetTable(2, alignment: 4);
+        First.WriteTo(ref writer);
+        var items3 = Others.Span;
+        var vector3 = writer.SetVector(3, items3.Length);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector3, item);
+        }
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Bursts"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is too long for its uint16 offsets or a nested table is too long for its own.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 18L + Wide.MaxByteLength() + 5L * Wides.Length + First.MaxByteLength() + 2L * Others.Length;
+        foreach (ref readonly var item in Wides.Span)
+        {
+            room += item.MaxByteLength();
+        }
+        foreach (ref readonly var item in Others.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(4, Bursts.TableLayout);
+        writer.SetTable(0, alignment: 4);
+        Wide.WriteTo(ref writer);
+        var items1 = Wides.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 4);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 4);
+        }
+        writer.SetTable(2, alignment: 4);
+        First.WriteTo(ref writer);
+        var items3 = Others.Span;
+        var vector3 = writer.SetVector(3, items3.Length);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector3, item);
+        }
+
+        return table.Finish(in writer, 4, Bursts.TableLayout);
+    }
+}
+
+public readonly ref struct Wide
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = global::Tafla.TableLayout.Default;
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Wide(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public ushort Id => _reader.GetUInt16(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<uint> Values => _reader.GetUInt32Array(_reader.FieldOffset(_position, 1));
+}
+
+/// <summary>The fields of a <see cref="Wide"/>, to write.</summary>
+public readonly record struct WideFields
+{
+    public required ushort Id { get; init; }
+
+    public required global::System.ReadOnlyMemory<uint> Values { get; init; }
+
+    /// <summary>Adds a <see cref="Wide"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer parent)
+    {
+        var sizer = new global::Tafla.TableSizer(2, Wide.TableLayout);
+        sizer.AddTableBytes(1, 8);
+        sizer.AddTableBytes(Values.Length, 4);
+        parent.AddTableBytes(1, sizer.GetByteLength());
+    }
+
+    /// <summary>Writes a <see cref="Wide"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[8..], Id);
+        global::Tafla.TableWriter.WriteArray(bytes, 4, 10, Values.Span, padding: 2);
+    }
+
+    /// <summary>Returns the exact number of bytes that a <see cref="Wide"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() => 16L + 4L * Values.Length;
+}
+
+/// <summary>A vector of <see cref="Wide"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct WideVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal WideVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public Wide this[int index] => new(new global::Tafla.TableReader(_vector.Get(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.Items().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="WideVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public Wide Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new Wide(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}
+
+public readonly ref struct Burst
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt16 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Burst(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public uint Id => _reader.GetUInt32(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<float> Samples => _reader.GetFloat32Array(_reader.FieldOffset(_position, 1));
+
+    public global::System.ReadOnlySpan<sbyte> Marks => _reader.GetInt8Array(_reader.FieldOffset(_position, 2));
+}
+
+/// <summary>The fields of a <see cref="Burst"/>, to write.</summary>
+public readonly record struct BurstFields
+{
+    public required uint Id { get; init; }
+
+    public required global::System.ReadOnlyMemory<float> Samples { get; init; }
+
+    public required global::System.ReadOnlyMemory<sbyte> Marks { get; init; }
+
+    /// <summary>Adds a <see cref="Burst"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        sizer.AddTableBytes(1, 14);
+        sizer.AddTableBytes(Samples.Length, 4);
+        sizer.AddTableBytes(Marks.Length, 1);
+    }
+
+    /// <summary>Writes a <see cref="Burst"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 6);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[6..], Id);
+        var position = global::Tafla.TableWriter.WriteArray(
+            bytes,
+            global::Tafla.OffsetType.UInt16,
+            2,
+            10,
+            Samples.Span
+        );
+        global::Tafla.TableWriter.WriteArray(bytes, global::Tafla.OffsetType.UInt16, 4, position, Marks.Span);
+    }
+
+    /// <summary>Returns the exact number of bytes that a <see cref="Burst"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() => 14L + 4L * Samples.Length + Marks.Length;
+}
+
+/// <summary>A vector of <see cref="Burst"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct BurstVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal BurstVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public Burst this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.ItemsInPlace().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="BurstVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public Burst Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new Burst(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}
+
+public readonly ref struct Chips
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt8 };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="Chips"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    public Chips(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+    }
+
+    public Chip Chip => new(_reader, _reader.RootOffset(0));
+
+    /// <summary>Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its items don't lie within the bytes.</exception>
+    public ChipVector Others => new(_reader.GetVector(_reader.RootOffset(1)));
+}
+
+/// <summary>The fields of a <see cref="Chips"/>, to write.</summary>
+public readonly record struct ChipsFields
+{
+    public required ChipFields Chip { get; init; }
+
+    public required global::System.ReadOnlyMemory<ChipFields> Others { get; init; }
+
+    /// <summary>Writes a <see cref="Chips"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(2, Chips.TableLayout);
+        sizer.AddTable(alignment: 2);
+        Chip.AddTo(ref sizer);
+        sizer.AddVector(Others.Length);
+        foreach (ref readonly var item in Others.Span)
+        {
+            sizer.AddTable(alignment: 2);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter();
+        writer.SetTable(0, alignment: 2);
+        Chip.WriteTo(ref writer);
+        var items1 = Others.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 2);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 2);
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Chips"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(2, Chips.TableLayout);
+        sizer.AddTable(alignment: 2);
+        Chip.AddTo(ref sizer);
+        sizer.AddVector(Others.Length);
+        foreach (ref readonly var item in Others.Span)
+        {
+            sizer.AddTable(alignment: 2);
+            item.AddTo(ref sizer);
+        }
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetTable(0, alignment: 2);
+        Chip.WriteTo(ref writer);
+        var items1 = Others.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 2);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 2);
+        }
+
+        return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Chips"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 4L + Chip.MaxByteLength() + 2L * Others.Length;
+        foreach (ref readonly var item in Others.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(2, Chips.TableLayout);
+        writer.SetTable(0, alignment: 2);
+        Chip.WriteTo(ref writer);
+        var items1 = Others.Span;
+        var vector1 = writer.SetVectorAligned(1, items1.Length, 2);
+        for (var item = 0; item < items1.Length; item++)
+        {
+            items1[item].WriteTo(ref writer);
+            writer.SetItemEndAligned(vector1, item, items1.Length, 2);
+        }
+
+        return table.Finish(in writer, 2, Chips.TableLayout);
+    }
+}
+
+public readonly ref struct Chip
+{
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { OffsetType = global::Tafla.OffsetType.UInt8 };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Chip(global::Tafla.TableReader reader, int position)
+    {
+        _reader = new global::Tafla.TableReader(reader.Bytes, TableLayout);
+        _position = position;
+    }
+
+    public global::System.ReadOnlySpan<short> Levels => _reader.GetInt16Array(_reader.FieldOffset(_position, 0));
+
+    public global::System.ReadOnlySpan<byte> Flags => _reader.GetUInt8Array(_reader.FieldOffset(_position, 1));
+}
+
+/// <summary>The fields of a <see cref="Chip"/>, to write.</summary>
+public readonly record struct ChipFields
+{
+    public required global::System.ReadOnlyMemory<short> Levels { get; init; }
+
+    public required global::System.ReadOnlyMemory<byte> Flags { get; init; }
+
+    /// <summary>Adds a <see cref="Chip"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        sizer.AddTableBytes(1, 5);
+        sizer.AddTableBytes(Levels.Length, 2);
+        sizer.AddTableBytes(Flags.Length, 1);
+    }
+
+    /// <summary>Writes a <see cref="Chip"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var bytes = writer.ReserveTableBytes((int)MaxByteLength());
+        var position = global::Tafla.TableWriter.WriteArray(
+            bytes,
+            global::Tafla.OffsetType.UInt8,
+            0,
+            2,
+            Levels.Span,
+            padding: 1
+        );
+        global::Tafla.TableWriter.WriteArray(bytes, global::Tafla.OffsetType.UInt8, 1, position, Flags.Span);
+    }
+
+    /// <summary>Returns the exact number of bytes that a <see cref="Chip"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() => 5L + 2L * Levels.Length + Flags.Length;
+}
+
+/// <summary>A vector of <see cref="Chip"/>s, which reads each item when it's asked for.</summary>
+public readonly ref struct ChipVector
+{
+    private readonly global::Tafla.Vector _vector;
+
+    internal ChipVector(global::Tafla.Vector vector)
+    {
+        _vector = vector;
+    }
+
+    /// <summary>The number of items.</summary>
+    public int Count => _vector.Count;
+
+    /// <summary>Reads item <paramref name="index"/>, without reading the others.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+    /// <exception cref="global::System.ArgumentOutOfRangeException">The vector has no item <paramref name="index"/>.</exception>
+    public Chip this[int index] => new(new global::Tafla.TableReader(_vector.GetInPlace(index)), 0);
+
+    /// <summary>Returns an enumerator of the items in order, which reads each item's end once.</summary>
+    public Enumerator GetEnumerator() => new(_vector.ItemsInPlace().GetEnumerator());
+
+    /// <summary>
+    /// Reads the items of a <see cref="ChipVector"/> in order. Its <see cref="MoveNext"/> throws a
+    /// <see cref="global::Tafla.DecodeException"/> if the item ends before it starts or past the bytes, and can move on to the next item after it.
+    /// </summary>
+    public ref struct Enumerator
+    {
+        private global::Tafla.VectorItemEnumerator _items;
+
+        internal Enumerator(global::Tafla.VectorItemEnumerator items)
+        {
+            _items = items;
+            Current = default;
+        }
+
+        /// <summary>The item that <see cref="MoveNext"/> moved to.</summary>
+        public Chip Current { get; private set; }
+
+        /// <summary>Moves to the next item, and returns false after the last.</summary>
+        /// <exception cref="global::Tafla.DecodeException">The item ends before it starts or past the bytes.</exception>
+        public bool MoveNext()
+        {
+            if (!_items.MoveNext())
+            {
+                return false;
+            }
+
+            Current = new Chip(new global::Tafla.TableReader(_items.Current), 0);
+            return true;
+        }
+    }
+}

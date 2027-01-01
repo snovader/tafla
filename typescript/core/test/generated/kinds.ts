@@ -1,7 +1,9 @@
 import { fc } from 'hypotes/fast-check';
 import { SCALAR_VALUES, STRINGS } from '../conformance/arbitraries.ts';
 import type {
+    Alignment,
     FieldDescription,
+    OffsetType,
     ScalarType
 } from '../conformance/description.ts';
 import { ELEMENT_SIZES } from '../conformance/tables.ts';
@@ -57,6 +59,7 @@ export interface ArrayKind<
 export interface TableShape<F = unknown> {
     kind: 'table';
     fields: Record<string, Kind>;
+    offsetType?: OffsetType;
     /** Whether its class reads every field in one call with `fields()` */
     whole: boolean;
     /** The type of the fields that write the table, for the type checker */
@@ -75,6 +78,7 @@ export interface StructShape<F = unknown> {
 export interface VectorKind<F = unknown> {
     kind: 'vector';
     item: TableShape<F>;
+    alignment?: Alignment;
     /** Whether its view reads every item in one call with `fields()` */
     whole: boolean;
 }
@@ -145,9 +149,9 @@ export interface Whole {
 
 export function table<F>(
     fields: Kinds<F>,
-    { whole = true }: Whole = {}
+    { whole = true, offsetType }: Whole & { offsetType?: OffsetType } = {}
 ): TableShape<F> {
-    return { kind: 'table', fields, whole };
+    return { kind: 'table', fields, whole, offsetType };
 }
 
 export function struct<F>(fields: Kinds<F>): StructShape<F> {
@@ -162,9 +166,9 @@ export function array<Element extends ScalarType | 'bool'>(
 
 export function vector<F>(
     item: TableShape<F>,
-    { whole = true }: Whole = {}
+    { whole = true, alignment }: Whole & { alignment?: Alignment } = {}
 ): VectorKind<F> {
-    return { kind: 'vector', item, whole };
+    return { kind: 'vector', item, whole, alignment };
 }
 
 export function structs<F>(item: StructShape<F>): StructArrayKind<F> {
@@ -595,7 +599,10 @@ function describeValue(kind: Kind, value: unknown): FieldDescription {
                 : descriptions.array(kind.element, value as ArrayLike<number>);
 
         case 'table':
-            return descriptions.table(describeFields(kind, value as object));
+            return descriptions.table(
+                describeFields(kind, value as object),
+                kind.offsetType
+            );
 
         case 'struct':
             return descriptions.struct(structScalars(kind, value as object));
@@ -604,7 +611,11 @@ function describeValue(kind: Kind, value: unknown): FieldDescription {
             const items = (value as object[]).map(item =>
                 describeFields(kind.item, item)
             );
-            return descriptions.vector(items);
+            return descriptions.vector(
+                items,
+                kind.item.offsetType,
+                kind.alignment
+            );
         }
 
         case 'structs':

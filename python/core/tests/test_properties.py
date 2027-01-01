@@ -44,6 +44,7 @@ from tests.tables import (
     ELEMENT_SIZES,
     FORMATS,
     LONGEST,
+    Alignment,
     Description,
     DescriptionReader,
     MismatchError,
@@ -103,15 +104,22 @@ def vector_items(placement: Placement) -> list[memoryview[int]]:
 
 def tables_in_own_bytes(
     data: memoryview[int], table: Description
-) -> Iterator[tuple[memoryview[int], Description]]:
+) -> Iterator[tuple[memoryview[int], Description, Alignment]]:
     """The table and every vector item in it, at any depth, with their bytes,
-    which hold them alone"""
-    yield data, table
+    which hold them alone, and the alignment that zeros after them pad the
+    next table to: a vector's for each of its items but the last, whose end
+    counts the next item's padding, and 1 for the others, which end with
+    their last field"""
+    yield data, table, 1
 
     for placement in placements_of(data, table):
-        if placement.field["type"] == "vector":
-            items = [item["table"] for item in placement.field["items"]]
-            yield from zip(vector_items(placement), items, strict=True)
+        field = placement.field
+        if field["type"] == "vector":
+            items = [item["table"] for item in field["items"]]
+            alignment: Alignment = field.get("alignment", 1)
+            last = len(items) - 1
+            for index, item in enumerate(vector_items(placement)):
+                yield item, items[index], alignment if index < last else 1
 
 
 def read_corrupted(data: bytes, table: Description) -> None:
@@ -152,14 +160,19 @@ class TestFormatRules(unittest.TestCase):
     def test_the_size_slot_holds_the_tables_length_and_the_version_slot_its_version(
         self, table: Description
     ) -> None:
-        for table_bytes, description in tables_in_own_bytes(
+        """An item of an aligned vector starts at a multiple of its
+        alignment, so the zeros between its length and its end, which pad
+        the next item, round its length up to one too"""
+        for table_bytes, description, alignment in tables_in_own_bytes(
             build_table(table).bytes(), table
         ):
             layout = description["layout"]
             size = offset_size_of(layout["offsetType"])
 
             if layout["sized"]:
-                self.assertEqual(unsigned(table_bytes, 0, size), len(table_bytes))
+                length = unsigned(table_bytes, 0, size)
+                self.assertEqual(length + -length % alignment, len(table_bytes))
+                self.assertFalse(any(table_bytes[length:]))
 
             if layout["versioned"]:
                 slot = size if layout["sized"] else 0
@@ -171,7 +184,7 @@ class TestFormatRules(unittest.TestCase):
     def test_root_offsets_lie_within_the_table_in_field_order(
         self, table: Description
     ) -> None:
-        for table_bytes, description in tables_in_own_bytes(
+        for table_bytes, description, _ in tables_in_own_bytes(
             build_table(table).bytes(), table
         ):
             layout = description["layout"]

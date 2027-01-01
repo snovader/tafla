@@ -1,25 +1,17 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
-import {
-    setFloat16Elements,
-    setFloat32Elements,
-    setFloat64Elements,
-    setInt8Elements,
-    setInt16Elements,
-    setInt32Elements,
-    setInt64Elements,
-    setUint8Elements,
-    setUint16Elements,
-    setUint32Elements,
-    setUint64Elements
-} from './elements.ts';
 import { encodeInto } from './encoding.ts';
 import { BuildError } from './errors.ts';
 import {
     assertAlignment,
     assertCount,
     headerLength,
+    maxLength,
+    offsetSizeOf,
+    offsetTypeOf,
     padding,
-    TableLayout
+    DEFAULT_LAYOUT,
+    type Layout,
+    type TableLayout
 } from './layout.ts';
 import {
     setSlot,
@@ -44,7 +36,17 @@ import {
     vectorBytes
 } from './table-length.ts';
 import { assertStructSize } from './table-reader.ts';
-import type { ElementSize, OffsetSize } from './types.ts';
+import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
+
+/**
+ * The parent that `startTable()` returns for a table of its own offset type
+ * is its parent's start times this, plus the parent's offset size, which is
+ * 1, 2 or 4: the two in one number, so that the caller holds one value for
+ * `endTableWithOffsetType()`, as it holds the start for `endTable()`. A start
+ * is under 2^32, so the number is exact. Returning the two in an object made
+ * some vectors of tables over 20% slower to write in Node.
+ */
+const PARENT_SIZES = 8;
 
 /**
  * Counts the bytes of a table, so that a {@link TableWriter} can write it
@@ -52,7 +54,7 @@ import type { ElementSize, OffsetSize } from './types.ts';
  * fields before it writes them, such as the code that tafla-gen generates,
  * which writes tables without recording their fields as `TableBuilder` does.
  *
- * The fields are added in order, each with its type's method, which takes
+ * The fields are added in order, each with its type's operation, which takes
  * what decides its length: nothing for a scalar, the count of an array, the
  * string itself. A nested table is added with `addTable()`, and a vector
  * with `addVector()`, and the fields of each such table then follow between
@@ -61,28 +63,27 @@ import type { ElementSize, OffsetSize } from './types.ts';
  * order writes each where the sizer counted it.
  */
 export class TableSizer {
-    declare private readonly _layout: TableLayout;
+    declare private readonly _layout: Layout;
     declare private readonly _fields: number;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     /** The table's length so far, which is where the next field goes */
     declare private _position: number;
     /** The start of the table being sized, which arrays are aligned from */
     private _table = 0;
+    /* oxlint-disable typescript/prefer-readonly -- the string vector functions update these through stateOf() */
     /**
      * The vectors of strings that the sizer encodes into the string scratch
      * that `withStringScratch()` gave it, or `undefined` if it counts them
      */
-    private _scratch: ScratchVectors | undefined = undefined;
+    declare private _scratch: ScratchVectors | undefined;
     /**
      * Where the next vector of strings that the sizer encodes goes in the
      * scratch, or -1 once it counts them, as it does once one didn't fit, or
-     * the scratch was taken since. The scratch's take and start lie in
-     * `_scratch`, and the writers find where each vector ends from its count
-     * and ends there, so that the class's field initializer stays within the
-     * 27 bytes of bytecode that Node 24 inlines without counting it.
+     * the scratch was taken since.
      */
-    private _strings = -1;
+    declare private _strings: number;
+    /* oxlint-enable typescript/prefer-readonly */
 
     /**
      * @param fields - The number of fields that the table holds.
@@ -93,7 +94,10 @@ export class TableSizer {
      * @throws {BuildError} If the header alone is longer than the layout
      * addresses.
      */
-    constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
+    constructor(fields: number, layout?: TableLayout);
+    constructor(fields: number, layout: Layout = DEFAULT_LAYOUT) {
+        this._scratch = undefined;
+        this._strings = -1;
         this._layout = layout;
         this._fields = fields;
         this._size = layout.offsetSize();
@@ -148,98 +152,37 @@ export class TableSizer {
     }
 
     /**
-     * Returns a writer of the table into new bytes, as `writer()` does, that
-     * copies the vectors of strings that a sizer of `withStringScratch()`
-     * encoded into the string scratch, while the scratch holds them, rather
-     * than encoding them again. `writer()` leaves this out, so that the code
-     * that tafla-gen generates for a message without vectors of strings
-     * inlines less bytecode.
-     *
-     * It's for the code that tafla-gen generates, and may change with it.
-     *
-     * @throws {BuildError} As `writer()` does: if the table is too long for
-     * its offset type.
-     */
-    stringScratchWriter(): TableWriter {
-        const writer = this.writer();
-        const scratch = this._scratch;
-        if (scratch != null) {
-            TableWriter.useScratchStrings(writer, scratch);
-        }
-
-        return writer;
-    }
-
-    /**
-     * Returns a sizer of a table of `fields` fields in `layout`, as the
-     * constructor does, that encodes each vector of strings added to it,
-     * the table's own and those of the tables nested in it, into the string
-     * scratch of take `take`, one after another from `position`, as they lie
-     * in the table, until one may need more room than the scratch keeps: it
-     * and the vectors after it are counted. Strings are counted, as they are
-     * without the scratch.
-     *
-     * The writers that its `stringScratchWriter()` returns copy the vectors
-     * that it encoded, rather than encoding them again, unless the scratch
-     * was taken since, and those of `writer()` encode them. Each
-     * `setStringVector()` copies the next vector that the sizer encoded when
-     * it's given the same array, which the sizer added, and otherwise
-     * encodes it and every vector after it, so the table holds the vectors
-     * that the writer is given. An array changed between the passes is
-     * written as the sizer encoded it.
-     *
-     * `take` must be the caller's, from `takeStringScratch()`, and given to
-     * no other sizer. A take of 0, or a `position` that isn't a non-negative
-     * integer, leaves the sizer counting every vector, as the constructor's
-     * does, and so does a take that's no longer the scratch's, from the
-     * vector at which it was taken since. The sizer asks whether it holds
-     * the scratch before each vector, so a getter of the fields, run between
-     * two vectors, may take it. It doesn't ask between the strings of a
-     * vector: an array whose elements are getters that take the scratch, as
-     * generated code never gives it, may have the sizer encode its strings
-     * over those of the sizer that took it.
-     *
-     * It's for the code that tafla-gen generates, which encodes a message's
-     * strings once, and may change with it.
-     *
-     * @throws {RangeError} As the constructor does: if `fields` isn't a
-     * non-negative integer.
-     * @throws {BuildError} As the constructor does: if the header alone is
-     * longer than the layout addresses.
-     */
-    static withStringScratch(
-        fields: number,
-        layout: TableLayout,
-        take: number,
-        position: number
-    ): TableSizer {
-        const sizer = new TableSizer(fields, layout);
-        // `>>> 0` keeps a non-negative integer of up to 32 bits as it is
-        if (take !== 0 && position >>> 0 === position) {
-            sizer.#useStringScratch(take, position);
-        }
-
-        return sizer;
-    }
-
-    /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `addTable()` or `addVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
-     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * A headerless table whose offset type differs from its parent's takes
+     * its own `offsetType`, which its counts, lengths and offsets then have
+     * until `endTableWithOffsetType()` ends it, as
+     * `TableWriter.startTable()` describes.
+     *
+     * @returns The parent's start, which `endTable()` takes back. With an
+     * `offsetType`, the parent's start and offset size, which only
+     * `endTableWithOffsetType()` takes back.
+     * @throws {RangeError} If `fields` isn't a non-negative integer, or
+     * `offsetType` isn't `'uint8'`, `'uint16'` or `'uint32'`.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, offsetType?: OffsetType): number {
         assertCount(fields);
 
-        const parent = this._table;
+        // A table of its parent's offset type, which is nearly every table,
+        // pays one comparison for it
+        let parent = this._table;
+        if (offsetType !== undefined) {
+            parent = parent * PARENT_SIZES + this._size;
+            this._size = offsetSizeOf(offsetType);
+        }
         this._table = this._position;
         this._position += fields * this._size;
 
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** Ends the fields of the table that `startTable(fields)` started */
     endTable(parent: number): void {
         this._table = parent;
     }
@@ -287,216 +230,18 @@ export class TableSizer {
     addFloat64(): void {
         this._position += SIZEOF_64;
     }
+}
 
-    // The array adders take the count of the elements, and throw a RangeError
-    // for one that isn't a non-negative integer
+/** The sizer's constructor also accepts a layout checked by tafla-gen. */
+type SchemaSizer = new (fields: number, layout: Layout) => TableSizer;
 
-    addInt8Array(count: number): void {
-        this.#addArray(count, SIZEOF_8, SIZEOF_8);
-    }
-
-    addUint8Array(count: number): void {
-        this.#addArray(count, SIZEOF_8, SIZEOF_8);
-    }
-
-    addInt16Array(count: number): void {
-        this.#addArray(count, SIZEOF_16, SIZEOF_16);
-    }
-
-    addUint16Array(count: number): void {
-        this.#addArray(count, SIZEOF_16, SIZEOF_16);
-    }
-
-    addInt32Array(count: number): void {
-        this.#addArray(count, SIZEOF_32, SIZEOF_32);
-    }
-
-    addUint32Array(count: number): void {
-        this.#addArray(count, SIZEOF_32, SIZEOF_32);
-    }
-
-    addInt64Array(count: number): void {
-        this.#addArray(count, SIZEOF_64, SIZEOF_64);
-    }
-
-    addUint64Array(count: number): void {
-        this.#addArray(count, SIZEOF_64, SIZEOF_64);
-    }
-
-    addFloat16Array(count: number): void {
-        this.#addArray(count, SIZEOF_16, SIZEOF_16);
-    }
-
-    addFloat32Array(count: number): void {
-        this.#addArray(count, SIZEOF_32, SIZEOF_32);
-    }
-
-    addFloat64Array(count: number): void {
-        this.#addArray(count, SIZEOF_64, SIZEOF_64);
-    }
-
-    /**
-     * Adds an array of `count` bools, a byte each, which needs no padding
-     *
-     * @throws {RangeError} If `count` isn't a non-negative integer.
-     */
-    addBoolArray(count: number): void {
-        this.#addArray(count, SIZEOF_8, SIZEOF_8);
-    }
-
-    /** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
-    addString(string: string): void {
-        this._position += stringBytes(string, this._size);
-    }
-
-    /**
-     * Adds a struct of `size` bytes, which may be 0
-     *
-     * @throws {RangeError} If `size` isn't a non-negative integer.
-     */
-    addStruct(size: number): void {
-        if (!(Number.isSafeInteger(size) && size >= 0)) {
-            throw new RangeError(
-                `A struct's size must be a non-negative integer, not ${size}`
-            );
-        }
-
-        this._position += size;
-    }
-
-    /**
-     * Adds `count` structs of `size` bytes, padded so that they start at a
-     * multiple of `alignment` from the start of the table
-     *
-     * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
-     * positive one, or `alignment` 1, 2, 4 or 8.
-     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
-     * whole number of.
-     */
-    addStructArray(count: number, size: number, alignment: ElementSize): void {
-        assertStructArraySize(size);
-        assertAlignment(alignment);
-        this.#addArray(count, size, alignment);
-    }
-
-    /**
-     * Adds a nested table, padded to start at a multiple of `alignment`,
-     * whose fields then follow between `startTable()` and `endTable()`
-     *
-     * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
-     */
-    addTable(alignment: ElementSize): void {
-        assertAlignment(alignment);
-        this._position += padding(this._position - this._table, alignment);
-    }
-
-    /**
-     * Adds a vector of `count` tables, whose fields then follow, each
-     * between `startTable()` and `endTable()`
-     *
-     * @throws {RangeError} If `count` isn't a non-negative integer.
-     */
-    addVector(count: number): void {
-        assertCount(count);
-        this._position += vectorBytes(count, this._size);
-    }
-
-    /**
-     * Adds a vector of strings: its count, the end of each string, and each
-     * string as UTF-8, with lone surrogates replaced by U+FFFD
-     */
-    addStringVector(strings: readonly string[]): void {
-        this._position +=
-            this._strings < 0
-                ? stringVectorBytes(strings, this._size)
-                : this.#encodeStringVector(strings);
-    }
-
-    /**
-     * Adds a run of strings, fields that follow one another, which were
-     * encoded already, as `encodeScratchString()` encodes them: `byteLength`
-     * bytes of each string's count and UTF-8. The writer's
-     * `reserveStringRun()` then moves past them, and the writer's caller
-     * writes them, and each string's offset. It takes the place of each
-     * string's `addString()`, which would count its UTF-8.
-     *
-     * It's for the code that tafla-gen generates, which encodes a message's
-     * strings once, and may change with it.
-     *
-     * @returns The run's position in the writer's `target()`.
-     */
-    addStringRun(byteLength: number): number {
-        const start = this._position;
-        this._position = start + byteLength;
-
-        return start;
-    }
-
-    /**
-     * Adds `count` nested tables of `byteLength` bytes each, whose fields'
-     * sizes the schema fixes, which the writer's caller writes whole: a
-     * field's table, after `addTable()`, or a vector's items, after
-     * `addVector()`. It takes the place of each table's `startTable()`,
-     * adders and `endTable()`.
-     *
-     * It's for the code that tafla-gen generates, which knows each such
-     * table's length, and may change with it.
-     */
-    addTableBytes(count: number, byteLength: number): void {
-        this._position += count * byteLength;
-    }
-
-    /**
-     * Has the sizer encode its vectors of strings into the string scratch of
-     * take `take`, from `position`, for `withStringScratch()`
-     */
-    #useStringScratch(take: number, position: number): void {
-        this._scratch = new ScratchVectors(take, position);
-        this._strings = position;
-    }
-
-    /**
-     * Encodes `strings` into the string scratch, as `addStringVector()` does
-     * after `withStringScratch()`, and returns their bytes. Once the scratch
-     * was taken since, as by a getter that serialized another message, the
-     * sizer counts them, and the vectors after them, rather than write over
-     * the strings of whoever took it.
-     */
-    #encodeStringVector(strings: readonly string[]): number {
-        const start = this._strings;
-        const scratch = this._scratch;
-        if (scratch != null && holdsScratchStrings(scratch.take())) {
-            const end = encodeScratchStringVector(start, strings, this._size);
-            if (end >= 0) {
-                scratch.add(strings);
-                this._strings = end;
-                return end - start;
-            }
-        }
-
-        // The vectors added from now on are counted
-        this._strings = -1;
-        return stringVectorBytes(strings, this._size);
-    }
-
-    /**
-     * Adds an array of `count` elements of `size` bytes, padded so that they
-     * are aligned after the count
-     */
-    #addArray(count: number, size: number, alignment: ElementSize): void {
-        assertCount(count);
-
-        this._position += arrayBytes(
-            this._position - this._table,
-            this._size,
-            count * size,
-            alignment
-        );
-    }
+/** Sizes a message with its schema's layout. */
+export function newTableSizer(fields: number, layout: Layout): TableSizer {
+    return new (TableSizer as SchemaSizer)(fields, layout);
 }
 
 /**
- * The vectors of strings that a sizer of `TableSizer.withStringScratch()`
+ * The vectors of strings that a sizer of `withStringScratch()`
  * encodes into the string scratch, one after another, which its writers
  * copy: the scratch's take, where they start in it, and the array of each,
  * which a writer copies only when it's given the same one. They belong to
@@ -577,13 +322,14 @@ export const FLOAT64 = 9;
  */
 const CHECKED = /* @__PURE__ */ Symbol('checked');
 
-/** `TableWriter`'s constructor, as `newTableWriter()` calls it */
-type CheckedTableWriter = new (
-    bytes: Uint8Array,
-    fields: number,
-    layout: TableLayout,
-    checked: typeof CHECKED
-) => TableWriter;
+/** Only `newTableWriter()` can use the constructor's checked overload. */
+type CheckedTableWriter = typeof TableWriter &
+    (new (
+        bytes: Uint8Array,
+        fields: number,
+        layout: Layout,
+        checked: typeof CHECKED
+    ) => TableWriter);
 
 /**
  * Writes a table forward into bytes of exactly its length, which a
@@ -635,7 +381,7 @@ export class TableWriter {
     // scalars took 5-15% longer, which arrays of structs write faster anyway.
     declare private readonly _bytes: Uint8Array;
     /** The offset size, the width of offsets, lengths and header slots */
-    declare private readonly _size: OffsetSize;
+    declare private _size: OffsetSize;
     declare private readonly _headerSize: number;
     /** Where the next field goes */
     declare private _position: number;
@@ -643,76 +389,17 @@ export class TableWriter {
     private _table = 0;
     /** The position of that table's first offset, after the root's header */
     declare private _slots: number;
+    /* oxlint-disable typescript/prefer-readonly -- the string vector functions update these through stateOf() */
     /**
      * The vectors of strings that the sizer encoded into the string scratch,
      * which the writer copies, or `undefined` once it encodes every vector
      */
-    private _scratch: ScratchVectors | undefined = undefined;
+    declare private _scratch: ScratchVectors | undefined;
     /** Where the next vector that the sizer encoded lies in the scratch */
-    private _strings = 0;
+    declare private _strings: number;
     /** The number of the sizer's vectors that the writer copied */
-    private _copied = 0;
-
-    /**
-     * Returns bytes for a table of `fields` fields in `layout`, `length`
-     * bytes long, with its header written, the layout's version included
-     * when it has one: new bytes, which are zero, or the start of `bytes`,
-     * which needn't be. The caller writes every other byte, but for the zero
-     * bytes of new ones: each field's offset, and the field.
-     *
-     * It's for the code that tafla-gen generates, which writes a message of
-     * fields whose sizes the schema fixes, and a string after them, at
-     * positions that it works out, without a sizer and a writer. It may
-     * change with the generator.
-     *
-     * @throws {RangeError} As `TableSizer`'s constructor and its `writer()`
-     * throw: if `fields` isn't a non-negative integer, or `length` is longer
-     * than `bytes`, before writing any of them.
-     * @throws {BuildError} As they throw too: if the header alone is longer
-     * than the layout addresses, or `length` is longer than it addresses,
-     * before writing any of them.
-     */
-    static tableBytes(
-        fields: number,
-        layout: TableLayout,
-        length: number,
-        bytes?: Uint8Array
-    ): Uint8Array {
-        return newTableBytes(fields, layout, length, bytes);
-    }
-
-    /**
-     * Returns a writer of a table of `fields` fields in `layout` that writes
-     * forward into the start of `bytes`, without a sizer: each string is
-     * encoded once, straight into the table. `finish()` then writes the
-     * header, once the table's length is known, and returns the table.
-     *
-     * The caller makes sure that the table fits, before it writes any byte:
-     * `bytes` must have room for the most bytes that its fields can take,
-     * and that room must be no longer than the layout addresses, so that
-     * the writer never runs out of bytes, and the table's offsets never out
-     * of range. The bytes past the table are left as they were.
-     *
-     * It's for the code that tafla-gen generates, whose `serializeInto()`
-     * adds up that room from the fields' lengths. It may change with the
-     * generator.
-     *
-     * @throws {RangeError} As `TableSizer`'s constructor throws: if `fields`
-     * isn't a non-negative integer.
-     * @throws {BuildError} As it throws too: if the header alone is longer
-     * than the layout addresses.
-     */
-    static forward(
-        bytes: Uint8Array,
-        fields: number,
-        layout: TableLayout
-    ): TableWriter {
-        headerLength(fields, layout);
-
-        // The header that the constructor writes, of the bytes' length, is
-        // written again by finish()
-        return newTableWriter(bytes, fields, layout);
-    }
+    declare private _copied: number;
+    /* oxlint-enable typescript/prefer-readonly */
 
     /**
      * Writes the header of a table of `fields` fields into `bytes`, which
@@ -729,7 +416,7 @@ export class TableWriter {
     constructor(
         bytes: Uint8Array,
         fields: number,
-        layout: TableLayout = TableLayout.DEFAULT,
+        layout: Layout = DEFAULT_LAYOUT,
         checked?: typeof CHECKED
     ) {
         if (checked !== CHECKED) {
@@ -738,6 +425,9 @@ export class TableWriter {
 
         const size = layout.offsetSize();
         const headerSize = layout.headerSize();
+        this._scratch = undefined;
+        this._strings = 0;
+        this._copied = 0;
         this._bytes = bytes;
         this._size = size;
         this._headerSize = headerSize;
@@ -762,45 +452,34 @@ export class TableWriter {
     }
 
     /**
-     * Ends a table that a writer from `forward()` wrote: writes the header of
-     * `layout`, the layout that the writer was created with, for the
-     * table's length, which is where its last field ended, and returns the
-     * view of the bytes that holds the table.
-     *
-     * @throws {BuildError} Of kind `'not-as-sized'` if the fields ended past
-     * the bytes, as when they changed after their room was added up: a
-     * nested table's offsets and padding are written without a check, so
-     * that their writes past the end are dropped, and the table's view
-     * would be cut short at the end of the bytes. And as
-     * `TableSizer.writer()` throws: if the table is too long for the
-     * layout's offset type.
-     */
-    finish(layout: TableLayout): Uint8Array {
-        const length = this._position;
-        if (!(length <= this._bytes.length)) {
-            throw notAsSized(length, this._bytes.length);
-        }
-        assertAddressable(length, layout);
-
-        const table = this._bytes.subarray(0, length);
-        if (this._headerSize !== 0) {
-            writeHeader(table, layout);
-        }
-
-        return table;
-    }
-
-    /**
      * Starts the fields of a nested table or vector item of `fields` fields,
      * after its parent's `setTable()` or `setVector()`.
      *
-     * @returns The parent's start, which `endTable()` takes back.
-     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * A headerless table whose offset type differs from its parent's takes
+     * its own `offsetType`: its offsets, counts, lengths and item ends, and
+     * those of the tables that start within it without an offset type of
+     * their own, are then of that type. End it with
+     * `endTableWithOffsetType(writer, parent)`, of `tafla/generated`, rather
+     * than `endTable()`, which checks its length against its offset type and
+     * gives the parent its own back. A `TableSizer` counts it between the
+     * same two calls.
+     *
+     * @returns The parent's start, which `endTable()` takes back. With an
+     * `offsetType`, the parent's start and offset size, which only
+     * `endTableWithOffsetType()` takes back.
+     * @throws {RangeError} If `fields` isn't a non-negative integer, or
+     * `offsetType` isn't `'uint8'`, `'uint16'` or `'uint32'`.
      */
-    startTable(fields: number): number {
+    startTable(fields: number, offsetType?: OffsetType): number {
         assertCount(fields);
 
-        const parent = this._table;
+        // A table of its parent's offset type, which is nearly every table,
+        // pays one comparison for it
+        let parent = this._table;
+        if (offsetType !== undefined) {
+            parent = parent * PARENT_SIZES + this._size;
+            this._size = offsetSizeOf(offsetType);
+        }
         this._table = this._position;
         this._slots = this._position;
         this._position += fields * this._size;
@@ -808,7 +487,7 @@ export class TableWriter {
         return parent;
     }
 
-    /** Ends the fields of the table that `startTable()` started */
+    /** Ends the fields of the table that `startTable(fields)` started */
     endTable(parent: number): void {
         this._table = parent;
         // Only the root starts at 0, and only its offsets follow a header
@@ -850,7 +529,7 @@ export class TableWriter {
     /**
      * Writes `value` rounded to the nearest float16, ties to even, as
      * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
-     * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
+     * infinity, and every NaN is written as the quiet NaN 0x7e00
      */
     setFloat16(index: number, value: number): void {
         this.#setScalar(index, value, storeFloat16, SIZEOF_16);
@@ -877,561 +556,17 @@ export class TableWriter {
     ): void {
         assertFits(this._bytes, this._position + size);
         store(this._bytes, this._position, value);
-        this.#setOffset(index);
+        setOffset(stateOf(this), index);
         this._position += size;
-    }
-
-    setInt8Array(index: number, values: ArrayLike<number> | Int8Array): void {
-        this.#setArray(index, values, setInt8Elements, SIZEOF_8);
-    }
-
-    setUint8Array(index: number, values: ArrayLike<number> | Uint8Array): void {
-        this.#setArray(index, values, setUint8Elements, SIZEOF_8);
-    }
-
-    setInt16Array(index: number, values: ArrayLike<number> | Int16Array): void {
-        this.#setArray(index, values, setInt16Elements, SIZEOF_16);
-    }
-
-    setUint16Array(
-        index: number,
-        values: ArrayLike<number> | Uint16Array
-    ): void {
-        this.#setArray(index, values, setUint16Elements, SIZEOF_16);
-    }
-
-    setInt32Array(index: number, values: ArrayLike<number> | Int32Array): void {
-        this.#setArray(index, values, setInt32Elements, SIZEOF_32);
-    }
-
-    setUint32Array(
-        index: number,
-        values: ArrayLike<number> | Uint32Array
-    ): void {
-        this.#setArray(index, values, setUint32Elements, SIZEOF_32);
-    }
-
-    setInt64Array(
-        index: number,
-        values: ArrayLike<bigint> | BigInt64Array
-    ): void {
-        this.#setArray(index, values, setInt64Elements, SIZEOF_64);
-    }
-
-    setUint64Array(
-        index: number,
-        values: ArrayLike<bigint> | BigUint64Array
-    ): void {
-        this.#setArray(index, values, setUint64Elements, SIZEOF_64);
-    }
-
-    /**
-     * Writes an array of float16s. A `Float16Array` is copied as its bytes;
-     * any other array-like is rounded as `setFloat16()` rounds a value.
-     */
-    setFloat16Array(
-        index: number,
-        values: ArrayLike<number> | Float16Array
-    ): void {
-        this.#setArray(index, values, setFloat16Elements, SIZEOF_16);
-    }
-
-    setFloat32Array(
-        index: number,
-        values: ArrayLike<number> | Float32Array
-    ): void {
-        this.#setArray(index, values, setFloat32Elements, SIZEOF_32);
-    }
-
-    setFloat64Array(
-        index: number,
-        values: ArrayLike<number> | Float64Array
-    ): void {
-        this.#setArray(index, values, setFloat64Elements, SIZEOF_64);
-    }
-
-    /* @inline */
-    #setArray<T extends number | bigint>(
-        index: number,
-        values: ArrayLike<T>,
-        write: (
-            bytes: Uint8Array,
-            position: number,
-            values: ArrayLike<T>,
-            count: number
-        ) => void,
-        elementSize: ElementSize
-    ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, elementSize, elementSize);
-
-        write(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * elementSize);
-    }
-
-    /**
-     * Writes an array of bools as a `uint8` array, 1 for each true value and
-     * 0 for each false one. A loop writes them, since a `Uint8Array`'s
-     * `set()` took 14 µs to convert 1,000 bools, where the loop took 1.2 µs,
-     * in Node 26.
-     */
-    setBoolArray(index: number, values: ArrayLike<boolean>): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
-
-        const bytes = this._bytes;
-        for (let i = 0; i < count; i++) {
-            bytes[elements + i] = values[i] ? 1 : 0;
-        }
-        this.#endArray(index, count, elements, count);
-    }
-
-    /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
-    setString(index: number, string: string): void {
-        // Its UTF-8 length is known once it's written, so a string that
-        // doesn't fit throws before its offset and length are written
-        const start = this._position + this._size;
-        assertFits(this._bytes, start);
-        const length = encodeInto(string, this._bytes, start);
-        this.#setOffset(index);
-        this.#setLength(this._position, length);
-        this._position = start + length;
-    }
-
-    /**
-     * Writes a struct field from its bytes: its scalars, little-endian, one
-     * after another, without padding
-     */
-    setStruct(index: number, bytes: Uint8Array): void {
-        assertFits(this._bytes, this._position + bytes.length);
-        this.#setOffset(index);
-
-        this._bytes.set(bytes, this._position);
-        this._position += bytes.length;
-    }
-
-    /**
-     * Writes an array of structs of `size` bytes each, from their bytes one
-     * after another, padded so that they start at a multiple of `alignment`
-     * from the start of the table
-     *
-     * @throws {RangeError} If `size` isn't a positive integer, `bytes` aren't
-     * a whole number of structs, or `alignment` isn't 1, 2, 4 or 8.
-     */
-    setStructArray(
-        index: number,
-        bytes: Uint8Array,
-        size: number,
-        alignment: ElementSize
-    ): void {
-        const count = structCount(bytes.length, size);
-        assertAlignment(alignment);
-        const elements = this.#arrayElements(count, size, alignment);
-
-        this._bytes.set(bytes, elements);
-        this.#endArray(index, count, elements, bytes.length);
-    }
-
-    /**
-     * Writes field `index` as absent: an offset of 0 and no value, which a
-     * reader finds by comparing the field's offset, from
-     * `TableReader.rootOffset()`, with 0, or one from `fieldOffset()` with
-     * the nested table's position, before it reads the field. The sizer adds
-     * nothing for it. Only a format whose readers make that check for the
-     * field, such as code generated from a schema that declares it optional,
-     * can leave it out.
-     */
-    setAbsent(index: number): void {
-        this.#setLength(this._slots + index * this._size, 0);
-    }
-
-    /**
-     * Writes the offset of a nested table, padded to start at a multiple of
-     * `alignment`, whose fields then follow between `startTable()` and
-     * `endTable()`
-     *
-     * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
-     */
-    setTable(index: number, alignment: ElementSize): void {
-        assertAlignment(alignment);
-        this.#pad(padding(this._position - this._table, alignment));
-        this.#setOffset(index);
-    }
-
-    /**
-     * Writes the offset and count of a vector of `count` tables, whose items
-     * then follow, each between `startTable()` and `endTable()` and then
-     * `setItemEnd()`.
-     *
-     * @returns The vector's position, which `setItemEnd()` takes.
-     * @throws {RangeError} If `count` isn't a non-negative integer.
-     */
-    setVector(index: number, count: number): number {
-        assertCount(count);
-        const vector = this._position;
-        const end = vector + vectorBytes(count, this._size);
-        assertFits(this._bytes, end);
-        this.#setOffset(index);
-
-        this.#setLength(vector, count);
-        this._position = end;
-
-        return vector;
-    }
-
-    /** Writes the end of item `item` of the vector, which was just written */
-    setItemEnd(vector: number, item: number): void {
-        this.#setLength(
-            vector + (item + 1) * this._size,
-            this._position - vector
-        );
-    }
-
-    /**
-     * Writes a vector of strings: its count, the end of each string from the
-     * vector's position, and then each string as UTF-8, one after another,
-     * with lone surrogates replaced by U+FFFD.
-     *
-     * A string's UTF-8 length is known once it's written, so a vector that
-     * doesn't fit throws before its offset and count are written, and has
-     * then written the strings that fit, and their ends, after the position.
-     *
-     * The writer that `stringScratchWriter()` returns, of a sizer that
-     * `TableSizer.withStringScratch()` made, copies the next vector that the
-     * sizer encoded into the string scratch, while the scratch holds it, if
-     * `strings` is the array that the sizer was given.
-     */
-    setStringVector(index: number, strings: readonly string[]): void {
-        const size = this._size;
-        const scratch = this._scratch;
-        if (
-            scratch != null &&
-            this.#copyStringVector(scratch, index, strings)
-        ) {
-            return;
-        }
-
-        const count = strings.length;
-
-        const bytes = this._bytes;
-        const vector = this._position;
-        let position = vector + vectorBytes(count, size);
-        assertFits(bytes, position);
-
-        for (let i = 0; i < count; i++) {
-            position += encodeInto(strings[i], bytes, position);
-            setSlot(bytes, vector + (i + 1) * size, size, position - vector);
-        }
-
-        this.#setOffset(index);
-        this.#setLength(vector, count);
-        this._position = position;
-    }
-
-    // The writer's caller writes the fields that the next four reserve
-    // into target() at the position that each returns, as the code that
-    // tafla-gen generates writes them: strings that it encoded already,
-    // and fields whose sizes the schema fixes, at positions that it works
-    // out. They may change with the generator.
-
-    /**
-     * Reserves a run of strings of `byteLength` bytes, the fields that the
-     * sizer's `addStringRun()` added, and returns its position in
-     * `target()`. The caller writes the run there, each string's count and
-     * UTF-8, as it lies in the string scratch, and each string's offset
-     * from the table's start in the field's slot, at any time before
-     * `bytes()`. It takes the place of each string's `setString()`, which
-     * would encode it.
-     *
-     * @throws {RangeError} If the run doesn't fit, without moving.
-     */
-    reserveStringRun(byteLength: number): number {
-        const start = this._position;
-        assertFits(this._bytes, start + byteLength);
-        this._position = start + byteLength;
-
-        return start;
-    }
-
-    /**
-     * Reserves a nested table of `byteLength` bytes, which the sizer's
-     * `addTableBytes()` added, after its parent's `setTable()`, and returns
-     * its position in `target()`. The caller writes it whole there: its
-     * offsets, and its fields at them. It takes the place of the table's
-     * `startTable()`, setters and `endTable()`.
-     *
-     * @throws {RangeError} If the table doesn't fit, without moving.
-     */
-    reserveTableBytes(byteLength: number): number {
-        const start = this._position;
-        assertFits(this._bytes, start + byteLength);
-        this._position = start + byteLength;
-
-        return start;
-    }
-
-    /**
-     * Writes the offset and count of field `index`, a vector of `count`
-     * tables of `byteLength` bytes each, which the sizer's `addVector()` and
-     * `addTableBytes()` added, and the end of each, and returns the position
-     * of the first in `target()`. The caller writes each whole, one after
-     * another from there. It takes the place of each item's `startTable()`,
-     * setters, `endTable()` and `setItemEnd()`.
-     *
-     * @throws {RangeError} If `count` isn't a non-negative integer, or the
-     * vector doesn't fit, without writing any of it.
-     */
-    reserveTableVector(
-        index: number,
-        count: number,
-        byteLength: number
-    ): number {
-        assertCount(count);
-        const size = this._size;
-        const vector = this._position;
-        const items = vector + vectorBytes(count, size);
-        assertFits(this._bytes, items + count * byteLength);
-        this.#setOffset(index);
-
-        this.#setLength(vector, count);
-        let end = vectorBytes(count, size);
-        for (let item = 1; item <= count; item++) {
-            end += byteLength;
-            this.#setLength(vector + item * size, end);
-        }
-        this._position = items + count * byteLength;
-
-        return items;
-    }
-
-    /**
-     * Writes the offset and count of field `index`, an array of `count`
-     * structs of `size` bytes each, padded so that they start at a multiple
-     * of `alignment` from the start of the table, and returns their position
-     * in `target()`. The caller writes each struct's scalars there,
-     * little-endian, one struct after another, rather than collecting their
-     * bytes for `setStructArray()`.
-     *
-     * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
-     * positive one, `alignment` 1, 2, 4 or 8, or the array doesn't fit,
-     * without writing any of it.
-     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
-     * whole number of.
-     */
-    reserveStructArray(
-        index: number,
-        count: number,
-        size: number,
-        alignment: ElementSize
-    ): number {
-        assertCount(count);
-        assertStructArraySize(size);
-        assertAlignment(alignment);
-        const elements = this.#arrayElements(count, size, alignment);
-
-        this.#endArray(index, count, elements, count * size);
-
-        return elements;
     }
 
     /**
      * The bytes that the writer writes the table into, from its start, which
-     * the positions that the reserving methods return are in: new bytes, or
-     * the start of those that `TableSizer.writer(bytes)` took
+     * the positions returned by the reservation functions refer to. These
+     * are new bytes or the start of those that `TableSizer.writer(bytes)` took
      */
     target(): Uint8Array {
         return this._bytes;
-    }
-
-    /**
-     * Writes a table that was written already, from its bytes as they are,
-     * in place of the fields that `startTable()` and `endTable()` would
-     * enclose: after its parent's `setTable()`, or as a vector item before
-     * its `setItemEnd()`. `TableBuilder` copies the tables that it can't
-     * write in place with it: tables nested as bytes, builders that were
-     * written already, and builders whose layout has a header or another
-     * offset type. Generated code writes every nested table in place, so
-     * it's internal to the package.
-     *
-     * It and the package's other writes into a writer's fields are static
-     * methods of the class, which can reach its private fields, rather than
-     * private members that a static block assigned to module variables, so
-     * that a bundler can leave the class out of a consumer that only reads:
-     * the static block was a side effect, which kept the class and every
-     * write that it calls. They're left out of the package's declarations.
-     *
-     * @throws {RangeError} If the bytes don't fit, without writing any of
-     * them.
-     * @internal
-     */
-    static copyTable(writer: TableWriter, table: Uint8Array): void {
-        writer.#copyTable(table);
-    }
-
-    /**
-     * Gives a writer the vectors of strings that its sizer encoded into the
-     * string scratch, which its `setStringVector()` then copies, in order,
-     * while the scratch holds them. Internal to the package, as
-     * {@link TableWriter.copyTable} is.
-     *
-     * @internal
-     */
-    static useScratchStrings(
-        writer: TableWriter,
-        scratch: ScratchVectors
-    ): void {
-        writer.#useScratchStrings(scratch);
-    }
-
-    /**
-     * Reserves field `index`, a scalar of `size` bytes, as a setter does
-     * before it stores its value: it throws a `RangeError` if the scalar
-     * doesn't fit, and otherwise writes its offset, moves past it, and
-     * returns its position in `target()`, where `TableBuilder` then stores it
-     * with the setter's store. Each is a function that inlines little, so
-     * that TurboFan inlines the builder's scalars whole. Internal to the
-     * package, as {@link TableWriter.copyTable} is.
-     *
-     * @internal
-     */
-    static reserveScalar(
-        writer: TableWriter,
-        index: number,
-        size: ElementSize
-    ): number {
-        /* oxlint-disable eslint/no-underscore-dangle -- another writer's own field, which the rule allows only after `this` */
-        const bytes = writer._bytes;
-        const position = writer._position;
-        assertFits(bytes, position + size);
-
-        const offsetSize = writer._size;
-        setSlot(
-            bytes,
-            writer._slots + index * offsetSize,
-            offsetSize,
-            position - writer._table
-        );
-        writer._position = position + size;
-        /* oxlint-enable eslint/no-underscore-dangle */
-
-        return position;
-    }
-
-    /** {@link TableWriter.copyTable}'s write */
-    #copyTable(table: Uint8Array): void {
-        assertFits(this._bytes, this._position + table.length);
-
-        this._bytes.set(table, this._position);
-        this._position += table.length;
-    }
-
-    /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
-    #useScratchStrings(scratch: ScratchVectors): void {
-        this._scratch = scratch;
-        this._strings = scratch.start();
-    }
-
-    /**
-     * Where an array's elements go, after the padding that aligns them and
-     * its count, once its count and its elements fit. It writes nothing, so
-     * that elements that throw leave the writer where it was.
-     */
-    #arrayElements(
-        count: number,
-        elementSize: number,
-        alignment: ElementSize
-    ): number {
-        const start = this._position + this._size;
-        const elements = start + padding(start - this._table, alignment);
-        assertFits(this._bytes, elements + count * elementSize);
-
-        return elements;
-    }
-
-    /**
-     * Writes the offset and count of an array whose elements were written
-     * at `elements`, and moves past them
-     */
-    #endArray(
-        index: number,
-        count: number,
-        elements: number,
-        byteLength: number
-    ): void {
-        this.#pad(elements - this._size - this._position);
-        this.#setOffset(index);
-        this.#setLength(this._position, count);
-        this._position = elements + byteLength;
-    }
-
-    /**
-     * Writes `length` bytes of zero padding at the position, and moves past
-     * them. The bytes needn't be new, so their padding is written rather
-     * than left as it was.
-     *
-     * Most arrays and nested tables need none, and calling `fill()` for no
-     * bytes took a fifth of the time that writing a vector of 100 tables of
-     * scalars took, in Node 27 and d8.
-     */
-    #pad(length: number): void {
-        if (length === 0) {
-            return;
-        }
-
-        const position = this._position;
-        this._bytes.fill(0, position, position + length);
-        this._position = position + length;
-    }
-
-    #setOffset(index: number): void {
-        this.#setLength(
-            this._slots + index * this._size,
-            this._position - this._table
-        );
-    }
-
-    /**
-     * Writes field `index`, the vector of strings that the sizer encoded
-     * next into the string scratch, by copying it, if the scratch still
-     * holds the vectors that the sizer encoded, and `strings` is the array
-     * that the sizer encoded. Once either isn't so, the writer encodes every
-     * vector, since the vectors after it may no longer be those that the
-     * sizer encoded next, as when a getter returned a vector that may be
-     * left out for one pass and not the other.
-     *
-     * @returns Whether it copied the vector.
-     * @throws {RangeError} If it doesn't fit, before it's written.
-     */
-    #copyStringVector(
-        scratch: ScratchVectors,
-        index: number,
-        strings: readonly string[]
-    ): boolean {
-        const copied = this._copied;
-        if (
-            !holdsScratchStrings(scratch.take()) ||
-            !scratch.isArray(copied, strings)
-        ) {
-            this._scratch = undefined;
-            return false;
-        }
-
-        const start = this._strings;
-        const end = scratchStringVectorEnd(start, this._size);
-        const position = this._position;
-        assertFits(this._bytes, position + end - start);
-        this.#setOffset(index);
-
-        copyScratchStrings(start, end, this._bytes, position);
-        this._strings = end;
-        this._copied = copied + 1;
-        this._position = position + end - start;
-        return true;
-    }
-
-    /** Writes an offset, length or count at `position`, as `setSlot()` does */
-    #setLength(position: number, value: number): void {
-        setSlot(this._bytes, position, this._size, value);
     }
 }
 
@@ -1439,7 +574,7 @@ export class TableWriter {
  * Writes a table's header at the start of `bytes`: their length when the
  * layout is sized, and then the layout's version when it has one
  */
-function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
+function writeHeader(bytes: Uint8Array, layout: Layout): void {
     const size = layout.offsetSize();
     const version = layout.version();
 
@@ -1455,18 +590,26 @@ function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
 }
 
 /**
- * `TableWriter.tableBytes()`, which checks the header and the length as a
- * sizer and its `writer()` check them.
+ * Returns bytes for a table of `fields` fields and `length` bytes. Writes
+ * its header, including the version if any. New bytes start at zero. When
+ * given a buffer, returns a view of its first `length` bytes and leaves
+ * everything after the header as it was. The caller writes the offsets,
+ * fields and any padding, including zeros in a reused buffer.
  *
  * A layout without header slots, as the code that tafla-gen generates for
  * most messages has, never calls `writeHeader()`, so V8 leaves it out of
  * the bytecode that it inlines into the generated serializers.
+ *
+ * @throws {RangeError} If `fields` isn't a non-negative integer, or
+ * `length` exceeds the supplied buffer, before writing any bytes.
+ * @throws {BuildError} If the header or the table exceeds the layout's
+ * address space, before writing any bytes.
  */
-function newTableBytes(
+export function newTableBytes(
     fields: number,
-    layout: TableLayout,
+    layout: Layout,
     length: number,
-    bytes: Uint8Array | undefined
+    bytes?: Uint8Array
 ): Uint8Array {
     headerLength(fields, layout);
     assertAddressable(length, layout);
@@ -1488,7 +631,7 @@ function newTableBytes(
  *
  * @throws {BuildError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
  */
-function assertAddressable(length: number, layout: TableLayout): void {
+function assertAddressable(length: number, layout: Layout): void {
     if (!(length <= layout.maxLength())) {
         throw tableLengthError(length, layout);
     }
@@ -1498,12 +641,13 @@ function assertAddressable(length: number, layout: TableLayout): void {
  * The error of a table too long for its offsets, which is checked once
  * every field is counted, so that it names no field
  */
-function tableLengthError(length: number, layout: TableLayout): BuildError {
-    return new BuildError({
-        kind: 'too-long',
-        length,
-        offsetType: layout.offsetType()
-    });
+function tableLengthError(length: number, layout: Layout): BuildError {
+    return tooLongError(length, layout.offsetType());
+}
+
+/** The error of a table of `length` bytes, too long for its offset type */
+function tooLongError(length: number, offsetType: OffsetType): BuildError {
+    return new BuildError({ kind: 'too-long', length, offsetType });
 }
 
 /**
@@ -1517,7 +661,7 @@ function tableLengthError(length: number, layout: TableLayout): BuildError {
 export function newTableWriter(
     bytes: Uint8Array,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): TableWriter {
     return new (TableWriter as CheckedTableWriter)(
         bytes,
@@ -1551,7 +695,7 @@ function tableBytes(bytes: Uint8Array, length: number): Uint8Array {
 function assertWritable(
     bytes: Uint8Array,
     fields: number,
-    layout: TableLayout
+    layout: Layout
 ): void {
     headerLength(fields, layout);
 
@@ -1629,3 +773,973 @@ function assertStructArraySize(size: number): void {
 function notAsSized(written: number, length: number): BuildError {
     return new BuildError({ kind: 'not-as-sized', written, length });
 }
+
+// Keep the fields private in the declarations so a subclass can't
+// redeclare them. Only this module's bulk operations share access.
+// Use dot accesses throughout so a bundler can rename the fields.
+interface SizerState {
+    _position: TableSizer['_position'];
+    _size: TableSizer['_size'];
+    _table: TableSizer['_table'];
+    _scratch: TableSizer['_scratch'];
+    _strings: TableSizer['_strings'];
+}
+
+interface WriterState extends SizerState {
+    _bytes: TableWriter['_bytes'];
+    _headerSize: TableWriter['_headerSize'];
+    _slots: TableWriter['_slots'];
+    _copied: TableWriter['_copied'];
+}
+
+function stateOf(writer: TableWriter): WriterState;
+function stateOf(writer: TableSizer | TableWriter): SizerState;
+function stateOf(writer: TableSizer | TableWriter): SizerState {
+    return writer as unknown as SizerState;
+}
+
+/* oxlint-disable eslint/no-underscore-dangle -- access to the state of this module's two classes */
+
+/** Writes the field's offset from the start of its table. */
+function setOffset(state: WriterState, index: number): void {
+    const size = state._size;
+    setSlot(
+        state._bytes,
+        state._slots + index * size,
+        size,
+        state._position - state._table
+    );
+}
+
+/** Writes an offset, length or count in the current table's offset type. */
+function setLength(state: WriterState, position: number, value: number): void {
+    setSlot(state._bytes, position, state._size, value);
+}
+
+/**
+ * Writes `length` bytes of zero padding at the position, and moves past
+ * them. The bytes needn't be new, so their padding is written rather
+ * than left as it was.
+ *
+ * Calling `fill()` even for zero bytes took a fifth of the time to write
+ * a vector of 100 scalar tables in Node 27 and d8. Keep the loop separate
+ * so V8 can inline the zero-length check. For gaps of one to seven bytes
+ * the loop is faster. On Node 26, restoring `fill()` made a 100-item
+ * SeriesList take 16% longer to write. Copying cached zeros between
+ * items made an AlignedSeriesList of the same size take 10% longer.
+ */
+function pad(state: WriterState, length: number): void {
+    if (length !== 0) {
+        writePadding(state, length);
+    }
+}
+
+function writePadding(state: WriterState, length: number): void {
+    const start = state._position;
+    const end = start + length;
+    for (let i = start; i < end; i++) {
+        state._bytes[i] = 0;
+    }
+    state._position = end;
+}
+
+/**
+ * Ends the fields of a nested table that `startTable(fields, offsetType)`
+ * started with its own offset type, on a `TableSizer` or a `TableWriter`,
+ * and gives the parent its offset type back. Call it where `endTable()`
+ * would end the table: after its last field, and before a vector's
+ * `setItemEnd()`.
+ *
+ * It's a function rather than an argument of `endTable()`, where even an
+ * optional one made V8 inline fewer setters into the writes of vectors whose
+ * items have their parent's offset type.
+ *
+ * @param parent - What that `startTable()` returned.
+ * @throws {BuildError} Of kind `'too-long'` if the table is longer than its
+ * offset type addresses: past 255 bytes, 64 KiB or 4 GiB.
+ */
+export function endTableWithOffsetType(
+    writer: TableSizer | TableWriter,
+    parent: number
+): void {
+    const state = stateOf(writer);
+    const size = state._size;
+    const length = state._position - state._table;
+    if (!(length <= maxLength(size))) {
+        throw tooLongError(length, offsetTypeOf(size));
+    }
+
+    // The low three bits, of a token that may be past 2^32
+    const parentSize = (parent & (PARENT_SIZES - 1)) as OffsetSize;
+    writer.endTable((parent - parentSize) / PARENT_SIZES);
+    state._size = parentSize;
+}
+
+/**
+ * Writes the offset and count of vector field `index`, of `count` tables, as
+ * `setVector()` does, for a vector whose items each start at a
+ * multiple of `alignment` from the table's start, so that a reader borrows
+ * their typed arrays in place. `alignment` is the items' own: the largest
+ * element size of the arrays that they and the tables nested in them hold.
+ *
+ * The padding of the first item lies before the vector's count, so that the
+ * item still follows the ends, where readers look for it. Each item then
+ * ends with {@link setItemEndAligned}, which pads before the next one. An
+ * empty vector takes no padding.
+ *
+ * The sizer takes no call of its own for it: add the vector with
+ * `addVector(sizer, count)` and call `addTable(sizer, alignment)` before
+ * each item's `startTable()`, the first included. The sizer pads the
+ * first item after the count and the ends. The writer puts the same
+ * number of bytes before them.
+ *
+ * @returns The vector's position, which `setItemEndAligned()` takes.
+ * @throws {RangeError} If `count` isn't a non-negative integer, `alignment`
+ * isn't 1, 2, 4 or 8, or the padding, the count and the ends don't fit, in
+ * which case none of them is written.
+ */
+export function setVectorAligned(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    alignment: ElementSize
+): number {
+    const state = stateOf(writer);
+    assertCount(count);
+    assertAlignment(alignment);
+
+    if (count !== 0) {
+        const slots = vectorBytes(count, state._size);
+        const length = padding(
+            state._position - state._table + slots,
+            alignment
+        );
+        // Before the padding is written, so that a vector that doesn't fit
+        // leaves the writer and its bytes as they were
+        assertFits(state._bytes, state._position + length + slots);
+        pad(state, length);
+    }
+
+    return setVector(writer, index, count);
+}
+
+/**
+ * Writes the end of item `item` of a vector that {@link setVectorAligned}
+ * started, as `setItemEnd()` does, after the padding that the
+ * next item needs, which the end includes. The last item takes none, so the
+ * vector ends where its last item does.
+ *
+ * @param count - The count that `setVectorAligned()` took.
+ * @param alignment - The alignment that `setVectorAligned()` took.
+ * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8, or the padding
+ * doesn't fit, before any of it is written.
+ */
+export function setItemEndAligned(
+    writer: TableWriter,
+    vector: number,
+    item: number,
+    count: number,
+    alignment: ElementSize
+): void {
+    const state = stateOf(writer);
+    assertAlignment(alignment);
+    if (item + 1 < count) {
+        const length = padding(state._position - state._table, alignment);
+        assertFits(state._bytes, state._position + length);
+        pad(state, length);
+    }
+
+    setItemEnd(writer, vector, item);
+}
+
+/**
+ * Returns a writer of the table into new bytes, as `writer()` does, that
+ * copies the vectors of strings that a sizer of `withStringScratch()`
+ * encoded into the string scratch, while the scratch holds them, rather
+ * than encoding them again. `writer()` leaves this out, so that the code
+ * that tafla-gen generates for a message without vectors of strings
+ * inlines less bytecode.
+ *
+ * It's for the code that tafla-gen generates, and may change with it.
+ *
+ * @throws {BuildError} As `writer()` does: if the table is too long for
+ * its offset type.
+ */
+export function stringScratchWriter(sizer: TableSizer): TableWriter {
+    const writer = sizer.writer();
+    const scratch = stateOf(sizer)._scratch;
+    if (scratch != null) {
+        const state = stateOf(writer);
+        state._scratch = scratch;
+        state._strings = scratch.start();
+    }
+
+    return writer;
+}
+
+/**
+ * Returns a sizer of a table of `fields` fields in `layout`, as the
+ * constructor does, that encodes each vector of strings added to it,
+ * the table's own and those of the tables nested in it, into the string
+ * scratch of take `take`, one after another from `position`, as they lie
+ * in the table, until one may need more room than the scratch keeps: it
+ * and the vectors after it are counted. Strings are counted, as they are
+ * without the scratch.
+ *
+ * The writers that `stringScratchWriter()` returns copy the vectors
+ * that it encoded, rather than encoding them again, unless the scratch
+ * was taken since, and those of `writer()` encode them. Each
+ * `setStringVector()` copies the next vector that the sizer encoded when
+ * it's given the same array, which the sizer added, and otherwise
+ * encodes it and every vector after it, so the table holds the vectors
+ * that the writer is given. An array changed between the passes is
+ * written as the sizer encoded it.
+ *
+ * `take` must be the caller's, from `takeStringScratch()`, and given to
+ * no other sizer. A take of 0, or a `position` that isn't a non-negative
+ * integer, leaves the sizer counting every vector, as the constructor's
+ * does, and so does a take that's no longer the scratch's, from the
+ * vector at which it was taken since. The sizer asks whether it holds
+ * the scratch before each vector, so a getter of the fields, run between
+ * two vectors, may take it. It doesn't ask between the strings of a
+ * vector: an array whose elements are getters that take the scratch, as
+ * generated code never gives it, may have the sizer encode its strings
+ * over those of the sizer that took it.
+ *
+ * It's for the code that tafla-gen generates, which encodes a message's
+ * strings once, and may change with it.
+ *
+ * @throws {RangeError} As the constructor does: if `fields` isn't a
+ * non-negative integer.
+ * @throws {BuildError} As the constructor does: if the header alone is
+ * longer than the layout addresses.
+ */
+export function withStringScratch(
+    fields: number,
+    layout: Layout,
+    take: number,
+    position: number
+): TableSizer {
+    const sizer = newTableSizer(fields, layout);
+    const state = stateOf(sizer);
+    // `>>> 0` keeps a non-negative integer of up to 32 bits as it is
+    if (take !== 0 && position >>> 0 === position) {
+        state._scratch = new ScratchVectors(take, position);
+        state._strings = position;
+    }
+
+    return sizer;
+}
+
+/** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
+export function addString(sizer: TableSizer, string: string): void {
+    const state = stateOf(sizer);
+    state._position += stringBytes(string, state._size);
+}
+
+/**
+ * Adds a struct of `size` bytes, which may be 0
+ *
+ * @throws {RangeError} If `size` isn't a non-negative integer.
+ */
+export function addStruct(sizer: TableSizer, size: number): void {
+    const state = stateOf(sizer);
+    if (!(Number.isSafeInteger(size) && size >= 0)) {
+        throw new RangeError(
+            `A struct's size must be a non-negative integer, not ${size}`
+        );
+    }
+
+    state._position += size;
+}
+
+/**
+ * Adds `count` structs of `size` bytes, padded so that they start at a
+ * multiple of `alignment` from the start of the table
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
+ * positive one, or `alignment` 1, 2, 4 or 8.
+ * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+ * whole number of.
+ */
+export function addStructArray(
+    sizer: TableSizer,
+    count: number,
+    size: number,
+    alignment: ElementSize
+): void {
+    const state = stateOf(sizer);
+    assertStructArraySize(size);
+    assertAlignment(alignment);
+    assertCount(count);
+
+    state._position += arrayBytes(
+        state._position - state._table,
+        state._size,
+        count * size,
+        alignment
+    );
+}
+
+/**
+ * Adds a nested table, padded to start at a multiple of `alignment`,
+ * whose fields then follow between `startTable()` and `endTable()`
+ *
+ * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
+ */
+export function addTable(sizer: TableSizer, alignment: ElementSize): void {
+    const state = stateOf(sizer);
+    assertAlignment(alignment);
+    state._position += padding(state._position - state._table, alignment);
+}
+
+/**
+ * Adds a vector of `count` tables, whose fields then follow, each
+ * between `startTable()` and `endTable()`
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function addVector(sizer: TableSizer, count: number): void {
+    const state = stateOf(sizer);
+    assertCount(count);
+    state._position += vectorBytes(count, state._size);
+}
+
+/**
+ * Adds a vector of strings: its count, the end of each string, and each
+ * string as UTF-8, with lone surrogates replaced by U+FFFD
+ */
+export function addStringVector(
+    sizer: TableSizer,
+    strings: readonly string[]
+): void {
+    const state = stateOf(sizer);
+    state._position +=
+        state._strings < 0
+            ? stringVectorBytes(strings, state._size)
+            : encodeStringVector(state, strings);
+}
+
+/**
+ * Adds a run of strings, fields that follow one another, which were
+ * encoded already, as `encodeScratchString()` encodes them: `byteLength`
+ * bytes of each string's count and UTF-8. The writer's
+ * `reserveStringRun()` then moves past them, and the writer's caller
+ * writes them, and each string's offset. It takes the place of each
+ * string's `addString()`, which would count its UTF-8.
+ *
+ * It's for the code that tafla-gen generates, which encodes a message's
+ * strings once, and may change with it.
+ *
+ * @returns The run's position in the writer's `target()`.
+ */
+export function addStringRun(sizer: TableSizer, byteLength: number): number {
+    const state = stateOf(sizer);
+    const start = state._position;
+    state._position = start + byteLength;
+
+    return start;
+}
+
+/**
+ * Adds `count` nested tables of `byteLength` bytes each, whose fields'
+ * sizes the schema fixes, which the writer's caller writes whole: a
+ * field's table, after `addTable()`, or a vector's items, after
+ * `addVector()`. It takes the place of each table's `startTable()`,
+ * adders and `endTable()`.
+ *
+ * It's for the code that tafla-gen generates, which knows each such
+ * table's length, and may change with it.
+ */
+export function addTableBytes(
+    sizer: TableSizer,
+    count: number,
+    byteLength: number
+): void {
+    const state = stateOf(sizer);
+    state._position += count * byteLength;
+}
+
+/**
+ * Encodes `strings` into the string scratch, as `addStringVector()` does
+ * after `withStringScratch()`, and returns their bytes. Once the scratch
+ * was taken since, as by a getter that serialized another message, the
+ * sizer counts them, and the vectors after them, rather than write over
+ * the strings of whoever took it.
+ */
+function encodeStringVector(
+    state: SizerState,
+    strings: readonly string[]
+): number {
+    const start = state._strings;
+    const scratch = state._scratch;
+    if (scratch != null && holdsScratchStrings(scratch.take())) {
+        const end = encodeScratchStringVector(start, strings, state._size);
+        if (end >= 0) {
+            scratch.add(strings);
+            state._strings = end;
+            return end - start;
+        }
+    }
+
+    // The vectors added from now on are counted
+    state._strings = -1;
+    return stringVectorBytes(strings, state._size);
+}
+
+// Specialize the element width and alignment together in write-arrays.ts.
+/** @internal */
+/* @inline */
+export function addTypedArray(
+    sizer: TableSizer,
+    count: number,
+    size: ElementSize
+): void {
+    const state = stateOf(sizer);
+    assertCount(count);
+
+    state._position += arrayBytes(
+        state._position - state._table,
+        state._size,
+        count * size,
+        size
+    );
+}
+
+/**
+ * Returns a writer of a table of `fields` fields in `layout` that writes
+ * forward into the start of `bytes`, without a sizer: each string is
+ * encoded once, straight into the table. `finishTable()` then writes the
+ * header, once the table's length is known, and returns the table.
+ *
+ * The caller makes sure that the table fits, before it writes any byte:
+ * `bytes` must have room for the most bytes that its fields can take,
+ * and that room must be no longer than the layout addresses, so that
+ * the writer never runs out of bytes, and the table's offsets never out
+ * of range. The bytes past the table are left as they were.
+ *
+ * The generated serializer computes that room from the fields' lengths.
+ * This function can change with the generator.
+ *
+ * @throws {RangeError} As `TableSizer`'s constructor throws: if `fields`
+ * isn't a non-negative integer.
+ * @throws {BuildError} As it throws too: if the header alone is longer
+ * than the layout addresses.
+ */
+export function forwardWriter(
+    bytes: Uint8Array,
+    fields: number,
+    layout: Layout
+): TableWriter {
+    headerLength(fields, layout);
+
+    // The header that the constructor writes, of the bytes' length, is
+    // written again by finishTable()
+    return newTableWriter(bytes, fields, layout);
+}
+
+/**
+ * Ends a table that a writer from `forwardWriter()` wrote: writes the header of
+ * `layout`, the layout that the writer was created with, for the
+ * table's length, which is where its last field ended, and returns the
+ * view of the bytes that holds the table.
+ *
+ * @throws {BuildError} Of kind `'not-as-sized'` if the fields ended past
+ * the bytes, as when they changed after their room was added up: a
+ * nested table's offsets and padding are written without a check, so
+ * that their writes past the end are dropped, and the table's view
+ * would be cut short at the end of the bytes. And as
+ * `TableSizer.writer()` throws: if the table is too long for the
+ * layout's offset type.
+ */
+export function finishTable(writer: TableWriter, layout: Layout): Uint8Array {
+    const state = stateOf(writer);
+    const length = state._position;
+    if (!(length <= state._bytes.length)) {
+        throw notAsSized(length, state._bytes.length);
+    }
+    assertAddressable(length, layout);
+
+    const table = state._bytes.subarray(0, length);
+    if (state._headerSize !== 0) {
+        writeHeader(table, layout);
+    }
+
+    return table;
+}
+
+// Specialize the array setters in write-arrays.ts so the length loads and
+// calls to the element writers each see just one element type.
+/** @internal */
+/* @inline */
+export function setArray<T extends number | bigint>(
+    writer: TableWriter,
+    index: number,
+    values: ArrayLike<T>,
+    write: (
+        bytes: Uint8Array,
+        position: number,
+        values: ArrayLike<T>,
+        count: number
+    ) => void,
+    elementSize: ElementSize
+): void {
+    const state = stateOf(writer);
+    const count = values.length;
+    const elements = arrayElements(state, count, elementSize, elementSize);
+
+    write(state._bytes, elements, values, count);
+    endArray(state, index, count, elements, count * elementSize);
+}
+
+/**
+ * Writes an array of bools as a `uint8` array, 1 for each true value and
+ * 0 for each false one. A loop writes them, since a `Uint8Array`'s
+ * `set()` took 14 µs to convert 1,000 bools, where the loop took 1.2 µs,
+ * in Node 26.
+ */
+export function setBoolArray(
+    writer: TableWriter,
+    index: number,
+    values: ArrayLike<boolean>
+): void {
+    const state = stateOf(writer);
+    const count = values.length;
+    const elements = arrayElements(state, count, SIZEOF_8, SIZEOF_8);
+
+    const bytes = state._bytes;
+    for (let i = 0; i < count; i++) {
+        bytes[elements + i] = values[i] ? 1 : 0;
+    }
+    endArray(state, index, count, elements, count);
+}
+
+/** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
+export function setString(
+    writer: TableWriter,
+    index: number,
+    string: string
+): void {
+    const state = stateOf(writer);
+    // Its UTF-8 length is known once it's written, so a string that
+    // doesn't fit throws before its offset and length are written
+    const start = state._position + state._size;
+    assertFits(state._bytes, start);
+    const length = encodeInto(string, state._bytes, start);
+    setOffset(state, index);
+    setLength(state, state._position, length);
+    state._position = start + length;
+}
+
+/**
+ * Writes a struct field from its bytes: its scalars, little-endian, one
+ * after another, without padding
+ */
+export function setStruct(
+    writer: TableWriter,
+    index: number,
+    bytes: Uint8Array
+): void {
+    const state = stateOf(writer);
+    assertFits(state._bytes, state._position + bytes.length);
+    setOffset(state, index);
+
+    state._bytes.set(bytes, state._position);
+    state._position += bytes.length;
+}
+
+/**
+ * Writes an array of structs of `size` bytes each, from their bytes one
+ * after another, padded so that they start at a multiple of `alignment`
+ * from the start of the table
+ *
+ * @throws {RangeError} If `size` isn't a positive integer, `bytes` aren't
+ * a whole number of structs, or `alignment` isn't 1, 2, 4 or 8.
+ */
+export function setStructArray(
+    writer: TableWriter,
+    index: number,
+    bytes: Uint8Array,
+    size: number,
+    alignment: ElementSize
+): void {
+    const state = stateOf(writer);
+    const count = structCount(bytes.length, size);
+    assertAlignment(alignment);
+    const elements = arrayElements(state, count, size, alignment);
+
+    state._bytes.set(bytes, elements);
+    endArray(state, index, count, elements, bytes.length);
+}
+
+/**
+ * Writes field `index` as absent: an offset of 0 and no value, which a
+ * reader finds by comparing the field's offset, from
+ * `TableReader.rootOffset()`, with 0, or one from `fieldOffset()` with
+ * the nested table's position, before it reads the field. The sizer adds
+ * nothing for it. Only a format whose readers make that check for the
+ * field, such as code generated from a schema that declares it optional,
+ * can leave it out.
+ */
+export function setAbsent(writer: TableWriter, index: number): void {
+    const state = stateOf(writer);
+    setLength(state, state._slots + index * state._size, 0);
+}
+
+/**
+ * Writes the offset of a nested table, padded to start at a multiple of
+ * `alignment`, whose fields then follow between `startTable()` and
+ * `endTable()`
+ *
+ * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
+ */
+export function setTable(
+    writer: TableWriter,
+    index: number,
+    alignment: ElementSize
+): void {
+    const state = stateOf(writer);
+    assertAlignment(alignment);
+    pad(state, padding(state._position - state._table, alignment));
+    setOffset(state, index);
+}
+
+/**
+ * Writes the offset and count of a vector of `count` tables, whose items
+ * then follow, each between `startTable()` and `endTable()` and then
+ * `setItemEnd()`.
+ *
+ * @returns The vector's position, which `setItemEnd()` takes.
+ * @throws {RangeError} If `count` isn't a non-negative integer.
+ */
+export function setVector(
+    writer: TableWriter,
+    index: number,
+    count: number
+): number {
+    const state = stateOf(writer);
+    assertCount(count);
+    const vector = state._position;
+    const end = vector + vectorBytes(count, state._size);
+    assertFits(state._bytes, end);
+    setOffset(state, index);
+
+    setLength(state, vector, count);
+    state._position = end;
+
+    return vector;
+}
+
+/** Writes the end of item `item` of the vector, which was just written */
+export function setItemEnd(
+    writer: TableWriter,
+    vector: number,
+    item: number
+): void {
+    const state = stateOf(writer);
+    setLength(
+        state,
+        vector + (item + 1) * state._size,
+        state._position - vector
+    );
+}
+
+/**
+ * Writes a vector of strings: its count, the end of each string from the
+ * vector's position, and then each string as UTF-8, one after another,
+ * with lone surrogates replaced by U+FFFD.
+ *
+ * A string's UTF-8 length is known once it's written, so a vector that
+ * doesn't fit throws before its offset and count are written, and has
+ * then written the strings that fit, and their ends, after the position.
+ *
+ * The writer that `stringScratchWriter()` returns, of a sizer that
+ * `withStringScratch()` made, copies the next vector that the
+ * sizer encoded into the string scratch, while the scratch holds it, if
+ * `strings` is the array that the sizer was given.
+ */
+export function setStringVector(
+    writer: TableWriter,
+    index: number,
+    strings: readonly string[]
+): void {
+    const state = stateOf(writer);
+    const size = state._size;
+    const scratch = state._scratch;
+    if (scratch != null && copyStringVector(state, scratch, index, strings)) {
+        return;
+    }
+
+    const count = strings.length;
+
+    const bytes = state._bytes;
+    const vector = state._position;
+    let position = vector + vectorBytes(count, size);
+    assertFits(bytes, position);
+
+    for (let i = 0; i < count; i++) {
+        position += encodeInto(strings[i], bytes, position);
+        setSlot(bytes, vector + (i + 1) * size, size, position - vector);
+    }
+
+    setOffset(state, index);
+    setLength(state, vector, count);
+    state._position = position;
+}
+
+// The writer's caller writes the fields that the next four reserve
+// into target() at the position that each returns, as the code that
+// tafla-gen generates writes them: strings that it encoded already,
+// and fields whose sizes the schema fixes, at positions that it works
+// out. They may change with the generator.
+
+/**
+ * Reserves a run of strings of `byteLength` bytes, the fields that the
+ * sizer's `addStringRun()` added, and returns its position in
+ * `target()`. The caller writes the run there, each string's count and
+ * UTF-8, as it lies in the string scratch, and each string's offset
+ * from the table's start in the field's slot, at any time before
+ * `bytes()`. It takes the place of each string's `setString()`, which
+ * would encode it.
+ *
+ * @throws {RangeError} If the run doesn't fit, without moving.
+ */
+export function reserveStringRun(
+    writer: TableWriter,
+    byteLength: number
+): number {
+    return reserveBytes(writer, byteLength);
+}
+
+/* @inline */
+function reserveBytes(writer: TableWriter, byteLength: number): number {
+    const state = stateOf(writer);
+    const start = state._position;
+    assertFits(state._bytes, start + byteLength);
+    state._position = start + byteLength;
+
+    return start;
+}
+
+/**
+ * Reserves a nested table of `byteLength` bytes, which the sizer's
+ * `addTableBytes()` added, after its parent's `setTable()`, and returns
+ * its position in `target()`. The caller writes it whole there: its
+ * offsets, and its fields at them. It takes the place of the table's
+ * `startTable()`, setters and `endTable()`.
+ *
+ * @throws {RangeError} If the table doesn't fit, without moving.
+ */
+export function reserveTableBytes(
+    writer: TableWriter,
+    byteLength: number
+): number {
+    return reserveBytes(writer, byteLength);
+}
+
+/**
+ * Writes the offset and count of field `index`, a vector of `count`
+ * tables of `byteLength` bytes each, which the sizer's `addVector()` and
+ * `addTableBytes()` added, and the end of each, and returns the position
+ * of the first in `target()`. The caller writes each whole, one after
+ * another from there. It takes the place of each item's `startTable()`,
+ * setters, `endTable()` and `setItemEnd()`.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer, or the
+ * vector doesn't fit, without writing any of it.
+ */
+export function reserveTableVector(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    byteLength: number
+): number {
+    const state = stateOf(writer);
+    assertCount(count);
+    const size = state._size;
+    const vector = state._position;
+    const items = vector + vectorBytes(count, size);
+    assertFits(state._bytes, items + count * byteLength);
+    setOffset(state, index);
+
+    setLength(state, vector, count);
+    let end = vectorBytes(count, size);
+    for (let item = 1; item <= count; item++) {
+        end += byteLength;
+        setLength(state, vector + item * size, end);
+    }
+    state._position = items + count * byteLength;
+
+    return items;
+}
+
+/**
+ * Writes the offset and count of field `index`, an array of `count`
+ * structs of `size` bytes each, padded so that they start at a multiple
+ * of `alignment` from the start of the table, and returns their position
+ * in `target()`. The caller writes each struct's scalars there,
+ * little-endian, one struct after another, rather than collecting their
+ * bytes for `setStructArray()`.
+ *
+ * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
+ * positive one, `alignment` 1, 2, 4 or 8, or the array doesn't fit,
+ * without writing any of it.
+ * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+ * whole number of.
+ */
+export function reserveStructArray(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    size: number,
+    alignment: ElementSize
+): number {
+    assertCount(count);
+    assertStructArraySize(size);
+    assertAlignment(alignment);
+    const state = stateOf(writer);
+    const elements = arrayElements(state, count, size, alignment);
+
+    endArray(state, index, count, elements, count * size);
+
+    return elements;
+}
+
+/**
+ * Writes a table that was written already, from its bytes as they are,
+ * in place of the fields that `startTable()` and `endTable()` would
+ * enclose: after its parent's `setTable()`, or as a vector item before
+ * its `setItemEnd()`. `TableBuilder` copies the tables that it can't
+ * write in place with it: tables nested as bytes, builders that were
+ * written already, and builders whose layout has a header or another
+ * offset type. Generated code writes every nested table in place, so
+ * it's internal to the package.
+ *
+ * @throws {RangeError} If the bytes don't fit, without writing any of
+ * them.
+ * @internal
+ */
+export function copyTable(writer: TableWriter, table: Uint8Array): void {
+    const state = stateOf(writer);
+    assertFits(state._bytes, state._position + table.length);
+
+    state._bytes.set(table, state._position);
+    state._position += table.length;
+}
+
+/**
+ * Reserves field `index`, a scalar of `size` bytes, as a setter does
+ * before it stores its value: it throws a `RangeError` if the scalar
+ * doesn't fit, and otherwise writes its offset, moves past it, and
+ * returns its position in `target()`, where `TableBuilder` then stores it
+ * with the setter's store. Each is a function that inlines little, so
+ * that TurboFan inlines the builder's scalars whole. Internal to the
+ * package, as {@link copyTable} is.
+ *
+ * @internal
+ */
+export function reserveScalar(
+    writer: TableWriter,
+    index: number,
+    size: ElementSize
+): number {
+    const state = stateOf(writer);
+    const bytes = state._bytes;
+    const position = state._position;
+    assertFits(bytes, position + size);
+
+    const offsetSize = state._size;
+    setSlot(
+        bytes,
+        state._slots + index * offsetSize,
+        offsetSize,
+        position - state._table
+    );
+    state._position = position + size;
+
+    return position;
+}
+
+/**
+ * Where an array's elements go, after the padding that aligns them and
+ * its count, once its count and its elements fit. It writes nothing, so
+ * that elements that throw leave the writer where it was.
+ */
+function arrayElements(
+    state: WriterState,
+    count: number,
+    elementSize: number,
+    alignment: ElementSize
+): number {
+    const start = state._position + state._size;
+    const elements = start + padding(start - state._table, alignment);
+    assertFits(state._bytes, elements + count * elementSize);
+
+    return elements;
+}
+
+/**
+ * Writes the offset and count of an array whose elements were written
+ * at `elements`, and moves past them
+ */
+function endArray(
+    state: WriterState,
+    index: number,
+    count: number,
+    elements: number,
+    byteLength: number
+): void {
+    // The count lies immediately before the elements. Write it at that
+    // known position without reloading the writer's position after padding.
+    const position = elements - state._size;
+    // Keep the usual, already aligned case free of a call to pad().
+    // V8 doesn't always inline it in a document with several arrays.
+    if (state._position !== position) {
+        writePadding(state, position - state._position);
+    }
+
+    setOffset(state, index);
+    setSlot(state._bytes, position, state._size, count);
+    state._position = elements + byteLength;
+}
+
+/**
+ * Writes field `index`, the vector of strings that the sizer encoded
+ * next into the string scratch, by copying it, if the scratch still
+ * holds the vectors that the sizer encoded, and `strings` is the array
+ * that the sizer encoded. Once either isn't so, the writer encodes every
+ * vector, since the vectors after it may no longer be those that the
+ * sizer encoded next, as when a getter returned a vector that may be
+ * left out for one pass and not the other.
+ *
+ * @returns Whether it copied the vector.
+ * @throws {RangeError} If it doesn't fit, before it's written.
+ */
+function copyStringVector(
+    state: WriterState,
+    scratch: ScratchVectors,
+    index: number,
+    strings: readonly string[]
+): boolean {
+    const copied = state._copied;
+    if (
+        !holdsScratchStrings(scratch.take()) ||
+        !scratch.isArray(copied, strings)
+    ) {
+        state._scratch = undefined;
+        return false;
+    }
+
+    const start = state._strings;
+    const end = scratchStringVectorEnd(start, state._size);
+    const position = state._position;
+    assertFits(state._bytes, position + end - start);
+    setOffset(state, index);
+
+    copyScratchStrings(start, end, state._bytes, position);
+    state._strings = end;
+    state._copied = copied + 1;
+    state._position = position + end - start;
+    return true;
+}
+/* oxlint-enable eslint/no-underscore-dangle */

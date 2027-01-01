@@ -22,3 +22,66 @@ table Summary {
     ratios: [float16];
     levels: [int8];
 }
+
+// The list owns the padding between packets. The padding before the sample
+// count belongs to the packet, which has one-byte offsets and counts.
+message PacketList (sized, offset_type: uint16) {
+    tag: uint8;
+    source: uint16;
+    packets: [Packet] (aligned);
+}
+
+table Packet (offset_type: uint8) {
+    channel: uint8;
+    samples: [float64];
+    flags: [uint8];
+}
+
+// Tables of narrow offsets in a parent of wider ones, as fields and as items
+// of a packed and of an aligned vector. A frame's samples are padded after
+// its two-byte offsets and count, and its last elements are single bytes, so
+// that a frame can be exactly as long as its offsets address.
+message Capture {
+    packet: Packet;
+    frame: Frame;
+    packets: [Packet];
+    frames: [Frame] (aligned);
+}
+
+table Frame (offset_type: uint16) {
+    tag: uint8;
+    samples: [float64];
+    marks: [uint8];
+}
+
+// Tables of the offset type of their parent, which alone checks their
+// length, and a table of wider offsets than its parent's.
+message Bursts (offset_type: uint16) {
+    wide: Wide;
+    wides: [Wide] (aligned);
+    first: Burst;
+    others: [Burst];
+}
+
+table Wide {
+    id: uint16;
+    values: [uint32];
+}
+
+table Burst (offset_type: uint16) {
+    id: uint32;
+    samples: [float32];
+    marks: [int8];
+}
+
+// One-byte offsets and counts throughout, and no fixed fields before the
+// arrays.
+message Chips (offset_type: uint8) {
+    chip: Chip;
+    others: [Chip] (aligned);
+}
+
+table Chip (offset_type: uint8) {
+    levels: [int16];
+    flags: [uint8];
+}

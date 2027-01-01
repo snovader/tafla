@@ -1,0 +1,122 @@
+/// Tables of narrow offsets that end in arrays of numbers or hold arrays of
+/// structs. The generated code reserves a nested table that ends in arrays
+/// whole, in its own offset type, whichever its parent's is: Totals, and
+/// Inner in Wide. It writes Entry, which holds an array of structs, and Wide,
+/// which holds tables, with the writer's calls, after starting each with its
+/// own offset type.
+message Ledger (offset_type: uint16) {
+    name: string;
+    totals: Totals;
+    entries: [Entry];
+    corners: [Corner];
+    wide: Wide;
+}
+
+/// The offset type of the message that holds it, which isn't uint32, so its
+/// sizer checks its length with the message's alone
+table Totals (offset_type: uint16) {
+    count: uint8;
+    sums: [int64];
+    codes: [uint16];
+}
+
+/// Narrower than the message that holds it. Its last array, of single bytes,
+/// ends it unaligned.
+table Entry (offset_type: uint8) {
+    id: uint8;
+    amounts: [int32];
+    corners: [Corner];
+    marks: [uint8];
+}
+
+/// Wider than the message that holds it
+table Wide {
+    base: uint32;
+    samples: [float64];
+    keys: [uint32];
+    inner: Inner;
+    items: [Inner];
+}
+
+/// uint32 offsets in a table of uint32 offsets, itself in a narrower one
+table Inner {
+    level: uint8;
+    samples: [float64];
+    marks: [int16];
+}
+
+/// A struct that lies in memory as its bytes
+struct Corner {
+    x: float32;
+    y: float32;
+}
+
+/// A message of uint32 offsets that holds narrower tables that end in arrays,
+/// whose sizer checks the length of each against its own offset type: as
+/// fields, as the items of a vector, and as those of an aligned one
+message Archive {
+    runs: Runs;
+    tally: Tally;
+    tallies: [Tally];
+    aligned: [Tally] (aligned);
+    drawer: Drawer;
+}
+
+/// uint16 offsets under parents of uint32 and of uint8 offsets. Its last
+/// array, of single bytes, gives it any length.
+table Runs (offset_type: uint16) {
+    first: uint32;
+    counts: [uint32];
+    marks: [uint8];
+}
+
+/// uint8 offsets under a parent of uint32 offsets, with a byte of padding
+/// before its first array and elements of three sizes
+table Tally (offset_type: uint8) {
+    kind: uint8;
+    weights: [float32];
+    steps: [int16];
+    flags: [uint8];
+}
+
+/// Written with the writer's calls, since it holds tables: one of its own
+/// offset type and a wider one
+table Drawer (offset_type: uint8) {
+    pips: Pips;
+    runs: Runs;
+    more: [Pips];
+}
+
+/// uint8 offsets under parents of uint8 offsets alone, a table and a message,
+/// and no field before its arrays
+table Pips (offset_type: uint8) {
+    values: [uint16];
+    marks: [int8];
+}
+
+/// A message of uint8 offsets, which limits the wider table in it
+message Shelf (offset_type: uint8) {
+    label: string;
+    spans: Spans;
+    pips: Pips;
+    rows: [Pips];
+}
+
+/// uint32 offsets under a message of uint8 offsets
+table Spans {
+    base: uint16;
+    starts: [uint64];
+    lengths: [uint32];
+}
+
+/// A message of uint16 offsets whose only table has them too, and ends in
+/// single bytes, so that the message has any length
+message Roll (offset_type: uint16) {
+    strokes: Strokes;
+}
+
+/// uint16 offsets under a message of uint16 offsets alone
+table Strokes (offset_type: uint16) {
+    beats: [uint16];
+    taps: [uint8];
+}

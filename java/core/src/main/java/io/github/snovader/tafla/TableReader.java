@@ -19,6 +19,17 @@ import java.util.*;
  */
 public final class TableReader {
     private final byte[] bytes;
+    /**
+     * Where the bytes that this reader reads end: the end of the bytes, or of the vector item
+     * that {@link #forVectorItem} bounds it by, which the tables nested in the item read within
+     * too
+     */
+    private final int limit;
+    // A reader of all the bytes needs only the range checks of the array and the VarHandles.
+    // Checking the limit on every scalar and slot as well made reading 100 nested triples 13%
+    // slower on JDK 25, so only a reader bounded by an item checks it, and C2 can move the choice
+    // out of a loop.
+    private final boolean bounded;
 
     private final boolean sized;
     private final boolean versioned;
@@ -33,6 +44,8 @@ public final class TableReader {
 
     public TableReader(byte[] bytes, TableLayout layout) {
         this.bytes = Objects.requireNonNull(bytes);
+        this.limit = bytes.length;
+        this.bounded = false;
 
         this.sized = layout.isSized();
         this.versioned = layout.isVersioned();
@@ -40,16 +53,76 @@ public final class TableReader {
         this.headerSize = layout.headerSize();
     }
 
+    /** A reader of the nested tables of {@code offsetSize} in the parent's bytes, up to {@code limit} */
+    private TableReader(TableReader parent, int offsetSize, int limit) {
+        this.bytes = parent.bytes;
+        this.limit = limit;
+        this.bounded = limit != parent.bytes.length;
+        this.sized = false;
+        this.versioned = false;
+        this.offsetSize = offsetSize;
+        this.headerSize = 0;
+    }
+
+    /**
+     * Returns a reader of the nested tables of another offset type than this reader's, such as a
+     * table field's, which have no header. It shares this reader's bytes and their positions, so
+     * {@link #fieldOffset} takes the nested table's position as this reader found it, and it
+     * reads as far as this reader does: to the end of the bytes, or of the vector item that
+     * bounds this reader. A table field has no end of its own.
+     *
+     * <p>Every call returns a new reader. A table of this reader's own offset type is read in
+     * place, by this reader, without one.</p>
+     *
+     * @param offsetType the nested table's offset type
+     */
+    public TableReader withOffsetType(OffsetType offsetType) {
+        return new TableReader(this, offsetType.size(), limit);
+    }
+
+    /**
+     * Returns the reader of a vector item without a header, from its offset type and where it
+     * ends. An item of this reader's own offset type is read in place, as the format reads it, so
+     * this reader is returned, and {@code end} isn't used. An item of another offset type gets a
+     * new reader, which shares the bytes and their positions and reads nothing at or past
+     * {@code end}, neither the item's fields nor the tables nested in it.
+     *
+     * @param offsetType the item's offset type
+     * @param end the position where the item ends, as {@link #getVectorItemEnd} or
+     *     {@link #getVectorItemRange} returned it
+     * @throws DecodeException if the end of an item of another offset type isn't within the bytes
+     *     that this reader reads
+     */
+    public TableReader forVectorItem(OffsetType offsetType, int end) {
+        if (offsetType.size() == offsetSize) {
+            return this;
+        }
+        if (end < 0 || end > limit) {
+            throw DecodeException.outOfRange(0, end, limit);
+        }
+
+        return new TableReader(this, offsetType.size(), end);
+    }
+
+    /**
+     * {@return the bytes that the reader was created with}, all of them, also from a reader that
+     * {@link #forVectorItem} bounds by an item's end
+     */
     public byte[] bytes() {
         return bytes;
     }
 
     /**
-     * {@return the table's byte length: the header's when the layout is sized, and otherwise that
-     * of the bytes}
+     * Returns the table's byte length: the header's when the layout is sized, and otherwise that
+     * of the bytes.
+     *
+     * <p>A reader from {@link #withOffsetType} or {@link #forVectorItem} reads nested tables at
+     * their positions in the same bytes, and has no table of its own to measure. It returns the
+     * position where its reads end instead: the end of the vector item that bounds it, and
+     * otherwise the length of the bytes.</p>
      */
     public long size() {
-        return sized ? getUnsigned(0) : bytes.length;
+        return sized ? getUnsigned(0) : limit;
     }
 
     /**
@@ -90,6 +163,17 @@ public final class TableReader {
         return toPosition(tablePosition, offset);
     }
 
+    /**
+     * Checks a read of {@code size} bytes at {@code position} against the end of the item that
+     * bounds the reader, which may lie before the end of the bytes. The read itself checks the
+     * rest, a negative position too.
+     */
+    private void checkEnd(int position, int size) {
+        if (bounded && position > limit - size) {
+            throw DecodeException.outOfRange(position, size, limit);
+        }
+    }
+
     // The scalar getters read the bytes through Elements' VarHandles, which check the range, as the
     // array itself does for a byte, and rethrow their error, as the TypeScript getters rethrow
     // DataView's. Reading through the wrapped view instead, whose limit and byte order are fields
@@ -97,6 +181,7 @@ public final class TableReader {
 
     public byte getInt8(int position) {
         try {
+            checkEnd(position, Byte.BYTES);
             return bytes[position];
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Byte.BYTES, ex);
@@ -109,6 +194,7 @@ public final class TableReader {
 
     public short getInt16(int position) {
         try {
+            checkEnd(position, Short.BYTES);
             return (short) Elements.INT16.get(bytes, position);
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Short.BYTES, ex);
@@ -121,6 +207,7 @@ public final class TableReader {
 
     public int getInt32(int position) {
         try {
+            checkEnd(position, Integer.BYTES);
             return (int) Elements.INT32.get(bytes, position);
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Integer.BYTES, ex);
@@ -133,6 +220,7 @@ public final class TableReader {
 
     public long getInt64(int position) {
         try {
+            checkEnd(position, Long.BYTES);
             return (long) Elements.INT64.get(bytes, position);
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Long.BYTES, ex);
@@ -154,6 +242,7 @@ public final class TableReader {
 
     public float getFloat32(int position) {
         try {
+            checkEnd(position, Float.BYTES);
             return (float) Elements.FLOAT32.get(bytes, position);
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Float.BYTES, ex);
@@ -162,6 +251,7 @@ public final class TableReader {
 
     public double getFloat64(int position) {
         try {
+            checkEnd(position, Double.BYTES);
             return (double) Elements.FLOAT64.get(bytes, position);
         } catch (IndexOutOfBoundsException ex) {
             throw outOfRange(position, Double.BYTES, ex);
@@ -353,11 +443,27 @@ public final class TableReader {
             throw new IllegalArgumentException(String.format("A struct's size can't be negative: %d", size));
         }
 
-        if (position < 0 || (long) position + size > bytes.length) {
-            throw DecodeException.outOfRange(position, size, bytes.length);
+        if (position < 0 || (long) position + size > limit) {
+            throw DecodeException.outOfRange(position, size, limit);
         }
 
         return readOnlyView(position, size);
+    }
+
+    /**
+     * Returns {@code position}, after checking that the {@code size} bytes of the struct there lie
+     * within the bytes that this reader reads, for a read of them straight from {@link #bytes()},
+     * without a view. Generated code calls it for the structs of tables that a reader from
+     * {@link #forVectorItem} may read, which end where the item does, before the bytes do.
+     *
+     * @throws DecodeException if the struct isn't within the bytes that this reader reads
+     */
+    public int structOffset(int position, int size) {
+        if (position < 0 || position > limit - size) {
+            throw DecodeException.outOfRange(position, size, limit);
+        }
+
+        return position;
     }
 
     /**
@@ -394,8 +500,8 @@ public final class TableReader {
         var start = (long) position + offsetSize;
         var byteLength = length * elementSize;
 
-        if (start + byteLength > bytes.length) {
-            throw DecodeException.outOfRange(start, byteLength, bytes.length);
+        if (start + byteLength > limit) {
+            throw DecodeException.outOfRange(start, byteLength, limit);
         }
 
         return (int) length;
@@ -517,6 +623,37 @@ public final class TableReader {
         itemOffset(position, (long) start - position, end);
 
         return (int) (position + end);
+    }
+
+    /**
+     * Returns where item {@code index} of the vector at {@code position} starts and ends, as
+     * {@link #getVectorItemOffset} finds and checks the item, reading each of its two ends once:
+     * the start in the low 32 bits and the end in the high 32, both positions in the bytes. A
+     * reader of an item of another offset type passes the end to {@link #forVectorItem}.
+     *
+     * {@snippet :
+     * long range = reader.getVectorItemRange(position, count, index);
+     * int start = (int) range;
+     * int end = (int) (range >>> 32);
+     * }
+     *
+     * @throws DecodeException if the item's ends aren't within the bytes, or the item ends before it
+     *     starts or past the bytes
+     * @throws IndexOutOfBoundsException if {@code index} is negative or not below {@code count}
+     */
+    public long getVectorItemRange(int position, int count, int index) {
+        if (index < 0 || index >= count) {
+            throw new IndexOutOfBoundsException(
+                String.format("Item %d is outside the vector of %d at %d", index, count, position)
+            );
+        }
+
+        var start = index == 0 ? firstItemStart(count) : itemEnd(position, index - 1);
+        var end = itemEnd(position, index);
+        var item = itemOffset(position, start, end);
+
+        // The check leaves both within the bytes, so each fits in an int
+        return (position + end) << Integer.SIZE | item;
     }
 
     /**
@@ -684,8 +821,8 @@ public final class TableReader {
             throw DecodeException.itemEndsBeforeStart(position + start, position + end);
         }
 
-        if (position + end > bytes.length) {
-            throw DecodeException.outOfRange(position + start, end - start, bytes.length);
+        if (position + end > limit) {
+            throw DecodeException.outOfRange(position + start, end - start, limit);
         }
 
         return (int) (position + start);
@@ -698,12 +835,13 @@ public final class TableReader {
      */
     private long getUnsigned(long position) {
         var index = (int) position;
-        if (index != position) {
-            throw DecodeException.outOfRange(position, offsetSize, bytes.length);
+        if (index != position || (bounded && index > limit - offsetSize)) {
+            throw DecodeException.outOfRange(position, offsetSize, limit);
         }
 
         // The read checks the rest of the range, as it does for the scalar getters. A check of its
-        // own as well made reading a vector of 100 nested tables 10% slower.
+        // own as well made reading a vector of 100 nested tables 10% slower, so only a reader
+        // bounded by an item checks its end above.
         try {
             return switch (offsetSize) {
                 case Byte.BYTES -> Byte.toUnsignedLong(bytes[index]);
@@ -726,14 +864,14 @@ public final class TableReader {
     private int toPosition(int table, long offset) {
         var position = table + offset;
         if (position > Integer.MAX_VALUE) {
-            throw DecodeException.offsetPastInt(table, offset, bytes.length);
+            throw DecodeException.offsetPastInt(table, offset, limit);
         }
 
         return (int) position;
     }
 
     private DecodeException outOfRange(int position, int byteLength, IndexOutOfBoundsException cause) {
-        var exception = DecodeException.outOfRange(position, byteLength, bytes.length);
+        var exception = DecodeException.outOfRange(position, byteLength, limit);
         exception.initCause(cause);
 
         return exception;

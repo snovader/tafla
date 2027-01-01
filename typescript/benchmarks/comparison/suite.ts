@@ -1,11 +1,12 @@
 import { bench, type Group } from '@snovader/benk';
-import type { Codec, Workload } from './codecs/codec.ts';
+import type { Codec, SeriesWorkload, Workload } from './codecs/codec.ts';
 import { separateBuilders, tafla } from './codecs/tafla.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';
 import {
     documentInput,
     documentNumbers,
     listInput,
+    seriesListInput,
     DOCUMENT_ROWS,
     LIST_ITEMS,
     RECORD,
@@ -13,8 +14,27 @@ import {
     type DocumentInput,
     type DocumentOutput,
     type ItemInput,
-    type ListInput
+    type ListInput,
+    type SeriesListInput
 } from './workloads.ts';
+
+/** The vector of nested tables, and the same vector with narrow offsets */
+const VECTOR = `vector of ${LIST_ITEMS} nested tables`;
+const NARROW_VECTOR = `${VECTOR}, narrow offsets`;
+
+/**
+ * The vectors of series, by the name of their rows: the one whose items
+ * aren't padded, and the one that the schema declares `(aligned)`
+ */
+const SERIES_VECTORS: Array<
+    [string, (codec: Codec) => SeriesWorkload | undefined]
+> = [
+    [`vector of ${LIST_ITEMS} series`, codec => codec.seriesList],
+    [
+        `vector of ${LIST_ITEMS} series, aligned`,
+        codec => codec.alignedSeriesList
+    ]
+];
 
 /**
  * Runs every workload through every codec with benk, reads the items of
@@ -31,17 +51,20 @@ export async function runSuite(
 ): Promise<void> {
     const documents = DOCUMENT_ROWS.map(documentInput);
     const list = listInput(LIST_ITEMS);
+    const series = seriesListInput(LIST_ITEMS);
 
     checkRoundTrips(codecs, documents, list);
+    checkSeries(codecs, series);
     checkItemAccess(accesses, list);
     checkNestedWrites(documents, list);
 
-    const groups = suiteGroups(codecs, accesses, documents, list);
+    const groups = suiteGroups(codecs, accesses, documents, list, series);
 
     await bench(groups, {
         args,
         after: print => {
             printSizes(codecs, documents, list, print);
+            printSeriesSizes(codecs, series, print);
             printTruncation(codecs, documents[documents.length - 1], print);
         }
     });
@@ -58,7 +81,8 @@ function suiteGroups(
     codecs: Codec[],
     accesses: ItemAccess[],
     documents: DocumentInput[],
-    list: ListInput
+    list: ListInput,
+    series: SeriesListInput
 ): Group[] {
     return [
         ...workloadGroups(codecs, 'record', c => c.record, RECORD),
@@ -83,12 +107,9 @@ function suiteGroups(
             `document of ${DOCUMENT_ROWS[DOCUMENT_ROWS.length - 1]} rows: serialize into reused bytes`,
             documents[documents.length - 1]
         ),
-        ...workloadGroups(
-            codecs,
-            `vector of ${LIST_ITEMS} nested tables`,
-            c => c.list,
-            list
-        ),
+        ...workloadGroups(codecs, VECTOR, c => c.list, list),
+        ...narrowListGroups(codecs, list),
+        ...seriesGroups(codecs, series),
         ...workloadGroups(
             codecs,
             `array of ${LIST_ITEMS} structs`,
@@ -144,6 +165,80 @@ function nestedWriteGroups(
             ]
         }
     ];
+}
+
+/**
+ * The vector of nested tables with narrow offsets, written and read by the
+ * codecs that have it, which is tafla-gen's alone: the values of the vector
+ * before it, in items of uint8 offsets in a table of uint16 offsets
+ */
+function narrowListGroups(codecs: Codec[], list: ListInput): Group[] {
+    const narrow = codecs.flatMap(({ name, narrowList }) =>
+        narrowList == null ? [] : [{ name, workload: narrowList }]
+    );
+
+    return [
+        group(`${NARROW_VECTOR}: serialize`, narrow, ({ workload }) => {
+            return () => workload.serialize(list);
+        }),
+        group(`${NARROW_VECTOR}: deserialize`, narrow, ({ workload }) => {
+            const bytes = workload.serialize(list);
+
+            return () => workload.deserialize(bytes);
+        })
+    ];
+}
+
+/**
+ * Each vector of series, written and read by the codecs that have it, which
+ * is tafla-gen's alone: every field of every series, then the array of the
+ * last series, and then the arrays of them all, each summed
+ */
+function seriesGroups(codecs: Codec[], input: SeriesListInput): Group[] {
+    return SERIES_VECTORS.flatMap(([name, select]) => {
+        const workloads = seriesWorkloads(codecs, select);
+
+        return [
+            group(`${name}: serialize`, workloads, ({ workload }) => {
+                return () => workload.serialize(input);
+            }),
+            group(`${name}: deserialize`, workloads, ({ workload }) => {
+                const bytes = workload.serialize(input);
+
+                return () => workload.deserialize(bytes);
+            }),
+            group(
+                `${name}: read the last item's array`,
+                workloads,
+                ({ workload }) => {
+                    const bytes = workload.serialize(input);
+
+                    return () => workload.sumLast(bytes);
+                }
+            ),
+            group(
+                `${name}: sum every item's array`,
+                workloads,
+                ({ workload }) => {
+                    const bytes = workload.serialize(input);
+
+                    return () => workload.sumEvery(bytes);
+                }
+            )
+        ];
+    });
+}
+
+/** The codecs that have the vector of series that `select` chooses */
+function seriesWorkloads(
+    codecs: Codec[],
+    select: (codec: Codec) => SeriesWorkload | undefined
+): Array<{ name: string; workload: SeriesWorkload }> {
+    return codecs.flatMap(codec => {
+        const workload = select(codec);
+
+        return workload == null ? [] : [{ name: codec.name, workload }];
+    });
 }
 
 function workloadGroups<I, O>(
@@ -204,22 +299,47 @@ function reusedBytesGroup(
  * every item, in tafla's bytes
  */
 function accessGroups(accesses: ItemAccess[], list: ListInput): Group[] {
-    const { tables, structs } = writeItems(list);
-    const vector = `vector of ${LIST_ITEMS} nested tables`;
+    const { tables, narrowTables, structs } = writeItems(list);
     const array = `array of ${LIST_ITEMS} structs`;
 
     return [
-        group(`${vector}: read the last item`, accesses, access => {
+        group(`${VECTOR}: read the last item`, accesses, access => {
             return () => access.lastTable(tables);
         }),
-        group(`${vector}: sum every item`, accesses, access => {
+        group(`${VECTOR}: sum every item`, accesses, access => {
             return () => access.everyTable(tables);
         }),
+        ...narrowAccessGroups(accesses, narrowTables),
         group(`${array}: read the last item`, accesses, access => {
             return () => access.lastStruct(structs);
         }),
         group(`${array}: sum every item`, accesses, access => {
             return () => access.everyStruct(structs);
+        })
+    ];
+}
+
+/**
+ * The same two reads of the vector with narrow offsets, by the accesses that
+ * read it, which is tafla-gen's getters alone
+ */
+function narrowAccessGroups(
+    accesses: ItemAccess[],
+    bytes: Uint8Array
+): Group[] {
+    const narrow = accesses.flatMap(
+        ({ name, lastNarrowTable, everyNarrowTable }) =>
+            lastNarrowTable == null || everyNarrowTable == null
+                ? []
+                : [{ name, last: lastNarrowTable, every: everyNarrowTable }]
+    );
+
+    return [
+        group(`${NARROW_VECTOR}: read the last item`, narrow, ({ last }) => {
+            return () => last(bytes);
+        }),
+        group(`${NARROW_VECTOR}: sum every item`, narrow, ({ every }) => {
+            return () => every(bytes);
         })
     ];
 }
@@ -268,6 +388,31 @@ function printSizes(
         print(
             `  ${codec.name.padEnd(16)} ${sizes.map(size => String(size).padStart(11)).join('')}`
         );
+    }
+
+    for (const { name, narrowList } of codecs) {
+        if (narrowList != null) {
+            print(
+                `  ${name.padEnd(16)} ${String(narrowList.serialize(list).length).padStart(11)}  the vector with narrow offsets`
+            );
+        }
+    }
+}
+
+function printSeriesSizes(
+    codecs: Codec[],
+    input: SeriesListInput,
+    print: (line: string) => void
+): void {
+    for (const [name, select] of SERIES_VECTORS) {
+        for (const { name: codec, workload } of seriesWorkloads(
+            codecs,
+            select
+        )) {
+            print(
+                `  ${codec.padEnd(16)} ${String(workload.serialize(input).length).padStart(11)}  the ${name}`
+            );
+        }
     }
 }
 
@@ -348,6 +493,15 @@ function checkRoundTrips(
             codec.list.deserialize(codec.list.serialize(list)),
             list
         );
+        const { narrowList } = codec;
+        if (narrowList != null) {
+            assertEqual(
+                codec.name,
+                'list with narrow offsets',
+                narrowList.deserialize(narrowList.serialize(list)),
+                list
+            );
+        }
         assertEqual(
             codec.name,
             'structs',
@@ -363,9 +517,49 @@ function checkRoundTrips(
     }
 }
 
+/**
+ * Checks that each vector of series reads back what was written, and that
+ * its sums are those of the input's values, which are exact. The bytes are
+ * new, so they're aligned in memory, as the aligned vector's arrays then are.
+ */
+function checkSeries(codecs: Codec[], input: SeriesListInput): void {
+    const { series } = input;
+    const last = sumOf(series[series.length - 1].values);
+    let every = 0;
+    for (const { values } of series) {
+        every += sumOf(values);
+    }
+
+    for (const [name, select] of SERIES_VECTORS) {
+        for (const { name: codec, workload } of seriesWorkloads(
+            codecs,
+            select
+        )) {
+            const bytes = workload.serialize(input);
+            assertEqual(codec, name, workload.deserialize(bytes), input);
+
+            const sums = [workload.sumLast(bytes), workload.sumEvery(bytes)];
+            if (!Object.is(sums[0], last) || !Object.is(sums[1], every)) {
+                throw new Error(
+                    `${codec} didn't sum the ${name}: ${sums.join(', ')}`
+                );
+            }
+        }
+    }
+}
+
+function sumOf(values: Float64Array): number {
+    let sum = 0;
+    for (const value of values) {
+        sum += value;
+    }
+
+    return sum;
+}
+
 /** Checks that every access reads the items' float32s, and sums them alike */
 function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
-    const { tables, structs } = writeItems(list);
+    const { tables, narrowTables, structs } = writeItems(list);
     const last = sumItem(list.items[list.items.length - 1]);
     let every = 0;
     for (const item of list.items) {
@@ -373,13 +567,17 @@ function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
     }
 
     for (const access of accesses) {
+        // An access that doesn't read the vector with narrow offsets sums
+        // nothing of it to compare
         const sums = [
             access.lastTable(tables),
             access.everyTable(tables),
             access.lastStruct(structs),
-            access.everyStruct(structs)
+            access.everyStruct(structs),
+            access.lastNarrowTable?.(narrowTables) ?? last,
+            access.everyNarrowTable?.(narrowTables) ?? every
         ];
-        const expected = [last, every, last, every];
+        const expected = [last, every, last, every, last, every];
 
         if (!sums.every((sum, i) => Object.is(sum, expected[i]))) {
             throw new Error(

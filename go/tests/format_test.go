@@ -102,7 +102,10 @@ func TestArraysStartAtAMultipleOfTheirAlignment(t *testing.T) {
 // Scalars hold their values' little-endian bytes, structs their scalars',
 // arrays and strings their counts' and their elements', and vectors their
 // counts' and their items' ends', which count from the vector's position,
-// after the ends. Vectors of strings hold their counts', their strings' ends'
+// after the ends. An aligned vector's items each start at a multiple of its
+// alignment from the table's start, after zeroed padding that the end of the
+// item before includes, and its last item has none after it. Vectors of
+// strings hold their counts', their strings' ends'
 // and then their strings' UTF-8, one after another without padding.
 func TestValuesAreLittleEndian(t *testing.T) {
 	checkFormat(t, func(t *rapid.T, found tableIn) {
@@ -127,22 +130,39 @@ func TestValuesAreLittleEndian(t *testing.T) {
 				continue
 			}
 
-			items, ok := field.field.(tables.Vector)
+			vector, ok := field.field.(tables.Vector)
 			if !ok {
 				continue
 			}
+			items := vector.Items
 			if !bytes.Equal(bytesOf[:width], slotBytes(len(items), width)) {
 				t.Fatalf("a vector of %d items holds the count % x", len(items), bytesOf[:width])
 			}
 
 			end := (len(items) + 1) * width
+			alignment := vector.ItemAlignment().Bytes()
 			for index, item := range items {
+				if (field.position+end)%alignment != 0 {
+					t.Fatalf("item %d starts at %d, which isn't a multiple of %d", index, field.position+end, alignment)
+				}
 				end += len(must(item.Table.Bytes()))
+
+				if index+1 < len(items) {
+					padding := -(field.position + end) & (alignment - 1)
+					if !bytes.Equal(bytesOf[end:end+padding], make([]byte, padding)) {
+						t.Fatalf("the padding after item %d holds % x", index, bytesOf[end:end+padding])
+					}
+					end += padding
+				}
 
 				slot := bytesOf[(index+1)*width : (index+2)*width]
 				if !bytes.Equal(slot, slotBytes(end, width)) {
 					t.Fatalf("item %d ends at % x rather than %d", index, slot, end)
 				}
+			}
+
+			if end != len(bytesOf) {
+				t.Fatalf("a vector of %d bytes ends its last item at %d", len(bytesOf), end)
 			}
 		}
 	})
@@ -258,9 +278,11 @@ func findTables(bytes []byte, table tables.Table, ownBytes []byte, found *[]tabl
 		case tables.TableField:
 			length = findNested(bytes, position, field.Nested, found)
 		case tables.Vector:
-			// The items follow the count and the ends
-			end := position + (len(field)+1)*width
-			for _, item := range field {
+			// The items follow the count and the ends, each after the
+			// padding that aligns it, which the first has before the count
+			end := position + (len(field.Items)+1)*width
+			for _, item := range field.Items {
+				end += -end & (field.ItemAlignment().Bytes() - 1)
 				end += findNested(bytes, end, item, found)
 			}
 			length = end - position
@@ -398,11 +420,19 @@ func (v value) byteLength(width int) int {
 }
 
 // padding returns the padding before field when it would start at end, which
-// aligns an array's elements, after its count, and a nested table's start
+// aligns an array's elements, after its count, a nested table's start, and
+// a vector's first item, after its count and ends
 func padding(field tables.Field, end, width int) int {
 	start := end
 	if value, ok := valueOf(field); ok && value.array {
 		start += width
+	}
+	if vector, ok := field.(tables.Vector); ok {
+		// A vector of no items has none to align
+		if len(vector.Items) == 0 {
+			return 0
+		}
+		start += (len(vector.Items) + 1) * width
 	}
 
 	alignment := alignmentOf(field)
@@ -411,10 +441,14 @@ func padding(field tables.Field, end, width int) int {
 
 // alignmentOf returns the multiple of bytes from the start of its table that
 // a field starts at, after its count when it's an array: an array's
-// alignment, a nested table's alignment, and 1 for any other
+// alignment, a nested table's alignment, the alignment of a vector's items,
+// and 1 for any other
 func alignmentOf(field tables.Field) int {
 	if value, ok := valueOf(field); ok && value.array {
 		return value.alignment
+	}
+	if vector, ok := field.(tables.Vector); ok {
+		return vector.ItemAlignment().Bytes()
 	}
 
 	nested, ok := field.(tables.TableField)

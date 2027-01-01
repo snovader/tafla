@@ -92,13 +92,19 @@ pub enum Value {
         alignment: Alignment,
         items: Vec<Vec<Value>>,
     },
-    /// A nested table's fields, which the generated code writes in place, in
-    /// the default layout, at the alignment that `TableBuilder` pads its
-    /// builder to
-    Table(Vec<Value>),
-    /// The fields of a vector's tables, which the generated code writes in
-    /// place, in the default layout
-    Vector(Vec<Vec<Value>>),
+    /// A table and the layout its reader uses
+    Table {
+        layout: TableLayout,
+        fields: Vec<Value>,
+    },
+    /// A vector with the layout of its items, and the alignment that each
+    /// starts at a multiple of, which is 1 unless the schema declares the
+    /// vector aligned
+    Vector {
+        layout: TableLayout,
+        alignment: Alignment,
+        items: Vec<Vec<Value>>,
+    },
     StringVector(Vec<String>),
     /// An optional field that the table doesn't hold, which is written with
     /// an offset of 0, or a field that a later version or revision appended
@@ -145,6 +151,21 @@ impl Value {
                 .map(|value| value.as_ref().to_owned())
                 .collect(),
         )
+    }
+
+    pub const fn table(fields: Vec<Self>) -> Self {
+        Self::Table {
+            layout: TableLayout::DEFAULT,
+            fields,
+        }
+    }
+
+    pub const fn vector(items: Vec<Vec<Self>>) -> Self {
+        Self::Vector {
+            layout: TableLayout::DEFAULT,
+            alignment: Alignment::One,
+            items,
+        }
     }
 
     pub fn struct_array(
@@ -206,7 +227,7 @@ pub fn table(fields: Fields) -> Result<Value, DecodeError> {
     fields
         .into_iter()
         .collect::<Result<_, _>>()
-        .map(Value::Table)
+        .map(Value::table)
 }
 
 /// The value of a vector, or the first error of its items' fields, after
@@ -218,7 +239,7 @@ pub fn vector(items: impl IntoIterator<Item = Fields>) -> Result<Value, DecodeEr
         .into_iter()
         .map(|fields| fields.into_iter().collect::<Result<Vec<_>, _>>())
         .collect::<Result<_, _>>()
-        .map(Value::Vector)
+        .map(Value::vector)
 }
 
 /// The value of an optional field whose getter read `field`, as
@@ -367,14 +388,20 @@ impl Header {
 
 /// Whether the generated code's `written` result is `TableBuilder`'s
 /// `built`: the same bytes, or the same error, but for a table too long for
-/// its offsets. The generated code's sizer checks the length once every field
-/// is added, so it names the last of the table's `fields` fields, and the
-/// length that they all make the table, which is at least the length that
-/// `TableBuilder` reports for the field that it names.
+/// its offsets. The generated code's sizer checks a table's length once
+/// every field of it is added, the root's and that of a nested table with
+/// an offset type of its own, so it names the last field of the table that
+/// `TableBuilder` rejected a field of, and the length that they all make
+/// the table, which is at least the length that `TableBuilder` reports for
+/// the field that it names.
+///
+/// Of several tables that are too long, the generated code reports the one
+/// that ends first: a nested table before the table that holds it and
+/// before the tables after it, and the root last. [`try_build()`] builds
+/// the tables in that order.
 pub fn written_as_built(
     written: &Result<Vec<u8>, BuildError>,
-    built: &Result<Vec<u8>, BuildError>,
-    fields: usize,
+    built: &Result<Vec<u8>, Rejected>,
 ) -> bool {
     match (written, built) {
         (
@@ -383,46 +410,131 @@ pub fn written_as_built(
                 length,
                 offset_type,
             }),
-            Err(BuildError::TooLong {
-                length: built_length,
-                offset_type: built_offset_type,
-                ..
+            Err(Rejected {
+                error:
+                    BuildError::TooLong {
+                        length: built_length,
+                        offset_type: built_offset_type,
+                        ..
+                    },
+                fields,
             }),
         ) => *index == fields - 1 && length >= built_length && offset_type == built_offset_type,
-        _ => written == built,
+        (Err(written), Err(built)) => *written == built.error,
+        (Ok(written), Ok(built)) => written == built,
+        _ => false,
     }
+}
+
+/// The error of a `TableBuilder` that rejected a field, the root's or that
+/// of a table nested in it, which has `fields` fields
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejected {
+    pub error: BuildError,
+    pub fields: usize,
 }
 
 /// Writes a table of `values` by hand with `TableBuilder`, as the generated
 /// code writes it: in the header's layout, with nested tables and the tables
-/// of vectors from their builders in the default layout, at their default
-/// alignment
+/// of vectors from their builders in the layouts the schema gives them
 ///
 /// # Errors
 ///
 /// Returns the `BuildError` of the first setter that fails, such as a table
 /// too long for its offsets.
 pub fn build(header: Header, values: &[Value]) -> Result<Vec<u8>, BuildError> {
-    let mut builder = match header.version {
-        Some(version) => TableBuilder::new(values.len(), header.layout.with_version(version))?,
-        None => TableBuilder::new(values.len(), header.layout)?,
-    };
-    set_all(&mut builder, values)?;
-
-    builder.to_bytes()
+    try_build(header, values).map_err(|rejected| rejected.error)
 }
 
-fn nested(values: &[Value]) -> Result<TableBuilder<'_>, BuildError> {
-    let mut builder = TableBuilder::new(values.len(), TableLayout::DEFAULT)?;
+/// Writes a table as [`build()`] does, with the tables nested in each table
+/// built before the table's own fields are set, so that of several tables
+/// that are too long, the one that ends first in the bytes is rejected, as
+/// the generated code rejects it. Setting the fields in order would instead
+/// reject a root that a first field makes too long before a table of a
+/// later field that is too long itself.
+///
+/// # Errors
+///
+/// Returns the `BuildError` of the first setter that fails, with the number
+/// of fields of its table.
+pub fn try_build(header: Header, values: &[Value]) -> Result<Vec<u8>, Rejected> {
+    let rejected = |error| Rejected {
+        error,
+        fields: values.len(),
+    };
+
+    let builder = match header.version {
+        Some(version) => TableBuilder::new(values.len(), header.layout.with_version(version)),
+        None => TableBuilder::new(values.len(), header.layout),
+    };
+    let mut builder = builder.map_err(rejected)?;
+    set_all(&mut builder, values)?;
+
+    builder.to_bytes().map_err(rejected)
+}
+
+fn nested(values: &[Value], layout: TableLayout) -> Result<TableBuilder<'_>, Rejected> {
+    let rejected = |error| Rejected {
+        error,
+        fields: values.len(),
+    };
+
+    let mut builder = TableBuilder::new(values.len(), layout).map_err(rejected)?;
     set_all(&mut builder, values)?;
 
     Ok(builder)
 }
 
-fn set_all<'a>(builder: &mut TableBuilder<'a>, values: &'a [Value]) -> Result<(), BuildError> {
-    values.iter().try_for_each(|value| set(builder, value))
+/// A field with the builders of the tables that it holds, which are built
+/// before any field of their parent is set
+enum Field<'a> {
+    Table(TableBuilder<'a>),
+    Vector(Vec<TableBuilder<'a>>, Alignment),
+    Other(&'a Value),
 }
 
+impl<'a> Field<'a> {
+    /// Builds the tables of a field, each with those nested in it first
+    fn of(value: &'a Value) -> Result<Self, Rejected> {
+        match value {
+            Value::Table { layout, fields } => nested(fields, *layout).map(Self::Table),
+            Value::Vector {
+                layout,
+                alignment,
+                items,
+            } => items
+                .iter()
+                .map(|values| nested(values, *layout))
+                .collect::<Result<_, _>>()
+                .map(|items| Self::Vector(items, *alignment)),
+            other => Ok(Self::Other(other)),
+        }
+    }
+}
+
+fn set_all<'a>(builder: &mut TableBuilder<'a>, values: &'a [Value]) -> Result<(), Rejected> {
+    let fields = values
+        .iter()
+        .map(Field::of)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    for field in fields {
+        let set = match field {
+            Field::Table(table) => builder.set_table(table),
+            Field::Vector(items, Alignment::One) => builder.set_vector(items),
+            Field::Vector(items, alignment) => builder.set_vector_aligned(items, alignment),
+            Field::Other(value) => set(builder, value),
+        };
+        set.map_err(|error| Rejected {
+            error,
+            fields: values.len(),
+        })?;
+    }
+
+    Ok(())
+}
+
+/// Sets a field that holds no table
 fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), BuildError> {
     match value {
         Value::Bool(value) => builder.set_u8(u8::from(*value)),
@@ -468,13 +580,8 @@ fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), Build
                 .collect::<Vec<_>>();
             builder.set_struct_array(bytes, *size, *alignment)
         }
-        Value::Table(values) => builder.set_table(nested(values)?),
-        Value::Vector(items) => {
-            let items = items
-                .iter()
-                .map(|values| nested(values))
-                .collect::<Result<Vec<_>, _>>()?;
-            builder.set_vector(items)
+        Value::Table { .. } | Value::Vector { .. } => {
+            unreachable!("a table is built before its parent's fields")
         }
         Value::StringVector(strings) => {
             builder.set_str_vector(strings.iter().map(String::as_str).collect::<Vec<_>>())

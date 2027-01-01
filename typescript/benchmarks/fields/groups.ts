@@ -1,4 +1,5 @@
 import type { Group, Variant } from '@snovader/benk';
+import * as tafla from 'tafla';
 import { TableBuilder, type TableReader } from 'tafla';
 
 type TypedArray =
@@ -99,9 +100,9 @@ function arrayGetterVariant([type, TypedArray]: ElementType): Variant {
     const results = Array.from<TypedArray | undefined>({ length: ARRAYS });
 
     const run = compile(
-        { reader, results },
+        { reader, results, getArray: tafla[`get${type}Array`] },
         `for (let i = 0; i < results.length; i++) {
-            results[i] = reader.get${type}Array(reader.rootOffset(i));
+            results[i] = getArray(reader, reader.rootOffset(i));
         }
         return results;`
     );
@@ -170,7 +171,7 @@ function arraySetterVariant(
     const reader = run() as TableReader;
     arrays.forEach((array, i) => {
         assertSameValues(
-            reader[`get${type}Array`](reader.rootOffset(i)),
+            tafla[`get${type}Array`](reader, reader.rootOffset(i)),
             array,
             name
         );

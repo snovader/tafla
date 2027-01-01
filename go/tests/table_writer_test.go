@@ -91,7 +91,7 @@ func TestWritesATableAsLongAsItsOffsetsAddressAndFailsForOneAByteLonger(t *testi
 		maxLength := int(offsetType.MaxValue())
 		withBytes := func(length int) tables.Table {
 			fields := append(slices.Clone(table.Fields), tables.Uint8Array(make([]byte, length)), last)
-			return tables.Table{Layout: table.Layout, Version: table.Version, Fields: fields}.NestedInPlace()
+			return tables.Table{Layout: table.Layout, Version: table.Version, Fields: fields}.WithoutNestedHeaders()
 		}
 
 		shortest, err := withBytes(0).Bytes()
@@ -137,7 +137,7 @@ func TestAWriterOfOtherFieldsThanThoseSizedFailsOrWritesThemAsTableBuilderDoes(t
 		with := rapid.IntRange(0, len(replacements.Fields)-1).Draw(t, "with")
 		written := tables.Table{Layout: table.Layout, Version: table.Version, Fields: slices.Clone(table.Fields)}
 		written.Fields[at] = replacements.Fields[with]
-		written = written.NestedInPlace()
+		written = written.WithoutNestedHeaders()
 
 		writtenBytes, err, panicked := writeWithin(table, written, len(built))
 		var buildError *tafla.BuildError
@@ -236,7 +236,7 @@ func drawCall(t *rapid.T) call {
 	}
 	alignment := rapid.SampledFrom([]tafla.Alignment{tafla.Align1, tafla.Align2, tafla.Align4, tafla.Align8})
 
-	switch rapid.IntRange(0, 10).Draw(t, "call") {
+	switch rapid.IntRange(0, 12).Draw(t, "call") {
 	case 0:
 		index := small("index")
 		return func(w *tafla.TableWriter, _ *[]tafla.WriterParent, _ *[]tafla.VectorPosition) { w.SetUint8(index, 1) }
@@ -291,6 +291,18 @@ func drawCall(t *rapid.T) call {
 		return func(w *tafla.TableWriter, _ *[]tafla.WriterParent, _ *[]tafla.VectorPosition) {
 			w.SetStringVector(index, strings)
 		}
+	case 10:
+		index, count, alignment := small("index"), small("count"), alignment.Draw(t, "alignment")
+		return func(w *tafla.TableWriter, _ *[]tafla.WriterParent, vectors *[]tafla.VectorPosition) {
+			*vectors = append(*vectors, w.SetVectorAligned(index, count, alignment))
+		}
+	case 11:
+		item, count, alignment := small("item"), small("count"), alignment.Draw(t, "alignment")
+		return func(w *tafla.TableWriter, _ *[]tafla.WriterParent, vectors *[]tafla.VectorPosition) {
+			if len(*vectors) > 0 {
+				w.SetItemEndAligned((*vectors)[len(*vectors)-1], item, count, alignment)
+			}
+		}
 	default:
 		item := small("item")
 		return func(w *tafla.TableWriter, _ *[]tafla.WriterParent, vectors *[]tafla.VectorPosition) {
@@ -302,9 +314,10 @@ func drawCall(t *rapid.T) call {
 }
 
 // inPlaceTables generates tables of the layouts that layouts generates,
-// whose nested tables a TableWriter writes in place
+// whose nested tables a TableWriter writes in place: without a header, each
+// in its own offset type, which is its parent's more often than not
 func inPlaceTables(layouts *rapid.Generator[tables.Layout]) *rapid.Generator[tables.Table] {
-	return rapid.Map(tables.TablesOf(layouts), tables.Table.NestedInPlace)
+	return rapid.Map(tables.TablesOf(layouts), tables.Table.WithoutNestedHeaders)
 }
 
 // shortLayouts generates layouts of uint8 and uint16 offsets, whose limits a
@@ -337,7 +350,7 @@ func sized(table tables.Table) (tafla.TableSizer, error) {
 	}
 
 	for _, field := range table.Fields {
-		tables.Add(&sizer, field)
+		tables.Add(&sizer, field, table.Layout.OffsetType)
 	}
 
 	return sizer, nil
@@ -361,7 +374,7 @@ func TestPadsAStructArrayANestedTableAndAVectorAsTableBuilderCountsTheirPadding(
 				Items: [][]tables.Field{{tables.Uint16(4), tables.Float64(5)}},
 			},
 			tables.TableField{Nested: nested(tables.Float64Array{6})},
-			tables.Vector{nested(tables.String("🦀"))},
+			tables.Vector{Items: []tables.Nested{nested(tables.String("🦀"))}},
 		},
 	}
 
@@ -402,7 +415,7 @@ func TestNamesTheLastRootFieldAndTheWholeLengthOfATableTooLong(t *testing.T) {
 	}
 	table := tables.Table{
 		Layout: tables.Headerless(tafla.Uint8),
-		Fields: []tables.Field{tables.Uint8(1), tables.Vector{item, item, item}, tables.Uint8(2)},
+		Fields: []tables.Field{tables.Uint8(1), tables.Vector{Items: []tables.Nested{item, item, item}}, tables.Uint8(2)},
 	}
 
 	sized := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 315, OffsetType: tafla.Uint8}
@@ -657,7 +670,7 @@ func TestWritesTablesWhoseFixedFieldsTheCallerLaysOutAsTableBuilderDoes(t *testi
 			fixed.Layout, fixed.Version = tables.Headerless(table.Layout.OffsetType), 0
 			nested := tables.Nested{From: tables.FromBuilder, Table: fixed}
 			items := slices.Repeat([]tables.Nested{nested}, rapid.IntRange(0, 4).Draw(t, "items"))
-			table.Fields = slices.Concat([]tables.Field{tables.TableField{Nested: nested}, tables.Vector(items)}, table.Fields)
+			table.Fields = slices.Concat([]tables.Field{tables.TableField{Nested: nested}, tables.Vector{Items: items}}, table.Fields)
 		}
 		built, err := table.Bytes()
 		if err != nil {

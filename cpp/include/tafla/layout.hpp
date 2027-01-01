@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 // An empty member that takes no bytes. MSVC's ABI ignores the standard
 // attribute, and Clang follows it there, so both take MSVC's own.
@@ -83,7 +84,7 @@ enum class Alignment : std::uint8_t {
 
 /// The alignment in bytes: 1, 2, 4 or 8
 constexpr std::size_t alignment_bytes(Alignment alignment) noexcept {
-    return static_cast<std::size_t>(alignment);
+    return std::to_underlying(alignment);
 }
 
 namespace detail {
@@ -102,7 +103,8 @@ constexpr Offset padding(Offset offset, Alignment alignment) noexcept {
 /// A format creates its layout once, as a constant, and passes it to both the
 /// `TableBuilder` or `TableSizer` that writes the table and the `TableReader`
 /// that reads it, so that the two can't disagree. The default layout has the
-/// offset type `uint32` and no header slots, which nested tables have.
+/// offset type `uint32` and no header slots, which a nested table has unless
+/// it's given an offset type of its own.
 ///
 /// `Versioned` says whether the header holds a version, so that the compiler
 /// offers the layout's `version()` and `TableReader::version()` only where

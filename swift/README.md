@@ -75,7 +75,12 @@ then the fields in the order they were set:
   4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
   `TableLayout.default` has no header and `uint32` offsets.
 - Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+  header, and its offsets count from its own start. It can have an offset
+  type of its own, which its own offsets, counts and vector item ends are
+  of, and which limits its length. Its offset in its parent, or the end of a
+  vector's item, is of the parent's offset type. A reader of the parent's
+  bytes in the nested table's layout reads it from its position, up to its
+  parent's end.
 - A struct is its scalars, one after another without padding, which
   `setStruct()` writes from their bytes and `struct(at:size:)` returns.
 - Arrays, strings and arrays of structs start with their count. Arrays are
@@ -93,6 +98,18 @@ then the fields in the order they were set:
   from two ends without reading the others. An item without a header and with
   its parent's offset type is read in place, from the bytes that
   `Vector.itemInPlace(at:)` returns, which run on to the end of its parent's.
+  A headerless item with an offset type of its own is read from
+  `Vector.item(at:offsetType:)`, which returns those bytes when the type is
+  the vector's, and otherwise `item(at:)`'s, which end where the item does.
+- A vector's items follow one another without padding, unless it's aligned:
+  `setVector(_:alignment:)` starts each item at a multiple of the alignment,
+  1, 2, 4 or 8 bytes, from the start of the table that holds the vector, so
+  that the items' arrays are aligned where that table is. Zeroed padding
+  before the vector's count aligns the first item, and padding after each
+  item but the last, which the item's end includes, aligns the next. An
+  empty vector has none. The padding counts towards the length of the table
+  that holds the vector, rather than the item's, and a table with an aligned
+  vector is aligned to at least the vector's alignment in turn.
 - A vector of strings is a vector whose items are the strings' UTF-8, one
   after another, without a count or padding of their own, so
   `StringVector`'s subscript finds any string from two ends without reading
@@ -220,8 +237,10 @@ try list.setVector(count: readings.count, fields: 2) { index, item throws(BuildE
 The item counts the table's own fields and length, as a builder of it would,
 so its setters throw as that builder's would. A table recorded in place has no
 header and its parent's offset type, and is padded as `setTable(_:alignment:)`
-pads a builder, to the largest alignment of its arrays and nested tables. A
-vector's items aren't padded. An item can't be copied, so it can't outlive its
+pads a builder, to the largest alignment of its arrays and nested tables. The
+items of a vector recorded in place aren't padded: an aligned vector takes
+builders or bytes, with `setVector(_:alignment:)`, which an item has too. An
+item can't be copied, so it can't outlive its
 closure, and Swift's exclusive access to the builder keeps the closure from
 using the builder itself. Whatever the closure throws is passed on, and the
 builder is left as it was, as it is when the errors below are thrown.
@@ -319,6 +338,44 @@ and so do each vector item's, after the vector's `addVector(count:)` and
 For a vector of tables of fixed size, `addVector(count:tableSize:)` counts
 the entire vector in one call, including all its tables.
 
+An aligned vector is started with `setVector(_:count:alignment:)`, which
+pads before the count, and each of its items is followed by
+`setItemEnd(_:item:count:alignment:)`, which pads before the next item, with
+the same count and alignment. The sizer has no call of its own for it: it
+adds the vector with `addVector(count:)`, and then `addTable(alignment:)`
+with the vector's alignment before each item's fields, the first too. That
+pads after the ends where the writer pads before the count, by the same
+number of bytes.
+
+```swift
+var sizer = try TableSizer(fields: 1)
+sizer.addVector(count: series.count)
+for values in series {
+    sizer.addTable(alignment: .eight)
+    let parent = sizer.startTable(fields: 1)
+    sizer.addFloat64Array(count: values.count)
+    sizer.endTable(parent)
+}
+
+let bytes = try sizer.bytes { writer in
+    let vector = writer.setVector(0, count: series.count, alignment: .eight)
+    for (index, values) in series.enumerated() {
+        let parent = writer.startTable(fields: 1)
+        writer.setFloat64Array(0, values)
+        writer.endTable(parent)
+        writer.setItemEnd(vector, item: index, count: series.count, alignment: .eight)
+    }
+}
+```
+
+A nested table or vector item has its parent's offset type, unless the sizer
+and the writer both start it with `startTable(fields:offsetType:)`, which
+gives it an offset type of its own until the `endTable(_:)` that takes what
+the call returned. The sizer then checks its length against that type too:
+`byteLength` and `bytes(_:)` throw `BuildError.tooLong` for a nested table
+longer than the 255 bytes, 64 KiB or 4 GiB that its own offset type
+addresses, naming its last field, its length and its offset type.
+
 A struct's scalars follow its `setStruct(_:)`, and an array's structs its
 `setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
 struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
@@ -328,6 +385,37 @@ length once rather than each scalar's. An absent field isn't added to the sizer,
 the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
+
+`writeArrayTable(fixed:arrays:)` reserves a whole nested table that ends in
+arrays of numbers, after one check of the message's length. The generated
+code uses it where the schema fixes the padding before each array: where no
+array has larger elements than the one before it, and only scalars, structs
+and tables of fixed size precede them. The `ArrayTableWriter` that it returns
+holds the bytes before the arrays as a `StructWriter`, `fixed`, for the
+table's offsets and those fields. `storeArray(_:padding:offsetAt:offsets:)`
+then stores each array where the one before it ends, with its padding, count
+and offset. The sizer adds such a table with `addStruct(size:)`: its length
+while its arrays are empty, and then the elements of each array.
+
+The offsets and counts are `uint32`s unless `offsets` names the integer of
+the table's own offset type, `UInt8.self` or `UInt16.self`, and the caller
+stores the offsets of the fields before the arrays as it. A table of its
+parent's offset type is no longer than its parent, whose length the sizer
+checks. For one of another offset type, the sizer adds the same lengths
+between `startTable(fields:offsetType:)`, which adds the table's offsets, and
+`endTable(_:)`, which checks its length against its own type:
+
+```swift
+let parent = sizer.startTable(fields: 2, offsetType: .uint8)
+sizer.addStruct(size: 5)  // a uint32 and the array's count, after 2 offsets
+sizer.addStruct(size: keys.count)
+sizer.endTable(parent)
+
+var table = writer.writeArrayTable(fixed: 6, arrays: 1 + keys.count)
+table.fixed.store(UInt8(2), at: 0)
+table.fixed.store(base, at: 2)
+table.storeArray(keys, offsetAt: 1, offsets: UInt8.self)
+```
 
 Outside a table, `StructWriter.bytes(of:size:_:)` reserves the bytes for a
 collection of structs in one array. Counting the items can take a separate
@@ -403,6 +491,41 @@ let flag = try record.flag  // true, the schema's default
 let hasFlag = try record.hasFlag  // false
 ```
 
+## App size
+
+A release build for Apple's platforms leaves out what an app doesn't use of
+the runtime, such as `TableBuilder` where only tafla-gen's code writes tables.
+Swift otherwise marks every public symbol of a package to be kept, so the
+package's manifest passes the compiler `-internalize-at-link`, which leaves
+the marks out and changes none of the runtime's instructions. With Swift 6.4,
+that about halved what the runtime adds to an app that only uses tafla-gen's
+code, and took a quarter off what it adds to one that uses `TableBuilder`;
+`CHANGELOG.md` has the figures.
+
+An app needs no setting for the runtime. SwiftPM accepts unsafe flags from
+a dependency of tools version 6.2 or later. A later compiler may drop this
+frontend flag, so the manifest passes it to Swift 6.2 to 6.4 only. With a
+later version, the package builds without it until a release raises the
+limit. Projects of Xcode 26.0.1 to 26.6 and 27.3 that depend on the package
+by version were checked to build with it.
+
+The setting applies to `Tafla` alone. An app that links its own `Schemas`
+target statically can also let the linker drop unused serializers. In the
+example under [Generated code](#generated-code), set `swiftSettings` to
+`schemaSettings` as in [`AppSize/Package.swift`](AppSize/Package.swift).
+This keeps `Lifetimes` and passes `-Xfrontend -internalize-at-link` only for
+release builds on Apple's platforms with the same compiler versions as the
+runtime. Use it only when the linker sees all callers. Leave it off a
+framework that exports the generated types to other binaries or an app
+that looks up their symbols by name at run time.
+
+With Swift 6.4.4 on macOS arm64, this reduced the linked code and data from
+156 KB to 140 KB in an app that wrote and read five of the eight workloads
+in `benchmarks/schemas/workloads.tafla`.
+[`AppSize/check.sh`](AppSize/check.sh) builds and runs a reader on macOS and
+checks that the linker left out both `TableBuilder`'s methods and the
+generated serializers.
+
 ## Conversions
 
 Each setter takes its field's own Swift type, such as `UInt8` for a `uint8`,
@@ -446,11 +569,12 @@ swift test -c release -Xswiftc -enable-testing
 swift test --scratch-path .build/portable -Xswiftc -DTAFLA_PORTABLE
 ASAN_OPTIONS=detect_leaks=0 swift test --scratch-path .build/asan --sanitize=address
 swift build --scratch-path .build/watchos --target Tafla --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
-swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources
 swift format lint --strict --configuration .swift-format ../Package.swift
+AppSize/check.sh
 ```
 
-`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources`
+`swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources AppSize/Package.swift AppSize/Sources`
 formats the code as `.swift-format` configures it. LeakSanitizer, which
 AddressSanitizer runs on Linux, reports the conformance suite that the tests
 keep in a static, whose arrays Swift refers to from enum payloads, so
@@ -476,8 +600,28 @@ The tests are:
   rather than the run.
 - `TableWriterTests.swift`: `TableSizer` and `TableWriter` write the tables
   that `TableBuilder` writes from the same descriptions, whose nested tables
-  `Tables/Write.swift` writes in place, and fail as it fails, with examples of
-  the writer's own errors and of what stops the program.
+  `Tables/Write.swift` writes in place, each in its own offset type, and fail
+  as it fails, with examples of the writer's own errors and of what stops the
+  program.
+- `NestedOffsetTypeTests.swift`: tables whose nested tables and vector items
+  have other offset types than their parents', two deep, are written alike by
+  `TableBuilder` and by `TableSizer` and `TableWriter`, and read back; a
+  vector's item of another offset type reads the same values or decode error
+  whatever follows it, with its own bytes overwritten; a nested table is
+  limited to what its own offset type addresses, and to what its parent's
+  does, which the sizer checks where the table ends, also past 4 GiB of
+  `uint32` offsets; and a chain of forty tables of mixed offset types is
+  written and read.
+- `AlignedVectorTests.swift`: aligned vectors, of items with offset types of
+  their own, are written alike by `TableBuilder` and by `TableSizer` and
+  `TableWriter`, and read back; every item starts at a multiple of the
+  alignment, and the last has no padding after it; an alignment of 1 writes
+  the bytes of a vector that isn't aligned; with examples of alignments of
+  2, 4 and 8, of an empty vector, of a table recorded in place that holds
+  one, of a table that the padding alone makes too long for `uint8` and
+  `uint16` offsets, and of an item at its own offset type's limit, which
+  isn't charged for the padding after it. `FormatTests.swift` checks the
+  same of the vectors of any description, which draw an alignment or none.
 - `StringVectorTests.swift`: reading every string of a vector of strings
   reads what reading each from its ends reads, and fails where the first
   string that fails does, in overwritten and arbitrary bytes, with examples
@@ -507,7 +651,18 @@ The tests are:
   values or decode errors, through its getters and views.
   `InliningTests.swift` also compiles and runs the code of
   `Tests/inlining.tafla`, where an inlined table writes a vector of
-  fixed-size tables.
+  fixed-size tables. `ArrayTailsTests.swift` runs that of
+  `Tests/array_tails.tafla`, whose nested tables end in arrays: with every
+  combination of empty and short arrays, and at the length that the offset
+  type's limit rejects, and tables of `uint8` and `uint16` offsets, in tables
+  of the same offset type and of others, up to the 255 and 65,535 bytes that
+  theirs or their message's addresses and a byte past them.
+  `LayoutsTests.swift` writes and reads pages of `uint8`
+  offsets in batches of `uint16` offsets, whose vector is aligned, as the
+  conformance suite's aligned pages, and of `uint8` offsets, whose vector
+  isn't, up to each's limit and 16 deep, and a vector's item of another
+  offset type, whose bytes are overwritten, reads the same whatever follows
+  it.
   `PresenceTests.swift` reads absent fields as `nil` or their defaults, and a
   table of an earlier version or revision with the fields that later ones
   added missing. `ShapesCasesTests.swift` writes the tables of

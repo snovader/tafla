@@ -1,5 +1,6 @@
 import {
     toJsonNumber,
+    type Alignment,
     type JsonNumber,
     type LayoutDescription,
     type NestedTable,
@@ -120,10 +121,12 @@ export interface TableAt {
     table: TableDescription;
     /**
      * The bytes from the table's start. They end with the table when it's
-     * the root or a vector item, and otherwise with its parent, since a
-     * table nested with `setTable()` has no length.
+     * the root, with the padding after it for an aligned vector item,
+     * and otherwise with its parent, since a table field has no length.
      */
     bytes: Uint8Array;
+    /** The alignment of the next item, or 1 for a table without padding */
+    endAlignment: Alignment;
     /** The offset of each field from the table's start */
     offsets: number[];
 }
@@ -136,7 +139,8 @@ export interface TableAt {
  */
 export function* tablesIn(
     bytes: Uint8Array,
-    table: TableDescription
+    table: TableDescription,
+    endAlignment: Alignment = 1
 ): Generator<TableAt> {
     const { layout, fields } = table;
     const headerSize = headerSizeOf(layout);
@@ -145,13 +149,19 @@ export function* tablesIn(
         readUnsigned(bytes, headerSize + index * offsetSize, offsetSize)
     );
 
-    yield { table, bytes, offsets };
+    yield { table, bytes, offsets, endAlignment };
 
     for (const [index, field] of fields.entries()) {
         if (field.type === 'table') {
             yield* tablesIn(bytes.subarray(offsets[index]), field.table);
         } else if (field.type === 'vector') {
-            yield* itemsIn(bytes, offsets[index], offsetSize, field.items);
+            yield* itemsIn(
+                bytes,
+                offsets[index],
+                offsetSize,
+                field.items,
+                field.alignment
+            );
         }
     }
 }
@@ -167,7 +177,8 @@ function* itemsIn(
     bytes: Uint8Array,
     position: number,
     offsetSize: OffsetSize,
-    items: NestedTable[]
+    items: NestedTable[],
+    alignment: Alignment = 1
 ): Generator<TableAt> {
     let start = (items.length + 1) * offsetSize;
 
@@ -185,7 +196,8 @@ function* itemsIn(
 
         yield* tablesIn(
             bytes.subarray(position + start, position + end),
-            table
+            table,
+            index + 1 < items.length ? alignment : 1
         );
         start = end;
     }

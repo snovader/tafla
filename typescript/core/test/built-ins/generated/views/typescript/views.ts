@@ -2,35 +2,79 @@
 
 import * as views from 'tafla';
 import {
-    arrayRoom,
-    copyScratchStrings,
-    encodeScratchString,
-    holdsScratchStrings,
-    readFloat16,
-    readFloat32,
-    readFloat64,
+    addFloat16Array,
+    addFloat32Array,
+    addFloat64Array,
+    addInt64Array,
+    addString,
+    addStructArray,
+    addTable,
+    addUint8Array,
+    addUint16Array,
+    addUint32Array,
+    addUint64Array,
+    float16Bits,
+    getFloat16Array,
+    getFloat32Array,
+    getFloat64Array,
+    getInt64Array,
+    getString,
+    getStructArray,
+    getUint8Array,
+    getUint16Array,
+    getUint32Array,
+    getUint64Array,
     readInt64,
-    readUint8,
-    readUint16,
-    readUint32,
     readUint64,
-    takeStringScratch,
+    setFloat16Array,
+    setFloat32Array,
+    setFloat64Array,
+    setInt64Array,
+    setString,
+    setTable,
+    setUint8Array,
+    setUint16Array,
+    setUint32Array,
+    setUint64Array,
+    readFloat16 as taflaReadFloat16,
+    readFloat32 as taflaReadFloat32,
+    readFloat64 as taflaReadFloat64,
+    readUint8 as taflaReadUint8,
+    readUint16 as taflaReadUint16,
+    readUint32 as taflaReadUint32,
+    writeFloat16 as taflaWriteFloat16,
+    writeFloat32 as taflaWriteFloat32,
+    writeFloat64 as taflaWriteFloat64,
+    writeUint8 as taflaWriteUint8,
+    writeUint16 as taflaWriteUint16,
+    writeUint32 as taflaWriteUint32,
     viewOf,
-    writeFloat16,
-    writeFloat32,
-    writeFloat64,
     writeInt64,
-    writeUint8,
-    writeUint16,
-    writeUint32,
     writeUint64,
     DecodeError,
     StructWriter,
-    TableLayout,
-    TableReader,
-    TableSizer,
-    TableWriter
+    type TableReader,
+    type TableSizer,
+    type TableWriter
 } from 'tafla';
+import {
+    addStringRun,
+    addTableBytes,
+    arrayRoom,
+    copyScratchStrings,
+    encodeScratchString,
+    finishTable,
+    forwardWriter,
+    holdsScratchStrings,
+    newTableReader,
+    newTableSizer,
+    readVersion,
+    reserveStringRun,
+    reserveStructArray,
+    reserveTableBytes,
+    schemaLayout,
+    takeStringScratch
+} from 'tafla/generated';
 
 /** Whether a point counts */
 export const DataView = /* @__PURE__ */ globalThis.Object.freeze({
@@ -41,13 +85,13 @@ export const DataView = /* @__PURE__ */ globalThis.Object.freeze({
 /** A value of {@link DataView}: one that it names, or any other `uint8` */
 export type DataView = number;
 
+/** The byte length of a `Uint8` */
+export const UINT8_SIZE = 2;
+
+/** The alignment of an array of `Uint8`: its largest scalar's size */
+export const UINT8_ALIGNMENT = 1;
+
 export class Uint8 {
-    /** The byte length of a `Uint8` */
-    static readonly SIZE = 2;
-
-    /** The alignment of an array of `Uint8`: its largest scalar's size */
-    static readonly ALIGNMENT = 1;
-
     declare private readonly _x: number;
     declare private readonly _mode: DataView;
 
@@ -58,115 +102,8 @@ export class Uint8 {
      * @throws {DecodeError} If `bytes` end before the `Uint8` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readUint8(bytes, offset);
-        this._mode = readUint8(bytes, offset + 1);
-    }
-
-    /**
-     * Reads the fields of a `Uint8` at `offset` in `bytes`,
-     * without creating a `Uint8`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Uint8` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Uint8Fields {
-        return {
-            x: readUint8(bytes, offset),
-            mode: readUint8(bytes, offset + 1)
-        };
-    }
-
-    /** Writes a `Uint8` */
-    static serialize(fields: Uint8Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Uint8.SIZE);
-        Uint8.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Uint8`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Uint8Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Uint8.SIZE);
-
-        if (items.length > 16) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Uint8.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Uint8.writeAt(bytes, offset, fields);
-                offset += Uint8.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Uint8` at the writer's position */
-    static write(writer: StructWriter, fields: Uint8Fields): void {
-        writer.setUint8(fields.x);
-        writer.setUint8(fields.mode);
-    }
-
-    /**
-     * Writes a `Uint8` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Uint8` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Uint8Fields
-    ): void {
-        writeUint8(bytes, offset, fields.x);
-        writeUint8(bytes, offset + 1, fields.mode);
-    }
-
-    /**
-     * Writes a `Uint8` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Uint8` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Uint8Fields
-    ): void {
-        view.setUint8(offset, fields.x);
-        view.setUint8(offset + 1, fields.mode);
-    }
-
-    /**
-     * Writes `Uint8`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Uint8` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Uint8Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Uint8.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Uint8.writeAt(bytes, offset + i * Uint8.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Uint8.writeView(view, i * Uint8.SIZE, items[i]);
-        }
+        this._x = taflaReadUint8(bytes, offset);
+        this._mode = taflaReadUint8(bytes, offset + 1);
     }
 
     x(): number {
@@ -175,6 +112,116 @@ export class Uint8 {
 
     mode(): DataView {
         return this._mode;
+    }
+}
+
+/**
+ * Reads the fields of a `Uint8` at `offset` in `bytes`,
+ * without creating a `Uint8`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Uint8` does.
+ */
+export function readUint8(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Uint8Fields {
+    return {
+        x: taflaReadUint8(bytes, offset),
+        mode: taflaReadUint8(bytes, offset + 1)
+    };
+}
+
+/** Writes a `Uint8` */
+export function serializeUint8(fields: Uint8Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(UINT8_SIZE);
+    writeUint8At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Uint8`s one after another, as an array of them holds them */
+export function serializeUint8Array(
+    items: readonly Uint8Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * UINT8_SIZE);
+
+    if (items.length > 16) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeUint8(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeUint8At(bytes, offset, fields);
+            offset += UINT8_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Uint8` at the writer's position */
+export function writeUint8(writer: StructWriter, fields: Uint8Fields): void {
+    writer.setUint8(fields.x);
+    writer.setUint8(fields.mode);
+}
+
+/**
+ * Writes a `Uint8` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Uint8` does.
+ */
+export function writeUint8At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Uint8Fields
+): void {
+    taflaWriteUint8(bytes, offset, fields.x);
+    taflaWriteUint8(bytes, offset + 1, fields.mode);
+}
+
+/**
+ * Writes a `Uint8` at `offset` in `view`, as `writeUint8At()` writes it
+ * into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Uint8` does.
+ */
+export function writeUint8View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Uint8Fields
+): void {
+    view.setUint8(offset, fields.x);
+    view.setUint8(offset + 1, fields.mode);
+}
+
+/**
+ * Writes `Uint8`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Uint8` does.
+ */
+export function writeUint8ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Uint8Fields[]
+): void {
+    const count = items.length;
+    const length = count * UINT8_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeUint8At(bytes, offset + i * UINT8_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeUint8View(view, i * UINT8_SIZE, items[i]);
     }
 }
 
@@ -200,8 +247,8 @@ export class Uint8Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Uint8.SIZE);
-        this._length = this._bytes.length / Uint8.SIZE;
+        this._bytes = getStructArray(reader, position, UINT8_SIZE);
+        this._length = this._bytes.length / UINT8_SIZE;
     }
 
     /** The number of structs */
@@ -224,7 +271,7 @@ export class Uint8Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readUint8(this._bytes, index * 2);
+        return taflaReadUint8(this._bytes, index * 2);
     }
 
     /**
@@ -233,7 +280,7 @@ export class Uint8Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     mode(index: number): DataView {
-        return readUint8(this._bytes, index * 2 + 1);
+        return taflaReadUint8(this._bytes, index * 2 + 1);
     }
 
     /** Reads the `Uint8Fields` of every item, from the first to the last */
@@ -244,8 +291,8 @@ export class Uint8Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 2;
             items[i] = {
-                x: readUint8(bytes, offset),
-                mode: readUint8(bytes, offset + 1)
+                x: taflaReadUint8(bytes, offset),
+                mode: taflaReadUint8(bytes, offset + 1)
             };
         }
 
@@ -253,13 +300,13 @@ export class Uint8Array {
     }
 }
 
+/** The byte length of a `Uint16` */
+export const UINT16_SIZE = 2;
+
+/** The alignment of an array of `Uint16`: its largest scalar's size */
+export const UINT16_ALIGNMENT = 2;
+
 export class Uint16 {
-    /** The byte length of a `Uint16` */
-    static readonly SIZE = 2;
-
-    /** The alignment of an array of `Uint16`: its largest scalar's size */
-    static readonly ALIGNMENT = 2;
-
     declare private readonly _x: number;
 
     /**
@@ -269,114 +316,117 @@ export class Uint16 {
      * @throws {DecodeError} If `bytes` end before the `Uint16` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readUint16(bytes, offset);
-    }
-
-    /**
-     * Reads the fields of a `Uint16` at `offset` in `bytes`,
-     * without creating a `Uint16`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Uint16` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Uint16Fields {
-        return {
-            x: readUint16(bytes, offset)
-        };
-    }
-
-    /** Writes a `Uint16` */
-    static serialize(fields: Uint16Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Uint16.SIZE);
-        Uint16.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Uint16`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Uint16Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Uint16.SIZE);
-
-        if (items.length > 16) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Uint16.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Uint16.writeAt(bytes, offset, fields);
-                offset += Uint16.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Uint16` at the writer's position */
-    static write(writer: StructWriter, fields: Uint16Fields): void {
-        writer.setUint16(fields.x);
-    }
-
-    /**
-     * Writes a `Uint16` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Uint16` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Uint16Fields
-    ): void {
-        writeUint16(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `Uint16` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Uint16` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Uint16Fields
-    ): void {
-        view.setUint16(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `Uint16`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Uint16` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Uint16Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Uint16.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Uint16.writeAt(bytes, offset + i * Uint16.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Uint16.writeView(view, i * Uint16.SIZE, items[i]);
-        }
+        this._x = taflaReadUint16(bytes, offset);
     }
 
     x(): number {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `Uint16` at `offset` in `bytes`,
+ * without creating a `Uint16`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Uint16` does.
+ */
+export function readUint16(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Uint16Fields {
+    return {
+        x: taflaReadUint16(bytes, offset)
+    };
+}
+
+/** Writes a `Uint16` */
+export function serializeUint16(fields: Uint16Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(UINT16_SIZE);
+    writeUint16At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Uint16`s one after another, as an array of them holds them */
+export function serializeUint16Array(
+    items: readonly Uint16Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * UINT16_SIZE);
+
+    if (items.length > 16) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeUint16(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeUint16At(bytes, offset, fields);
+            offset += UINT16_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Uint16` at the writer's position */
+export function writeUint16(writer: StructWriter, fields: Uint16Fields): void {
+    writer.setUint16(fields.x);
+}
+
+/**
+ * Writes a `Uint16` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Uint16` does.
+ */
+export function writeUint16At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Uint16Fields
+): void {
+    taflaWriteUint16(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `Uint16` at `offset` in `view`, as `writeUint16At()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Uint16` does.
+ */
+export function writeUint16View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Uint16Fields
+): void {
+    view.setUint16(offset, fields.x, true);
+}
+
+/**
+ * Writes `Uint16`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Uint16` does.
+ */
+export function writeUint16ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Uint16Fields[]
+): void {
+    const count = items.length;
+    const length = count * UINT16_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeUint16At(bytes, offset + i * UINT16_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeUint16View(view, i * UINT16_SIZE, items[i]);
     }
 }
 
@@ -401,8 +451,8 @@ export class Uint16Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Uint16.SIZE);
-        this._length = this._bytes.length / Uint16.SIZE;
+        this._bytes = getStructArray(reader, position, UINT16_SIZE);
+        this._length = this._bytes.length / UINT16_SIZE;
     }
 
     /** The number of structs */
@@ -425,7 +475,7 @@ export class Uint16Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readUint16(this._bytes, index * 2);
+        return taflaReadUint16(this._bytes, index * 2);
     }
 
     /** Reads the `Uint16Fields` of every item, from the first to the last */
@@ -436,7 +486,7 @@ export class Uint16Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 2;
             items[i] = {
-                x: readUint16(bytes, offset)
+                x: taflaReadUint16(bytes, offset)
             };
         }
 
@@ -444,13 +494,13 @@ export class Uint16Array {
     }
 }
 
+/** The byte length of a `Uint32` */
+export const UINT32_SIZE = 4;
+
+/** The alignment of an array of `Uint32`: its largest scalar's size */
+export const UINT32_ALIGNMENT = 4;
+
 export class Uint32 {
-    /** The byte length of a `Uint32` */
-    static readonly SIZE = 4;
-
-    /** The alignment of an array of `Uint32`: its largest scalar's size */
-    static readonly ALIGNMENT = 4;
-
     declare private readonly _x: number;
 
     /**
@@ -460,114 +510,117 @@ export class Uint32 {
      * @throws {DecodeError} If `bytes` end before the `Uint32` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readUint32(bytes, offset);
-    }
-
-    /**
-     * Reads the fields of a `Uint32` at `offset` in `bytes`,
-     * without creating a `Uint32`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Uint32` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Uint32Fields {
-        return {
-            x: readUint32(bytes, offset)
-        };
-    }
-
-    /** Writes a `Uint32` */
-    static serialize(fields: Uint32Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Uint32.SIZE);
-        Uint32.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Uint32`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Uint32Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Uint32.SIZE);
-
-        if (items.length > 16) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Uint32.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Uint32.writeAt(bytes, offset, fields);
-                offset += Uint32.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Uint32` at the writer's position */
-    static write(writer: StructWriter, fields: Uint32Fields): void {
-        writer.setUint32(fields.x);
-    }
-
-    /**
-     * Writes a `Uint32` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Uint32` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Uint32Fields
-    ): void {
-        writeUint32(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `Uint32` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Uint32` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Uint32Fields
-    ): void {
-        view.setUint32(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `Uint32`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Uint32` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Uint32Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Uint32.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Uint32.writeAt(bytes, offset + i * Uint32.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Uint32.writeView(view, i * Uint32.SIZE, items[i]);
-        }
+        this._x = taflaReadUint32(bytes, offset);
     }
 
     x(): number {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `Uint32` at `offset` in `bytes`,
+ * without creating a `Uint32`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Uint32` does.
+ */
+export function readUint32(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Uint32Fields {
+    return {
+        x: taflaReadUint32(bytes, offset)
+    };
+}
+
+/** Writes a `Uint32` */
+export function serializeUint32(fields: Uint32Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(UINT32_SIZE);
+    writeUint32At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Uint32`s one after another, as an array of them holds them */
+export function serializeUint32Array(
+    items: readonly Uint32Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * UINT32_SIZE);
+
+    if (items.length > 16) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeUint32(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeUint32At(bytes, offset, fields);
+            offset += UINT32_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Uint32` at the writer's position */
+export function writeUint32(writer: StructWriter, fields: Uint32Fields): void {
+    writer.setUint32(fields.x);
+}
+
+/**
+ * Writes a `Uint32` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Uint32` does.
+ */
+export function writeUint32At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Uint32Fields
+): void {
+    taflaWriteUint32(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `Uint32` at `offset` in `view`, as `writeUint32At()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Uint32` does.
+ */
+export function writeUint32View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Uint32Fields
+): void {
+    view.setUint32(offset, fields.x, true);
+}
+
+/**
+ * Writes `Uint32`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Uint32` does.
+ */
+export function writeUint32ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Uint32Fields[]
+): void {
+    const count = items.length;
+    const length = count * UINT32_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeUint32At(bytes, offset + i * UINT32_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeUint32View(view, i * UINT32_SIZE, items[i]);
     }
 }
 
@@ -592,8 +645,8 @@ export class Uint32Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Uint32.SIZE);
-        this._length = this._bytes.length / Uint32.SIZE;
+        this._bytes = getStructArray(reader, position, UINT32_SIZE);
+        this._length = this._bytes.length / UINT32_SIZE;
     }
 
     /** The number of structs */
@@ -616,7 +669,7 @@ export class Uint32Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readUint32(this._bytes, index * 4);
+        return taflaReadUint32(this._bytes, index * 4);
     }
 
     /** Reads the `Uint32Fields` of every item, from the first to the last */
@@ -627,7 +680,7 @@ export class Uint32Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 4;
             items[i] = {
-                x: readUint32(bytes, offset)
+                x: taflaReadUint32(bytes, offset)
             };
         }
 
@@ -635,13 +688,13 @@ export class Uint32Array {
     }
 }
 
+/** The byte length of a `BigInt64` */
+export const BIG_INT64_SIZE = 8;
+
+/** The alignment of an array of `BigInt64`: its largest scalar's size */
+export const BIG_INT64_ALIGNMENT = 8;
+
 export class BigInt64 {
-    /** The byte length of a `BigInt64` */
-    static readonly SIZE = 8;
-
-    /** The alignment of an array of `BigInt64`: its largest scalar's size */
-    static readonly ALIGNMENT = 8;
-
     declare private readonly _x: bigint;
 
     /**
@@ -654,111 +707,119 @@ export class BigInt64 {
         this._x = readInt64(bytes, offset);
     }
 
-    /**
-     * Reads the fields of a `BigInt64` at `offset` in `bytes`,
-     * without creating a `BigInt64`
-     *
-     * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): BigInt64Fields {
-        return {
-            x: readInt64(bytes, offset)
-        };
-    }
-
-    /** Writes a `BigInt64` */
-    static serialize(fields: BigInt64Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(BigInt64.SIZE);
-        BigInt64.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `BigInt64`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly BigInt64Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * BigInt64.SIZE);
-
-        if (items.length > 8) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                BigInt64.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                BigInt64.writeAt(bytes, offset, fields);
-                offset += BigInt64.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `BigInt64` at the writer's position */
-    static write(writer: StructWriter, fields: BigInt64Fields): void {
-        writer.setInt64(fields.x);
-    }
-
-    /**
-     * Writes a `BigInt64` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `BigInt64` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: BigInt64Fields
-    ): void {
-        writeInt64(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `BigInt64` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `BigInt64` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: BigInt64Fields
-    ): void {
-        view.setBigInt64(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `BigInt64`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `BigInt64` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly BigInt64Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * BigInt64.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                BigInt64.writeAt(bytes, offset + i * BigInt64.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            BigInt64.writeView(view, i * BigInt64.SIZE, items[i]);
-        }
-    }
-
     x(): bigint {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `BigInt64` at `offset` in `bytes`,
+ * without creating a `BigInt64`
+ *
+ * @throws {DecodeError} If `bytes` end before the `BigInt64` does.
+ */
+export function readBigInt64(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): BigInt64Fields {
+    return {
+        x: readInt64(bytes, offset)
+    };
+}
+
+/** Writes a `BigInt64` */
+export function serializeBigInt64(
+    fields: BigInt64Fields
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(BIG_INT64_SIZE);
+    writeBigInt64At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `BigInt64`s one after another, as an array of them holds them */
+export function serializeBigInt64Array(
+    items: readonly BigInt64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * BIG_INT64_SIZE);
+
+    if (items.length > 8) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeBigInt64(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeBigInt64At(bytes, offset, fields);
+            offset += BIG_INT64_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `BigInt64` at the writer's position */
+export function writeBigInt64(
+    writer: StructWriter,
+    fields: BigInt64Fields
+): void {
+    writer.setInt64(fields.x);
+}
+
+/**
+ * Writes a `BigInt64` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `BigInt64` does.
+ */
+export function writeBigInt64At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: BigInt64Fields
+): void {
+    writeInt64(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `BigInt64` at `offset` in `view`, as `writeBigInt64At()`
+ * writes it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `BigInt64` does.
+ */
+export function writeBigInt64View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: BigInt64Fields
+): void {
+    view.setBigInt64(offset, fields.x, true);
+}
+
+/**
+ * Writes `BigInt64`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `BigInt64` does.
+ */
+export function writeBigInt64ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly BigInt64Fields[]
+): void {
+    const count = items.length;
+    const length = count * BIG_INT64_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeBigInt64At(bytes, offset + i * BIG_INT64_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeBigInt64View(view, i * BIG_INT64_SIZE, items[i]);
     }
 }
 
@@ -783,8 +844,8 @@ export class BigInt64Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, BigInt64.SIZE);
-        this._length = this._bytes.length / BigInt64.SIZE;
+        this._bytes = getStructArray(reader, position, BIG_INT64_SIZE);
+        this._length = this._bytes.length / BIG_INT64_SIZE;
     }
 
     /** The number of structs */
@@ -826,13 +887,13 @@ export class BigInt64Array {
     }
 }
 
+/** The byte length of a `BigUint64` */
+export const BIG_UINT64_SIZE = 8;
+
+/** The alignment of an array of `BigUint64`: its largest scalar's size */
+export const BIG_UINT64_ALIGNMENT = 8;
+
 export class BigUint64 {
-    /** The byte length of a `BigUint64` */
-    static readonly SIZE = 8;
-
-    /** The alignment of an array of `BigUint64`: its largest scalar's size */
-    static readonly ALIGNMENT = 8;
-
     declare private readonly _x: bigint;
 
     /**
@@ -845,111 +906,119 @@ export class BigUint64 {
         this._x = readUint64(bytes, offset);
     }
 
-    /**
-     * Reads the fields of a `BigUint64` at `offset` in `bytes`,
-     * without creating a `BigUint64`
-     *
-     * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): BigUint64Fields {
-        return {
-            x: readUint64(bytes, offset)
-        };
-    }
-
-    /** Writes a `BigUint64` */
-    static serialize(fields: BigUint64Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(BigUint64.SIZE);
-        BigUint64.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `BigUint64`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly BigUint64Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * BigUint64.SIZE);
-
-        if (items.length > 8) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                BigUint64.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                BigUint64.writeAt(bytes, offset, fields);
-                offset += BigUint64.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `BigUint64` at the writer's position */
-    static write(writer: StructWriter, fields: BigUint64Fields): void {
-        writer.setUint64(fields.x);
-    }
-
-    /**
-     * Writes a `BigUint64` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `BigUint64` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: BigUint64Fields
-    ): void {
-        writeUint64(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `BigUint64` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `BigUint64` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: BigUint64Fields
-    ): void {
-        view.setBigUint64(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `BigUint64`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `BigUint64` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly BigUint64Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * BigUint64.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                BigUint64.writeAt(bytes, offset + i * BigUint64.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            BigUint64.writeView(view, i * BigUint64.SIZE, items[i]);
-        }
-    }
-
     x(): bigint {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `BigUint64` at `offset` in `bytes`,
+ * without creating a `BigUint64`
+ *
+ * @throws {DecodeError} If `bytes` end before the `BigUint64` does.
+ */
+export function readBigUint64(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): BigUint64Fields {
+    return {
+        x: readUint64(bytes, offset)
+    };
+}
+
+/** Writes a `BigUint64` */
+export function serializeBigUint64(
+    fields: BigUint64Fields
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(BIG_UINT64_SIZE);
+    writeBigUint64At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `BigUint64`s one after another, as an array of them holds them */
+export function serializeBigUint64Array(
+    items: readonly BigUint64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * BIG_UINT64_SIZE);
+
+    if (items.length > 8) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeBigUint64(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeBigUint64At(bytes, offset, fields);
+            offset += BIG_UINT64_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `BigUint64` at the writer's position */
+export function writeBigUint64(
+    writer: StructWriter,
+    fields: BigUint64Fields
+): void {
+    writer.setUint64(fields.x);
+}
+
+/**
+ * Writes a `BigUint64` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `BigUint64` does.
+ */
+export function writeBigUint64At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: BigUint64Fields
+): void {
+    writeUint64(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `BigUint64` at `offset` in `view`, as `writeBigUint64At()`
+ * writes it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `BigUint64` does.
+ */
+export function writeBigUint64View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: BigUint64Fields
+): void {
+    view.setBigUint64(offset, fields.x, true);
+}
+
+/**
+ * Writes `BigUint64`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `BigUint64` does.
+ */
+export function writeBigUint64ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly BigUint64Fields[]
+): void {
+    const count = items.length;
+    const length = count * BIG_UINT64_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeBigUint64At(bytes, offset + i * BIG_UINT64_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeBigUint64View(view, i * BIG_UINT64_SIZE, items[i]);
     }
 }
 
@@ -974,8 +1043,8 @@ export class BigUint64Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, BigUint64.SIZE);
-        this._length = this._bytes.length / BigUint64.SIZE;
+        this._bytes = getStructArray(reader, position, BIG_UINT64_SIZE);
+        this._length = this._bytes.length / BIG_UINT64_SIZE;
     }
 
     /** The number of structs */
@@ -1017,13 +1086,13 @@ export class BigUint64Array {
     }
 }
 
+/** The byte length of a `Float16` */
+export const FLOAT16_SIZE = 2;
+
+/** The alignment of an array of `Float16`: its largest scalar's size */
+export const FLOAT16_ALIGNMENT = 2;
+
 export class Float16 {
-    /** The byte length of a `Float16` */
-    static readonly SIZE = 2;
-
-    /** The alignment of an array of `Float16`: its largest scalar's size */
-    static readonly ALIGNMENT = 2;
-
     declare private readonly _x: number;
 
     /**
@@ -1033,114 +1102,120 @@ export class Float16 {
      * @throws {DecodeError} If `bytes` end before the `Float16` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readFloat16(bytes, offset);
-    }
-
-    /**
-     * Reads the fields of a `Float16` at `offset` in `bytes`,
-     * without creating a `Float16`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Float16` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Float16Fields {
-        return {
-            x: readFloat16(bytes, offset)
-        };
-    }
-
-    /** Writes a `Float16` */
-    static serialize(fields: Float16Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Float16.SIZE);
-        Float16.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Float16`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Float16Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Float16.SIZE);
-
-        if (items.length > 16) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Float16.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Float16.writeAt(bytes, offset, fields);
-                offset += Float16.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Float16` at the writer's position */
-    static write(writer: StructWriter, fields: Float16Fields): void {
-        writer.setFloat16(fields.x);
-    }
-
-    /**
-     * Writes a `Float16` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Float16` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Float16Fields
-    ): void {
-        writeFloat16(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `Float16` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Float16` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Float16Fields
-    ): void {
-        view.setFloat16(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `Float16`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Float16` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Float16Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Float16.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Float16.writeAt(bytes, offset + i * Float16.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Float16.writeView(view, i * Float16.SIZE, items[i]);
-        }
+        this._x = taflaReadFloat16(bytes, offset);
     }
 
     x(): number {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `Float16` at `offset` in `bytes`,
+ * without creating a `Float16`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Float16` does.
+ */
+export function readFloat16(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Float16Fields {
+    return {
+        x: taflaReadFloat16(bytes, offset)
+    };
+}
+
+/** Writes a `Float16` */
+export function serializeFloat16(fields: Float16Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(FLOAT16_SIZE);
+    writeFloat16At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Float16`s one after another, as an array of them holds them */
+export function serializeFloat16Array(
+    items: readonly Float16Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * FLOAT16_SIZE);
+
+    if (items.length > 16) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeFloat16(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeFloat16At(bytes, offset, fields);
+            offset += FLOAT16_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Float16` at the writer's position */
+export function writeFloat16(
+    writer: StructWriter,
+    fields: Float16Fields
+): void {
+    writer.setFloat16(fields.x);
+}
+
+/**
+ * Writes a `Float16` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Float16` does.
+ */
+export function writeFloat16At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Float16Fields
+): void {
+    taflaWriteFloat16(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `Float16` at `offset` in `view`, as `writeFloat16At()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Float16` does.
+ */
+export function writeFloat16View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Float16Fields
+): void {
+    view.setUint16(offset, float16Bits(fields.x), true);
+}
+
+/**
+ * Writes `Float16`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Float16` does.
+ */
+export function writeFloat16ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Float16Fields[]
+): void {
+    const count = items.length;
+    const length = count * FLOAT16_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeFloat16At(bytes, offset + i * FLOAT16_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeFloat16View(view, i * FLOAT16_SIZE, items[i]);
     }
 }
 
@@ -1165,8 +1240,8 @@ export class Float16Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Float16.SIZE);
-        this._length = this._bytes.length / Float16.SIZE;
+        this._bytes = getStructArray(reader, position, FLOAT16_SIZE);
+        this._length = this._bytes.length / FLOAT16_SIZE;
     }
 
     /** The number of structs */
@@ -1189,7 +1264,7 @@ export class Float16Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readFloat16(this._bytes, index * 2);
+        return taflaReadFloat16(this._bytes, index * 2);
     }
 
     /** Reads the `Float16Fields` of every item, from the first to the last */
@@ -1200,7 +1275,7 @@ export class Float16Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 2;
             items[i] = {
-                x: readFloat16(bytes, offset)
+                x: taflaReadFloat16(bytes, offset)
             };
         }
 
@@ -1208,13 +1283,13 @@ export class Float16Array {
     }
 }
 
+/** The byte length of a `Float32` */
+export const FLOAT32_SIZE = 4;
+
+/** The alignment of an array of `Float32`: its largest scalar's size */
+export const FLOAT32_ALIGNMENT = 4;
+
 export class Float32 {
-    /** The byte length of a `Float32` */
-    static readonly SIZE = 4;
-
-    /** The alignment of an array of `Float32`: its largest scalar's size */
-    static readonly ALIGNMENT = 4;
-
     declare private readonly _x: number;
 
     /**
@@ -1224,114 +1299,120 @@ export class Float32 {
      * @throws {DecodeError} If `bytes` end before the `Float32` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readFloat32(bytes, offset);
-    }
-
-    /**
-     * Reads the fields of a `Float32` at `offset` in `bytes`,
-     * without creating a `Float32`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Float32` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Float32Fields {
-        return {
-            x: readFloat32(bytes, offset)
-        };
-    }
-
-    /** Writes a `Float32` */
-    static serialize(fields: Float32Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Float32.SIZE);
-        Float32.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Float32`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Float32Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Float32.SIZE);
-
-        if (items.length > 16) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Float32.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Float32.writeAt(bytes, offset, fields);
-                offset += Float32.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Float32` at the writer's position */
-    static write(writer: StructWriter, fields: Float32Fields): void {
-        writer.setFloat32(fields.x);
-    }
-
-    /**
-     * Writes a `Float32` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Float32` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Float32Fields
-    ): void {
-        writeFloat32(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `Float32` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Float32` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Float32Fields
-    ): void {
-        view.setFloat32(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `Float32`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Float32` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Float32Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Float32.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Float32.writeAt(bytes, offset + i * Float32.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Float32.writeView(view, i * Float32.SIZE, items[i]);
-        }
+        this._x = taflaReadFloat32(bytes, offset);
     }
 
     x(): number {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `Float32` at `offset` in `bytes`,
+ * without creating a `Float32`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Float32` does.
+ */
+export function readFloat32(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Float32Fields {
+    return {
+        x: taflaReadFloat32(bytes, offset)
+    };
+}
+
+/** Writes a `Float32` */
+export function serializeFloat32(fields: Float32Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(FLOAT32_SIZE);
+    writeFloat32At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Float32`s one after another, as an array of them holds them */
+export function serializeFloat32Array(
+    items: readonly Float32Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * FLOAT32_SIZE);
+
+    if (items.length > 16) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeFloat32(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeFloat32At(bytes, offset, fields);
+            offset += FLOAT32_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Float32` at the writer's position */
+export function writeFloat32(
+    writer: StructWriter,
+    fields: Float32Fields
+): void {
+    writer.setFloat32(fields.x);
+}
+
+/**
+ * Writes a `Float32` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Float32` does.
+ */
+export function writeFloat32At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Float32Fields
+): void {
+    taflaWriteFloat32(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `Float32` at `offset` in `view`, as `writeFloat32At()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Float32` does.
+ */
+export function writeFloat32View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Float32Fields
+): void {
+    view.setFloat32(offset, fields.x, true);
+}
+
+/**
+ * Writes `Float32`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Float32` does.
+ */
+export function writeFloat32ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Float32Fields[]
+): void {
+    const count = items.length;
+    const length = count * FLOAT32_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeFloat32At(bytes, offset + i * FLOAT32_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeFloat32View(view, i * FLOAT32_SIZE, items[i]);
     }
 }
 
@@ -1356,8 +1437,8 @@ export class Float32Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Float32.SIZE);
-        this._length = this._bytes.length / Float32.SIZE;
+        this._bytes = getStructArray(reader, position, FLOAT32_SIZE);
+        this._length = this._bytes.length / FLOAT32_SIZE;
     }
 
     /** The number of structs */
@@ -1380,7 +1461,7 @@ export class Float32Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readFloat32(this._bytes, index * 4);
+        return taflaReadFloat32(this._bytes, index * 4);
     }
 
     /** Reads the `Float32Fields` of every item, from the first to the last */
@@ -1391,7 +1472,7 @@ export class Float32Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 4;
             items[i] = {
-                x: readFloat32(bytes, offset)
+                x: taflaReadFloat32(bytes, offset)
             };
         }
 
@@ -1399,13 +1480,13 @@ export class Float32Array {
     }
 }
 
+/** The byte length of a `Float64` */
+export const FLOAT64_SIZE = 8;
+
+/** The alignment of an array of `Float64`: its largest scalar's size */
+export const FLOAT64_ALIGNMENT = 8;
+
 export class Float64 {
-    /** The byte length of a `Float64` */
-    static readonly SIZE = 8;
-
-    /** The alignment of an array of `Float64`: its largest scalar's size */
-    static readonly ALIGNMENT = 8;
-
     declare private readonly _x: number;
 
     /**
@@ -1415,114 +1496,120 @@ export class Float64 {
      * @throws {DecodeError} If `bytes` end before the `Float64` does.
      */
     constructor(bytes: globalThis.Uint8Array, offset = 0) {
-        this._x = readFloat64(bytes, offset);
-    }
-
-    /**
-     * Reads the fields of a `Float64` at `offset` in `bytes`,
-     * without creating a `Float64`
-     *
-     * @throws {DecodeError} If `bytes` end before the `Float64` does.
-     */
-    static read(bytes: globalThis.Uint8Array, offset = 0): Float64Fields {
-        return {
-            x: readFloat64(bytes, offset)
-        };
-    }
-
-    /** Writes a `Float64` */
-    static serialize(fields: Float64Fields): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(Float64.SIZE);
-        Float64.writeAt(bytes, 0, fields);
-
-        return bytes;
-    }
-
-    /** Writes `Float64`s one after another, as an array of them holds them */
-    static serializeArray(
-        items: readonly Float64Fields[]
-    ): globalThis.Uint8Array {
-        const bytes = new globalThis.Uint8Array(items.length * Float64.SIZE);
-
-        if (items.length > 8) {
-            const writer = new StructWriter(bytes);
-            for (const fields of items) {
-                Float64.write(writer, fields);
-            }
-        } else {
-            let offset = 0;
-            for (const fields of items) {
-                Float64.writeAt(bytes, offset, fields);
-                offset += Float64.SIZE;
-            }
-        }
-
-        return bytes;
-    }
-
-    /** Writes a `Float64` at the writer's position */
-    static write(writer: StructWriter, fields: Float64Fields): void {
-        writer.setFloat64(fields.x);
-    }
-
-    /**
-     * Writes a `Float64` at `offset` in `bytes`
-     *
-     * @throws {RangeError} If `bytes` end before the `Float64` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: Float64Fields
-    ): void {
-        writeFloat64(bytes, offset, fields.x);
-    }
-
-    /**
-     * Writes a `Float64` at `offset` in `view`, as `writeAt()` writes it
-     * into bytes
-     *
-     * @throws {RangeError} If `view` ends before the `Float64` does.
-     */
-    static writeView(
-        view: globalThis.DataView,
-        offset: number,
-        fields: Float64Fields
-    ): void {
-        view.setFloat64(offset, fields.x, true);
-    }
-
-    /**
-     * Writes `Float64`s one after another at `offset` in `bytes`, as an array
-     * of them holds them. A run shorter than 128 bytes is written with the
-     * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
-     *
-     * @throws {RangeError} If `bytes` end before the last `Float64` does.
-     */
-    static writeItemsAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        items: readonly Float64Fields[]
-    ): void {
-        const count = items.length;
-        const length = count * Float64.SIZE;
-        if (length < 128) {
-            for (let i = 0; i < count; i++) {
-                Float64.writeAt(bytes, offset + i * Float64.SIZE, items[i]);
-            }
-
-            return;
-        }
-
-        const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
-            Float64.writeView(view, i * Float64.SIZE, items[i]);
-        }
+        this._x = taflaReadFloat64(bytes, offset);
     }
 
     x(): number {
         return this._x;
+    }
+}
+
+/**
+ * Reads the fields of a `Float64` at `offset` in `bytes`,
+ * without creating a `Float64`
+ *
+ * @throws {DecodeError} If `bytes` end before the `Float64` does.
+ */
+export function readFloat64(
+    bytes: globalThis.Uint8Array,
+    offset = 0
+): Float64Fields {
+    return {
+        x: taflaReadFloat64(bytes, offset)
+    };
+}
+
+/** Writes a `Float64` */
+export function serializeFloat64(fields: Float64Fields): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(FLOAT64_SIZE);
+    writeFloat64At(bytes, 0, fields);
+
+    return bytes;
+}
+
+/** Writes `Float64`s one after another, as an array of them holds them */
+export function serializeFloat64Array(
+    items: readonly Float64Fields[]
+): globalThis.Uint8Array {
+    const bytes = new globalThis.Uint8Array(items.length * FLOAT64_SIZE);
+
+    if (items.length > 8) {
+        const writer = new StructWriter(bytes);
+        for (const fields of items) {
+            writeFloat64(writer, fields);
+        }
+    } else {
+        let offset = 0;
+        for (const fields of items) {
+            writeFloat64At(bytes, offset, fields);
+            offset += FLOAT64_SIZE;
+        }
+    }
+
+    return bytes;
+}
+
+/** Writes a `Float64` at the writer's position */
+export function writeFloat64(
+    writer: StructWriter,
+    fields: Float64Fields
+): void {
+    writer.setFloat64(fields.x);
+}
+
+/**
+ * Writes a `Float64` at `offset` in `bytes`
+ *
+ * @throws {RangeError} If `bytes` end before the `Float64` does.
+ */
+export function writeFloat64At(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: Float64Fields
+): void {
+    taflaWriteFloat64(bytes, offset, fields.x);
+}
+
+/**
+ * Writes a `Float64` at `offset` in `view`, as `writeFloat64At()` writes
+ * it into bytes
+ *
+ * @throws {RangeError} If `view` ends before the `Float64` does.
+ */
+export function writeFloat64View(
+    view: globalThis.DataView,
+    offset: number,
+    fields: Float64Fields
+): void {
+    view.setFloat64(offset, fields.x, true);
+}
+
+/**
+ * Writes `Float64`s one after another at `offset` in `bytes`, as an array
+ * of them holds them. A run shorter than 128 bytes is written with the
+ * runtime's write functions, and a longer one through a `DataView`, which
+ * writes each scalar faster but takes longer to create.
+ *
+ * @throws {RangeError} If `bytes` end before the last `Float64` does.
+ */
+export function writeFloat64ItemsAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    items: readonly Float64Fields[]
+): void {
+    const count = items.length;
+    const length = count * FLOAT64_SIZE;
+    if (length < 128) {
+        for (let i = 0; i < count; i++) {
+            writeFloat64At(bytes, offset + i * FLOAT64_SIZE, items[i]);
+        }
+
+        return;
+    }
+
+    const view = viewOf(bytes, offset, length);
+    for (let i = 0; i < count; i++) {
+        writeFloat64View(view, i * FLOAT64_SIZE, items[i]);
     }
 }
 
@@ -1547,8 +1634,8 @@ export class Float64Array {
      * @throws {DecodeError} If the array lies outside the bytes.
      */
     constructor(reader: TableReader, position: number) {
-        this._bytes = reader.getStructArray(position, Float64.SIZE);
-        this._length = this._bytes.length / Float64.SIZE;
+        this._bytes = getStructArray(reader, position, FLOAT64_SIZE);
+        this._length = this._bytes.length / FLOAT64_SIZE;
     }
 
     /** The number of structs */
@@ -1571,7 +1658,7 @@ export class Float64Array {
      * @throws {DecodeError} If the array has no struct `index`.
      */
     x(index: number): number {
-        return readFloat64(this._bytes, index * 8);
+        return taflaReadFloat64(this._bytes, index * 8);
     }
 
     /** Reads the `Float64Fields` of every item, from the first to the last */
@@ -1582,7 +1669,7 @@ export class Float64Array {
         for (let i = 0; i < items.length; i++) {
             const offset = i * 8;
             items[i] = {
-                x: readFloat64(bytes, offset)
+                x: taflaReadFloat64(bytes, offset)
             };
         }
 
@@ -1590,20 +1677,20 @@ export class Float64Array {
     }
 }
 
+/**
+ * The alignment that a parent pads a `Pair` to: the largest
+ * alignment of its arrays and nested tables, or 1
+ */
+export const PAIR_ALIGNMENT = 1;
+
+/**
+ * The byte length of a `Pair`: its offsets and its fields, whose sizes
+ * the schema fixes, so that its parent writes it whole
+ */
+export const PAIR_SIZE = 16;
+
 /** A table of fixed size, which its parent writes whole */
 export class Pair {
-    /**
-     * The alignment that a parent pads a `Pair` to: the largest
-     * alignment of its arrays and nested tables, or 1
-     */
-    static readonly ALIGNMENT = 1;
-
-    /**
-     * The byte length of a `Pair`: its offsets and its fields, whose sizes
-     * the schema fixes, so that its parent writes it whole
-     */
-    static readonly SIZE = 16;
-
     declare private readonly _reader: TableReader;
     declare private readonly _position: number;
 
@@ -1613,71 +1700,14 @@ export class Pair {
         this._position = position;
     }
 
-    /**
-     * Reads every field of the table at `position`, as `fields()` does,
-     * without creating a `Pair`
-     */
-    static read(reader: TableReader, position: number): PairFields {
-        return {
-            x: reader.getFloat32(reader.fieldOffset(position, 0)),
-            count: reader.getUint32(reader.fieldOffset(position, 1))
-        };
-    }
-
-    /**
-     * Adds a `Pair` to its parent's sizer, after the field or
-     * vector that holds it
-     */
-    static size(sizer: TableSizer, _fields: PairFields): void {
-        sizer.addTableBytes(1, Pair.SIZE);
-    }
-
-    /**
-     * Writes a `Pair` where its parent's writer is, after the
-     * field that holds it
-     */
-    static write(writer: TableWriter, fields: PairFields): void {
-        Pair.writeAt(
-            writer.target(),
-            writer.reserveTableBytes(Pair.SIZE),
-            fields
-        );
-    }
-
-    /**
-     * Writes a `Pair` at `offset` in `bytes`, as its parent holds it: its
-     * offsets, and then its fields at them
-     *
-     * @throws {RangeError} If `bytes` end before the `Pair` does.
-     */
-    static writeAt(
-        bytes: globalThis.Uint8Array,
-        offset: number,
-        fields: PairFields
-    ): void {
-        bytes[offset] = 8;
-        bytes[offset + 1] = 0;
-        bytes[offset + 2] = 0;
-        bytes[offset + 3] = 0;
-        bytes[offset + 4] = 12;
-        bytes[offset + 5] = 0;
-        bytes[offset + 6] = 0;
-        bytes[offset + 7] = 0;
-
-        writeFloat32(bytes, offset + 8, fields.x);
-        writeUint32(bytes, offset + 12, fields.count);
-    }
-
     x(): number {
-        return this._reader.getFloat32(
-            this._reader.fieldOffset(this._position, 0)
-        );
+        const reader = this._reader;
+        return reader.getFloat32(reader.fieldOffset(this._position, 0));
     }
 
     count(): number {
-        return this._reader.getUint32(
-            this._reader.fieldOffset(this._position, 1)
-        );
+        const reader = this._reader;
+        return reader.getUint32(reader.fieldOffset(this._position, 1));
     }
 
     /**
@@ -1685,8 +1715,59 @@ export class Pair {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): PairFields {
-        return Pair.read(this._reader, this._position);
+        return readPair(this._reader, this._position);
     }
+}
+
+/**
+ * Reads every field of the table at `position`, as `fields()` does,
+ * without creating a `Pair`
+ */
+export function readPair(reader: TableReader, position: number): PairFields {
+    return {
+        x: reader.getFloat32(reader.fieldOffset(position, 0)),
+        count: reader.getUint32(reader.fieldOffset(position, 1))
+    };
+}
+
+/**
+ * Adds a `Pair` to its parent's sizer, after the field or
+ * vector that holds it
+ */
+export function sizePair(sizer: TableSizer, _fields: PairFields): void {
+    addTableBytes(sizer, 1, PAIR_SIZE);
+}
+
+/**
+ * Writes a `Pair` where its parent's writer is, after the
+ * field that holds it
+ */
+export function writePair(writer: TableWriter, fields: PairFields): void {
+    writePairAt(writer.target(), reserveTableBytes(writer, PAIR_SIZE), fields);
+}
+
+/**
+ * Writes a `Pair` at `offset` in `bytes`, as its parent holds it: its
+ * offsets, and then its fields at them
+ *
+ * @throws {RangeError} If `bytes` end before the `Pair` does.
+ */
+export function writePairAt(
+    bytes: globalThis.Uint8Array,
+    offset: number,
+    fields: PairFields
+): void {
+    bytes[offset] = 8;
+    bytes[offset + 1] = 0;
+    bytes[offset + 2] = 0;
+    bytes[offset + 3] = 0;
+    bytes[offset + 4] = 12;
+    bytes[offset + 5] = 0;
+    bytes[offset + 6] = 0;
+    bytes[offset + 7] = 0;
+
+    taflaWriteFloat32(bytes, offset + 8, fields.x);
+    taflaWriteUint32(bytes, offset + 12, fields.count);
 }
 
 /** The fields of a `Pair`, to write */
@@ -1695,371 +1776,59 @@ export interface PairFields {
     count: number;
 }
 
+const STRUCTS_LAYOUT = /* @__PURE__ */ schemaLayout();
+
 /** An array of each struct */
 export class Structs {
-    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: globalThis.Uint8Array) {
-        this._reader = new TableReader(bytes, Structs.#LAYOUT);
-    }
-
-    /** Writes a `Structs` with every field */
-    static serialize(fields: StructsFields): globalThis.Uint8Array {
-        const sizer = new TableSizer(9, Structs.#LAYOUT);
-        sizer.addStructArray(fields.uint8.length, Uint8.SIZE, Uint8.ALIGNMENT);
-        sizer.addStructArray(
-            fields.uint16.length,
-            Uint16.SIZE,
-            Uint16.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.uint32.length,
-            Uint32.SIZE,
-            Uint32.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.int64.length,
-            BigInt64.SIZE,
-            BigInt64.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.uint64.length,
-            BigUint64.SIZE,
-            BigUint64.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float16.length,
-            Float16.SIZE,
-            Float16.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float32.length,
-            Float32.SIZE,
-            Float32.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float64.length,
-            Float64.SIZE,
-            Float64.ALIGNMENT
-        );
-        sizer.addUint8();
-
-        const writer = sizer.writer();
-        const items0 = writer.reserveStructArray(
-            0,
-            fields.uint8.length,
-            Uint8.SIZE,
-            Uint8.ALIGNMENT
-        );
-        Uint8.writeItemsAt(writer.target(), items0, fields.uint8);
-        const items1 = writer.reserveStructArray(
-            1,
-            fields.uint16.length,
-            Uint16.SIZE,
-            Uint16.ALIGNMENT
-        );
-        Uint16.writeItemsAt(writer.target(), items1, fields.uint16);
-        const items2 = writer.reserveStructArray(
-            2,
-            fields.uint32.length,
-            Uint32.SIZE,
-            Uint32.ALIGNMENT
-        );
-        Uint32.writeItemsAt(writer.target(), items2, fields.uint32);
-        const items3 = writer.reserveStructArray(
-            3,
-            fields.int64.length,
-            BigInt64.SIZE,
-            BigInt64.ALIGNMENT
-        );
-        BigInt64.writeItemsAt(writer.target(), items3, fields.int64);
-        const items4 = writer.reserveStructArray(
-            4,
-            fields.uint64.length,
-            BigUint64.SIZE,
-            BigUint64.ALIGNMENT
-        );
-        BigUint64.writeItemsAt(writer.target(), items4, fields.uint64);
-        const items5 = writer.reserveStructArray(
-            5,
-            fields.float16.length,
-            Float16.SIZE,
-            Float16.ALIGNMENT
-        );
-        Float16.writeItemsAt(writer.target(), items5, fields.float16);
-        const items6 = writer.reserveStructArray(
-            6,
-            fields.float32.length,
-            Float32.SIZE,
-            Float32.ALIGNMENT
-        );
-        Float32.writeItemsAt(writer.target(), items6, fields.float32);
-        const items7 = writer.reserveStructArray(
-            7,
-            fields.float64.length,
-            Float64.SIZE,
-            Float64.ALIGNMENT
-        );
-        Float64.writeItemsAt(writer.target(), items7, fields.float64);
-        writer.setUint8(8, fields.mode);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Structs` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first. The getters of its fields may be read more than once, as
-     * many times as the bytes' length takes, so they're to return the same
-     * values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(
-        fields: StructsFields,
-        bytes: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const room =
-            102 +
-            2 * fields.uint8.length +
-            2 * fields.uint16.length +
-            4 * fields.uint32.length +
-            8 * fields.int64.length +
-            8 * fields.uint64.length +
-            2 * fields.float16.length +
-            4 * fields.float32.length +
-            8 * fields.float64.length;
-        if (!(room <= bytes.length && room <= 4294967295)) {
-            return Structs.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 9, Structs.#LAYOUT);
-        const items0 = writer.reserveStructArray(
-            0,
-            fields.uint8.length,
-            Uint8.SIZE,
-            Uint8.ALIGNMENT
-        );
-        Uint8.writeItemsAt(writer.target(), items0, fields.uint8);
-        const items1 = writer.reserveStructArray(
-            1,
-            fields.uint16.length,
-            Uint16.SIZE,
-            Uint16.ALIGNMENT
-        );
-        Uint16.writeItemsAt(writer.target(), items1, fields.uint16);
-        const items2 = writer.reserveStructArray(
-            2,
-            fields.uint32.length,
-            Uint32.SIZE,
-            Uint32.ALIGNMENT
-        );
-        Uint32.writeItemsAt(writer.target(), items2, fields.uint32);
-        const items3 = writer.reserveStructArray(
-            3,
-            fields.int64.length,
-            BigInt64.SIZE,
-            BigInt64.ALIGNMENT
-        );
-        BigInt64.writeItemsAt(writer.target(), items3, fields.int64);
-        const items4 = writer.reserveStructArray(
-            4,
-            fields.uint64.length,
-            BigUint64.SIZE,
-            BigUint64.ALIGNMENT
-        );
-        BigUint64.writeItemsAt(writer.target(), items4, fields.uint64);
-        const items5 = writer.reserveStructArray(
-            5,
-            fields.float16.length,
-            Float16.SIZE,
-            Float16.ALIGNMENT
-        );
-        Float16.writeItemsAt(writer.target(), items5, fields.float16);
-        const items6 = writer.reserveStructArray(
-            6,
-            fields.float32.length,
-            Float32.SIZE,
-            Float32.ALIGNMENT
-        );
-        Float32.writeItemsAt(writer.target(), items6, fields.float32);
-        const items7 = writer.reserveStructArray(
-            7,
-            fields.float64.length,
-            Float64.SIZE,
-            Float64.ALIGNMENT
-        );
-        Float64.writeItemsAt(writer.target(), items7, fields.float64);
-        writer.setUint8(8, fields.mode);
-
-        return writer.finish(Structs.#LAYOUT);
-    }
-
-    /**
-     * Writes a `Structs` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: StructsFields,
-        bytes: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const sizer = new TableSizer(9, Structs.#LAYOUT);
-        sizer.addStructArray(fields.uint8.length, Uint8.SIZE, Uint8.ALIGNMENT);
-        sizer.addStructArray(
-            fields.uint16.length,
-            Uint16.SIZE,
-            Uint16.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.uint32.length,
-            Uint32.SIZE,
-            Uint32.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.int64.length,
-            BigInt64.SIZE,
-            BigInt64.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.uint64.length,
-            BigUint64.SIZE,
-            BigUint64.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float16.length,
-            Float16.SIZE,
-            Float16.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float32.length,
-            Float32.SIZE,
-            Float32.ALIGNMENT
-        );
-        sizer.addStructArray(
-            fields.float64.length,
-            Float64.SIZE,
-            Float64.ALIGNMENT
-        );
-        sizer.addUint8();
-
-        const writer = sizer.writer(bytes);
-        const items0 = writer.reserveStructArray(
-            0,
-            fields.uint8.length,
-            Uint8.SIZE,
-            Uint8.ALIGNMENT
-        );
-        Uint8.writeItemsAt(writer.target(), items0, fields.uint8);
-        const items1 = writer.reserveStructArray(
-            1,
-            fields.uint16.length,
-            Uint16.SIZE,
-            Uint16.ALIGNMENT
-        );
-        Uint16.writeItemsAt(writer.target(), items1, fields.uint16);
-        const items2 = writer.reserveStructArray(
-            2,
-            fields.uint32.length,
-            Uint32.SIZE,
-            Uint32.ALIGNMENT
-        );
-        Uint32.writeItemsAt(writer.target(), items2, fields.uint32);
-        const items3 = writer.reserveStructArray(
-            3,
-            fields.int64.length,
-            BigInt64.SIZE,
-            BigInt64.ALIGNMENT
-        );
-        BigInt64.writeItemsAt(writer.target(), items3, fields.int64);
-        const items4 = writer.reserveStructArray(
-            4,
-            fields.uint64.length,
-            BigUint64.SIZE,
-            BigUint64.ALIGNMENT
-        );
-        BigUint64.writeItemsAt(writer.target(), items4, fields.uint64);
-        const items5 = writer.reserveStructArray(
-            5,
-            fields.float16.length,
-            Float16.SIZE,
-            Float16.ALIGNMENT
-        );
-        Float16.writeItemsAt(writer.target(), items5, fields.float16);
-        const items6 = writer.reserveStructArray(
-            6,
-            fields.float32.length,
-            Float32.SIZE,
-            Float32.ALIGNMENT
-        );
-        Float32.writeItemsAt(writer.target(), items6, fields.float32);
-        const items7 = writer.reserveStructArray(
-            7,
-            fields.float64.length,
-            Float64.SIZE,
-            Float64.ALIGNMENT
-        );
-        Float64.writeItemsAt(writer.target(), items7, fields.float64);
-        writer.setUint8(8, fields.mode);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: globalThis.Uint8Array): StructsFields {
-        return new Structs(bytes).fields();
+        this._reader = newTableReader(bytes, STRUCTS_LAYOUT);
     }
 
     uint8(): Uint8Array {
-        return new Uint8Array(this._reader, this._reader.rootOffset(0));
+        const reader = this._reader;
+        return new Uint8Array(reader, reader.rootOffset(0));
     }
 
     uint16(): Uint16Array {
-        return new Uint16Array(this._reader, this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new Uint16Array(reader, reader.rootOffset(1));
     }
 
     uint32(): Uint32Array {
-        return new Uint32Array(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new Uint32Array(reader, reader.rootOffset(2));
     }
 
     int64(): BigInt64Array {
-        return new BigInt64Array(this._reader, this._reader.rootOffset(3));
+        const reader = this._reader;
+        return new BigInt64Array(reader, reader.rootOffset(3));
     }
 
     uint64(): BigUint64Array {
-        return new BigUint64Array(this._reader, this._reader.rootOffset(4));
+        const reader = this._reader;
+        return new BigUint64Array(reader, reader.rootOffset(4));
     }
 
     float16(): Float16Array {
-        return new Float16Array(this._reader, this._reader.rootOffset(5));
+        const reader = this._reader;
+        return new Float16Array(reader, reader.rootOffset(5));
     }
 
     float32(): Float32Array {
-        return new Float32Array(this._reader, this._reader.rootOffset(6));
+        const reader = this._reader;
+        return new Float32Array(reader, reader.rootOffset(6));
     }
 
     float64(): Float64Array {
-        return new Float64Array(this._reader, this._reader.rootOffset(7));
+        const reader = this._reader;
+        return new Float64Array(reader, reader.rootOffset(7));
     }
 
     mode(): DataView {
-        return this._reader.getUint8(this._reader.rootOffset(8));
+        const reader = this._reader;
+        return reader.getUint8(reader.rootOffset(8));
     }
 
     /**
@@ -2067,42 +1836,366 @@ export class Structs {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): StructsFields {
+        const reader = this._reader;
         return {
-            uint8: new Uint8Array(
-                this._reader,
-                this._reader.rootOffset(0)
-            ).fields(),
-            uint16: new Uint16Array(
-                this._reader,
-                this._reader.rootOffset(1)
-            ).fields(),
-            uint32: new Uint32Array(
-                this._reader,
-                this._reader.rootOffset(2)
-            ).fields(),
-            int64: new BigInt64Array(
-                this._reader,
-                this._reader.rootOffset(3)
-            ).fields(),
-            uint64: new BigUint64Array(
-                this._reader,
-                this._reader.rootOffset(4)
-            ).fields(),
-            float16: new Float16Array(
-                this._reader,
-                this._reader.rootOffset(5)
-            ).fields(),
-            float32: new Float32Array(
-                this._reader,
-                this._reader.rootOffset(6)
-            ).fields(),
-            float64: new Float64Array(
-                this._reader,
-                this._reader.rootOffset(7)
-            ).fields(),
-            mode: this._reader.getUint8(this._reader.rootOffset(8))
+            uint8: collectUint8Array(reader, reader.rootOffset(0)),
+            uint16: collectUint16Array(reader, reader.rootOffset(1)),
+            uint32: collectUint32Array(reader, reader.rootOffset(2)),
+            int64: collectBigInt64Array(reader, reader.rootOffset(3)),
+            uint64: collectBigUint64Array(reader, reader.rootOffset(4)),
+            float16: collectFloat16Array(reader, reader.rootOffset(5)),
+            float32: collectFloat32Array(reader, reader.rootOffset(6)),
+            float64: collectFloat64Array(reader, reader.rootOffset(7)),
+            mode: reader.getUint8(reader.rootOffset(8))
         };
     }
+}
+
+/** Writes a `Structs` with every field */
+export function serializeStructs(fields: StructsFields): globalThis.Uint8Array {
+    const sizer = newTableSizer(9, STRUCTS_LAYOUT);
+    addStructArray(sizer, fields.uint8.length, UINT8_SIZE, UINT8_ALIGNMENT);
+    addStructArray(sizer, fields.uint16.length, UINT16_SIZE, UINT16_ALIGNMENT);
+    addStructArray(sizer, fields.uint32.length, UINT32_SIZE, UINT32_ALIGNMENT);
+    addStructArray(
+        sizer,
+        fields.int64.length,
+        BIG_INT64_SIZE,
+        BIG_INT64_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.uint64.length,
+        BIG_UINT64_SIZE,
+        BIG_UINT64_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float16.length,
+        FLOAT16_SIZE,
+        FLOAT16_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float32.length,
+        FLOAT32_SIZE,
+        FLOAT32_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float64.length,
+        FLOAT64_SIZE,
+        FLOAT64_ALIGNMENT
+    );
+    sizer.addUint8();
+
+    const writer = sizer.writer();
+    const items0 = reserveStructArray(
+        writer,
+        0,
+        fields.uint8.length,
+        UINT8_SIZE,
+        UINT8_ALIGNMENT
+    );
+    writeUint8ItemsAt(writer.target(), items0, fields.uint8);
+    const items1 = reserveStructArray(
+        writer,
+        1,
+        fields.uint16.length,
+        UINT16_SIZE,
+        UINT16_ALIGNMENT
+    );
+    writeUint16ItemsAt(writer.target(), items1, fields.uint16);
+    const items2 = reserveStructArray(
+        writer,
+        2,
+        fields.uint32.length,
+        UINT32_SIZE,
+        UINT32_ALIGNMENT
+    );
+    writeUint32ItemsAt(writer.target(), items2, fields.uint32);
+    const items3 = reserveStructArray(
+        writer,
+        3,
+        fields.int64.length,
+        BIG_INT64_SIZE,
+        BIG_INT64_ALIGNMENT
+    );
+    writeBigInt64ItemsAt(writer.target(), items3, fields.int64);
+    const items4 = reserveStructArray(
+        writer,
+        4,
+        fields.uint64.length,
+        BIG_UINT64_SIZE,
+        BIG_UINT64_ALIGNMENT
+    );
+    writeBigUint64ItemsAt(writer.target(), items4, fields.uint64);
+    const items5 = reserveStructArray(
+        writer,
+        5,
+        fields.float16.length,
+        FLOAT16_SIZE,
+        FLOAT16_ALIGNMENT
+    );
+    writeFloat16ItemsAt(writer.target(), items5, fields.float16);
+    const items6 = reserveStructArray(
+        writer,
+        6,
+        fields.float32.length,
+        FLOAT32_SIZE,
+        FLOAT32_ALIGNMENT
+    );
+    writeFloat32ItemsAt(writer.target(), items6, fields.float32);
+    const items7 = reserveStructArray(
+        writer,
+        7,
+        fields.float64.length,
+        FLOAT64_SIZE,
+        FLOAT64_ALIGNMENT
+    );
+    writeFloat64ItemsAt(writer.target(), items7, fields.float64);
+    writer.setUint8(8, fields.mode);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Structs` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first. The getters of its fields may be read more than once, as
+ * many times as the bytes' length takes, so they're to return the same
+ * values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeStructsInto(
+    fields: StructsFields,
+    bytes: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const room =
+        102 +
+        2 * fields.uint8.length +
+        2 * fields.uint16.length +
+        4 * fields.uint32.length +
+        8 * fields.int64.length +
+        8 * fields.uint64.length +
+        2 * fields.float16.length +
+        4 * fields.float32.length +
+        8 * fields.float64.length;
+    if (!(room <= bytes.length && room <= 4294967295)) {
+        return encodeStructs(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 9, STRUCTS_LAYOUT);
+    const items0 = reserveStructArray(
+        writer,
+        0,
+        fields.uint8.length,
+        UINT8_SIZE,
+        UINT8_ALIGNMENT
+    );
+    writeUint8ItemsAt(writer.target(), items0, fields.uint8);
+    const items1 = reserveStructArray(
+        writer,
+        1,
+        fields.uint16.length,
+        UINT16_SIZE,
+        UINT16_ALIGNMENT
+    );
+    writeUint16ItemsAt(writer.target(), items1, fields.uint16);
+    const items2 = reserveStructArray(
+        writer,
+        2,
+        fields.uint32.length,
+        UINT32_SIZE,
+        UINT32_ALIGNMENT
+    );
+    writeUint32ItemsAt(writer.target(), items2, fields.uint32);
+    const items3 = reserveStructArray(
+        writer,
+        3,
+        fields.int64.length,
+        BIG_INT64_SIZE,
+        BIG_INT64_ALIGNMENT
+    );
+    writeBigInt64ItemsAt(writer.target(), items3, fields.int64);
+    const items4 = reserveStructArray(
+        writer,
+        4,
+        fields.uint64.length,
+        BIG_UINT64_SIZE,
+        BIG_UINT64_ALIGNMENT
+    );
+    writeBigUint64ItemsAt(writer.target(), items4, fields.uint64);
+    const items5 = reserveStructArray(
+        writer,
+        5,
+        fields.float16.length,
+        FLOAT16_SIZE,
+        FLOAT16_ALIGNMENT
+    );
+    writeFloat16ItemsAt(writer.target(), items5, fields.float16);
+    const items6 = reserveStructArray(
+        writer,
+        6,
+        fields.float32.length,
+        FLOAT32_SIZE,
+        FLOAT32_ALIGNMENT
+    );
+    writeFloat32ItemsAt(writer.target(), items6, fields.float32);
+    const items7 = reserveStructArray(
+        writer,
+        7,
+        fields.float64.length,
+        FLOAT64_SIZE,
+        FLOAT64_ALIGNMENT
+    );
+    writeFloat64ItemsAt(writer.target(), items7, fields.float64);
+    writer.setUint8(8, fields.mode);
+
+    return finishTable(writer, STRUCTS_LAYOUT);
+}
+
+/**
+ * Writes a `Structs` when `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeStructs(
+    fields: StructsFields,
+    bytes: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const sizer = newTableSizer(9, STRUCTS_LAYOUT);
+    addStructArray(sizer, fields.uint8.length, UINT8_SIZE, UINT8_ALIGNMENT);
+    addStructArray(sizer, fields.uint16.length, UINT16_SIZE, UINT16_ALIGNMENT);
+    addStructArray(sizer, fields.uint32.length, UINT32_SIZE, UINT32_ALIGNMENT);
+    addStructArray(
+        sizer,
+        fields.int64.length,
+        BIG_INT64_SIZE,
+        BIG_INT64_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.uint64.length,
+        BIG_UINT64_SIZE,
+        BIG_UINT64_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float16.length,
+        FLOAT16_SIZE,
+        FLOAT16_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float32.length,
+        FLOAT32_SIZE,
+        FLOAT32_ALIGNMENT
+    );
+    addStructArray(
+        sizer,
+        fields.float64.length,
+        FLOAT64_SIZE,
+        FLOAT64_ALIGNMENT
+    );
+    sizer.addUint8();
+
+    const writer = sizer.writer(bytes);
+    const items0 = reserveStructArray(
+        writer,
+        0,
+        fields.uint8.length,
+        UINT8_SIZE,
+        UINT8_ALIGNMENT
+    );
+    writeUint8ItemsAt(writer.target(), items0, fields.uint8);
+    const items1 = reserveStructArray(
+        writer,
+        1,
+        fields.uint16.length,
+        UINT16_SIZE,
+        UINT16_ALIGNMENT
+    );
+    writeUint16ItemsAt(writer.target(), items1, fields.uint16);
+    const items2 = reserveStructArray(
+        writer,
+        2,
+        fields.uint32.length,
+        UINT32_SIZE,
+        UINT32_ALIGNMENT
+    );
+    writeUint32ItemsAt(writer.target(), items2, fields.uint32);
+    const items3 = reserveStructArray(
+        writer,
+        3,
+        fields.int64.length,
+        BIG_INT64_SIZE,
+        BIG_INT64_ALIGNMENT
+    );
+    writeBigInt64ItemsAt(writer.target(), items3, fields.int64);
+    const items4 = reserveStructArray(
+        writer,
+        4,
+        fields.uint64.length,
+        BIG_UINT64_SIZE,
+        BIG_UINT64_ALIGNMENT
+    );
+    writeBigUint64ItemsAt(writer.target(), items4, fields.uint64);
+    const items5 = reserveStructArray(
+        writer,
+        5,
+        fields.float16.length,
+        FLOAT16_SIZE,
+        FLOAT16_ALIGNMENT
+    );
+    writeFloat16ItemsAt(writer.target(), items5, fields.float16);
+    const items6 = reserveStructArray(
+        writer,
+        6,
+        fields.float32.length,
+        FLOAT32_SIZE,
+        FLOAT32_ALIGNMENT
+    );
+    writeFloat32ItemsAt(writer.target(), items6, fields.float32);
+    const items7 = reserveStructArray(
+        writer,
+        7,
+        fields.float64.length,
+        FLOAT64_SIZE,
+        FLOAT64_ALIGNMENT
+    );
+    writeFloat64ItemsAt(writer.target(), items7, fields.float64);
+    writer.setUint8(8, fields.mode);
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readStructs(bytes: globalThis.Uint8Array): StructsFields {
+    const reader = newTableReader(bytes, STRUCTS_LAYOUT);
+    return {
+        uint8: collectUint8Array(reader, reader.rootOffset(0)),
+        uint16: collectUint16Array(reader, reader.rootOffset(1)),
+        uint32: collectUint32Array(reader, reader.rootOffset(2)),
+        int64: collectBigInt64Array(reader, reader.rootOffset(3)),
+        uint64: collectBigUint64Array(reader, reader.rootOffset(4)),
+        float16: collectFloat16Array(reader, reader.rootOffset(5)),
+        float32: collectFloat32Array(reader, reader.rootOffset(6)),
+        float64: collectFloat64Array(reader, reader.rootOffset(7)),
+        mode: reader.getUint8(reader.rootOffset(8))
+    };
 }
 
 /** The fields of a `Structs`, to write */
@@ -2118,207 +2211,101 @@ export interface StructsFields {
     mode: DataView;
 }
 
+const SCALARS_LAYOUT = /* @__PURE__ */ schemaLayout();
+
 /** An array of each struct's scalar */
 export class Scalars {
-    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
-
     declare private readonly _reader: TableReader;
 
     constructor(bytes: globalThis.Uint8Array) {
-        this._reader = new TableReader(bytes, Scalars.#LAYOUT);
-    }
-
-    /** Writes a `Scalars` with every field */
-    static serialize(fields: ScalarsFields): globalThis.Uint8Array {
-        const sizer = new TableSizer(9, Scalars.#LAYOUT);
-        sizer.addUint8Array(fields.uint8.length);
-        sizer.addUint16Array(fields.uint16.length);
-        sizer.addUint32Array(fields.uint32.length);
-        sizer.addInt64Array(fields.int64.length);
-        sizer.addUint64Array(fields.uint64.length);
-        sizer.addFloat16Array(fields.float16.length);
-        sizer.addFloat32Array(fields.float32.length);
-        sizer.addFloat64Array(fields.float64.length);
-        sizer.addUint8Array(fields.modes.length);
-
-        const writer = sizer.writer();
-        writer.setUint8Array(0, fields.uint8);
-        writer.setUint16Array(1, fields.uint16);
-        writer.setUint32Array(2, fields.uint32);
-        writer.setInt64Array(3, fields.int64);
-        writer.setUint64Array(4, fields.uint64);
-        writer.setFloat16Array(5, fields.float16);
-        writer.setFloat32Array(6, fields.float32);
-        writer.setFloat64Array(7, fields.float64);
-        writer.setUint8Array(8, fields.modes);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Scalars` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first. The getters of its fields may be read more than once, as
-     * many times as the bytes' length takes, so they're to return the same
-     * values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(
-        fields: ScalarsFields,
-        bytes: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const room =
-            105 +
-            arrayRoom(fields.uint8.length, 1) +
-            arrayRoom(fields.uint16.length, 2) +
-            arrayRoom(fields.uint32.length, 4) +
-            arrayRoom(fields.int64.length, 8) +
-            arrayRoom(fields.uint64.length, 8) +
-            arrayRoom(fields.float16.length, 2) +
-            arrayRoom(fields.float32.length, 4) +
-            arrayRoom(fields.float64.length, 8) +
-            arrayRoom(fields.modes.length, 1);
-        if (!(room <= bytes.length && room <= 4294967295)) {
-            return Scalars.#serializeIntoSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 9, Scalars.#LAYOUT);
-        writer.setUint8Array(0, fields.uint8);
-        writer.setUint16Array(1, fields.uint16);
-        writer.setUint32Array(2, fields.uint32);
-        writer.setInt64Array(3, fields.int64);
-        writer.setUint64Array(4, fields.uint64);
-        writer.setFloat16Array(5, fields.float16);
-        writer.setFloat32Array(6, fields.float32);
-        writer.setFloat64Array(7, fields.float64);
-        writer.setUint8Array(8, fields.modes);
-
-        return writer.finish(Scalars.#LAYOUT);
-    }
-
-    /**
-     * Writes a `Scalars` with every field into the start of `bytes`, as
-     * `serializeInto()` does when they may be shorter than the most bytes
-     * that its fields can take: it counts the table's bytes, and then writes
-     * them. It reads again the fields that `serializeInto()` read for their
-     * lengths, so their getters run once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeIntoSized(
-        fields: ScalarsFields,
-        bytes: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const sizer = new TableSizer(9, Scalars.#LAYOUT);
-        sizer.addUint8Array(fields.uint8.length);
-        sizer.addUint16Array(fields.uint16.length);
-        sizer.addUint32Array(fields.uint32.length);
-        sizer.addInt64Array(fields.int64.length);
-        sizer.addUint64Array(fields.uint64.length);
-        sizer.addFloat16Array(fields.float16.length);
-        sizer.addFloat32Array(fields.float32.length);
-        sizer.addFloat64Array(fields.float64.length);
-        sizer.addUint8Array(fields.modes.length);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint8Array(0, fields.uint8);
-        writer.setUint16Array(1, fields.uint16);
-        writer.setUint32Array(2, fields.uint32);
-        writer.setInt64Array(3, fields.int64);
-        writer.setUint64Array(4, fields.uint64);
-        writer.setFloat16Array(5, fields.float16);
-        writer.setFloat32Array(6, fields.float32);
-        writer.setFloat64Array(7, fields.float64);
-        writer.setUint8Array(8, fields.modes);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: globalThis.Uint8Array): ScalarsFields {
-        return new Scalars(bytes).fields();
+        this._reader = newTableReader(bytes, SCALARS_LAYOUT);
     }
 
     uint8(): globalThis.Uint8Array {
-        return this._reader.getUint8Array(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return getUint8Array(reader, reader.rootOffset(0));
     }
 
     uint16(): globalThis.Uint16Array {
-        return this._reader.getUint16Array(this._reader.rootOffset(1));
+        const reader = this._reader;
+        return getUint16Array(reader, reader.rootOffset(1));
     }
 
     /** Views the elements of `uint16()` without copying them */
     uint16View(): views.Uint16View {
-        return new views.Uint16View(this._reader, this._reader.rootOffset(1));
+        const reader = this._reader;
+        return new views.Uint16View(reader, reader.rootOffset(1));
     }
 
     uint32(): globalThis.Uint32Array {
-        return this._reader.getUint32Array(this._reader.rootOffset(2));
+        const reader = this._reader;
+        return getUint32Array(reader, reader.rootOffset(2));
     }
 
     /** Views the elements of `uint32()` without copying them */
     uint32View(): views.Uint32View {
-        return new views.Uint32View(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new views.Uint32View(reader, reader.rootOffset(2));
     }
 
     int64(): globalThis.BigInt64Array {
-        return this._reader.getInt64Array(this._reader.rootOffset(3));
+        const reader = this._reader;
+        return getInt64Array(reader, reader.rootOffset(3));
     }
 
     /** Views the elements of `int64()` without copying them */
     int64View(): views.Int64View {
-        return new views.Int64View(this._reader, this._reader.rootOffset(3));
+        const reader = this._reader;
+        return new views.Int64View(reader, reader.rootOffset(3));
     }
 
     uint64(): globalThis.BigUint64Array {
-        return this._reader.getUint64Array(this._reader.rootOffset(4));
+        const reader = this._reader;
+        return getUint64Array(reader, reader.rootOffset(4));
     }
 
     /** Views the elements of `uint64()` without copying them */
     uint64View(): views.Uint64View {
-        return new views.Uint64View(this._reader, this._reader.rootOffset(4));
+        const reader = this._reader;
+        return new views.Uint64View(reader, reader.rootOffset(4));
     }
 
     float16(): globalThis.Float16Array {
-        return this._reader.getFloat16Array(this._reader.rootOffset(5));
+        const reader = this._reader;
+        return getFloat16Array(reader, reader.rootOffset(5));
     }
 
     /** Views the elements of `float16()` without copying them */
     float16View(): views.Float16View {
-        return new views.Float16View(this._reader, this._reader.rootOffset(5));
+        const reader = this._reader;
+        return new views.Float16View(reader, reader.rootOffset(5));
     }
 
     float32(): globalThis.Float32Array {
-        return this._reader.getFloat32Array(this._reader.rootOffset(6));
+        const reader = this._reader;
+        return getFloat32Array(reader, reader.rootOffset(6));
     }
 
     /** Views the elements of `float32()` without copying them */
     float32View(): views.Float32View {
-        return new views.Float32View(this._reader, this._reader.rootOffset(6));
+        const reader = this._reader;
+        return new views.Float32View(reader, reader.rootOffset(6));
     }
 
     float64(): globalThis.Float64Array {
-        return this._reader.getFloat64Array(this._reader.rootOffset(7));
+        const reader = this._reader;
+        return getFloat64Array(reader, reader.rootOffset(7));
     }
 
     /** Views the elements of `float64()` without copying them */
     float64View(): views.Float64View {
-        return new views.Float64View(this._reader, this._reader.rootOffset(7));
+        const reader = this._reader;
+        return new views.Float64View(reader, reader.rootOffset(7));
     }
 
     modes(): globalThis.Uint8Array {
-        return this._reader.getUint8Array(this._reader.rootOffset(8));
+        const reader = this._reader;
+        return getUint8Array(reader, reader.rootOffset(8));
     }
 
     /**
@@ -2326,18 +2313,149 @@ export class Scalars {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): ScalarsFields {
+        const reader = this._reader;
         return {
-            uint8: this._reader.getUint8Array(this._reader.rootOffset(0)),
-            uint16: this._reader.getUint16Array(this._reader.rootOffset(1)),
-            uint32: this._reader.getUint32Array(this._reader.rootOffset(2)),
-            int64: this._reader.getInt64Array(this._reader.rootOffset(3)),
-            uint64: this._reader.getUint64Array(this._reader.rootOffset(4)),
-            float16: this._reader.getFloat16Array(this._reader.rootOffset(5)),
-            float32: this._reader.getFloat32Array(this._reader.rootOffset(6)),
-            float64: this._reader.getFloat64Array(this._reader.rootOffset(7)),
-            modes: this._reader.getUint8Array(this._reader.rootOffset(8))
+            uint8: getUint8Array(reader, reader.rootOffset(0)),
+            uint16: getUint16Array(reader, reader.rootOffset(1)),
+            uint32: getUint32Array(reader, reader.rootOffset(2)),
+            int64: getInt64Array(reader, reader.rootOffset(3)),
+            uint64: getUint64Array(reader, reader.rootOffset(4)),
+            float16: getFloat16Array(reader, reader.rootOffset(5)),
+            float32: getFloat32Array(reader, reader.rootOffset(6)),
+            float64: getFloat64Array(reader, reader.rootOffset(7)),
+            modes: getUint8Array(reader, reader.rootOffset(8))
         };
     }
+}
+
+/** Writes a `Scalars` with every field */
+export function serializeScalars(fields: ScalarsFields): globalThis.Uint8Array {
+    const sizer = newTableSizer(9, SCALARS_LAYOUT);
+    addUint8Array(sizer, fields.uint8.length);
+    addUint16Array(sizer, fields.uint16.length);
+    addUint32Array(sizer, fields.uint32.length);
+    addInt64Array(sizer, fields.int64.length);
+    addUint64Array(sizer, fields.uint64.length);
+    addFloat16Array(sizer, fields.float16.length);
+    addFloat32Array(sizer, fields.float32.length);
+    addFloat64Array(sizer, fields.float64.length);
+    addUint8Array(sizer, fields.modes.length);
+
+    const writer = sizer.writer();
+    setUint8Array(writer, 0, fields.uint8);
+    setUint16Array(writer, 1, fields.uint16);
+    setUint32Array(writer, 2, fields.uint32);
+    setInt64Array(writer, 3, fields.int64);
+    setUint64Array(writer, 4, fields.uint64);
+    setFloat16Array(writer, 5, fields.float16);
+    setFloat32Array(writer, 6, fields.float32);
+    setFloat64Array(writer, 7, fields.float64);
+    setUint8Array(writer, 8, fields.modes);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Scalars` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first. The getters of its fields may be read more than once, as
+ * many times as the bytes' length takes, so they're to return the same
+ * values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeScalarsInto(
+    fields: ScalarsFields,
+    bytes: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const room =
+        105 +
+        arrayRoom(fields.uint8.length, 1) +
+        arrayRoom(fields.uint16.length, 2) +
+        arrayRoom(fields.uint32.length, 4) +
+        arrayRoom(fields.int64.length, 8) +
+        arrayRoom(fields.uint64.length, 8) +
+        arrayRoom(fields.float16.length, 2) +
+        arrayRoom(fields.float32.length, 4) +
+        arrayRoom(fields.float64.length, 8) +
+        arrayRoom(fields.modes.length, 1);
+    if (!(room <= bytes.length && room <= 4294967295)) {
+        return encodeScalars(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 9, SCALARS_LAYOUT);
+    setUint8Array(writer, 0, fields.uint8);
+    setUint16Array(writer, 1, fields.uint16);
+    setUint32Array(writer, 2, fields.uint32);
+    setInt64Array(writer, 3, fields.int64);
+    setUint64Array(writer, 4, fields.uint64);
+    setFloat16Array(writer, 5, fields.float16);
+    setFloat32Array(writer, 6, fields.float32);
+    setFloat64Array(writer, 7, fields.float64);
+    setUint8Array(writer, 8, fields.modes);
+
+    return finishTable(writer, SCALARS_LAYOUT);
+}
+
+/**
+ * Writes a `Scalars` when `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeScalars(
+    fields: ScalarsFields,
+    bytes: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const sizer = newTableSizer(9, SCALARS_LAYOUT);
+    addUint8Array(sizer, fields.uint8.length);
+    addUint16Array(sizer, fields.uint16.length);
+    addUint32Array(sizer, fields.uint32.length);
+    addInt64Array(sizer, fields.int64.length);
+    addUint64Array(sizer, fields.uint64.length);
+    addFloat16Array(sizer, fields.float16.length);
+    addFloat32Array(sizer, fields.float32.length);
+    addFloat64Array(sizer, fields.float64.length);
+    addUint8Array(sizer, fields.modes.length);
+
+    const writer = sizer.writer(bytes);
+    setUint8Array(writer, 0, fields.uint8);
+    setUint16Array(writer, 1, fields.uint16);
+    setUint32Array(writer, 2, fields.uint32);
+    setInt64Array(writer, 3, fields.int64);
+    setUint64Array(writer, 4, fields.uint64);
+    setFloat16Array(writer, 5, fields.float16);
+    setFloat32Array(writer, 6, fields.float32);
+    setFloat64Array(writer, 7, fields.float64);
+    setUint8Array(writer, 8, fields.modes);
+
+    return writer.bytes();
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readScalars(bytes: globalThis.Uint8Array): ScalarsFields {
+    const reader = newTableReader(bytes, SCALARS_LAYOUT);
+    return {
+        uint8: getUint8Array(reader, reader.rootOffset(0)),
+        uint16: getUint16Array(reader, reader.rootOffset(1)),
+        uint32: getUint32Array(reader, reader.rootOffset(2)),
+        int64: getInt64Array(reader, reader.rootOffset(3)),
+        uint64: getUint64Array(reader, reader.rootOffset(4)),
+        float16: getFloat16Array(reader, reader.rootOffset(5)),
+        float32: getFloat32Array(reader, reader.rootOffset(6)),
+        float64: getFloat64Array(reader, reader.rootOffset(7)),
+        modes: getUint8Array(reader, reader.rootOffset(8))
+    };
 }
 
 /** The fields of a `Scalars`, to write */
@@ -2353,161 +2471,38 @@ export interface ScalarsFields {
     modes: ArrayLike<DataView> | globalThis.Uint8Array;
 }
 
+/**
+ * The version of the format, which the header carries and the
+ * constructor checks
+ */
+export const RECORD_FORMAT_VERSION = 2;
+
+const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
+    version: RECORD_FORMAT_VERSION
+});
+
 /** A versioned message, whose string makes its size vary */
 export class Record {
-    /**
-     * The version of the format, which the header carries and the
-     * constructor checks
-     */
-    static readonly FORMAT_VERSION = 2;
-
-    static readonly #LAYOUT = /* @__PURE__ */ (() =>
-        TableLayout.create({ version: Record.FORMAT_VERSION }))();
-
     declare private readonly _reader: TableReader;
 
     /** @throws {DecodeError} If `bytes` are in another format version. */
     constructor(bytes: globalThis.Uint8Array) {
-        this._reader = new TableReader(bytes, Record.#LAYOUT);
-
-        const version = this._reader.version();
-        if (version !== Record.FORMAT_VERSION) {
-            throw new DecodeError({
-                kind: 'unsupported-version',
-                version,
-                supported: Record.FORMAT_VERSION
-            });
-        }
-    }
-
-    /**
-     * Returns the format version in the header of `bytes`, without checking
-     * it, so that an application can choose the reader of that version
-     *
-     * @throws {DecodeError} If the header doesn't fit in `bytes`.
-     */
-    static versionOf(bytes: globalThis.Uint8Array): number {
-        return new TableReader(bytes, Record.#LAYOUT).version();
-    }
-
-    /** Writes a `Record` with every field */
-    static serialize(fields: RecordFields): globalThis.Uint8Array {
-        const string1 = fields.name;
-        const strings = takeStringScratch(string1.length, 4);
-        if (strings === 0) {
-            return Record.#serializeSized(fields);
-        }
-        const end1 = encodeScratchString(0, string1, 4);
-
-        const sizer = new TableSizer(3, Record.#LAYOUT);
-        sizer.addUint32();
-        const run1 = sizer.addStringRun(end1);
-        sizer.addTable(Pair.ALIGNMENT);
-        Pair.size(sizer, fields.pair);
-
-        const writer = sizer.writer();
-        if (!holdsScratchStrings(strings)) {
-            return Record.#serializeSized(fields);
-        }
-        const table = writer.target();
-        copyScratchStrings(0, end1, table, run1);
-        table[8] = run1;
-        table[9] = run1 >>> 8;
-        table[10] = run1 >>> 16;
-        table[11] = run1 >>> 24;
-
-        writer.setUint32(0, fields.id);
-        writer.reserveStringRun(end1);
-        writer.setTable(2, Pair.ALIGNMENT);
-        Pair.write(writer, fields.pair);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Record` with every field, as `serialize()` does when its
-     * strings may need more room than the string scratch keeps, or the
-     * scratch was taken while it sized the table, and as `serializeInto()`
-     * does when `bytes` may be shorter than the most bytes that its fields
-     * can take: it counts each string's UTF-8, and then encodes it. It reads
-     * again the fields that its caller read before it, so their getters run
-     * once more
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static #serializeSized(
-        fields: RecordFields,
-        bytes?: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const sizer = new TableSizer(3, Record.#LAYOUT);
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addTable(Pair.ALIGNMENT);
-        Pair.size(sizer, fields.pair);
-
-        const writer = sizer.writer(bytes);
-        writer.setUint32(0, fields.id);
-        writer.setString(1, fields.name);
-        writer.setTable(2, Pair.ALIGNMENT);
-        Pair.write(writer, fields.pair);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Record` with every field into the start of `bytes`, rather
-     * than into new bytes, and returns the view of them that holds it. The
-     * view, and what's read from it, change when the bytes are written
-     * again. Reusing bytes saves allocating and zeroing new ones, which
-     * takes longest for large tables. Bytes with room for the most bytes
-     * that its fields can take are written in one pass, without counting the
-     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
-     * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes. The getters of its fields may be read more
-     * than once, as many times as the bytes' length takes, so they're to
-     * return the same values each time.
-     *
-     * @throws {RangeError} If `bytes` are shorter than the table, before
-     * any of them is written.
-     */
-    static serializeInto(
-        fields: RecordFields,
-        bytes: globalThis.Uint8Array
-    ): globalThis.Uint8Array {
-        const room = 44 + 3 * fields.name.length;
-        if (!(room <= bytes.length && room <= 4294967295)) {
-            return Record.#serializeSized(fields, bytes);
-        }
-
-        const writer = TableWriter.forward(bytes, 3, Record.#LAYOUT);
-        writer.setUint32(0, fields.id);
-        writer.setString(1, fields.name);
-        writer.setTable(2, Pair.ALIGNMENT);
-        Pair.write(writer, fields.pair);
-
-        return writer.finish(Record.#LAYOUT);
-    }
-
-    /**
-     * Reads every field, as `fields()` does, in one call
-     *
-     * @throws {DecodeError} If the message can't be read.
-     */
-    static read(bytes: globalThis.Uint8Array): RecordFields {
-        return new Record(bytes).fields();
+        this._reader = openRecord(bytes);
     }
 
     id(): number {
-        return this._reader.getUint32(this._reader.rootOffset(0));
+        const reader = this._reader;
+        return reader.getUint32(reader.rootOffset(0));
     }
 
     name(): string {
-        return this._reader.getString(this._reader.rootOffset(1));
+        const reader = this._reader;
+        return getString(reader, reader.rootOffset(1));
     }
 
     pair(): Pair {
-        return new Pair(this._reader, this._reader.rootOffset(2));
+        const reader = this._reader;
+        return new Pair(reader, reader.rootOffset(2));
     }
 
     /**
@@ -2515,12 +2510,147 @@ export class Record {
      * tables and the items of vectors and arrays of structs included
      */
     fields(): RecordFields {
+        const reader = this._reader;
         return {
-            id: this._reader.getUint32(this._reader.rootOffset(0)),
-            name: this._reader.getString(this._reader.rootOffset(1)),
-            pair: Pair.read(this._reader, this._reader.rootOffset(2))
+            id: reader.getUint32(reader.rootOffset(0)),
+            name: getString(reader, reader.rootOffset(1)),
+            pair: readPair(reader, reader.rootOffset(2))
         };
     }
+}
+
+function openRecord(bytes: globalThis.Uint8Array): TableReader {
+    const reader = newTableReader(bytes, RECORD_LAYOUT);
+
+    const version = reader.version();
+    if (version !== RECORD_FORMAT_VERSION) {
+        throw new DecodeError({
+            kind: 'unsupported-version',
+            version,
+            supported: RECORD_FORMAT_VERSION
+        });
+    }
+
+    return reader;
+}
+
+/**
+ * Returns the format version in the header of `bytes`, without checking
+ * it, so that an application can choose the reader of that version
+ *
+ * @throws {DecodeError} If the header doesn't fit in `bytes`.
+ */
+export function versionOfRecord(bytes: globalThis.Uint8Array): number {
+    return readVersion(bytes, 0, 4);
+}
+
+/** Writes a `Record` with every field */
+export function serializeRecord(fields: RecordFields): globalThis.Uint8Array {
+    const string1 = fields.name;
+    const strings = takeStringScratch(string1.length, 4);
+    if (strings === 0) {
+        return encodeRecord(fields);
+    }
+    const end1 = encodeScratchString(0, string1, 4);
+
+    const sizer = newTableSizer(3, RECORD_LAYOUT);
+    sizer.addUint32();
+    const run1 = addStringRun(sizer, end1);
+    addTable(sizer, PAIR_ALIGNMENT);
+    sizePair(sizer, fields.pair);
+
+    const writer = sizer.writer();
+    if (!holdsScratchStrings(strings)) {
+        return encodeRecord(fields);
+    }
+    const table = writer.target();
+    copyScratchStrings(0, end1, table, run1);
+    table[8] = run1;
+    table[9] = run1 >>> 8;
+    table[10] = run1 >>> 16;
+    table[11] = run1 >>> 24;
+
+    writer.setUint32(0, fields.id);
+    reserveStringRun(writer, end1);
+    setTable(writer, 2, PAIR_ALIGNMENT);
+    writePair(writer, fields.pair);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Record` when its strings may not fit in the scratch, the
+ * scratch was reused, or `bytes` may be too short for a forward write.
+ * Counts the table before writing it, reading the fields again.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+function encodeRecord(
+    fields: RecordFields,
+    bytes?: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const sizer = newTableSizer(3, RECORD_LAYOUT);
+    sizer.addUint32();
+    addString(sizer, fields.name);
+    addTable(sizer, PAIR_ALIGNMENT);
+    sizePair(sizer, fields.pair);
+
+    const writer = sizer.writer(bytes);
+    writer.setUint32(0, fields.id);
+    setString(writer, 1, fields.name);
+    setTable(writer, 2, PAIR_ALIGNMENT);
+    writePair(writer, fields.pair);
+
+    return writer.bytes();
+}
+
+/**
+ * Writes a `Record` with every field into the start of `bytes`, rather
+ * than into new bytes, and returns the view of them that holds it. The
+ * view, and what's read from it, change when the bytes are written
+ * again. Reusing bytes saves allocating and zeroing new ones, which
+ * takes longest for large tables. Bytes with room for the most bytes
+ * that its fields can take are written in one pass, without counting the
+ * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+ * unit of a string, and 4 to spare, and each string is encoded once,
+ * straight into the bytes. The getters of its fields may be read more
+ * than once, as many times as the bytes' length takes, so they're to
+ * return the same values each time.
+ *
+ * @throws {RangeError} If `bytes` are shorter than the table, before
+ * any of them is written.
+ */
+export function serializeRecordInto(
+    fields: RecordFields,
+    bytes: globalThis.Uint8Array
+): globalThis.Uint8Array {
+    const room = 44 + 3 * fields.name.length;
+    if (!(room <= bytes.length && room <= 4294967295)) {
+        return encodeRecord(fields, bytes);
+    }
+
+    const writer = forwardWriter(bytes, 3, RECORD_LAYOUT);
+    writer.setUint32(0, fields.id);
+    setString(writer, 1, fields.name);
+    setTable(writer, 2, PAIR_ALIGNMENT);
+    writePair(writer, fields.pair);
+
+    return finishTable(writer, RECORD_LAYOUT);
+}
+
+/**
+ * Reads every field, as `fields()` does, in one call
+ *
+ * @throws {DecodeError} If the message can't be read.
+ */
+export function readRecord(bytes: globalThis.Uint8Array): RecordFields {
+    const reader = openRecord(bytes);
+    return {
+        id: reader.getUint32(reader.rootOffset(0)),
+        name: getString(reader, reader.rootOffset(1)),
+        pair: readPair(reader, reader.rootOffset(2))
+    };
 }
 
 /** The fields of a `Record`, to write */
@@ -2528,4 +2658,149 @@ export interface RecordFields {
     id: number;
     name: string;
     pair: PairFields;
+}
+
+function collectUint8Array(
+    reader: TableReader,
+    position: number
+): Uint8Fields[] {
+    const data = getStructArray(reader, position, UINT8_SIZE);
+    const length = data.length / UINT8_SIZE;
+    const items = new Array<Uint8Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 2;
+        items[i] = {
+            x: taflaReadUint8(data, offset),
+            mode: taflaReadUint8(data, offset + 1)
+        };
+    }
+
+    return items;
+}
+
+function collectUint16Array(
+    reader: TableReader,
+    position: number
+): Uint16Fields[] {
+    const data = getStructArray(reader, position, UINT16_SIZE);
+    const length = data.length / UINT16_SIZE;
+    const items = new Array<Uint16Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 2;
+        items[i] = {
+            x: taflaReadUint16(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectUint32Array(
+    reader: TableReader,
+    position: number
+): Uint32Fields[] {
+    const data = getStructArray(reader, position, UINT32_SIZE);
+    const length = data.length / UINT32_SIZE;
+    const items = new Array<Uint32Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 4;
+        items[i] = {
+            x: taflaReadUint32(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectBigInt64Array(
+    reader: TableReader,
+    position: number
+): BigInt64Fields[] {
+    const data = getStructArray(reader, position, BIG_INT64_SIZE);
+    const length = data.length / BIG_INT64_SIZE;
+    const items = new Array<BigInt64Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 8;
+        items[i] = {
+            x: readInt64(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectBigUint64Array(
+    reader: TableReader,
+    position: number
+): BigUint64Fields[] {
+    const data = getStructArray(reader, position, BIG_UINT64_SIZE);
+    const length = data.length / BIG_UINT64_SIZE;
+    const items = new Array<BigUint64Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 8;
+        items[i] = {
+            x: readUint64(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectFloat16Array(
+    reader: TableReader,
+    position: number
+): Float16Fields[] {
+    const data = getStructArray(reader, position, FLOAT16_SIZE);
+    const length = data.length / FLOAT16_SIZE;
+    const items = new Array<Float16Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 2;
+        items[i] = {
+            x: taflaReadFloat16(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectFloat32Array(
+    reader: TableReader,
+    position: number
+): Float32Fields[] {
+    const data = getStructArray(reader, position, FLOAT32_SIZE);
+    const length = data.length / FLOAT32_SIZE;
+    const items = new Array<Float32Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 4;
+        items[i] = {
+            x: taflaReadFloat32(data, offset)
+        };
+    }
+
+    return items;
+}
+
+function collectFloat64Array(
+    reader: TableReader,
+    position: number
+): Float64Fields[] {
+    const data = getStructArray(reader, position, FLOAT64_SIZE);
+    const length = data.length / FLOAT64_SIZE;
+    const items = new Array<Float64Fields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 8;
+        items[i] = {
+            x: taflaReadFloat64(data, offset)
+        };
+    }
+
+    return items;
 }

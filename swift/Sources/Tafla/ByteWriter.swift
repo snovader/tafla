@@ -16,6 +16,9 @@ enum Field: Sendable {
     /// are those of the builder's array, which it shares
     case sharedTable(fields: [Field], TableHeader, alignment: Alignment)
     case vector([NestedTable])
+    /// A vector of tables whose items each start at a multiple of
+    /// `alignment` from the start of the table that holds the vector
+    case alignedVector([NestedTable], alignment: Alignment)
     /// A vector of `count` tables recorded in place, `length` bytes long with
     /// its count and the ends of its items, whose items follow it among its
     /// parent's fields, each a `table` field followed by its own
@@ -51,7 +54,7 @@ enum Field: Sendable {
         switch self {
         case .array(let values): values.alignment
         case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
-            .sharedTable(_, _, let alignment):
+            .sharedTable(_, _, let alignment), .alignedVector(_, let alignment):
             alignment
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
         }
@@ -68,6 +71,10 @@ enum Field: Sendable {
         // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
         case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
+        // Before the count, so that the first item, which follows the count
+        // and the ends, is aligned. A vector of no items is only its count.
+        case .alignedVector(let items, let alignment):
+            items.isEmpty ? 0 : alignment.padding(at: offset &+ vectorBytes(count: items.count, width: Int(width)))
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
         }
     }
@@ -102,6 +109,8 @@ enum Field: Sendable {
                 length = overflow ? .max : sum
             }
             return length
+        case .alignedVector(let items, let alignment):
+            return alignedVectorBytes(items, alignment: alignment, width: Int(width))
         case .vectorInPlace(_, let length):
             return length
         case .stringVector(let strings, let utf8Count):
@@ -110,6 +119,27 @@ enum Field: Sendable {
             return 0
         }
     }
+}
+
+/// The bytes of an aligned vector of `items` in a table of `width`-byte
+/// offsets, after the padding before its count: its count, the end of each
+/// item, and each item with the padding after it that aligns the next, which
+/// the last has none of. It saturates, as `Field.byteLength(width:)` does,
+/// which it's kept out of: inlined, its loop made every field's length save
+/// four more registers.
+@inline(never)
+func alignedVectorBytes(_ items: [NestedTable], alignment: Alignment, width: Int) -> UInt64 {
+    // The first item is aligned by the padding before the count, so each
+    // later one is by the padding after the item before it, which that
+    // item's length alone decides
+    var length = vectorBytes(count: items.count, width: width)
+    for index in items.indices {
+        let size = items[index].length
+        let padding = index + 1 < items.count ? alignment.padding(at: size) : 0
+        length = saturating(length, plus: saturating(size, plus: padding))
+    }
+
+    return length
 }
 
 /// The elements of an array field, as the array of their type, which it
@@ -354,21 +384,10 @@ struct ByteWriter {
     /// stores them so, and one by one otherwise
     @inlinable
     mutating func writeElements<T: ArrayElement>(_ values: [T]) {
-        let size = MemoryLayout<T>.size
         // An array's byte length fits in an Int
-        let start = reserve(values.count &* size)
-
-        if elementsInHostOrder {
-            values.withUnsafeBytes { elements in
-                UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ elements.count])
-                    .copyMemory(from: elements)
-            }
-            return
-        }
-
-        for (index, element) in values.enumerated() {
-            element.store(to: address(start &+ index &* size))
-        }
+        let count = values.count &* MemoryLayout<T>.size
+        let start = reserve(count)
+        storeElements(of: values, into: UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count]))
     }
 
     /// Writes each bool as the byte 1 or 0, which is how a `Bool` holds it,
@@ -389,11 +408,9 @@ struct ByteWriter {
     @inlinable
     mutating func writeFloat16s(_ values: [Float]) {
         // An array's byte length fits in an Int
-        let start = reserve(values.count &* 2)
-
-        for (index, value) in values.enumerated() {
-            Float16Bits(value).store(to: address(start &+ index &* 2))
-        }
+        let count = values.count &* 2
+        let start = reserve(count)
+        storeFloat16s(of: values, into: UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count]))
     }
 
     /// Writes a slot of the offset type at the writer's position
@@ -508,5 +525,34 @@ struct ByteWriter {
             let end = UInt32(truncatingIfNeeded: position &- vector)
             writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
+    }
+}
+
+/// Stores the elements' little-endian bytes into `bytes`, which are of their
+/// length: in one copy where the host stores them so, and one by one otherwise
+@inlinable
+@inline(__always)
+func storeElements<T: ArrayElement>(of values: [T], into bytes: UnsafeMutableRawBufferPointer) {
+    if elementsInHostOrder {
+        values.withUnsafeBytes { elements in
+            bytes.copyMemory(from: elements)
+        }
+        return
+    }
+
+    // The bytes have a base where there's an element
+    for (index, element) in values.enumerated() {
+        element.store(to: bytes.baseAddress.unsafelyUnwrapped + index &* MemoryLayout<T>.size)
+    }
+}
+
+/// Stores each float rounded to a float16, little-endian, into `bytes`, which
+/// are of their length
+@inlinable
+@inline(__always)
+func storeFloat16s(of values: [Float], into bytes: UnsafeMutableRawBufferPointer) {
+    // The bytes have a base where there's an element
+    for (index, value) in values.enumerated() {
+        Float16Bits(value).store(to: bytes.baseAddress.unsafelyUnwrapped + index &* 2)
     }
 }

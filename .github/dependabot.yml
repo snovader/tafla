@@ -26,8 +26,13 @@ updates:
         patterns:
           - "@snovader/*"
 
+  # The workspace, which uv.lock locks, and tafla-gen's distribution, which
+  # isn't a member of it. Both build with maturin, whose version each one's
+  # pyproject.toml pins for the release too.
   - package-ecosystem: "uv"
-    directory: "/python"
+    directories:
+      - "/python"
+      - "/python/gen"
     schedule:
       interval: "daily"
 
@@ -51,6 +56,18 @@ updates:
       interval: "daily"
     allow:
       - dependency-type: "all"
+
+  # The nightly Rust that the native module and the wheels of tafla-gen's
+  # command build with, which rust-toolchain.toml pins by its date. Monthly,
+  # since an update builds and tests both sets of wheels for every platform.
+  # Dependabot takes the newest nightly, whether or not it has the components
+  # that the file lists, and Python's checks fail without them. It isn't
+  # auto-merged, since main doesn't require the wheels' jobs.
+  # rust/rust-toolchain.toml names stable, which has no version to update.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/python/core"
+    schedule:
+      interval: "monthly"
 
   # The tests' module, whose only requirement is the property tests'
   # library, and the benchmarks' module of the libraries they compare. The

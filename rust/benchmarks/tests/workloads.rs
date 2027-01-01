@@ -2,7 +2,7 @@
 //! these were printed from, so that the languages' benchmarks time the same
 //! work
 
-use tafla_benchmarks::workloads::{self, Document, Item, LIST_ITEMS};
+use tafla_benchmarks::workloads::{self, Document, Item, LIST_ITEMS, sum_values};
 
 #[test]
 fn generates_the_typescript_document_of_100_rows() {
@@ -36,6 +36,30 @@ fn generates_the_typescript_vector_of_nested_tables() {
     assert_eq!(bits(items[0]), [0x41d2_acb6, 0xbfce_db15, 0x41e3_2e23]);
     assert_eq!(bits(items[1]), [0x41c1_2b3a, 0x3ea9_43c1, 0x422e_ae51]);
     assert_eq!(bits(items[99]), [0x4193_d915, 0x3f97_9e05, 0x418f_26e1]);
+}
+
+/// The series aren't random: series `i` holds `(8 * i + j) / 4`, whose sums
+/// every language's suite checks its reads against
+#[test]
+fn generates_the_vector_of_series_of_every_suite() {
+    let series = workloads::series_list(LIST_ITEMS).series;
+
+    assert_eq!(series.len(), 100);
+    assert_eq!(
+        *series[0].values,
+        [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75]
+    );
+    assert_eq!(series[99].values[0].to_bits(), 198_f64.to_bits());
+    assert_eq!(series[99].values[7].to_bits(), 199.75_f64.to_bits());
+    let ids: Vec<_> = series.iter().map(|series| series.id).collect();
+    assert_eq!(ids, (0..100).collect::<Vec<u8>>());
+
+    let sums = series.iter().map(|series| sum_values(&series.values));
+    assert_eq!(
+        sums.clone().next_back().map(f64::to_bits),
+        Some(1591_f64.to_bits())
+    );
+    assert_eq!(sums.sum::<f64>().to_bits(), 79_900_f64.to_bits());
 }
 
 fn sum(keys: &[u32]) -> u64 {

@@ -61,6 +61,23 @@ tables and typed numeric columns, on generic table shapes:
   two Float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items and values in
+  tables of `uint8` offsets, each with its nested table of `uint8` offsets, in a
+  table of `uint16` offsets, as the shared schema's `NarrowItemList` declares
+  them. Only tafla-gen's code writes and reads it, with the same calls as the
+  vector before it, and with the same two reads of its items as below, so its
+  rows have that one column.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a `uint8`
+  after it, which makes the table 81 bytes long. In the first the items follow
+  one another, so that most of their arrays lie unaligned and are read as
+  copies. The second is the shared schema's `AlignedSeriesList`, whose vector is
+  `(aligned)`: each item is padded to 8, so that every array is read as a view
+  of the message's bytes. Series `i` has the id `i` and the values
+  `(8 * i + j) / 4`, which are exact, as are their sums. Besides writing and
+  reading every field, their rows read the last item's array and sum its values,
+  and sum the arrays of every item. Only tafla-gen's code writes and reads them,
+  so their rows have that one column.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each, written with `StructWriter`
   and `setStructArray()` and read with `getStructArray()` and `readFloat32()`.
@@ -84,27 +101,26 @@ tafla is timed twice, and both write the same bytes:
 
 - **tafla** writes each table with a `TableBuilder` by hand, recording its
   nested tables among the builder's fields with `setTableInPlace()` and
-  `setVectorInPlace()`, and reads the tables with `TableReader`'s getters.
+  `setVectorInPlace()`, and reads them with `TableReader` and the functions for
+  strings, vectors and arrays.
 - **tafla-gen** is the code that tafla-gen generates from the repository's
   `benchmarks/schemas/workloads.tafla`, in `comparison/generated/tafla/`. A
-  message's `serialize()` encodes the message's own strings into the runtime's
+  function such as `serializeDocument()` encodes its strings into the runtime's
   string scratch, counts the table's length with a `TableSizer`, from the
   strings' lengths there, and then writes every other field, nested tables
   included, into bytes of that length with a `TableWriter`, and copies the
   strings in. The record, of fields of fixed size and a string, is written at
   constant positions instead, without a sizer and a writer, and
-  `serializeInto()` counts each string before it encodes it. Its readers read
-  each field with a getter, and the getters of the vector and of the array of
-  structs return views of their items, which read each item when `get(i)` asks
-  for it. Where the generated fields are the workload's output, it reads them
-  whole instead, without a reader for each struct: the record with
-  `Record.read(bytes)`, the array of structs with its view's `fields()`, and the
-  fixed-size record with the struct's static `read()`. It takes the workloads'
-  inputs, as the other codecs do, so it creates the generated fields of the
-  document and of each item of the vector in each call, as the protobufjs codec
-  creates its messages, and creates their outputs from the generated readers.
-  The workloads' items and records have the generated structs' fields already,
-  so they're passed as they are.
+  `serializeRecordInto()` counts the string before it encodes it. The codec
+  reads the document and the list through getters. A vector's view reads each
+  item when `get(i)` asks for it. Where the generated fields already match the
+  workload's output, the codec reads them all at once with `readRecord(bytes)`,
+  `readTriples(bytes)` and `readSample(bytes)`. It takes the workloads' inputs,
+  as the other codecs do, so it creates the generated fields of the document and
+  of each item of the vector in each call, as the protobufjs codec creates its
+  messages, and creates their outputs from the generated readers. The workloads'
+  items and records have the generated structs' fields already, so they're
+  passed as they are.
 
 After changing the shared schema, regenerate the code as `rust/gen/README.md`
 describes.
@@ -380,9 +396,8 @@ Bytes of array buffers' contents allocated outside the heap per call, with Node
 - The large document, which is mostly its columns' 1.2 MB, takes 47 µs either
   way with Node 26, and 34 µs with Node 27. From `number[]` columns, which both
   convert element by element, it takes 253 µs with Node 26 and 154 to 155 µs
-  with Node 27. Into reused bytes, tafla-gen's `serializeInto()` writes it in
-  20.2 µs, against msgpackr's 30.6 µs, and in 19.2 µs against 23.0 µs with
-  Node 27.
+  with Node 27. Into reused bytes, `serializeDocumentInto()` writes it in 20.2
+  µs, against msgpackr's 30.6 µs, and in 19.2 µs against 23.0 µs with Node 27.
 - The array of structs is written in 481 ns against 790 ns: tafla-gen's code
   writes the structs straight into the table, where the `TableBuilder` code
   writes them into bytes of their own first, 2,408 bytes of array buffers
@@ -658,7 +673,7 @@ the code that tafla-gen generates from the repository's
 `benchmarks/schemas/lists.tafla` into `strings/lists/generated/`:
 
 - **`[string]`**, the vector of strings, whose items are the strings' UTF-8.
-  tafla-gen's `serialize()` has its sizer encode the vector into the runtime's
+  `serializeStringList()` has its sizer encode the vector into the runtime's
   string scratch, which gives its length, and its writer copy it into the table,
   or counts and encodes a vector that may need more than the scratch's 64 KiB,
   as the lists of 10,000 strings do. `TableBuilder` and tafla-gen's code write

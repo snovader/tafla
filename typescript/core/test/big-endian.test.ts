@@ -1,6 +1,6 @@
 import { expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { Float32View, TableReader, TableWriter } from 'tafla';
+import { setFloat32Array, setFloat64Array, Float32View, TableReader, TableWriter } from 'tafla';
 import { growing } from './array-likes.ts';
 import { fitsItsLayout, sliceOf, tables, ARRAY_FIELDS, SLICES } from './conformance/arbitraries.ts';
 import { elementTypeOf, type TableDescription } from './conformance/description.ts';
@@ -45,7 +45,7 @@ it.prop([fc.array(fc.double()), fc.boolean()])(
     'should byte-swap each element, copied or converted, on a big-endian host',
     (values, typed) => {
         const writer = new TableWriter(new Uint8Array(ELEMENTS + values.length * 4), 1);
-        writer.setFloat32Array(0, typed ? Float32Array.from(values) : values);
+        setFloat32Array(writer, 0, typed ? Float32Array.from(values) : values);
         const bytes = writer.bytes();
 
         const native = new Uint8Array(Float32Array.from(values).buffer);
@@ -65,7 +65,7 @@ it.prop([fc.array(fc.double(), { minLength: 1, maxLength: 8 }), fc.nat(), SLICES
         const writer = new TableWriter(bytes, 1);
         const before = new Uint8Array(bytes.buffer.slice(0));
 
-        expect(() => writer.setFloat64Array(0, growing(values, counted))).toThrow(RangeError);
+        expect(() => setFloat64Array(writer, 0, growing(values, counted))).toThrow(RangeError);
         expect(new Uint8Array(bytes.buffer)).toStrictEqual(before);
     }
 );

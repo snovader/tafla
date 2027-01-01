@@ -20,7 +20,9 @@ import (
 // type, at position 0. Its reads may reach past its end, as those of any
 // table read in place may. Any other item is read as a table of its own,
 // from the bytes that [Vector.Get] returns, with a TableReader of its own
-// layout.
+// layout: an item of another offset type than its parent's is bounded by
+// its end. [Vector.GetTable] and [Vector.Tables] choose between the two for
+// items without a header, by their offset type.
 //
 // The zero Vector is empty.
 type Vector struct {
@@ -55,6 +57,33 @@ func (v Vector) Get(index int) ([]byte, error) {
 func (v Vector) GetInPlace(index int) ([]byte, error) {
 	start, end := v.bounds(index)
 	return v.itemInPlace(start, end)
+}
+
+// GetTable returns the bytes of item index, a table without a header whose
+// offset type is offsetType, to read with a [TableReader] of that offset
+// type at position 0. Where offsetType is the offset type of the vector's
+// table, the item is read in place, from the bytes that [Vector.GetInPlace]
+// returns. Where it's another, narrower or wider, the item is bounded by
+// its end, as the bytes that [Vector.Get] returns are, so that none of its
+// reads reaches the bytes after it. It fails and panics as Get does.
+func (v Vector) GetTable(index int, offsetType OffsetType) ([]byte, error) {
+	start, end := v.bounds(index)
+	if v.offsetType == offsetType {
+		return v.itemInPlace(start, end)
+	}
+
+	return v.item(start, end)
+}
+
+// Tables returns an iterator over the items' bytes, as [Vector.GetTable]
+// returns them for tables of offsetType: [Vector.ItemsInPlace] where that's
+// the offset type of the vector's table, and [Vector.Items] otherwise.
+func (v Vector) Tables(offsetType OffsetType) iter.Seq2[[]byte, error] {
+	if v.offsetType == offsetType {
+		return v.ItemsInPlace()
+	}
+
+	return v.Items()
 }
 
 // Items returns an iterator over the items' bytes, as [Vector.Get] returns

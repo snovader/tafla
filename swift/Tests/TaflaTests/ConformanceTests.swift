@@ -42,6 +42,26 @@ struct ConformanceTests {
         }
     }
 
+    // With TableSizer and TableWriter, which write nested tables in place,
+    // each in its own offset type: every table whose nested tables have no
+    // header, among them those of other offset types than their parents',
+    // and those whose vectors are aligned
+    @Test func writesEveryValidTableThatNestsInPlaceByteForByte() throws {
+        let written = suite.valid.filter(\.table.nestsInPlace)
+        let named = [
+            "mixed-width-readings", "wide-items-in-narrow-table", "nested-table-widths", "aligned-pages",
+            "aligned-narrow-arrays",
+        ]
+        for name in named {
+            #expect(written.contains { $0.name == name }, "\(name)")
+        }
+
+        for valid in written {
+            #expect(try valid.table.write() == valid.bytes, "\(valid.name)")
+            #expect(try valid.table.write(starting: .byOffsetType) == valid.bytes, "\(valid.name) by offset type")
+        }
+    }
+
     // Reads every equivalent table, whose bytes differ from its valid case's,
     // as the valid case's description, header included
     @Test func readsEquivalentTablesAsTheirValidCase() throws {
@@ -84,7 +104,7 @@ struct ConformanceTests {
         for valid in presence.valid {
             #expect(try valid.table.bytes() == valid.bytes, "\(valid.name)")
             #expect(try valid.table.bytesInPlace() == valid.bytes, "\(valid.name) in place")
-            #expect(try valid.table.nestedInPlace().write() == valid.bytes, "\(valid.name) written")
+            #expect(try valid.table.write() == valid.bytes, "\(valid.name) written")
         }
     }
 
@@ -234,7 +254,7 @@ private func perform(_ read: SuiteRead, _ bytes: RawSpan) throws -> Result<ReadV
             guard let index = read.index else {
                 return .success(.count(vector.count))
             }
-            if let error = try checkItem(vector, index, within: bytes) {
+            if let error = try checkItem(vector, index, within: reader) {
                 return .failure(error)
             }
             return .success(.bytes(try vector.item(at: index).withUnsafeBytes(Array.init)))

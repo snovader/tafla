@@ -1,6 +1,28 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { DecodeError, TableReader } from 'tafla';
+import {
+    getBoolArray,
+    getFloat16Array,
+    getFloat32Array,
+    getFloat64Array,
+    getInt8Array,
+    getInt16Array,
+    getInt32Array,
+    getInt64Array,
+    getString,
+    getStrings,
+    getStringVectorItem,
+    getStruct,
+    getStructArray,
+    getUint8Array,
+    getUint16Array,
+    getUint32Array,
+    getUint64Array,
+    getVectorItemBytes,
+    getVectorOffsets,
+    DecodeError,
+    TableReader
+} from 'tafla';
 import {
     corruptionOf,
     fitsItsLayout,
@@ -66,13 +88,15 @@ describe('format rules', () => {
     it.prop([tables()])("should hold a sized table's byte length in its size slot", table => {
         for (const {
             table: { layout },
-            bytes
+            bytes,
+            endAlignment
         } of tablesIn(buildTable(table).bytes(), table)) {
             const { sized } = layout;
             const offsetSize = OFFSET_SIZES[layout.offsetType];
 
             if (sized) {
-                expect(readUnsigned(bytes, 0, offsetSize)).toBe(bytes.length);
+                const length = readUnsigned(bytes, 0, offsetSize);
+                expect(Math.ceil(length / endAlignment) * endAlignment).toBe(bytes.length);
             }
         }
     });
@@ -187,6 +211,12 @@ function expectLittleEndian(
         expect(readUnsigned(bytes, position, offsetSize)).toBe(count);
         expect(ends).toStrictEqual(ends.toSorted((a, b) => a - b));
         expect(ends.every(end => end >= (count + 1) * offsetSize)).toBe(true);
+        if (field.alignment != null) {
+            for (let i = 0; i < count; i++) {
+                const start = i === 0 ? (count + 1) * offsetSize : ends[i - 1];
+                expect((position + start) % field.alignment).toBe(0);
+            }
+        }
         return;
     }
 
@@ -292,23 +322,23 @@ const GETTERS = {
     getFloat16: (reader, position) => reader.getFloat16(position),
     getFloat32: (reader, position) => reader.getFloat32(position),
     getFloat64: (reader, position) => reader.getFloat64(position),
-    getInt8Array: (reader, position) => reader.getInt8Array(position),
-    getUint8Array: (reader, position) => reader.getUint8Array(position),
-    getInt16Array: (reader, position) => reader.getInt16Array(position),
-    getUint16Array: (reader, position) => reader.getUint16Array(position),
-    getInt32Array: (reader, position) => reader.getInt32Array(position),
-    getUint32Array: (reader, position) => reader.getUint32Array(position),
-    getInt64Array: (reader, position) => reader.getInt64Array(position),
-    getUint64Array: (reader, position) => reader.getUint64Array(position),
-    getFloat16Array: (reader, position) => reader.getFloat16Array(position),
-    getFloat32Array: (reader, position) => reader.getFloat32Array(position),
-    getFloat64Array: (reader, position) => reader.getFloat64Array(position),
-    getBoolArray: (reader, position) => reader.getBoolArray(position),
-    getString: (reader, position) => reader.getString(position),
-    getStruct: (reader, position) => reader.getStruct(position, 9),
-    getStructArray: (reader, position) => reader.getStructArray(position, 3),
-    getVectorItemBytes: (reader, position) => reader.getVectorItemBytes(position),
-    getVectorOffsets: (reader, position) => reader.getVectorOffsets(position),
+    getInt8Array,
+    getUint8Array,
+    getInt16Array,
+    getUint16Array,
+    getInt32Array,
+    getUint32Array,
+    getInt64Array,
+    getUint64Array,
+    getFloat16Array,
+    getFloat32Array,
+    getFloat64Array,
+    getBoolArray,
+    getString,
+    getStruct: (reader, position) => getStruct(reader, position, 9),
+    getStructArray: (reader, position) => getStructArray(reader, position, 3),
+    getVectorItemBytes,
+    getVectorOffsets,
     // The last item, which reads the ends before and after it
     getVectorOffset: (reader, position) => {
         const length = reader.getVectorLength(position);
@@ -318,11 +348,11 @@ const GETTERS = {
         const length = reader.getVectorLength(position);
         return length === 0 ? null : reader.getVectorItemOffset(position, length, length - 1);
     },
-    getStrings: (reader, position) => reader.getStrings(position),
+    getStrings,
     // The last string, which reads the ends before and after it
     getStringVectorItem: (reader, position) => {
         const length = reader.getVectorLength(position);
-        return length === 0 ? null : reader.getStringVectorItem(position, length, length - 1);
+        return length === 0 ? null : getStringVectorItem(reader, position, length, length - 1);
     }
 } satisfies Record<string, (reader: TableReader, position: number) => unknown>;
 
@@ -504,6 +534,7 @@ describe('builder limits', () => {
     const unpaddedFields = FIELDS.filter(
         field =>
             field.type !== 'table' &&
+            !(field.type === 'vector' && field.alignment != null) &&
             !(isArrayField(field) && ELEMENT_SIZES[elementTypeOf(field.type)] > 1) &&
             !(field.type === 'struct[]' && structAlignment(field.fields) > 1)
     );

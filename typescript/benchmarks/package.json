@@ -5,7 +5,7 @@
   "dependencies": {
     "@snovader/benk": "^0.2.0",
     "flatbuffers": "25.9.23",
-    "msgpackr": "2.1.4",
+    "msgpackr": "2.1.6",
     "protobufjs": "8.8.1",
     "tafla": "workspace:^"
   }

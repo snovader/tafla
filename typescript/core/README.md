@@ -6,7 +6,13 @@ fields back by offset, with arrays as views of the bytes where it can. Every
 read checks that it stays within the bytes it was given.
 
 ```ts
-import { TableReader, TableBuilder, TableLayout } from 'tafla';
+import {
+    getFloat32Array,
+    getString,
+    TableBuilder,
+    TableLayout,
+    TableReader
+} from 'tafla';
 
 // A format's header, shared by its writer and its readers
 const FORMAT_VERSION = 1;
@@ -28,10 +34,31 @@ if (reader.version() !== FORMAT_VERSION) {
 }
 
 const latitude = reader.getFloat64(reader.rootOffset(0));
-const timeZone = reader.getString(reader.rootOffset(1));
+const timeZone = getString(reader, reader.rootOffset(1));
 const table = reader.rootOffset(2);
-const read = reader.getFloat32Array(reader.fieldOffset(table, 1));
+const read = getFloat32Array(reader, reader.fieldOffset(table, 1));
 ```
+
+Import only the operations your code uses. A `TableReader` holds the bytes and
+the layout. Its scalar and offset methods, such as `getFloat64()` and
+`rootOffset()`, are always available. Reads of strings, arrays, structs and
+vectors are separate functions. A bundler can drop the others even when you use
+the reader. The same applies to sizing and writing.
+
+```ts
+import { addFloat32Array, setFloat32Array, TableSizer } from 'tafla';
+
+const sizer = new TableSizer(1);
+addFloat32Array(sizer, values.length);
+const writer = sizer.writer();
+setFloat32Array(writer, 0, values);
+const tableBytes = writer.bytes();
+```
+
+When migrating, move the receiver to the first argument of each bulk operation.
+For example, `reader.getString(offset)` becomes `getString(reader, offset)`. The
+checked `TableBuilder` keeps its methods, including `builder.setString(value)`.
+Regenerate TypeScript and JavaScript with the matching tafla-gen.
 
 `StructWriter`, and the read and write functions, one of each per scalar type,
 such as `readUint32()` and `writeFloat64()`, read and write records at fixed
@@ -49,19 +76,19 @@ fields and counts their length as they're set, and then writes them through a
 
 The same import works in Node and in a browser. Node can use `Buffer` methods to
 count, write and copy UTF-8 directly in a `Uint8Array`. In both builds the
-generated `serialize()` returns a fresh, plain `Uint8Array` whose backing buffer
-holds exactly the serialized bytes.
+generated serializers such as `serializeDocument()` return a fresh, plain
+`Uint8Array` whose backing buffer holds exactly the serialized bytes.
 
-The sizer's `writer()` writes into new bytes, and `writer(bytes)` into the start
-of `bytes`, such as bytes that a program reuses for each table it sends, and its
-writer's `bytes()` is then the view of them that holds the table. The bytes stay
-the caller's, and the writer keeps no reference to them, so the view, and what's
-read from it, change when they're written again. The generated `serializeInto()`
-writes a message so, when the caller's bytes may be too short for the most that
-its fields may take, and otherwise writes it forward, as below, without sizing
-it first. The table's arrays are aligned from its start, so bytes that start at
-an offset of their `ArrayBuffer` that isn't a multiple of 8 make readers copy
-the arrays that are then unaligned, as for any bytes received at such an offset.
+The sizer's `writer()` writes into new bytes. Pass an existing `Uint8Array` to
+`writer(bytes)` to reuse that storage. The writer's `bytes()` returns the view
+that holds the table. Reusing the buffer changes the view and any arrays read
+from it in place. Start the buffer at a multiple of 8 bytes from the start of
+the `ArrayBuffer` to keep arrays aligned.
+
+A generated function such as `serializeDocumentInto(fields, bytes)` writes
+directly into the caller's bytes in a single pass when there's room for the
+largest possible encoding of the fields. Otherwise it counts the bytes first. If
+the table doesn't fit, it throws a `RangeError` before writing anything.
 
 For the length or a few elements of a multibyte scalar array, take a view such
 as `new Float32View(reader, position)`. The view checks once that the count and
@@ -74,13 +101,13 @@ integers and floats take the same arguments.
 Keep the view only as long as needed. It retains the reader and its buffer, and
 its count belongs to the table it was created from. Take a new view after
 rewriting the table. To read many elements, take the typed array once with
-`getFloat32Array(position)`.
+`getFloat32Array(reader, position)`.
 
 `TableWriter` is the target of the generated code, whose calls follow from the
 schema, so it doesn't check them again. Its contract:
 
 - Fields are set in index order, each once, as the sizer added them, and each
-  vector item is followed by its `setItemEnd()`.
+  vector item is followed by `setItemEnd(writer, vector, item)`.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the writer's bytes: one whose slot
@@ -94,26 +121,62 @@ that the generated code hands back already carries the count. The others don't
 keep that count for each nested table, so the contract doesn't promise it.
 Hand-written tables use `TableBuilder`, which checks every field.
 
-The generated code lays out the fields whose sizes the schema fixes itself, at
-positions that the generator works out, through API that's for it and may change
-with it:
+## Operations for generated code
 
-- The sizer's `addTableBytes(count, byteLength)` adds a nested table, or a
-  vector's items, of fixed length in one call.
-- The writer's `reserveTableBytes()`, `reserveTableVector()` and
-  `reserveStructArray()` write a field's offset, and a vector's count and item
-  ends or an array's count and padding, and return the position in `target()`,
-  the writer's bytes, where the caller writes the nested table, the vector's
-  items or the structs.
-- `TableWriter.tableBytes()` returns the bytes of a message written whole,
-  without a sizer and a writer, with its header written, and checks its header
-  and length as the sizer and its `writer()` check them. `utf8Length()` and
-  `writeUtf8()` count and write a string after its fields of fixed size.
-- `TableWriter.forward(bytes, fields, layout)` makes a writer that writes a
-  table into the start of `bytes` without a sizer, as its fields are set, and
-  its `finish(layout)` writes the header and returns the view of `bytes` that
-  holds the table. The caller first works out the most bytes that the fields may
-  take, from `arrayRoom()`, `stringVectorRoom()` and 3 bytes for each UTF-16
+The entry `tafla/generated` supplies operations that depend on the generator's
+knowledge of a schema. They can change with tafla-gen. Both entries share the
+same classes and scratch storage on each platform. A vendored copy of
+`dist/runtime.js` exports all the names that `tafla-gen --runtime` needs.
+
+- `schemaLayout(options)` makes a private layout for a message or nested table
+  from the options already checked by tafla-gen. Without options it returns the
+  shared default. `newTableReader(bytes, layout)` and
+  `newTableSizer(fields, layout)` accept that layout. The public constructors
+  take a `TableLayout`, such as the exported `PAGE_LAYOUT` or one checked by
+  `TableLayout.create()`.
+- `readVersion(bytes, position, size)` reads a version slot of `size` bytes at
+  position 0, or at `size` after a length slot. It throws `DecodeError` if the
+  header doesn't fit in the supplied bytes.
+- `addTableBytes(sizer, count, byteLength)` adds a nested table or the items of
+  a vector of fixed-length tables in one call.
+- `reserveTableBytes()`, `reserveTableVector()` and `reserveStructArray()` take
+  a writer first. They write the field's offset and any counts, padding or item
+  ends, and return the position in `writer.target()` where the caller writes the
+  data.
+- A nested table whose offset type differs from its parent's starts with
+  `startTable(fields, offsetType)`, on the sizer and on the writer, with
+  `'uint8'`, `'uint16'` or `'uint32'`, and ends with
+  `endTableWithOffsetType(sizer, parent)` or
+  `endTableWithOffsetType(writer, parent)` rather than `endTable(parent)`. The
+  end throws a `BuildError` of kind `'too-long'` if the table is longer than its
+  offset type addresses, and gives the parent its offset type back. `parent` is
+  what that `startTable()` returned, which only this end takes. The tables that
+  start within it without an offset type have its offset type.
+- A vector whose items are padded to an alignment is written with
+  `setVectorAligned(writer, index, count, alignment)` and
+  `setItemEndAligned(writer, vector, item, count, alignment)`, of the entry
+  `tafla/generated`, in place of `setVector()` and `setItemEnd()`. The sizer
+  adds it with `addVector(sizer, count)`, then `addTable(sizer, alignment)`
+  before each item, the first included.
+- The entry `tafla/generated` exports that end, and the reads of such tables
+  through their parent's reader: `fieldOffset8()`, `fieldOffset16()` and
+  `fieldOffset32()` find a field of a table of that offset type and check it
+  against the end of the bytes that the table may read, `getTableReader()` and
+  `getVectorItemReader()` make a `TableReader` of a nested table's or an item's
+  own layout, and `getVectorItemBounds()` and its variants and
+  `getVectorItemEnd()` find an item's start and end. They're apart from
+  `tafla`'s exports so that only code generated from a schema that declares such
+  tables names them.
+- `newTableBytes()` returns the bytes of a message written whole, without a
+  sizer and a writer, with its header written, and checks its header and length
+  as the sizer and its `writer()` check them. The public functions
+  `utf8Length()` and `writeUtf8()` from `tafla` count and write a string after
+  its fields of fixed size.
+- `forwardWriter(bytes, fields, layout)` makes a writer that writes a table into
+  the start of `bytes` without a sizer, as its fields are set, and
+  `finishTable(writer, layout)` writes the header and returns the view of
+  `bytes` that holds the table. The caller works out how much room the fields
+  may take, from `arrayRoom()`, `stringVectorRoom()` and 3 bytes for each UTF-16
   code unit of a string, and writes forward only where `bytes` holds that many
   and the layout's offset type reaches past them, so that no write falls past
   `bytes` and the table can't be too long for its layout. The bytes past the
@@ -126,37 +189,42 @@ with it:
   that a table's length follows from its strings as they're encoded, rather than
   from a count of each one's UTF-8 before it's encoded. The strings of fields
   that follow one another are encoded as they lie in the table, each as its
-  count and its UTF-8, so that one copy moves the run. The sizer's
-  `addStringRun(byteLength)` adds a run, and returns the position that it's
-  copied to, the writer's `reserveStringRun()` moves past it, and the caller
-  writes each string's offset. The scratch has room for 3 bytes for each UTF-16
-  code unit of the strings, and keeps up to 64 KiB: `takeStringScratch()`
-  returns 0 for strings that may need more, which are then counted and encoded
-  as before. A take lasts until the next, so a serializer copies its strings out
-  before it runs any code of its caller's, such as a getter of its fields, or
-  asks `holdsScratchStrings()` after it.
-- `TableSizer.withStringScratch(fields, layout, take, position)` makes a sizer
-  that encodes the vectors of strings added to it into the scratch, from
-  `position`, as the message and its nested tables and vectors add them, and the
-  `setStringVector()` of the writer that its `stringScratchWriter()` returns
-  copies them, in the same order, while the scratch holds them. Its `writer()`
-  encodes them, as without the scratch, so that the generated code of messages
-  without vectors of strings inlines no more bytecode than before. Their number
-  is known only as they're added, so the sizer encodes a vector only if the most
-  that it may take fits in what's left of the scratch's 64 KiB, lengthening the
-  scratch for it, and counts the first that may not fit and every vector after
-  it. Each `setStringVector()` copies the next vector that the sizer encoded if
-  it's given the same array, and otherwise encodes it and every vector after it,
-  so a getter that returns another vector for the writer, or leaves one out for
-  one pass, writes what `serializeInto()` writes. The take is the caller's, for
-  this sizer alone, and a sizer whose take was taken since counts its vectors
-  from then on, rather than encode them over the new holder's. A take of 0, or a
+  count and its UTF-8, so that one copy moves the run.
+  `addStringRun(sizer, byteLength)` returns the run's position.
+  `reserveStringRun(writer, byteLength)` moves past the run. The caller writes
+  each string's offset. The scratch has room for 3 bytes for each UTF-16 code
+  unit of the strings and keeps up to 64 KiB. `takeStringScratch()` returns 0
+  for strings that may need more, which are then counted and encoded as before.
+  A take lasts until the next, so a serializer copies its strings out before it
+  runs any code of its caller's, such as a getter of its fields, or asks
+  `holdsScratchStrings()` after it.
+- `withStringScratch(fields, layout, take, position)` makes a sizer that encodes
+  the vectors of strings added to it into the scratch, from `position`, as the
+  message and its nested tables and vectors add them.
+  `setStringVector(writer, index, strings)` copies them in the same order while
+  the scratch holds them when `writer` is `stringScratchWriter(sizer)`. The
+  sizer's ordinary `writer()` encodes them from the strings, so messages without
+  vectors of strings inline no more bytecode than before. Their number is known
+  only as they're added, so the sizer encodes a vector only if the most that it
+  may take fits in what's left of the scratch's 64 KiB, lengthening the scratch
+  for it, and counts the first that may not fit and every vector after it. Each
+  `setStringVector()` copies the next vector that the sizer encoded if it's
+  given the same array, and otherwise encodes it and every vector after it, so a
+  getter that returns another vector for the writer, or leaves one out for one
+  pass, writes the same table as the serializer into caller-owned bytes. The
+  take belongs to this sizer alone. If another sizer takes the scratch, the
+  first counts the remaining vectors to avoid overwriting it. A take of 0 or a
   position that isn't a non-negative integer, leaves the sizer counting every
   vector.
-- `viewOf()` makes a `DataView` of a range of bytes, through which the generated
-  code writes a run of 128 bytes or more of structs or nested tables, and writes
+- `viewOf()` from `tafla` makes a `DataView` through which the generated code
+  writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar
   faster but takes longer to create.
+- `TableReader.view()` returns the `DataView` the reader shares with generated
+  getters. Like `bytes()`, it shares the underlying storage. Its length is fixed
+  when the reader is constructed. Raw `DataView` operations can throw
+  `RangeError` or `TypeError`. The reader's getters and generated code report
+  invalid reads with `DecodeError`.
 
 ## Format
 
@@ -168,8 +236,9 @@ then the fields in the order they were set:
 - Header slots, offsets, counts, lengths and item ends are all of the layout's
   offset type, `offsetType`: `'uint8'`, `'uint16'` or `'uint32'`, whose offset
   size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
-- Offsets count from the table's start. A table nested with `setTable()` has no
-  header, and its offsets count from its own start.
+- Offsets count from the start of their own table. A nested table can use a
+  different offset type. Its parent writes the field offset or the vector's
+  count and ends in the parent's offset type.
 - A struct is its scalars one after another, without padding, and `setStruct()`
   writes its bytes in place, like a scalar.
 - Arrays and strings start with their element count. Typed arrays are padded so
@@ -182,17 +251,28 @@ then the fields in the order they were set:
   reading the items before it. `getVectorItemOffset()` finds it from the count
   that `getVectorLength()` returned, so that reading many items reads and checks
   the count once, as the generated views do.
+- An item whose offset type differs from its vector's table is read within its
+  own end, as `SPEC.md` describes under "Reading nested tables".
+  `getVectorItemBounds(reader, position, count, index)`, of `tafla/generated`,
+  returns the start and exclusive end of the item, both relative to the reader's
+  bytes. Use the parent reader and the count it checked. When the vector's
+  offset type is known, `getVectorItemBounds8()`, `getVectorItemBounds16()` and
+  `getVectorItemBounds32()` take the same four arguments. The suffix names the
+  width of the **parent's** offsets in bits. The fields inside an item can use a
+  different width.
 - A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to it,
   `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any other
   array-like, and `getFloat16()` and `getFloat16Array()` read a number and a
   `Float16Array`, aligned to 2 like any typed array of 2-byte elements.
   `readFloat16()` and `writeFloat16()` read and write one at an offset, as
-  `StructWriter.setFloat16()` writes one in a struct.
+  `StructWriter.setFloat16()` writes one in a struct. `float16Bits()` returns
+  the bits of the same conversion as a number, including `0x7e00` for every NaN,
+  for generated code writing through a `DataView`.
 - An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()` writes
   from bools and `getBoolArray()` reads into bools, true where a byte isn't 0.
   `getUint8Array()` reads its bytes in place.
 - `readString(bytes, offset)` reads a UTF-8 string prefixed with its byte length
-  as a little-endian uint32. Like `TableReader.getString()` it throws
+  as a little-endian uint32. Like `getString(reader, position)` it throws
   `DecodeError` on truncated or invalid UTF-8 input. For tables with narrower
   offsets use the reader.
 - A vector of strings lays out its count and ends as a vector of tables does,
@@ -231,10 +311,21 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
   `TableBuilder` straight into its parent when the parent is finalized, so the
   outermost table allocates and writes all the bytes once. A table nested as
   bytes was built into a buffer of its own and is copied, as is a builder that
-  was finalized already or whose layout has a header or another offset type. In
-  Node 26 and 27, a vector of 100 tables that each nest another took 10–11 µs to
-  build from builders and 20 µs from bytes, and a table nesting 100,000 rows of
-  three columns took 31–40 µs and 80–101 µs.
+  was finalized already or whose layout has a header. A headerless builder of
+  another offset type than its parent's is written in place too, with its own
+  offsets. In Node 26 and 27, a vector of 100 tables that each nest another took
+  10–11 µs to build from builders and 20 µs from bytes, and a table nesting
+  100,000 rows of three columns took 31–40 µs and 80–101 µs.
+- **Reuse the bytes of a repeated item.** A headerless builder written in place
+  writes its fields once per occurrence. If a vector repeats the same item many
+  times, call `item.bytes()` once and pass those bytes for each occurrence. The
+  parent then copies the item without writing its fields again.
+- **Align vector items for typed arrays.** `setVector(pages, 8)` pads each item
+  to start at a multiple of 8 from its parent's start, so that the items'
+  `Float64Array`s are views of an aligned message's bytes rather than copies. A
+  view keeps the whole message alive: use `.slice()` to keep one array alone.
+  `setVector(pages)` writes no padding. Readers find the items of both from the
+  same count and ends.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
   `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
   a vector, among the builder's own fields, rather than from a builder of its
@@ -280,10 +371,10 @@ measurement and run on 2026-12-11, both on an Apple M2 Pro.
   ones are new to the process, which faults on the first write of each. In Node
   27, the generated code wrote a table nesting 100,000 rows of three columns,
   1.2 MB, in 33–34 µs into new bytes and in 19 µs into reused ones, with
-  `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.43 µs and 0.27 µs. A
-  vector of 100 nested tables, 3.2 KB, written from fields that were created
-  beforehand, took the same 0.2 µs less, 0.6 µs rather than 0.8 µs, and a table
-  of 60 bytes, which V8 allocates on its heap, no less.
+  `serializeDocumentInto()`, and one of 100 rows, 1.3 KB, in 0.43 µs and 0.27
+  µs. A vector of 100 nested tables, 3.2 KB, written from fields that were
+  created beforehand, took the same 0.2 µs less, 0.6 µs rather than 0.8 µs, and
+  a table of 60 bytes, which V8 allocates on its heap, no less.
 - **Small tables cost about the allocation of their bytes.** A table of two
   float64s, a string and an int64 took 0.14 µs from `bytes()` in Node 27, and
   0.28–0.31 µs from `finalize()`, whose `TableReader` asks for the bytes'
@@ -337,7 +428,7 @@ Validation is always on:
 
   ```ts
   try {
-      reader.getString(position);
+      getString(reader, position);
   } catch (error) {
       if (error instanceof DecodeError && error.detail?.kind === 'out-of-range') {
           console.log(error.detail.position, error.detail.byteLength);

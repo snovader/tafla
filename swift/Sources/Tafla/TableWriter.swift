@@ -9,10 +9,16 @@
 ///
 /// Each field's offset is written as the writer reaches the field. A nested
 /// table follows its parent's ``setTable(_:alignment:)``, between
-/// ``startTable(fields:)`` and ``endTable(_:)``; the items of a vector follow
+/// ``startTable(fields:)`` and ``endTable(_:)``, or
+/// ``startTable(fields:offsetType:)`` where it has an offset type of its own,
+/// as its sizer started it; the items of a vector follow
 /// its ``setVector(_:count:)`` the same way, each followed by
-/// ``setItemEnd(_:item:)``, which writes where it ends. An item of fixed
-/// size can also be written whole with ``writeStruct(size:)``. Arrays and nested
+/// ``setItemEnd(_:item:)``, which writes where it ends, or its
+/// ``setVector(_:count:alignment:)`` and
+/// ``setItemEnd(_:item:count:alignment:)``, which pad the items of an
+/// aligned vector. An item of fixed
+/// size can also be written whole with ``writeStruct(size:)``, and a table that
+/// ends in arrays with ``writeArrayTable(fixed:arrays:)``. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
 /// start, as the sizer counts them. A struct follows its ``setStruct(_:)``,
 /// and an array's structs its ``setStructArray(_:count:alignment:)``, each
@@ -49,8 +55,10 @@ public struct TableWriter: ~Copyable {
     /// The byte length of the root's header slots, which its offsets follow
     @usableFromInline
     let headerSize: Int
+    /// The offset type of the table being written: the root's layout's,
+    /// until ``startTable(fields:offsetType:)`` starts a table of its own
     @usableFromInline
-    let offsetType: OffsetType
+    var offsetType: OffsetType
     /// The first error of an array of structs given bytes that aren't whole
     /// structs
     @usableFromInline
@@ -113,6 +121,26 @@ public struct TableWriter: ~Copyable {
         return parent
     }
 
+    /// Starts the fields of a nested table or vector item with an offset
+    /// type of its own, `offsetType`, as ``startTable(fields:)`` starts one
+    /// with its parent's. Its offsets, and the counts and item ends of its
+    /// arrays, strings and vectors, are of that type, until the
+    /// ``endTable(_:)-(WriterOffsetTypeParent)`` that takes what this returns.
+    /// The offset of the table's field in its parent, or the end of the
+    /// vector item, stays of the parent's type.
+    ///
+    /// The sizer must have started the table with
+    /// `TableSizer.startTable(fields:offsetType:)` and the same offset type,
+    /// which checks that the table is no longer than the type addresses.
+    @inlinable
+    @inline(__always)
+    public mutating func startTable(fields: Int, offsetType: OffsetType) -> WriterOffsetTypeParent {
+        let parentOffsetType = self.offsetType
+        self.offsetType = offsetType
+
+        return WriterOffsetTypeParent(parent: startTable(fields: fields), offsetType: parentOffsetType)
+    }
+
     /// Ends the fields of the table that ``startTable(fields:)`` started.
     @inlinable
     @inline(__always)
@@ -120,6 +148,16 @@ public struct TableWriter: ~Copyable {
         table = parent.table
         // Only the root starts at 0, and only its offsets follow a header
         slots = parent.table == 0 ? headerSize : parent.table
+    }
+
+    /// Ends the fields of the table that
+    /// ``startTable(fields:offsetType:)`` started, and goes back to its
+    /// parent's offset type.
+    @inlinable
+    @inline(__always)
+    public mutating func endTable(_ parent: WriterOffsetTypeParent) {
+        offsetType = parent.offsetType
+        endTable(parent.parent)
     }
 
     /// Writes `int8` field `index`.
@@ -368,6 +406,47 @@ public struct TableWriter: ~Copyable {
         StructWriter(reserving: size, in: &output)
     }
 
+    /// Reserves a whole nested table where the writer is, after its parent's
+    /// ``setTable(_:alignment:)`` or the items of its vector before it, and
+    /// returns it, for the caller to store its fields into. Its fields are any
+    /// number of scalars, structs and tables of fixed size, and then arrays
+    /// of numbers.
+    ///
+    /// `fixed` is the byte length of the table's offsets and the fields before
+    /// the arrays, and `arrays` that of the arrays: the padding, the count,
+    /// as wide as the table's offsets, and the elements of each. Neither may
+    /// be negative. The table's length is checked once, rather than for each
+    /// field, and the caller stores every array with
+    /// ``ArrayTableWriter/storeArray(_:padding:offsetAt:offsets:)``, in order.
+    ///
+    /// The table's offsets and its arrays' counts are the integers that the
+    /// caller and `ArrayTableWriter` store, whatever the writer's offset
+    /// type: `uint32`s, or those of the table's own offset type, which each
+    /// array's `offsets` names. Nothing here checks the table's length
+    /// against that type: the sizer does, for the table that holds it when
+    /// that has the same offset type, or between its own
+    /// `TableSizer.startTable(fields:offsetType:)` and `endTable(_:)`.
+    ///
+    /// It's for generated code, which knows the padding from the schema: an
+    /// array's elements end at a multiple of their size from the table's
+    /// start, so that the padding of the next array is constant where its
+    /// elements are no larger. `TableSizer.addStruct(size:)` adds the table's
+    /// bytes to its parent's.
+    ///
+    /// ```swift
+    /// writer.setTable(0, alignment: .four)
+    /// var table = writer.writeArrayTable(fixed: 12, arrays: 4 + 4 * keys.count)
+    /// table.fixed.store(UInt32(8), at: 0)
+    /// table.fixed.store(base, at: 8)
+    /// table.storeArray(keys, offsetAt: 4)
+    /// ```
+    @inlinable
+    @inline(__always)
+    @_lifetime(&self)
+    public mutating func writeArrayTable(fixed: Int, arrays: Int) -> ArrayTableWriter {
+        ArrayTableWriter(fixed: fixed, arrays: arrays, in: &output)
+    }
+
     /// Writes the offset of nested table field `index`, padded to start at a
     /// multiple of `alignment`, whose fields then follow between
     /// ``startTable(fields:)`` and ``endTable(_:)``.
@@ -398,6 +477,33 @@ public struct TableWriter: ~Copyable {
         return VectorPosition(position: position)
     }
 
+    /// Writes the offset and count of vector field `index` as
+    /// ``setVector(_:count:)`` does, after the padding that starts the
+    /// vector's first item, which follows the count and the `count` ends, at
+    /// a multiple of `alignment` from the table's start. A vector of no items
+    /// is its count alone, without padding. The items then follow as those
+    /// of ``setVector(_:count:)`` do, each followed by
+    /// ``setItemEnd(_:item:count:alignment:)`` with the same count and
+    /// alignment, which pads before the next item.
+    ///
+    /// The sizer adds such a vector with `TableSizer.addVector(count:)`, and
+    /// then `TableSizer.addTable(alignment:)` before each item's fields, the
+    /// first too. It pads after the ends, where the writer pads before the
+    /// count, by the same number of bytes, since both align the first item,
+    /// and before each later item as the writer does.
+    @inlinable
+    @inline(__always)
+    public mutating func setVector(_ index: Int, count: Int, alignment: Alignment) -> VectorPosition {
+        if count > 0 {
+            // Wrapping, since only the remainder matters
+            let ends = (count &+ 1) &* offsetType.size
+            let first = UInt64(truncatingIfNeeded: output.position &- table &+ ends)
+            output.writePadding(Int(alignment.padding(at: first)))
+        }
+
+        return setVector(index, count: count)
+    }
+
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
     @inline(__always)
@@ -407,6 +513,22 @@ public struct TableWriter: ~Copyable {
         let slot = vector.position &+ (item &+ 1) &* offsetType.size
         let end = output.position &- vector.position
         output.writeSlot(UInt32(truncatingIfNeeded: end), at: slot, offsetType: offsetType)
+    }
+
+    /// Writes the end of item `item` of a vector of `count` items that
+    /// ``setVector(_:count:alignment:)`` started, as ``setItemEnd(_:item:)``
+    /// does, after the padding that starts the next item at a multiple of
+    /// `alignment` from the table's start, which the end includes. The last
+    /// item has no padding after it, so that the vector ends where it does.
+    @inlinable
+    @inline(__always)
+    public mutating func setItemEnd(_ vector: VectorPosition, item: Int, count: Int, alignment: Alignment) {
+        if item &+ 1 < count {
+            let padding = alignment.padding(at: UInt64(truncatingIfNeeded: output.position &- table))
+            output.writePadding(Int(padding))
+        }
+
+        setItemEnd(vector, item: item)
     }
 
     /// Pads an array so that its elements, after its count, are aligned, and
@@ -508,6 +630,20 @@ public struct StructWriter: ~Escapable {
         output.writeZeros(size)
     }
 
+    /// The first `size` bytes, zeroed, of those that `output` reserved at
+    /// `start`
+    @inlinable
+    @inline(__always)
+    @_lifetime(&output)
+    init(at start: Int, size: Int, in output: inout ByteWriter) {
+        self.base = output.base
+        self.start = start
+        self.size = size
+        if size > 0 {
+            output.address(start).initializeMemory(as: UInt8.self, repeating: 0, count: size)
+        }
+    }
+
     /// Stores `value` little-endian at `offset` from the struct's start,
     /// within its ``size`` bytes. A `bool` is stored as the `uint8` 1 or 0.
     @inlinable
@@ -524,6 +660,101 @@ public struct StructWriter: ~Escapable {
     }
 }
 
+/// The bytes reserved for one nested table whose last fields are arrays of
+/// numbers, as `TableWriter.writeArrayTable(fixed:arrays:)` returns them for
+/// the code that tafla-gen generates.
+///
+/// Store the offsets and the fields before the arrays into ``fixed``, and then
+/// each array, in order. Each store checks that it stays within the table's
+/// bytes. One outside them stops the program, and so do arrays that don't
+/// fill the table once the last is stored: their bytes aren't zeroed first, so
+/// those of an array left out would hold whatever the memory held.
+public struct ArrayTableWriter: ~Copyable, ~Escapable {
+    /// The table's offsets, and the fields before its arrays. They're zeroed,
+    /// and offsets count from their start, which is the table's.
+    public let fixed: StructWriter
+    /// The table's byte length
+    @usableFromInline
+    let length: Int
+    /// Where the next array goes, from the table's start, which never passes
+    /// the length
+    @usableFromInline
+    var position: Int
+
+    @inlinable
+    @inline(__always)
+    @_lifetime(&output)
+    init(fixed: Int, arrays: Int, in output: inout ByteWriter) {
+        // A sum past `Int.max` wraps to a negative one, which isn't reserved
+        precondition(fixed >= 0 && arrays >= 0, "A negative length")
+        length = fixed &+ arrays
+        position = fixed
+        self.fixed = StructWriter(at: output.reserve(length), size: fixed, in: &output)
+    }
+
+    @inlinable
+    deinit {
+        precondition(position == length, "Arrays that don't fill their table")
+    }
+
+    /// Stores the next array after `padding` bytes of 0, fewer than 8, and its
+    /// offset at `slot` in ``fixed``. The offset and the array's count are
+    /// stored as `offsets`, the integer of the table's offset type, `UInt8`,
+    /// `UInt16` or `UInt32`, which the sizer checked that the table's length
+    /// fits.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func storeArray<T: ArrayElement, Offset: ArrayElement & FixedWidthInteger>(
+        _ values: [T], padding: Int = 0, offsetAt slot: Int, offsets: Offset.Type = UInt32.self
+    ) {
+        let elements = startArray(
+            count: values.count, size: MemoryLayout<T>.size, padding: padding, offsetAt: slot, offsets: offsets)
+        storeElements(of: values, into: elements)
+    }
+
+    /// Stores the next array as ``storeArray(_:padding:offsetAt:offsets:)``
+    /// does, each float rounded to a float16.
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    public mutating func storeFloat16Array<Offset: ArrayElement & FixedWidthInteger>(
+        _ values: [Float], padding: Int = 0, offsetAt slot: Int, offsets: Offset.Type = UInt32.self
+    ) {
+        let elements = startArray(count: values.count, size: 2, padding: padding, offsetAt: slot, offsets: offsets)
+        storeFloat16s(of: values, into: elements)
+    }
+
+    /// Stores the offset, the padding and the count of the next array, whose
+    /// elements of `size` bytes the caller stores into the bytes that it
+    /// returns, all of them
+    @inlinable
+    @inline(__always)
+    @_lifetime(self: copy self)
+    mutating func startArray<Offset: ArrayElement & FixedWidthInteger>(
+        count: Int, size: Int, padding: Int, offsetAt slot: Int, offsets: Offset.Type
+    ) -> UnsafeMutableRawBufferPointer {
+        precondition(padding >= 0 && padding < 8, "A padding that no element needs")
+        // The count is as wide as the table's offsets, which its length fits,
+        // so the offset and the count do. An array's byte length fits in an
+        // Int, and a sum past `Int.max` wraps to a negative one, which is
+        // past any length once unsigned.
+        let header = padding &+ MemoryLayout<Offset>.size
+        let end = header &+ count &* size
+        precondition(UInt(bitPattern: end) <= UInt(bitPattern: length &- position), "An array past its table")
+
+        // The array lies within the bytes that the writer reserved, so the
+        // memory has a base
+        let start = fixed.base.unsafelyUnwrapped + (fixed.start &+ position)
+        start.initializeMemory(as: UInt8.self, repeating: 0, count: padding)
+        fixed.store(Offset(truncatingIfNeeded: position &+ padding), at: slot)
+        Offset(truncatingIfNeeded: count).store(to: start + padding)
+        position &+= end
+
+        return UnsafeMutableRawBufferPointer(start: start + header, count: end &- header)
+    }
+}
+
 /// The table that a nested table or vector item was started in, which
 /// `TableWriter.endTable(_:)` takes back.
 public struct WriterParent: Sendable {
@@ -533,6 +764,22 @@ public struct WriterParent: Sendable {
     @inlinable
     init(table: Int) {
         self.table = table
+    }
+}
+
+/// The table and the offset type that a nested table or vector item with an
+/// offset type of its own was started in, which `TableWriter.endTable(_:)`
+/// takes back.
+public struct WriterOffsetTypeParent: Sendable {
+    @usableFromInline
+    let parent: WriterParent
+    @usableFromInline
+    let offsetType: OffsetType
+
+    @inlinable
+    init(parent: WriterParent, offsetType: OffsetType) {
+        self.parent = parent
+        self.offsetType = offsetType
     }
 }
 

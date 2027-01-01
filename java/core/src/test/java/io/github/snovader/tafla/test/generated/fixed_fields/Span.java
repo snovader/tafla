@@ -26,10 +26,7 @@ public final class Span {
         Range.size(sizer, fields.range());
         sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
-        sizer.addVector(fields.ranges().size());
-        for (var item : fields.ranges()) {
-            Range.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.ranges().size(), Range.SIZE);
 
         var writer = sizer.writer();
         writer.setString(0, fields.name());
@@ -37,12 +34,7 @@ public final class Span {
         Range.write(writer, fields.range());
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame());
-        var vector3 = writer.setVector(3, fields.ranges().size());
-        var written3 = 0;
-        for (var item : fields.ranges()) {
-            Range.write(writer, item);
-            writer.setItemEnd(vector3, written3++);
-        }
+        writer.setFixedVector(3, fields.ranges(), Range::writeItems);
 
         return writer.bytes();
     }
@@ -65,10 +57,7 @@ public final class Span {
         Range.size(sizer, fields.range());
         sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
-        sizer.addVector(fields.ranges().size());
-        for (var item : fields.ranges()) {
-            Range.size(sizer, item);
-        }
+        sizer.addFixedVector(fields.ranges().size(), Range.SIZE);
 
         var writer = sizer.writer(bytes);
         writer.setString(0, fields.name());
@@ -76,12 +65,7 @@ public final class Span {
         Range.write(writer, fields.range());
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame());
-        var vector3 = writer.setVector(3, fields.ranges().size());
-        var written3 = 0;
-        for (var item : fields.ranges()) {
-            Range.write(writer, item);
-            writer.setItemEnd(vector3, written3++);
-        }
+        writer.setFixedVector(3, fields.ranges(), Range::writeItems);
 
         return writer.byteLength();
     }

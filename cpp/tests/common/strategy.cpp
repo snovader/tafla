@@ -340,10 +340,6 @@ const Values& values() {
 
 rc::Gen<Table> tables_of(rc::Gen<Layout> layouts, unsigned depth, bool small);
 
-rc::Gen<Alignment> alignment() {
-    return rc::gen::element(Alignment::one, Alignment::two, Alignment::four, Alignment::eight);
-}
-
 rc::Gen<Nested> nested(rc::Gen<Layout> layouts, unsigned depth, bool small) {
     const auto sources = rc::gen::element(Source::builder, Source::bytes);
     return rc::gen::map(
@@ -369,10 +365,18 @@ rc::Gen<Field> nested_table(OffsetType parent, unsigned depth, bool small) {
                         });
 }
 
-/// Vectors of tables of any layout, from their builders or bytes
+/// Vectors of tables of any layout, from their builders or bytes, whose
+/// items are aligned as often as not, to 1 byte among the alignments
 rc::Gen<Field> vector(unsigned depth, bool small) {
-    return rc::gen::map(vectors(Limits::of(small).items, nested(layout(), depth, small)),
-                        [](std::vector<Nested> items) { return Field{VectorField{std::move(items)}}; });
+    const auto alignments = rc::gen::weightedOneOf<std::optional<Alignment>>({
+        {1, rc::gen::just(std::optional<Alignment>())},
+        {1, rc::gen::map(alignment(), [](Alignment value) { return std::optional<Alignment>(value); })},
+    });
+
+    return rc::gen::map(rc::gen::tuple(vectors(Limits::of(small).items, nested(layout(), depth, small)), alignments),
+                        [](std::tuple<std::vector<Nested>, std::optional<Alignment>> vector) {
+                            return Field{VectorField{std::move(std::get<0>(vector)), std::get<1>(vector)}};
+                        });
 }
 
 /// Fields of every type, and tables nested `depth` deep
@@ -440,7 +444,7 @@ std::uint64_t longest(const Field& field, std::uint64_t width) {
             } else if constexpr (std::is_same_v<T, VectorField>) {
                 std::uint64_t length = width;
                 for (const auto& item : value.items) {
-                    length += width + longest_table(item.table);
+                    length += width + 7 + longest_table(item.table);
                 }
                 return length;
             } else if constexpr (std::is_same_v<T, StringVectorField>) {
@@ -519,6 +523,10 @@ rc::Gen<Layout> layouts(rc::Gen<OffsetType> offset_types) {
                         [](std::tuple<bool, bool, OffsetType> parts) {
                             return Layout{std::get<0>(parts), std::get<1>(parts), std::get<2>(parts)};
                         });
+}
+
+rc::Gen<Alignment> alignment() {
+    return rc::gen::element(Alignment::one, Alignment::two, Alignment::four, Alignment::eight);
 }
 
 rc::Gen<OffsetType> offset_type() {

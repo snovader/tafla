@@ -4,19 +4,61 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { TableBuilder, TableReader } from 'tafla';
+import {
+    addTable,
+    getString,
+    setTable,
+    TableBuilder,
+    TableReader,
+    TableSizer
+} from 'tafla';
+import {
+    endTableWithOffsetType,
+    fieldOffset8,
+    newTableSizer,
+    schemaLayout
+} from 'tafla/generated';
 
-const node = new URL('../dist/index.node.js', import.meta.url);
-const portable = new URL('../dist/index.js', import.meta.url);
+const dist = new URL('../dist/', import.meta.url);
+const node = new URL('runtime.node.js', dist);
+const portable = new URL('runtime.js', dist);
 
-assert.equal(import.meta.resolve('tafla'), node.href);
+assert.equal(import.meta.resolve('tafla'), new URL('index.node.js', dist).href);
+assert.equal(
+    import.meta.resolve('tafla/generated'),
+    new URL('generated.node.js', dist).href
+);
 
 const builder = new TableBuilder(1);
 builder.setString('tafla');
 const reader = new TableReader(builder.bytes());
 
-if (reader.getString(reader.rootOffset(0)) !== 'tafla') {
+if (getString(reader, reader.rootOffset(0)) !== 'tafla') {
     throw new Error('The build read back another string');
+}
+
+// The generated entry must use the same classes as the public entry.
+const sizer = newTableSizer(1, schemaLayout());
+assert.ok(sizer instanceof TableSizer);
+
+// Write and read a nested table with uint8 offsets through both entries.
+addTable(sizer, 1);
+const parent = sizer.startTable(1, 'uint8');
+sizer.addUint16();
+endTableWithOffsetType(sizer, parent);
+
+const writer = sizer.writer();
+setTable(writer, 0, 1);
+const writerParent = writer.startTable(1, 'uint8');
+writer.setUint16(0, 0x0102);
+endTableWithOffsetType(writer, writerParent);
+
+const nested = new TableReader(writer.bytes());
+const end = nested.bytes().length;
+const field = fieldOffset8(nested, nested.rootOffset(0), 0, end, 2);
+
+if (nested.getUint16(field) !== 0x0102) {
+    throw new Error('The build read back another nested uint16');
 }
 
 // TurboFan never inlines a function of more bytecode than V8's
@@ -74,10 +116,12 @@ function checkBundle(file: URL): void {
     // makes different types share a length load, constructor or method call.
     for (const name of [
         '#readScalar',
-        '#readArray',
+        'readArray',
         'setElements',
         '#setScalar',
-        '#setArray',
+        'addTypedArray',
+        'setArray',
+        'reserveBytes',
         'writeScalar',
         'readScalar',
         'store64'

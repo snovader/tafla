@@ -1,8 +1,7 @@
-//! TypeScript and JavaScript declare each class after the classes that its
-//! code reads, so that V8 reads those in its methods without a check of the
-//! temporal dead zone, which keeps the methods' receivers on the heap. In a
-//! cycle of tables, which passes through a vector, the vector's view comes
-//! before its items.
+//! TypeScript and JavaScript declare nested views before the getters that
+//! construct them. V8 can then skip the temporal dead zone check that keeps
+//! the getter's receiver on the heap. In a cycle the vector view comes
+//! first, so only its `get()` needs the check.
 
 use tafla_gen::{Options, Target, compile};
 
@@ -117,8 +116,8 @@ table B {
     );
 }
 
-// A table's static `size()` and `write()` read the items of its vectors,
-// which, in a cycle, can come after it
+// Each table's getter constructs the other table's vector view. The sizing
+// and writing functions impose no order on the two item classes.
 #[test]
 fn a_cycle_of_vectors_breaks_at_each_vector() {
     assert_order(

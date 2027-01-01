@@ -7,55 +7,77 @@ namespace tafla::test {
 
 namespace {
 
-void add_nested(const Table& table, TableSizer& sizer) {
-    const auto parent = sizer.start_table(table.fields.size());
+void add_fields(const Table& table, TableSizer& sizer) {
     for (const auto& field : table.fields) {
-        add_field(field, sizer);
+        add_field(field, sizer, table.layout.offset_type);
     }
-    sizer.end_table(parent);
 }
 
-template <bool Checked>
-void write_nested(const Table& table, BasicTableWriter<Checked>& writer) {
-    const auto parent = writer.start_table(table.fields.size());
-    for (std::size_t index = 0; index < table.fields.size(); ++index) {
-        write_field(table.fields[index], writer, index);
+/// Sizes a table nested in one of `parent` offsets: one of that offset type
+/// as the sizer starts a table by default, and one of another with its own
+void add_nested(const Table& table, TableSizer& sizer, OffsetType parent) {
+    const auto offset_type = table.layout.offset_type;
+    if (offset_type == parent) {
+        const auto started = sizer.start_table(table.fields.size());
+        add_fields(table, sizer);
+        sizer.end_table(started);
+    } else {
+        const auto started = sizer.start_table(table.fields.size(), offset_type);
+        add_fields(table, sizer);
+        sizer.end_table(started);
     }
-    writer.end_table(parent);
-}
-
-Field field_in_place(const Field& field, const Layout& layout);
-
-Nested in_place(const Nested& nested, const Layout& layout) {
-    Nested result{Source::builder, {layout, std::nullopt, {}, nested.table.missing}};
-    for (const auto& field : nested.table.fields) {
-        result.table.fields.push_back(field_in_place(field, layout));
-    }
-    return result;
-}
-
-Field field_in_place(const Field& field, const Layout& layout) {
-    if (const auto* table = std::get_if<TableField>(&field.value)) {
-        return {TableField{in_place(table->nested, layout), table->alignment}};
-    }
-
-    if (const auto* vector = std::get_if<VectorField>(&field.value)) {
-        VectorField items;
-        for (const auto& item : vector->items) {
-            items.items.push_back(in_place(item, layout));
-        }
-        return {items};
-    }
-
-    return field;
 }
 
 /// Writes the table's fields, in order
 template <bool Checked>
 void write_fields(const Table& table, BasicTableWriter<Checked>& writer) {
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
-        write_field(table.fields[index], writer, index);
+        write_field(table.fields[index], writer, index, table.layout.offset_type);
     }
+}
+
+/// Writes a table nested in one of `parent` offsets, as `add_nested()` sized
+/// it
+template <bool Checked>
+void write_nested(const Table& table, BasicTableWriter<Checked>& writer, OffsetType parent) {
+    const auto offset_type = table.layout.offset_type;
+    if (offset_type == parent) {
+        const auto started = writer.start_table(table.fields.size());
+        write_fields(table, writer);
+        writer.end_table(started);
+    } else {
+        const auto started = writer.start_table(table.fields.size(), offset_type);
+        write_fields(table, writer);
+        writer.end_table(started);
+    }
+}
+
+Field field_in_place(const Field& field);
+
+Nested in_place(const Nested& nested) {
+    const auto layout = Layout::headerless(nested.table.layout.offset_type);
+    Nested result{Source::builder, {layout, std::nullopt, {}, nested.table.missing}};
+    for (const auto& field : nested.table.fields) {
+        result.table.fields.push_back(field_in_place(field));
+    }
+    return result;
+}
+
+Field field_in_place(const Field& field) {
+    if (const auto* table = std::get_if<TableField>(&field.value)) {
+        return {TableField{in_place(table->nested), table->alignment}};
+    }
+
+    if (const auto* vector = std::get_if<VectorField>(&field.value)) {
+        VectorField items;
+        items.alignment = vector->alignment;
+        for (const auto& item : vector->items) {
+            items.items.push_back(in_place(item));
+        }
+        return {items};
+    }
+
+    return field;
 }
 
 std::vector<std::uint8_t> struct_array_bytes(const StructArray& array) {
@@ -84,9 +106,7 @@ namespace {
 /// A sizer of the table with its fields added
 TableSizer sized_of(const Table& table) {
     auto sizer = sizer_of(table);
-    for (const auto& field : table.fields) {
-        add_field(field, sizer);
-    }
+    add_fields(table, sizer);
     return sizer;
 }
 
@@ -121,17 +141,16 @@ std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> byt
 }
 
 Table nested_in_place(const Table& table) {
-    const auto layout = Layout::headerless(table.layout.offset_type);
     Table result{table.layout, table.version, {}, table.missing};
     for (const auto& field : table.fields) {
-        result.fields.push_back(field_in_place(field, layout));
+        result.fields.push_back(field_in_place(field));
     }
     return result;
 }
 
-void add_field(const Field& field, TableSizer& sizer) {
+void add_field(const Field& field, TableSizer& sizer, OffsetType offset_type) {
     std::visit(
-        [&sizer, &field](const auto& value) {
+        [&sizer, &field, offset_type](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, std::int8_t>) {
                 sizer.add_int8();
@@ -191,12 +210,15 @@ void add_field(const Field& field, TableSizer& sizer) {
                 // An absent field takes no bytes but its offset
             } else if constexpr (std::is_same_v<T, TableField>) {
                 sizer.add_table(field.alignment());
-                add_nested(value.nested.table, sizer);
+                add_nested(value.nested.table, sizer, offset_type);
             } else {
                 static_assert(std::is_same_v<T, VectorField>);
                 sizer.add_vector(value.items.size());
                 for (const auto& item : value.items) {
-                    add_nested(item.table, sizer);
+                    if (value.alignment) {
+                        sizer.add_item_padding(*value.alignment);
+                    }
+                    add_nested(item.table, sizer, offset_type);
                 }
             }
         },
@@ -204,9 +226,9 @@ void add_field(const Field& field, TableSizer& sizer) {
 }
 
 template <bool Checked>
-void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index) {
+void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index, OffsetType offset_type) {
     std::visit(
-        [&writer, &field, index](const auto& value) {
+        [&writer, &field, index, offset_type](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, std::int8_t>) {
                 writer.set_int8(index, value);
@@ -269,12 +291,21 @@ void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::siz
                 writer.set_absent(index);
             } else if constexpr (std::is_same_v<T, TableField>) {
                 writer.set_table(index, field.alignment());
-                write_nested(value.nested.table, writer);
+                write_nested(value.nested.table, writer, offset_type);
             } else {
                 static_assert(std::is_same_v<T, VectorField>);
+                if (value.alignment) {
+                    const auto vector = writer.set_vector(index, value.items.size(), *value.alignment);
+                    for (std::size_t item = 0; item < value.items.size(); ++item) {
+                        write_nested(value.items[item].table, writer, offset_type);
+                        writer.set_item_end(vector, item, *value.alignment);
+                    }
+                    return;
+                }
+
                 const auto vector = writer.set_vector(index, value.items.size());
                 for (std::size_t item = 0; item < value.items.size(); ++item) {
-                    write_nested(value.items[item].table, writer);
+                    write_nested(value.items[item].table, writer, offset_type);
                     writer.set_item_end(vector, item);
                 }
             }
@@ -282,7 +313,8 @@ void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::siz
         field.value);
 }
 
-template void write_field(const Field& field, TableWriter& writer, std::size_t index);
-template void write_field(const Field& field, BasicTableWriter<false>& writer, std::size_t index);
+template void write_field(const Field& field, TableWriter& writer, std::size_t index, OffsetType offset_type);
+template void write_field(const Field& field, BasicTableWriter<false>& writer, std::size_t index,
+                          OffsetType offset_type);
 
 }  // namespace tafla::test

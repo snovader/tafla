@@ -43,6 +43,18 @@ public class WorkloadsTest {
         assertEquals(item(0x4193d915, 0x3f979e05, 0x418f26e1), items.get(99));
     }
 
+    @Example
+    void should_generate_the_typescript_vector_of_series() {
+        var series = Workloads.seriesListInput(Workloads.LIST_ITEMS).series();
+
+        assertEquals(100, series.size());
+        assertEquals(new SeriesInput(new double[] {0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75}, (short) 0), series.get(0));
+        assertEquals(
+            new SeriesInput(new double[] {198, 198.25, 198.5, 198.75, 199, 199.25, 199.5, 199.75}, (short) 99),
+            series.get(99)
+        );
+    }
+
     private static ItemInput item(int value, int first, int second) {
         return new ItemInput(
             Float.intBitsToFloat(value),

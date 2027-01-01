@@ -12,7 +12,7 @@
 //! every table that it can't hold.
 
 use super::fixed::FixedSizes;
-use crate::model::{Definition, FieldType, Schema};
+use crate::model::{Definition, Field, FieldType, Schema};
 
 /// Bytes of a room, which a `u64` holds on every platform
 pub fn room_bytes(bytes: usize) -> u64 {
@@ -75,8 +75,8 @@ pub enum VaryingRoom {
     Elements { size: u64 },
     /// Items of `stride` bytes each: an array's structs, or a vector's ends
     /// and its tables of fixed size, which aren't padded. A vector of tables
-    /// whose sizes aren't fixed has a stride of its ends alone, and each
-    /// item's own room, of the table that [`varying_items()`] gives, which a
+    /// whose sizes aren't fixed includes each end and the most padding
+    /// before each item. Each item's own room is the table's, which a
     /// target adds in a loop.
     Items { stride: u64 },
     /// A nested table whose size isn't fixed, by its definition's index,
@@ -85,9 +85,10 @@ pub enum VaryingRoom {
 }
 
 impl FieldRoom {
-    /// The room of a field of `field_type` in a table whose counts, ends
-    /// and offsets have `width` bytes
-    pub fn of(schema: &Schema, fixed: &FixedSizes, field_type: FieldType, width: usize) -> Self {
+    /// The room of a field in a table whose counts, ends and offsets
+    /// have `width` bytes
+    pub fn of(schema: &Schema, fixed: &FixedSizes, field: &Field, width: usize) -> Self {
+        let field_type = field.field_type;
         let width = room_bytes(width);
         // Scalars and structs have a size, and tables may
         let size = fixed.field(schema, field_type).map(room_bytes);
@@ -125,8 +126,9 @@ impl FieldRoom {
             FieldType::Vector(index) => {
                 let stride = match fixed.table(index) {
                     Some(size) => width.saturating_add(room_bytes(size)),
-                    // The ends alone, where varying_items() gives the table
-                    None => width,
+                    // The first item's padding precedes the count, the rest
+                    // precede the items. An empty vector needs none.
+                    None => width + u64::from(schema.item_alignment(field).unwrap_or(1) - 1),
                 };
                 Self::new(width, VaryingRoom::Items { stride })
             }
@@ -143,7 +145,7 @@ mod tests {
     use std::fmt::Write;
 
     use super::*;
-    use crate::model::{Kind, Layout, NESTED_OFFSET_SIZE};
+    use crate::model::{Kind, Layout, OffsetType};
 
     fn index_of(schema: &Schema, name: &str) -> usize {
         let names = schema.definitions.iter().map(|definition| &definition.name);
@@ -155,14 +157,14 @@ mod tests {
     fn rooms(schema: &Schema, fixed: &FixedSizes, name: &str, width: usize) -> Vec<FieldRoom> {
         let definition = schema.definition(index_of(schema, name));
         let fields = definition.fields.iter();
-        let rooms = fields.map(|field| FieldRoom::of(schema, fixed, field.field_type, width));
+        let rooms = fields.map(|field| FieldRoom::of(schema, fixed, field, width));
         rooms.collect()
     }
 
     fn layout(definition: &Definition) -> Layout {
         match definition.kind {
             Kind::Message(layout) => layout,
-            Kind::Table | Kind::Struct(_) => panic!("{} isn't a message", definition.name),
+            Kind::Table(_) | Kind::Struct(_) => panic!("{} isn't a message", definition.name),
         }
     }
 
@@ -290,7 +292,7 @@ mod tests {
             assert_eq!(room, expected, "{name}");
         }
 
-        assert_eq!(offsets_room(0, 3, NESTED_OFFSET_SIZE), 12);
+        assert_eq!(offsets_room(0, 3, OffsetType::Uint32.size()), 12);
         // Widened before it's multiplied and added, so that a 32-bit
         // `usize` doesn't wrap, and saturated where a 64-bit one overflows
         #[cfg(target_pointer_width = "32")]

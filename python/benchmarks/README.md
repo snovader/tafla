@@ -18,6 +18,24 @@ as [Nested builders](#nested-builders) describes. Run the commands below from
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same vector and
+  values in tables of narrow offsets, `uint16` for the table that holds the
+  vector and `uint8` for the items and their nested tables, as
+  `offset_type` declares them in the schema. Only tafla-gen's code writes
+  and reads it.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a uint8
+  after it, which makes the table 81 bytes long. In the first the items
+  follow one another, so that most of their arrays lie unaligned in the
+  message's bytes. The second is the shared schema's `AlignedSeriesList`,
+  whose vector is `(aligned)`: each item is padded to 8, so that every array
+  lies aligned. Python reads an array as a memoryview of the bytes at any
+  alignment, so the two differ in their padding alone, which other languages'
+  readers need to read the arrays in place. Series `i` has the id `i` and
+  the values `(8 * i + j) / 4`, which are exact, as are their sums. Besides
+  writing and reading every field, their groups read the last item's array
+  and sum its values, and sum the arrays of every item. Only tafla-gen's
+  code writes and reads them.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -50,6 +68,9 @@ of its own, and `item_access.py` holds them:
   it, and the array's as `Struct("<fff")` iterates over them.
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
+
+Two groups read the vector with narrow offsets in the same two ways, with
+tafla-gen's getters alone.
 
 Three more groups, last, time only tafla's writes of the documents and of
 the vector of nested tables, in two ways that write the same bytes, so that

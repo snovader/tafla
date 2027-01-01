@@ -60,8 +60,8 @@ message NarrowLabeled (offset_type: uint8) {
 }
 
 /// Vectors of strings, the message's own, in a nested table and in a vector
-/// of tables, which `serialize()` has its sizer encode into the scratch after
-/// the message's own string, beside strings of tables, which it counts
+/// of tables. The sizer of `serializeNested()` encodes the vectors into the
+/// scratch after the message's own string and counts the strings of tables.
 message Nested {
     title: string;
     tags: [string];
@@ -85,7 +85,7 @@ table Section {
     text: string;
 }
 
-/// Vectors of strings only in tables, for which `serialize()` takes the
+/// Vectors of strings only in tables, for which `serializeShelf()` takes the
 /// scratch without strings of its own
 message Shelf {
     pages: [Page];

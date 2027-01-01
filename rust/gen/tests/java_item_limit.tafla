@@ -1,0 +1,41 @@
+// Vectors of tables of fixed size on either side of the limit of Java's
+// writer, which reserves a whole vector in one call for items of up to 1,024
+// bytes: the longest whose `write()` stays within the bytecode that HotSpot
+// compiles. That's too far past the other targets' limits for
+// fixed_vectors.tafla, which they share, to hold a table at it. With the
+// four-byte offsets of their two fields, At1024 takes exactly 1,024 bytes,
+// two structs of 508, and Past1024 a byte more.
+message Rows {
+    at1024: [At1024];
+    past1024: [Past1024];
+}
+
+table At1024 {
+    first: Half;
+    second: Half;
+}
+
+table Past1024 {
+    first: Half;
+    second: HalfAndTag;
+}
+
+struct HalfAndTag {
+    half: Half;
+    tag: uint8;
+}
+
+struct Half {
+    w0: uint64; w1: uint64; w2: uint64; w3: uint64; w4: uint64; w5: uint64;
+    w6: uint64; w7: uint64; w8: uint64; w9: uint64; w10: uint64; w11: uint64;
+    w12: uint64; w13: uint64; w14: uint64; w15: uint64; w16: uint64; w17: uint64;
+    w18: uint64; w19: uint64; w20: uint64; w21: uint64; w22: uint64; w23: uint64;
+    w24: uint64; w25: uint64; w26: uint64; w27: uint64; w28: uint64; w29: uint64;
+    w30: uint64; w31: uint64; w32: uint64; w33: uint64; w34: uint64; w35: uint64;
+    w36: uint64; w37: uint64; w38: uint64; w39: uint64; w40: uint64; w41: uint64;
+    w42: uint64; w43: uint64; w44: uint64; w45: uint64; w46: uint64; w47: uint64;
+    w48: uint64; w49: uint64; w50: uint64; w51: uint64; w52: uint64; w53: uint64;
+    w54: uint64; w55: uint64; w56: uint64; w57: uint64; w58: uint64; w59: uint64;
+    w60: uint64; w61: uint64; w62: uint64;
+    last: uint32;
+}

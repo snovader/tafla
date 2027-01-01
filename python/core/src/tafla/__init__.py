@@ -93,7 +93,9 @@ then the fields in the order they were set:
   offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
   4 GiB.
 - Offsets count from the table's start. A table nested with ``set_table()`` has
-  no header, and its offsets count from its own start.
+  no header, and its offsets count from its own start. It can have an offset
+  type of its own, which limits its own length: its offset in its parent, or
+  the vector's count and ends, are of its parent's.
 - A field that the format lets be absent is left out with ``set_absent()``:
   its offset is 0, and it takes no bytes, nor padding. A reader of such a
   field compares its offset from ``root_offset()`` with 0, or one from
@@ -113,11 +115,24 @@ then the fields in the order they were set:
 - A struct is its scalars, one after another without padding, and isn't
   aligned. An array of structs starts with their count, and is padded so that
   the structs are aligned to the size of their largest scalar.
-- ``set_table()`` aligns a nested table to the largest alignment of its arrays
-  when given its builder, and to 4 bytes by default when given bytes.
+- ``set_table()`` aligns a nested table to the largest alignment of its
+  arrays, of its nested tables and of its aligned vectors when given its
+  builder, and to 4 bytes by default when given bytes.
 - A vector starts with its item count, then the end of each item, counted from
   the vector's start, and then the items. An item starts where the one before
-  it ends, so ``get_vector_offset()`` finds any item from two ends.
+  it ends, so ``get_vector_offset()`` finds any item from two ends. An item
+  without a header and of its parent's offset type is read in place, with
+  ``field_offset()``. One of another layout is read by a ``TableReader`` of
+  that layout, of the item's bytes, which ``get_vector_item()`` returns, so
+  that no read of it passes its end.
+- A vector's items follow one another without padding, unless it's aligned:
+  ``set_vector(items, alignment=8)`` starts each item at a multiple of 8
+  from the table's start, with zeros before the vector's count and after
+  every item but the last, whose end counts them. An item's own arrays are
+  then aligned in the message's bytes wherever the table that holds the
+  vector is, which lets readers in other languages read them in place.
+  ``TableWriter`` writes one with ``set_vector_aligned()`` and
+  ``set_item_end_aligned()``, and readers read it as any other vector.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, one after another, without a count of its
   own. ``get_string_vector()`` returns a ``StringVector``, which reads each
@@ -141,6 +156,8 @@ import, such as ones built for another Python, warn with ``RuntimeWarning``
 before the pure-Python ones are used. ``IMPLEMENTATION`` says which:
 ``"native"`` or ``"python"``. ``TableBuilder`` is Python in both, and writes through the chosen
 ``TableWriter``, so the implementations never mix.
+``tafla`` imports it when it's first used, so a program that only uses
+generated code doesn't load it.
 
 A native method does in one call what the pure-Python one does in several
 Python calls, so the tables that generated code writes and reads take about
@@ -214,8 +231,8 @@ and the pure-Python classes:
   write a ``TableBuilder`` straight into its parent when the parent is
   finalized, so the outermost table allocates and writes all the bytes once.
   A table nested as bytes was built into a buffer of its own and is copied, as
-  is a builder that was finalized already or whose layout has a header or
-  another offset type. A vector of 100 tables that each nest another took
+  is a builder that was finalized already or whose layout has a header. A
+  vector of 100 tables that each nest another took
   0.25 ms to build from builders and 0.36 ms from bytes, and a table nesting
   27,028 rows of three columns took 15 µs and 23 µs.
 - **Record vectors of small tables in place.** ``set_vector_in_place()`` and
@@ -364,9 +381,24 @@ the schema, so it doesn't check them again. Its contract:
 - Every field is set, in index order, each once, an absent one with
   ``set_absent()``, and each vector item is followed by its
   ``set_item_end()``.
+- The items of a vector that ``set_vector_aligned()`` started are each
+  followed by ``set_item_end_aligned()`` instead, with the vector's count
+  and alignment. The writer appends the padding that they write, and has
+  no sizer to count it with first.
+- A nested table or vector item of another offset type than its parent's
+  lies between ``start_table_with_offset_type()`` and
+  ``end_table_with_offset_type()``, which takes what the first returned, as
+  ``end_table()`` takes what ``start_table()`` returned.
+  ``write_table_with_offset_type()`` and
+  ``write_array_table_with_offset_type()`` write such a table whole, as
+  ``write_table()`` and ``write_array_table()`` write one of its parent's
+  offset type, from a ``FixedFields`` that was created with the table's
+  layout.
 - ``set_fields()`` and ``write_table()`` take the ``FixedFields`` of the
   table's leading fields, and those fields' values in order, with a nested
-  table's in place of it.
+  table's in place of it. ``write_array_table()`` takes the ``FixedFields``
+  of a whole nested table that ends in arrays of numbers, and each array's
+  values after those.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the writer's bytes: one whose slot
@@ -384,9 +416,10 @@ keep that count for each nested table, so the contract doesn't promise it.
 Hand-written tables use ``TableBuilder``, which checks every field.
 """
 
+from typing import TYPE_CHECKING
+
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .errors import BuildError, BuildErrorKind, DecodeError, DecodeErrorKind
-from .float16 import float16_bits
 from .implementation import (
     IMPLEMENTATION,
     FixedFields,
@@ -395,8 +428,54 @@ from .implementation import (
     TableReader,
     TableWriter,
 )
-from .table_builder import TableBuilder
 from .types import OffsetSize, OffsetType
+
+# Generated code never imports TableBuilder, and imports float16_bits only
+# for structs with float16 fields. With the native classes, deferring both
+# imports leaves the Python modules they need unloaded until their first use.
+# Type checkers see plain imports. With __getattr__() they'd take any name
+# as an attribute of tafla.
+#
+# In Python 3.14, a module with a __getattr__() has no specialized lookups, so
+# each tafla.TableReader takes 15 ns rather than 5. __getattr__() therefore
+# removes itself once it has imported TableBuilder. A name imported from
+# tafla, as the generated code imports its names, takes no longer, and
+# neither does any lookup in 3.15, whose lazy imports can replace this once
+# 3.14 isn't supported.
+if TYPE_CHECKING:
+    from .float16 import float16_bits
+    from .table_builder import TableBuilder
+else:
+
+    def __getattr__(name: str) -> object:
+        # Threads that call this at once store the same function or class,
+        # since the import system has them wait for the module.
+        global TableBuilder, float16_bits
+
+        if name not in ("float16_bits", "TableBuilder"):
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+        # TableBuilder needs the float16 module too. Bind the function
+        # before dropping __getattr__, whichever name was used first.
+        if "float16_bits" not in globals():
+            from .float16 import float16_bits
+
+        if name == "float16_bits":
+            return float16_bits
+
+        from .table_builder import TableBuilder
+
+        # Another thread may have removed it already.
+        globals().pop("__getattr__", None)
+
+        return TableBuilder
+
+    def __dir__() -> list[str]:
+        # Without these two functions, which help() would list
+        return sorted(
+            {*globals(), "TableBuilder", "float16_bits"} - {"__getattr__", "__dir__"}
+        )
+
 
 __all__ = [
     "IMPLEMENTATION",

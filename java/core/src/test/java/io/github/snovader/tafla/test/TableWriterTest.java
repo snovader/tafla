@@ -18,9 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * {@link TableSizer} counts each table as {@link TableBuilder} counts it, padding included, and
  * {@link TableWriter} writes the same bytes from the test's calls as from the builder's, which
  * writes its tables with a {@code TableWriter} too. They fail where the builder fails. They write
- * nested tables in place, so the descriptions that they write have every nested table and vector
- * item from its builder, without a header, and with the root's offset type, as
- * {@link Tables#nestedInPlace} makes them.
+ * nested tables straight into their parent, so the descriptions that they write have every nested
+ * table and vector item from its builder and without a header, as {@link Tables#nestedHeaderless}
+ * makes them. Each keeps its own offset type, which {@link Tables} starts and ends it with when it
+ * isn't its parent's.
  */
 public class TableWriterTest {
     @Property
@@ -122,6 +123,25 @@ public class TableWriterTest {
 
         assertEquals(outcomeOf(() -> Tables.write(whole)), outcomeOf(() -> writeInPlace(before, structs)));
         assertEquals(outcomeOf(() -> Tables.write(whole)), outcomeOf(() -> fillInPlace(before, structs)));
+    }
+
+    @Property
+    void a_vector_of_items_of_one_length_written_together_holds_the_bytes_that_TableBuilder_writes(
+        @ForAll("inPlaceTables") TableDescription table,
+        @ForAll("itemsOfOneLength") ItemsOfOneLength items
+    ) {
+        // The field after the vector goes where the last item ends
+        var fields = table.fields().size() + 2;
+        Supplier<byte[]> build = () -> {
+            var builder = Tables.createBuilder(table, fields);
+            table.fields().forEach(field -> Tables.setField(builder, field));
+            builder.setVector(items.items().toArray(byte[][]::new));
+            builder.setInt32(0x12345678);
+
+            return builder.bytes();
+        };
+
+        assertEquals(outcomeOf(build), outcomeOf(() -> writeTogether(table, items)));
     }
 
     @Property
@@ -306,6 +326,18 @@ public class TableWriterTest {
             past4GiB.addFloat64Array(Integer.MAX_VALUE);
         }
         assertThrows(IllegalArgumentException.class, past4GiB::writer);
+
+        var items = new TableSizer(2);
+        items.addFixedVector(1, 1 << 30);
+        items.addFixedVector(1, 1 << 30);
+        assertThrows(BuildException.class, items::writer);
+
+        // Two of these would wrap the sizer's length to one that fits, so neither is added
+        var wrapping = new TableSizer(2);
+        var empty = wrapping.byteLength();
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertThrows(BuildException.class, () -> wrapping.addFixedVector(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        assertEquals(empty, wrapping.byteLength());
     }
 
     // The header
@@ -381,6 +413,28 @@ public class TableWriterTest {
     }
 
     @Example
+    void a_vector_of_more_or_fewer_items_than_those_sized_throws() {
+        Supplier<TableWriter> writerOfTwo = () -> {
+            var sizer = new TableSizer(1);
+            sizer.addFixedVector(2, 3);
+            return sizer.writer();
+        };
+        var item = new byte[] {1, 2, 3};
+
+        var longer = writerOfTwo.get();
+        assertThrows(
+            IndexOutOfBoundsException.class,
+            () -> longer.setFixedVector(0, List.of(item, item, item), itemsWrite(OffsetType.UINT32))
+        );
+
+        // The offset, the count, an end and an item, of the offset, the count, two ends and two items
+        var shorter = writerOfTwo.get();
+        shorter.setFixedVector(0, List.of(item), itemsWrite(OffsetType.UINT32));
+        var exception = assertThrows(IllegalStateException.class, shorter::bytes);
+        assertEquals("The fields wrote 15 of the table's 22 bytes", exception.getMessage());
+    }
+
+    @Example
     void fields_shorter_than_those_sized_throw_IllegalStateException_from_bytes() {
         var sizer = new TableSizer(1);
         sizer.addString("ab");
@@ -395,6 +449,7 @@ public class TableWriterTest {
     void negative_counts_struct_sizes_below_1_and_alignments_other_than_1_2_4_or_8_are_rejected_and_change_nothing() {
         var sizer = new TableSizer(1);
         assertThrows(IllegalArgumentException.class, () -> sizer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> sizer.startTable(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> sizer.addFloat32Array(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStruct(-1));
         assertThrows(IllegalArgumentException.class, () -> sizer.addStructArray(-1, 4, 4));
@@ -402,10 +457,13 @@ public class TableWriterTest {
         assertThrows(IllegalArgumentException.class, () -> sizer.addStructArray(1, 4, 16));
         assertThrows(IllegalArgumentException.class, () -> sizer.addTable(3));
         assertThrows(IllegalArgumentException.class, () -> sizer.addVector(-1));
+        assertThrows(IllegalArgumentException.class, () -> sizer.addFixedVector(-1, 4));
+        assertThrows(IllegalArgumentException.class, () -> sizer.addFixedVector(1, -1));
         sizer.addVector(0);
 
         var writer = sizer.writer();
         assertThrows(IllegalArgumentException.class, () -> writer.startTable(-1));
+        assertThrows(IllegalArgumentException.class, () -> writer.startTable(-1, OffsetType.UINT8));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[5], 2, 1));
         assertThrows(IllegalArgumentException.class, () -> writer.setStructArray(0, new byte[4], 0, 1));
         assertThrows(
@@ -414,6 +472,8 @@ public class TableWriterTest {
         );
         assertThrows(IllegalArgumentException.class, () -> writer.setTable(0, 3));
         assertThrows(IllegalArgumentException.class, () -> writer.setVector(0, -1));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, -1, 8));
+        assertThrows(IllegalArgumentException.class, () -> writer.setVectorAligned(0, 0, 3));
         writer.setVector(0, 0);
 
         // The table's offset and the vector's count
@@ -441,9 +501,24 @@ public class TableWriterTest {
             bytes = Tables.write(writer, table, replacer);
         } catch (IndexOutOfBoundsException exception) {
             return; // A slot past the bytes
+        } catch (IllegalStateException exception) {
+            // The end of an item of a padded vector that isn't given as the last, or is and isn't,
+            // pads or doesn't, so the fields may not fill the table
+            assertTrue(padsItems(table), exception::getMessage);
+            return;
         }
 
         assertEquals(length, bytes.length);
+    }
+
+    /** {@return whether the table holds a vector, at any depth, whose items an alignment pads} */
+    private static boolean padsItems(TableDescription table) {
+        return table.fields().stream().anyMatch(field -> switch (field) {
+            case TableField nested -> padsItems(nested.table());
+            case VectorField vector -> vector.alignment().orElse(1) > 1
+                || vector.items().stream().anyMatch(item -> padsItems(item.table()));
+            default -> false;
+        });
     }
 
     @Provide
@@ -620,13 +695,13 @@ public class TableWriterTest {
     @Provide
     Arbitrary<TableDescription> inPlaceTables() {
         return Arbitraries.oneOf(Descriptions.tables(), Descriptions.nestingTables())
-            .map(Tables::nestedInPlace)
+            .map(Tables::nestedHeaderless)
             .filter(Descriptions::fitsItsLayout);
     }
 
     @Provide
     Arbitrary<TableDescription> narrowInPlaceTables() {
-        return Descriptions.narrowTables().map(Tables::nestedInPlace).filter(Descriptions::fitsItsLayout);
+        return Descriptions.narrowTables().map(Tables::nestedHeaderless).filter(Descriptions::fitsItsLayout);
     }
 
     @Provide
@@ -720,6 +795,62 @@ public class TableWriterTest {
         );
 
         return writer.bytes();
+    }
+
+    /** Vector items of {@code length} bytes each, whatever tables they hold */
+    private record ItemsOfOneLength(int length, List<byte[]> items) {
+        @Override
+        public String toString() {
+            return items.stream().map(HexFormat.of()::formatHex).toList() + " of " + length + " bytes";
+        }
+    }
+
+    @Provide
+    Arbitrary<ItemsOfOneLength> itemsOfOneLength() {
+        return Arbitraries.integers().between(0, 40).flatMap(length ->
+            Arbitraries.bytes().array(byte[].class).ofSize(length).list().ofMaxSize(4)
+                .map(items -> new ItemsOfOneLength(length, items))
+        );
+    }
+
+    /**
+     * {@return the bytes of the table's fields, a vector of the items and an {@code int32}}, whose
+     * items {@link TableWriter#setFixedVector} writes together, as the generated code writes those
+     * of a type whose length the schema fixes
+     */
+    private static byte[] writeTogether(TableDescription table, ItemsOfOneLength items) {
+        var index = table.fields().size();
+        var sizer = Tables.size(table, index + 2);
+        sizer.addFixedVector(items.items().size(), items.length());
+        sizer.addInt32();
+
+        var writer = sizer.writer();
+        Tables.writeFields(writer, table);
+        writer.setFixedVector(index, items.items(), itemsWrite(table.layout().offsetType()));
+        writer.setInt32(index + 1, 0x12345678);
+
+        return writer.bytes();
+    }
+
+    /** {@return a write of a vector's items and their ends in {@code offsetType}} */
+    private static TableWriter.VectorWrite<byte[]> itemsWrite(OffsetType offsetType) {
+        return (items, bytes, vector) -> {
+            var ends = java.nio.ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            ends.position(vector + offsetType.size());
+
+            var end = (items.size() + 1) * offsetType.size();
+            for (var item : items) {
+                System.arraycopy(item, 0, bytes, vector + end, item.length);
+                end += item.length;
+                switch (offsetType) {
+                    case UINT8 -> ends.put((byte) end);
+                    case UINT16 -> ends.putShort((short) end);
+                    case UINT32 -> ends.putInt(end);
+                }
+            }
+
+            return vector + end;
+        };
     }
 
     /** {@return a {@code uint8[]} of {@code length} zeros} */

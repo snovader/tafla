@@ -20,7 +20,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
 #include "common/at_byte_offset.hpp"
 #include "common/build.hpp"
@@ -51,8 +51,8 @@ TEST(GeneratedPresence, ListsEveryMessageAndStruct) {
 /// schema gives them
 TEST(GeneratedPresence, EnumValuesAreTheIntegersThatTheSchemaNames) {
     static_assert(std::is_same_v<std::underlying_type_t<presence::Level>, std::uint8_t>);
-    static_assert(integer(presence::Level::low) == 0);
-    static_assert(integer(presence::Level::high) == 2);
+    static_assert(std::to_underlying(presence::Level::low) == 0);
+    static_assert(std::to_underlying(presence::Level::high) == 2);
 }
 
 /// The generic fields struct writes an optional view of the caller's own
@@ -62,17 +62,16 @@ RC_GTEST_PROP(GeneratedPresence, AGenericRecordWritesAViewOfTheCallersEntriesAsT
     const auto values = *Record::values();
 
     Record::with_fields(values, [&values](const presence::RecordFields& fields) {
-        const std::vector<presence_messages::RecordValues::Entry> none;
-        const auto& entries = values.entries ? *values.entries : none;
-        const auto view = entries | std::views::transform(Record::entry_fields);
-        using View = std::remove_const_t<decltype(view)>;
+        const auto as_fields = std::views::transform(Record::entry_fields);
+        const auto view = values.entries.transform(as_fields);
+        using View = decltype(view)::value_type;
         const presence::generic::RecordFields<View> generic{
             .id = fields.id,
             .name = fields.name,
             .values = fields.values,
             .origin = fields.origin,
             .flag = fields.flag,
-            .entries = values.entries ? std::optional<View>(view) : std::nullopt,
+            .entries = view,
             .total = fields.total,
             .label = fields.label,
             .extent = fields.extent,
@@ -99,6 +98,30 @@ TEST(GeneratedPresence, AbsentFieldsReadAsNulloptOrTheirDefaults) {
     EXPECT_FALSE(record.has_total());
     EXPECT_EQ(record.label(), "a");
     EXPECT_EQ(record.extent(), std::nullopt);
+}
+
+TEST(GeneratedPresence, ReadsAnOptionalLabelThroughAnOptionalOrigin) {
+    const auto origin_label = [](const Bytes& bytes) {
+        const presence::Record record(bytes);
+        return record.origin().and_then(&presence::Point::label);
+    };
+
+    presence::RecordFields fields;
+    EXPECT_EQ(origin_label(fields.serialize()), std::nullopt);
+    fields.origin = presence::PointFields{};
+    EXPECT_EQ(origin_label(fields.serialize()), std::nullopt);
+    fields.origin->label = "";
+    EXPECT_EQ(origin_label(fields.serialize()), "");
+
+    fields.origin->label = "example";
+    auto bytes = fields.serialize();
+    const auto label = origin_label(bytes);
+    ASSERT_EQ(label, "example");
+
+    // Corrupt the label's first UTF-8 byte.
+    const auto* first = reinterpret_cast<const std::uint8_t*>(label->data());
+    bytes.data()[static_cast<std::size_t>(first - bytes.data())] = 0xff;
+    EXPECT_THROW(static_cast<void>(origin_label(bytes)), DecodeError);
 }
 
 /// The description of a record of the first version as the reader of the

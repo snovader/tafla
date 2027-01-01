@@ -76,10 +76,11 @@ type tableFields struct {
 
 // NewTableBuilder starts a table of fields fields in layout, which its
 // readers must use too, with the layout's version in its header when it has
-// one. Nested tables use the default layout, the zero [TableLayout]. It
-// fails with VersionTooLarge if the layout's version doesn't fit in its
-// offset type, or with HeaderTooLong if the header alone is too long for
-// it, and panics if fields is negative.
+// one. A nested table has a builder of its own, whose layout's offset type
+// may differ from this table's; the default layout, the zero [TableLayout],
+// has uint32 offsets. It fails with VersionTooLarge if the layout's version
+// doesn't fit in its offset type, or with HeaderTooLong if the header alone
+// is too long for it, and panics if fields is negative.
 func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
 	if err := layout.checkVersion(); err != nil {
 		return nil, err
@@ -344,10 +345,12 @@ type TableBytes []byte
 func (TableBytes) nestedTable() {}
 
 // SetTable embeds a table, from its builder or its bytes, without a length
-// prefix. Readers find its fields with [TableReader.FieldOffset] from the
-// field's position, which reads offsets of the parent's offset type, so the
-// table should have no header and the parent's offset type: that's the
-// default layout in a parent of uint32 offsets.
+// prefix. Readers find the fields of a table without a header and with the
+// parent's offset type in place, with [TableReader.FieldOffset] from the
+// field's position, which reads offsets of the parent's offset type. A
+// table of another offset type is read with a [TableReader] of its own
+// layout, over the bytes from the field's position to its parent's end,
+// which bounds it.
 //
 // A builder must have all its fields set. Without a header and with this
 // table's offset type, it's written straight into this table when this
@@ -406,6 +409,48 @@ func (b *tableFields) SetVector(items ...NestedTable) error {
 		length:    len(items),
 		fieldType: fieldType{kind: vectorField},
 	})
+}
+
+// SetVectorAligned writes a vector of tables as [TableBuilder.SetVector]
+// does, with each item padded to start at a multiple of alignment from this
+// table's start, so that an array of elements of up to alignment bytes in an
+// item is read in place wherever this table's own arrays are. The first
+// item's padding goes before the vector's count, and each later item's
+// before the item, within the end of the one before it; the last item has
+// none after it. This table is aligned to alignment in turn, where it's
+// nested. An alignment of [Align1] writes what SetVector writes.
+//
+// It fails as SetVector does, with TooLong where the padding alone makes
+// this table too long, and panics if an item is nil or if alignment isn't 1,
+// 2, 4 or 8.
+func (b *tableFields) SetVectorAligned(alignment Alignment, items ...NestedTable) error {
+	alignment.mustBeValid()
+	if alignment == Align1 {
+		return b.SetVector(items...)
+	}
+
+	for _, item := range items {
+		if err := checkNested(item); err != nil {
+			return err
+		}
+	}
+
+	// A copy, so that the caller's slice can change
+	items = append([]NestedTable(nil), items...)
+	err := b.addField(field{
+		data:      unsafe.Pointer(unsafe.SliceData(items)),
+		length:    len(items),
+		fieldType: fieldType{kind: alignedVectorField, alignment: alignment},
+	})
+
+	// Raised here, rather than by addField from the field's
+	// alignmentFromStart, which would then compare the kind of every other
+	// field with this one too
+	if err == nil {
+		b.alignment = max(b.alignment, alignment)
+	}
+
+	return err
 }
 
 // SetTableFunc records a table of fields fields nested in this one, in
@@ -944,6 +989,9 @@ const (
 	// data and length hold the strings, a []string, and bits the vector's
 	// byte length
 	stringVectorField
+	// data and length hold the items, a []NestedTable, and alignment the
+	// alignment of each from the table's start, which isn't 1
+	alignedVectorField
 	// A field left out, which takes an offset of 0 and no bytes
 	absentField
 
@@ -1030,6 +1078,14 @@ func (f *field) byteLength(offset, width uint64) uint64 {
 		return length
 	case stringVectorField:
 		return f.bits
+	case alignedVectorField:
+		// Each item follows the padding that aligns it, the first one's
+		// counted after the ends, where it's as long as before the count
+		length := vectorBytes(uint64(f.length), width)
+		for _, item := range f.items() {
+			length += f.alignment.padding(offset+length) + nestedLength(item)
+		}
+		return length
 	default:
 		return uint64(f.length)
 	}
@@ -1073,6 +1129,13 @@ func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 		}
 	case stringVectorField:
 		writer.SetStringVector(index, unsafe.Slice((*string)(f.data), f.length))
+	case alignedVectorField:
+		items := f.items()
+		vector := writer.SetVectorAligned(index, len(items), f.alignment)
+		for item, table := range items {
+			writeNestedTable(writer, table, offsetType)
+			writer.SetItemEndAligned(vector, item, len(items), f.alignment)
+		}
 	case absentField:
 		writer.SetAbsent(index)
 	case tableInPlaceField, vectorInPlaceField:

@@ -15,6 +15,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::mem::discriminant;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -35,9 +36,12 @@ use tafla::{
 proptest! {
     #![proptest_config(common::config())]
 
+    /// The tables nested in it have any offset type, their parent's or
+    /// another, narrower or wider, two tables deep. Those without a header
+    /// are started in place with it, and the others are copied whole.
     #[test]
     fn test_sizes_any_table_as_table_builder_counts_it_and_writes_the_same_bytes(
-        table in in_place_tables(strategy::layout()),
+        table in strategy::table(),
     ) {
         let built = table.to_bytes();
         prop_assume!(built.is_ok());
@@ -51,7 +55,7 @@ proptest! {
     /// it names the root's last field.
     #[test]
     fn test_fails_as_table_builder_fails_for_any_table_too_long_for_its_offsets(
-        table in in_place_tables(strategy::layouts(select(SHORT_OFFSET_TYPES.to_vec()))),
+        table in strategy::tables(strategy::layouts(select(SHORT_OFFSET_TYPES.to_vec()))),
         length in 0..=300_usize,
     ) {
         let mut longer = table;
@@ -140,7 +144,7 @@ proptest! {
 
         let root = table(vec![
             Field::Table {
-                nested: nested(vec![Field::U8(1), Field::Vector(items), Field::U16(2)]),
+                nested: nested(vec![Field::U8(1), Field::Vector(items, None), Field::U16(2)]),
                 alignment: None,
             },
             Field::U32(3),
@@ -176,7 +180,7 @@ proptest! {
     /// does, since the bytes come from the fields written
     #[test]
     fn test_a_writer_of_other_fields_than_those_sized_fails_or_writes_them_as_table_builder_does(
-        table in in_place_tables(strategy::layout()),
+        table in strategy::table(),
         replacements in strategy::table(),
         at in any::<Index>(),
         with in any::<Index>(),
@@ -187,7 +191,6 @@ proptest! {
         let mut written = table.clone();
         let replacement = with.get(&replacements.fields).clone();
         written.fields[at.index(table.fields.len())] = replacement;
-        let written = written.nested_in_place();
 
         match table.write_as(&written) {
             Ok(bytes) => prop_assert_eq!(Ok(bytes), written.to_bytes()),
@@ -316,9 +319,10 @@ fn unpadded_field() -> impl Strategy<Value = Field> {
 /// Sizes and writes the table as [`Table::write()`] does, but for its nested
 /// tables and vector items, which it adds as their bytes and copies whole
 fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
+    let offset_type = table.layout.offset_type;
     let mut sizer = table.sizer()?;
     let mut nested = Vec::new();
-    for field in &table.fields {
+    for (index, field) in table.fields.iter().enumerate() {
         match field {
             Field::Table { nested: item, .. } => {
                 let bytes = item.table.write()?;
@@ -326,18 +330,21 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
                 sizer.add_table_bytes(1, bytes.len());
                 nested.push(vec![bytes]);
             }
-            Field::Vector(items) => {
+            Field::Vector(items, alignment) => {
                 let items = items
                     .iter()
                     .map(|item| item.table.write())
                     .collect::<Result<Vec<_>, _>>()?;
                 sizer.add_vector(items.len());
                 for item in &items {
+                    if let Some(alignment) = alignment {
+                        sizer.add_table(*alignment);
+                    }
                     sizer.add_table_bytes(1, item.len());
                 }
                 nested.push(items);
             }
-            _ => field.add(&mut sizer),
+            _ => field.add(&mut sizer, index, offset_type)?,
         }
     }
 
@@ -345,11 +352,11 @@ fn write_whole(table: &Table) -> Result<Vec<u8>, BuildError> {
     let mut nested = nested.iter();
     for (index, field) in table.fields.iter().enumerate() {
         match field {
-            Field::Table { .. } | Field::Vector(_) => {
+            Field::Table { .. } | Field::Vector(..) => {
                 let items = nested.next().expect("the bytes of each nested table");
                 write_items_whole(&mut writer, index, field, items);
             }
-            _ => field.write(&mut writer, index),
+            _ => field.write(&mut writer, index, offset_type)?,
         }
     }
 
@@ -365,10 +372,19 @@ fn write_items_whole(writer: &mut TableWriter, index: usize, field: &Field, item
         return;
     }
 
-    let vector = writer.set_vector(index, items.len());
+    let Field::Vector(_, Some(alignment)) = field else {
+        let vector = writer.set_vector(index, items.len());
+        for (item, bytes) in items.iter().enumerate() {
+            writer.copy_table(bytes);
+            writer.set_item_end(vector, item);
+        }
+        return;
+    };
+
+    let vector = writer.set_vector_aligned(index, items.len(), *alignment);
     for (item, bytes) in items.iter().enumerate() {
         writer.copy_table(bytes);
-        writer.set_item_end(vector, item);
+        writer.set_item_end_aligned(vector, item, *alignment);
     }
 }
 
@@ -390,9 +406,7 @@ fn table_bytes(table: &Table, length: u64) -> Result<Vec<u8>, BuildError> {
 /// A sizer of the table with every field added
 fn sized(table: &Table) -> Result<TableSizer, BuildError> {
     let mut sizer = table.sizer()?;
-    for field in &table.fields {
-        field.add(&mut sizer);
-    }
+    table.add_fields(&mut sizer)?;
 
     Ok(sizer)
 }
@@ -443,6 +457,15 @@ enum Call {
     ItemEnd {
         item: usize,
     },
+    AlignedVector {
+        index: usize,
+        count: usize,
+        alignment: Alignment,
+    },
+    AlignedItemEnd {
+        item: usize,
+        alignment: Alignment,
+    },
     CopyTable {
         length: usize,
     },
@@ -476,12 +499,22 @@ fn call() -> impl Strategy<Value = Call> {
             size
         }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::Structs { index, count }),
-        (small(), alignments).prop_map(|(index, alignment)| Call::Table { index, alignment }),
+        (small(), alignments.clone())
+            .prop_map(|(index, alignment)| Call::Table { index, alignment }),
         small().prop_map(|fields| Call::StartTable { fields }),
         Just(Call::EndTable),
         (small(), small()).prop_map(|(index, count)| Call::Vector { index, count }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::FixedVector { index, count }),
         small().prop_map(|item| Call::ItemEnd { item }),
+        (small(), small(), alignments.clone()).prop_map(|(index, count, alignment)| {
+            Call::AlignedVector {
+                index,
+                count,
+                alignment,
+            }
+        }),
+        (small(), alignments)
+            .prop_map(|(item, alignment)| Call::AlignedItemEnd { item, alignment }),
         (0..40_usize).prop_map(|length| Call::CopyTable { length }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::StrVector { index, count }),
         small().prop_map(|index| Call::Absent { index }),
@@ -523,6 +556,16 @@ impl Call {
             Self::ItemEnd { item } => {
                 if let Some(&vector) = vectors.last() {
                     writer.set_item_end(vector, item);
+                }
+            }
+            Self::AlignedVector {
+                index,
+                count,
+                alignment,
+            } => vectors.push(writer.set_vector_aligned(index, count, alignment)),
+            Self::AlignedItemEnd { item, alignment } => {
+                if let Some(&vector) = vectors.last() {
+                    writer.set_item_end_aligned(vector, item, alignment);
                 }
             }
             Self::CopyTable { length } => writer.copy_table(&vec![0xa5; length]),
@@ -567,7 +610,7 @@ fn test_pads_a_struct_array_a_nested_table_and_a_vector_as_table_builder_counts_
                 nested: nested(vec![Field::F64Array(vec![6.0])]),
                 alignment: None,
             },
-            Field::Vector(vec![nested(vec![Field::String("🦀".to_owned())])]),
+            Field::Vector(vec![nested(vec![Field::String("🦀".to_owned())])], None),
         ],
         missing: None,
     };
@@ -612,7 +655,11 @@ fn test_names_the_last_root_field_and_the_whole_length_of_a_table_too_long() {
     let table = Table {
         layout: Layout::headerless(OffsetType::Uint8),
         version: None,
-        fields: vec![Field::U8(1), Field::Vector(vec![item; 3]), Field::U8(2)],
+        fields: vec![
+            Field::U8(1),
+            Field::Vector(vec![item; 3], None),
+            Field::U8(2),
+        ],
         missing: None,
     };
 
@@ -652,7 +699,7 @@ fn test_rejects_a_table_of_uint32_offsets_past_4_gib_before_allocating_it() {
 
 #[test]
 fn test_counts_lengths_past_any_usize_without_overflowing() {
-    let mut sizer = TableSizer::new(3, TableLayout::DEFAULT).unwrap();
+    let mut sizer = TableSizer::new(4, TableLayout::DEFAULT).unwrap();
     sizer.add_u8();
     sizer.add_f64_array(usize::MAX);
     sizer.add_vector(usize::MAX);
@@ -662,15 +709,15 @@ fn test_counts_lengths_past_any_usize_without_overflowing() {
         sizer.add_table(Alignment::Eight);
         sizer.end_table(parent);
     }
+    sizer.add_str("x");
 
-    assert!(matches!(
-        sizer.writer(),
-        Err(BuildError::TooLong {
-            index: 2,
-            offset_type: OffsetType::Uint32,
-            ..
-        })
-    ));
+    let error = BuildError::TooLong {
+        index: 3,
+        length: u64::MAX,
+        offset_type: OffsetType::Uint32,
+    };
+    assert_eq!(sizer.byte_length(), Err(error));
+    assert_eq!(sizer.writer().unwrap_err(), error);
 }
 
 #[test]
@@ -701,7 +748,7 @@ fn test_table_bytes_fail_past_what_their_offsets_address_naming_the_last_field()
 
     // A table of no fields fails naming field 0, as the sizer does
     let error = TableWriter::table_bytes(0, TableLayout::DEFAULT, u64::MAX).unwrap_err();
-    assert!(matches!(error, BuildError::TooLong { index: 0, .. }));
+    assert_matches!(error, BuildError::TooLong { index: 0, .. });
 }
 
 #[test]
@@ -790,6 +837,34 @@ fn test_fails_for_a_string_longer_than_the_one_sized() {
         length: 9,
     };
     assert_eq!(writer.into_bytes(), Err(error));
+}
+
+#[test]
+fn test_keeps_the_first_error_when_writing_more_strings() {
+    let mut sizer = TableSizer::new(2, TableLayout::DEFAULT).unwrap();
+    sizer.add_str("");
+    sizer.add_str("");
+
+    // The two offsets and the first length leave four bytes for five.
+    let mut writer = sizer.writer().unwrap();
+    writer.set_str(0, "abcde");
+    writer.set_str(1, "x");
+    writer.set_str(2, "");
+    assert_eq!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized {
+            written: 12,
+            length: 16,
+        })
+    );
+
+    let mut writer = sizer.writer().unwrap();
+    writer.set_str(2, "");
+    writer.set_str(0, "abcde");
+    assert_eq!(
+        writer.into_bytes(),
+        Err(BuildError::TooManyFields { fields: 2 })
+    );
 }
 
 /// Strings, items of vectors of strings and structs of each length are
@@ -916,7 +991,7 @@ fn compare_fixed_vector<const N: usize>(offset: OffsetType, count: usize) {
     // Two header slots, three fields, the count, two scalars, and the items.
     let length = 6 * offset.size() + 3 + count * (offset.size() + N);
     if length > offset.max_value() as usize {
-        assert!(matches!(sizer.writer(), Err(BuildError::TooLong { .. })));
+        assert_matches!(sizer.writer(), Err(BuildError::TooLong { .. }));
         return;
     }
     assert_eq!(sizer.byte_length().unwrap(), length);
@@ -1025,7 +1100,7 @@ fn fixed_vectors_reject_mismatched_sizes_and_bad_indices() {
         writer.set_fixed_vector(index, &[42_u32, 77][..n], |x| x.to_le_bytes());
         let result = writer.into_bytes();
         if index == 0 {
-            assert!(matches!(result, Err(BuildError::NotAsSized { .. })));
+            assert_matches!(result, Err(BuildError::NotAsSized { .. }));
         } else {
             assert_eq!(result, Err(BuildError::TooManyFields { fields: 1 }));
         }
@@ -1040,10 +1115,7 @@ fn a_fixed_vector_rejects_an_end_region_that_would_wrap() {
     sizer.add_vector(0);
     let mut writer = sizer.writer().unwrap();
     writer.set_fixed_vector(0, &items, |()| []);
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1061,10 +1133,7 @@ fn a_panicking_conversion_cannot_publish_partial_fixed_vector_items() {
     }));
 
     assert!(conversion.is_err());
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1129,10 +1198,7 @@ fn rejects_a_struct_array_whose_byte_length_would_wrap() {
     sizer.add_struct_array(0, 4, Alignment::Four);
     let mut writer = sizer.writer().unwrap();
     writer.set_structs(0, &items, |()| [0; 4], Alignment::Four);
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]
@@ -1154,10 +1220,7 @@ fn a_panicking_conversion_cannot_publish_partial_structs() {
     }));
 
     assert!(conversion.is_err());
-    assert!(matches!(
-        writer.into_bytes(),
-        Err(BuildError::NotAsSized { .. })
-    ));
+    assert_matches!(writer.into_bytes(), Err(BuildError::NotAsSized { .. }));
 }
 
 #[test]

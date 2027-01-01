@@ -49,9 +49,11 @@ and C++'s `sized()`, which return a sized layout.
 
 ## Vectors of tables
 
-A vector's items are tables, and each is read either in place, with the reader
-of its parent, or from its own bytes, with a reader of its own layout, as
-`SPEC.md` describes.
+The parent writes a vector's count and ends in its own offset type. A
+headerless item of the same offset type reads in place. Otherwise the
+item's end limits all reads of its fields, including those of further nested
+tables, as [`SPEC.md`](SPEC.md#reading-nested-tables) describes. A reader can
+enforce that limit with a slice of the bytes or an explicit end position.
 
 | Runtime    | Count                         | One item                                                                       | Every item                                                                                 | A view                             |
 | ---------- | ----------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -87,10 +89,10 @@ first.
   bytes, which creates a view and a reader for each item, rather than every way;
   it's the reason to keep positions while no faster way to read bytes is
   measured.
-- **No runtime view of positions in TypeScript, Python and Java.** The code that
-  tafla-gen generates holds each vector's count in a view of its own, whose
-  `get(i)` passes the count to `getVectorItemOffset()`, so that the count is
-  read and checked once. A runtime `Vector` of positions, wrapped by the
+- **No runtime view of positions in TypeScript, Python and Java.** Each
+  generated view reads and checks the vector's count once. Its
+  `get(i)` passes that count to the function that finds the item, such as
+  `getVectorItemOffset()`. A runtime `Vector` of positions, wrapped by the
   generated view, read the same vector in 1.61–1.64 µs against 1.27, as one
   prototype in Node 26.13. It measures that prototype rather than every design
   of one, and a runtime view can be added as `getVector()` if a design measures
@@ -101,6 +103,51 @@ first.
   for its views' iterators, which read one end for each item. Python's
   `get_vector_fields()` and `iter_vector_fields()` read each item's values in
   one call, for its generated code.
+
+### Choosing an item's layout and alignment
+
+The generated code knows the offset types from the schema. For a table
+shared between different parents, the view can choose the right bounds for
+each parent. The following calls read a headerless item whose offset type
+may differ from its parent's, and write a vector of builders or bytes whose
+items start at multiples of 8 from the start of the parent.
+
+| Runtime    | Reading an item when its offsets may differ                 | Aligning a vector                                |
+| ---------- | ----------------------------------------------------------- | ------------------------------------------------ |
+| TypeScript | `getVectorItemReader(reader, position, count, i, layout)`   | `setVector(items, 8)`                            |
+| Python     | `get_vector_item(position, count, i)` for a new reader      | `set_vector(items, alignment=8)`                 |
+| Java       | `getVectorItemRange(position, count, i)`, `forVectorItem()` | `setVector(items, 8)`                            |
+| Rust       | `get_table(i, offset_type)`, `tables(offset_type)`          | `set_vector_aligned(items, Alignment::Eight)`    |
+| Go         | `GetTable(i, offsetType)`, `Tables(offsetType)`             | `SetVectorAligned(tafla.Align8, items...)`       |
+| C++        | `TableVector<T, ItemOffsetSize>`                            | `set_vector(std::move(items), Alignment::eight)` |
+| Swift      | `item(at: i, offsetType: offsetType)`                       | `setVector(items, alignment: .eight)`            |
+| C#         | `GetTable(i, offsetType)`, `Tables(offsetType)`             | `SetVector(items, alignment: 8)`                 |
+
+In TypeScript, import `getVectorItemReader` from `tafla/generated`, the
+entry that holds the functions for generated code, which re-exports them
+from the runtime's one module. For fixed fields, generated code can keep
+the parent's reader and pass the item's end to each field getter. The
+vector's `fields()` reads one end per item in a forward pass. The functions
+for nested offset types and for aligned vectors are separate exports so a
+bundler can leave out the ones the generated code doesn't use.
+
+In Python, use `get_vector_item()` for a different offset type and
+`get_vector_item_offset()` with the parent reader for the same type.
+In Java, `getVectorItemRange(position, count, i)` returns an item's start
+and end in one `long`, reading each end once. `forVectorItem(offsetType,
+end)` returns the reader itself for an item of its own offset type, and
+otherwise a reader that shares the array and its positions and reads
+nothing at or past the end. A table field of another offset type is read
+by the reader from `withOffsetType(offsetType)`. In C++, pass 1, 2 or 4 for
+`ItemOffsetSize` when the item's offset type can differ from its parent's.
+The default, `tafla::kItemsInPlace`, assumes they always match.
+
+By default, items follow each other without padding. Use alignment when a
+consumer needs typed slices and the message can start on that boundary in
+memory. Padding before the next item belongs to the preceding item's range.
+When rebuilding a vector from bytes, supply the tables without that padding.
+The [in-place callbacks](#building-tables-in-place) use their parent's offset
+type and write items back to back.
 
 ## Vectors of strings
 
@@ -224,6 +271,77 @@ the writer is made, has an adder for each setter, such as `addString()` for
 `setString()` and `addVector()` for `setVector()`, and its own `startTable()`
 and `endTable()`. Python has no `TableSizer`: its writer appends each field as
 it's set.
+
+A nested table whose offset type isn't its parent's starts with the call
+that takes the offset type, and never a layout, since such a table has no
+header. Its end returns to the parent's offset type, and the sizer's end,
+or Python's writer's, checks the table's length against its own offset
+type. Rust's and C#'s sizers have no such start: there the table is sized
+by a `TableSizer` of its own, of a headerless layout of its offset type,
+whose length the parent's sizer adds with `add_table_bytes()` or
+`AddTableBytes()`. A start and an end in the parent's sizer took 1.11 to
+1.15 times as long to write 100 such tables in Rust, and up to 1.25 times
+in C#.
+
+| Runtime    | Start                                                | End                              |
+| ---------- | ---------------------------------------------------- | -------------------------------- |
+| TypeScript | `startTable(fields, offsetType)`                     | `endTableWithOffsetType(writer, parent)`, from `tafla/generated` |
+| Python     | `start_table_with_offset_type(fields, offset_type)`  | `end_table_with_offset_type(parent)` |
+| Java       | `startTable(fields, offsetType)`                     | `endTableWithOffsetType(parent)` |
+| Rust       | `start_table_with_offset_type(fields, offset_type)`  | `end_table(parent)`              |
+| Go         | `StartTableWithOffsetType(fields, offsetType)`       | `EndTable(parent)`               |
+| C++        | `start_table(fields, offset_type)`                   | `end_table(parent)`              |
+| Swift      | `startTable(fields:offsetType:)`                     | `endTable(_:)`                   |
+| C#         | `StartTable(fields, offsetType)`                     | `EndTable(parent)`               |
+
+Where the parent that a start returns is a number, in TypeScript, Python and
+Java, the end has a name of its own, and each start is ended only by its
+own end. Elsewhere one name ends both. In C++ and Swift the start with an
+offset type returns a parent type of its own, which chooses the end by
+overload: a parent that held the offset type for both starts cost the
+tables of one offset type time, up to 3% of a generated C++ writer's
+instructions.
+
+A vector whose schema declares it `(aligned)` is written with the calls
+below in place of `setVector()` and `setItemEnd()`, with the alignment of
+its item table, which the generated code knows from the schema. The first
+pads before the vector's count, so that the first item, which follows the
+ends, starts at a multiple of the alignment from the table's start. The
+second pads after an item for the next one, and writes the end past that
+padding. It takes the vector's count, or holds it in the position that the
+first returned, since the last item takes no padding.
+
+The sizer has no call of its own for such a vector: it's sized with
+`addVector(count)`, and then `addTable(alignment)` before each item, the
+first included, each in its language's case. The sizer so pads the first
+item after the count and the ends, and the writer before them, which is
+the same number of bytes, since both make the first item's start a
+multiple of the alignment. Each runtime documents the pairing on the call
+that starts the vector. Python, which has no sizer, calls only the two:
+its writer appends the padding, and its checks of lengths reject a table
+that the padding makes too long. C++'s sizer has `add_item_padding()`
+for the padding, since its `add_table()` counts a field of the root, for
+the index that a root too long for its offset type is reported with, and
+an item of a vector in the root isn't one.
+
+| Runtime    | Start                                           | End of an item                                         | Sizer, before each item |
+| ---------- | ----------------------------------------------- | ------------------------------------------------------ | ----------------------- |
+| TypeScript | `setVectorAligned(writer, index, count, alignment)`, from `tafla/generated` | `setItemEndAligned(writer, vector, item, count, alignment)`, from `tafla/generated` | `addTable(alignment)` |
+| Python     | `set_vector_aligned(index, count, alignment)`   | `set_item_end_aligned(vector, item, count, alignment)` |                         |
+| Java       | `setVectorAligned(index, count, alignment)`     | `setItemEndAligned(vector, item, count, alignment)`    | `addTable(alignment)`   |
+| Rust       | `set_vector_aligned(index, count, alignment)`   | `set_item_end_aligned(vector, item, alignment)`        | `add_table(alignment)`  |
+| Go         | `SetVectorAligned(index, count, alignment)`     | `SetItemEndAligned(vector, item, count, alignment)`    | `AddTable(alignment)`   |
+| C++        | `set_vector(index, count, alignment)`           | `set_item_end(vector, item, alignment)`                | `add_item_padding(alignment)` |
+| Swift      | `setVector(_:count:alignment:)`                 | `setItemEnd(_:item:count:alignment:)`                  | `addTable(alignment:)`  |
+| C#         | `SetVectorAligned(index, count, alignment)`     | `SetItemEndAligned(vector, item, count, alignment)`    | `AddTable(alignment)`   |
+
+The calls keep `Aligned` in their names, and C++ and Swift overload
+`set_vector()` and `setVector()`, whose alignment argument tells the two
+apart. In TypeScript they're functions of `tafla/generated`, as
+`endTableWithOffsetType()` is, so that a bundler leaves them out of code
+that writes no aligned vector. An unaligned vector is written with
+`setVector()` and `setItemEnd()` as before, in every runtime, and never
+through the aligned calls.
 
 Each runtime's writer has paths of its own for the code that tafla-gen
 generates, such as Go's `ReserveFields()`, C#'s `SetEncodedStrings()` and

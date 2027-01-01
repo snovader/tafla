@@ -170,10 +170,17 @@ jobs:
               packages+=("$package")
             fi
           done
-          if touches python/scripts/test-wheels.sh; then
+          # The native wheels' checks, maturin, toolchain and standard library,
+          # which other workflows run or build with only for Linux
+          if touches python/scripts/check-native.sh python/scripts/test-wheels.sh \
+              python/scripts/wheel_member.py \
+              python/core/pyproject.toml python/core/rust-toolchain.toml \
+              python/core/.cargo/config.toml; then
             packages+=(python)
           fi
-          if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh; then
+          # The command wheels use the same nightly as the native modules.
+          if touches python/gen/pyproject.toml python/core/rust-toolchain.toml \
+              python/scripts/test-gen-wheels.sh python/scripts/wheel_member.py; then
             packages+=(tafla-gen)
           fi
           if touches go/go.mod; then
@@ -480,7 +487,9 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Rust builds the native classes
+      # Rust builds the native classes: the stable toolchain, since the wheel is
+      # built from the source distribution, which leaves python/core's pinned
+      # nightly out
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
@@ -504,7 +513,7 @@ jobs:
       # without the native module
       - name: Build the pure-Python wheel
         working-directory: python/core
-        run: uv run --isolated --no-project --with 'uv-build==0.13.7' python -c "import sys, uv_build; print(uv_build.build_wheel(sys.argv[1]))" "$RUNNER_TEMP/build"
+        run: uv run --isolated --locked --only-group pure-wheel python -c "import sys, uv_build; print(uv_build.build_wheel(sys.argv[1]))" "$RUNNER_TEMP/build"
 
       - name: Test the wheels
         run: scripts/test-wheels.sh "$RUNNER_TEMP/build"
@@ -607,10 +616,16 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
+      # maturin-action takes the version of maturin that
+      # python/core/pyproject.toml requires, since the steps name none. It
+      # installs the nightly that python/core/rust-toolchain.toml pins, but not
+      # the components that the file lists. The build needs the standard
+      # library's sources, which python/core/.cargo/config.toml builds with the
+      # module.
       - name: Build the abi3 wheel, for CPython 3.14 and later
         uses: PyO3/maturin-action@v1
         with:
-          maturin-version: v1.16.0
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -619,7 +634,7 @@ jobs:
       - name: Build the cp314t wheel, for free-threaded CPython 3.14
         uses: PyO3/maturin-action@v1
         with:
-          maturin-version: v1.16.0
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
@@ -628,20 +643,26 @@ jobs:
       - name: Build the abi3t wheel, for free-threaded CPython 3.15 and later
         uses: PyO3/maturin-action@v1
         with:
-          maturin-version: v1.16.0
+          rustup-components: rust-src
           working-directory: python/core
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3t }} --features pyo3/abi3t-py315
 
+      # A Cargo other than the pinned nightly's builds them larger, without
+      # an error
+      - name: Check that the native modules are built for size
+        run: scripts/check-native.sh dist/*.whl
+
       # musl's run in Alpine, with uv's musl builds of CPython
+      # and the latest uv, as setup-uv installs on the runner
       - name: Test the wheels
         env:
           MUSL: ${{ endsWith(matrix.target, '-musl') }}
         run: |
           if [[ "$MUSL" == true ]]; then
             docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-              ghcr.io/astral-sh/uv:0.13.7-alpine scripts/test-wheels.sh dist
+              ghcr.io/astral-sh/uv:alpine scripts/test-wheels.sh dist
           else
             scripts/test-wheels.sh dist
           fi
@@ -728,10 +749,10 @@ jobs:
           if-no-files-found: error
 
   # Builds the wheel that holds the command for a platform, with the Rust
-  # workspace's lock file, and tests it. One wheel serves every Python, since
-  # the command links none. maturin-action builds Linux's in a manylinux or
-  # musllinux container, and the others on the runner. For glibc, it chooses
-  # the manylinux, as auto asks.
+  # workspace's lock file and its command profile, and tests it. One wheel
+  # serves every Python, since the command links none. maturin-action builds
+  # Linux's in a manylinux or musllinux container, and the others on the
+  # runner. For glibc, it chooses the manylinux, as auto asks.
   pypi-gen-wheels:
     name: PyPI (tafla-gen, wheel, ${{ matrix.name }})
     needs: [plan, checks-rust]
@@ -758,14 +779,42 @@ jobs:
         with:
           enable-cache: false
 
+      # maturin-action reads the channel from its working directory. Share
+      # the pin only in this job so a build from source can use stable Rust.
+      - name: Use the native wheels' nightly for the command
+        run: cp core/rust-toolchain.toml gen/
+
+      # Rebuild std for size without backtraces, and without the feature to
+      # unwind, since the command profile aborts on a panic. Ask for its
+      # sources explicitly so the action installs them in the Linux containers
+      # too.
+      # Windows' command links the C runtime statically because Python puts
+      # vcruntime140.dll beside python.exe, away from the wheel's scripts.
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
+        env:
+          RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         with:
-          maturin-version: v1.16.0
+          rustup-components: rust-src
           working-directory: python/gen
           target: ${{ matrix.target }}
           manylinux: ${{ env.MANYLINUX }}
-          args: --release --locked --out dist
+          args: >-
+            --profile command --locked --out dist
+            -Z build-std=std,panic_abort
+            -Z build-std-features=optimize_for_size
+
+      # The import that a command linked with the C runtime's DLLs has. The
+      # step fails if the wheel has no command to read, rather than count
+      # nothing in it.
+      - name: Check that Windows' command links the C runtime statically
+        if: runner.os == 'Windows'
+        run: |
+          uv run --no-project python -I scripts/wheel_member.py gen/dist/*.whl '*/scripts/tafla-gen.exe' > "$RUNNER_TEMP/tafla-gen.exe"
+          if grep -a -q -i 'vcruntime140' "$RUNNER_TEMP/tafla-gen.exe"; then
+            echo "::error::tafla-gen.exe imports vcruntime140.dll"
+            exit 1
+          fi
 
       # musl's runs in Alpine
       - name: Test the wheel
@@ -774,7 +823,7 @@ jobs:
         run: |
           if [[ "$MUSL" == true ]]; then
             docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
-              ghcr.io/astral-sh/uv:0.13.7-alpine scripts/test-gen-wheels.sh gen/dist
+              ghcr.io/astral-sh/uv:alpine scripts/test-gen-wheels.sh gen/dist
           else
             scripts/test-gen-wheels.sh gen/dist
           fi
@@ -1493,12 +1542,17 @@ jobs:
       # that they have, and build without a cache, in a minute. Use the action
       # again once it has actions-rust-lang/setup-rust-toolchain#110, which
       # runs on macOS's own bash.
+      # rustup updates the stable toolchain first, as the action does: without
+      # a name, `rustup toolchain install` keeps the stable of the runner's
+      # image, which can be a release behind. The image's rustup doesn't
+      # update itself.
       - name: Setup Rust toolchain on macOS
         if: runner.os == 'macOS'
         working-directory: rust
         env:
           TARGET: ${{ matrix.target }}
         run: |
+          rustup update --no-self-update stable
           rustup toolchain install
           rustup target add "$TARGET"
 

@@ -8,7 +8,7 @@ import type { OffsetSize } from './types.ts';
 // tafla-gen generates encodes a message's strings before it knows the
 // table's length. A string's UTF-8 length is known once it's encoded, so
 // encoding it into the scratch gives the length without counting it first,
-// as `TableSizer.addString()` does, and the bytes are then copied into the
+// as `addString()` does, and the bytes are then copied into the
 // table, rather than encoded again. The strings suite's tables of 16
 // strings of 8 to 1,024 characters were written in 0.50-0.95 times the time
 // of counting and encoding them in Node 24, 26 and 27.
@@ -120,7 +120,7 @@ function lengthen(room: number): boolean {
 
 /**
  * Writes the UTF-8 of `string` at `position` in the scratch, with lone
- * surrogates replaced by U+FFFD, encoded as `TableWriter.setString()`
+ * surrogates replaced by U+FFFD, encoded as `setString()`
  * encodes it. The scratch must have been taken for it, and for the strings
  * before it.
  *
@@ -166,7 +166,7 @@ export function holdsScratchStrings(take: number): boolean {
 /**
  * Copies the bytes from `start` to `end` of the scratch, a run of strings
  * or a string's UTF-8, to `position` in `target`, which must have room for
- * them, such as the bytes that `TableSizer.addStringRun()` added, at the
+ * them, such as the bytes that `addStringRun()` added, at the
  * position that it returned. A short run is copied a byte at a time.
  * Longer runs use a bulk copy when the destination is large enough.
  */

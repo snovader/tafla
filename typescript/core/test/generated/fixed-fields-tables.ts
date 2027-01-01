@@ -3,6 +3,7 @@ import type {
     FrameFields,
     QuadFields,
     RangeFields,
+    ReadingFields,
     Vec2Fields
 } from './fixed_fields/typescript/fixed-fields.ts';
 import { array, struct, table, vector } from './kinds.ts';
@@ -40,6 +41,11 @@ const FRAME = table<FrameFields>({
     range: RANGE,
     flags: 'uint16'
 });
+
+const READING = table<ReadingFields>(
+    { origin: VEC2, range: RANGE },
+    { offsetType: 'uint8' }
+);
 
 export const FIXED_FIELDS_MESSAGES = [
     messageOf(
@@ -91,7 +97,13 @@ export const FIXED_FIELDS_MESSAGES = [
         range: RANGE,
         frame: FRAME,
         ranges: vector(RANGE)
-    })
+    }),
+    messageOf(
+        'fixed_fields',
+        'Series',
+        { readings: vector(READING) },
+        { offsetType: 'uint16' }
+    )
 ];
 
 export const FIXED_FIELDS_STRUCTS = [

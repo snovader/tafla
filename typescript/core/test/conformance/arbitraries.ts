@@ -322,8 +322,15 @@ function vectorFields(
         .map(([from, table]): NestedTable => ({ from, table }));
 
     return fc
-        .array(items, { maxLength: ITEMS_PER_VECTOR })
-        .map((items): FieldDescription => ({ type: 'vector', items }));
+        .tuple(
+            fc.array(items, { maxLength: ITEMS_PER_VECTOR }),
+            fc.option(fc.constantFrom(...ALIGNMENTS), { nil: undefined })
+        )
+        .map(([items, alignment]): FieldDescription =>
+            alignment == null
+                ? { type: 'vector', items }
+                : { type: 'vector', items, alignment }
+        );
 }
 
 function tablesOf(

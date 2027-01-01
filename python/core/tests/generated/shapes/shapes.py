@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from struct import Struct, error
 from typing import ClassVar, Final, Literal, Protocol, Self, TypedDict, Unpack
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields as _FixedFields,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 class Priority(enum.IntEnum):
@@ -33,7 +39,7 @@ class Point:
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
-    _FIXED_FIELDS: Final = FixedFields(4, "d", "d", "q", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(4, "d", "d", "q", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
@@ -132,7 +138,7 @@ class Document:
     """
 
     _LAYOUT: Final = TableLayout(sized=True, version=FORMAT_VERSION)
-    _FIXED_FIELDS: Final = FixedFields(4, "d", "d", string=True, layout=_LAYOUT)
+    _FIXED_FIELDS: Final = _FixedFields(4, "d", "d", string=True, layout=_LAYOUT)
 
     def __init__(self, data: Buffer) -> None:
         """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
@@ -289,6 +295,8 @@ class Columns:
     alignment of its arrays and nested tables, or 1
     """
 
+    _FIXED_FIELDS: Final = _FixedFields(4, "q", arrays="Iff")
+
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
         self._reader = reader
@@ -299,12 +307,10 @@ class Columns:
         """Writes a ``Columns`` where its parent's writer is, after the
         field or vector that holds it
         """
-        parent = writer.start_table(4)
-        writer.set_int64(0, fields["base"])
-        writer.set_uint32_array(1, fields["keys"])
-        writer.set_float32_array(2, fields["a"])
-        writer.set_float32_array(3, fields["b"])
-        writer.end_table(parent)
+        writer.write_array_table(
+            Columns._FIXED_FIELDS,
+            (fields["base"], fields["keys"], fields["a"], fields["b"]),
+        )
 
     def base(self) -> int:
         """The value that ``keys`` count from"""
@@ -452,7 +458,7 @@ class Item:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "f", FixedFields(2, "f", "f"))
+    _FIXED_FIELDS: Final = _FixedFields(2, "f", _FixedFields(2, "f", "f"))
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""
@@ -626,7 +632,7 @@ class Pair:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(2, "f", "f")
+    _FIXED_FIELDS: Final = _FixedFields(2, "f", "f")
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""

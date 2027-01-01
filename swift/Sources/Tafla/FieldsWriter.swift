@@ -168,6 +168,12 @@ extension Field {
         case .vector(let items):
             writer.writeOffset(W.self, from: start, at: slot)
             writer.writeVector(W.self, items)
+        case .alignedVector(let items, let alignment):
+            if !items.isEmpty {
+                writer.writePadding(alignment, from: start, after: (items.count &+ 1) &* width)
+            }
+            writer.writeOffset(W.self, from: start, at: slot)
+            writer.writeVector(W.self, items, alignment: alignment)
         case .vectorInPlace(let count, _):
             writer.writeOffset(W.self, from: start, at: slot)
             writer.writeVector(W.self, count: count, following: fields, from: &next)
@@ -240,6 +246,30 @@ extension ByteWriter {
 
         for index in items.indices {
             items[index].write(to: &self)
+            writeSlot(W.self, UInt32(truncatingIfNeeded: position &- vector), at: ends &+ index &* width)
+        }
+    }
+
+    /// Writes a vector as ``writeVector(_:_:)`` does, with the padding after
+    /// each item but the last that starts the next at a multiple of
+    /// `alignment` from the first, which the padding before the count
+    /// aligned from the table's start. Each end includes that padding.
+    mutating func writeVector<W: FixedWidthInteger & UnsignedInteger>(
+        _: W.Type, _ items: [NestedTable], alignment: Alignment
+    ) {
+        let vector = position
+        let width = MemoryLayout<W>.size
+
+        // As in writeVector(_:_:), within the table
+        writeSlot(W.self, UInt32(truncatingIfNeeded: items.count))
+        let ends = reserve(items.count &* width)
+        let first = position
+
+        for index in items.indices {
+            items[index].write(to: &self)
+            if index &+ 1 < items.count {
+                writePadding(alignment, from: first, after: 0)
+            }
             writeSlot(W.self, UInt32(truncatingIfNeeded: position &- vector), at: ends &+ index &* width)
         }
     }

@@ -430,13 +430,16 @@ func (f *jsonField) field() (Field, error) {
 		if err := json.Unmarshal(f.Items, &items); err != nil {
 			return nil, err
 		}
-		vector := make(Vector, 0, len(items))
+		vector := Vector{Items: make([]Nested, 0, len(items))}
+		if f.Alignment != nil {
+			vector.Alignment = tafla.Alignment(*f.Alignment)
+		}
 		for _, item := range items {
 			nested, err := nestedOf(item.From, &item.Table)
 			if err != nil {
 				return nil, err
 			}
-			vector = append(vector, nested)
+			vector.Items = append(vector.Items, nested)
 		}
 		return vector, nil
 	default:

@@ -30,6 +30,13 @@ A table's layout is fixed by its format, and the reader must know it:
 
 The default layout has the offset type `uint32` and no header slots.
 
+Each nested table has its own layout, fixed independently of its parent's.
+The parent writes the offset of a table field, or the count and ends of a
+vector, in the parent's offset type. The nested table writes its own slots
+in its own offset type. Neither width is tagged in the bytes. For example,
+a vector can have four-byte ends and hold tables of at most 255 bytes each
+with one-byte offsets. The entire vector must still fit in the parent.
+
 ## Table
 
 A table is its header, then one offset per field, then the fields' values:
@@ -97,19 +104,15 @@ Counts, lengths and item ends are of the offset type, as offsets are.
   arrive at any position in memory.
 - **Strings** must be valid UTF-8, without a terminator. Readers reject
   invalid UTF-8.
-- **Nested tables** are padded to their alignment. A nested builder is
-  aligned to the largest alignment of its arrays and of its own nested
-  tables, or 1 if it has neither; a nested table given as bytes is aligned to
-  4 unless the writer passes another alignment. A nested table has no length
-  prefix, so its own offsets lead to its fields. Code generated from a schema
-  aligns a nested table to the alignment that the schema gives it, which
-  counts its arrays and nested tables that may be absent too, so a builder
-  that leaves one out writes the same bytes by passing that alignment.
+- **Nested tables** as fields are padded to their
+  [alignment](#alignment-of-nested-tables). A nested table has no length
+  prefix, so its own offsets lead to its fields.
 - **Vectors** hold tables of any layout. Each item's end is its offset from
   the vector's position, which is that of its count. Item `i` starts where
   item `i - 1` ends, and item 0 right after the last end, so readers find any
   item from at most two ends, without reading the items before it. Items
-  aren't padded, so their arrays may be unaligned.
+  follow one another without padding by default. A format can
+  [align the items](#alignment-of-nested-tables) of a vector of tables.
 - **Vectors of strings** are vectors whose items are strings rather than
   tables: each item is a string's UTF-8, without a count or a terminator of
   its own, since its ends delimit it. Their count and ends lie as a vector
@@ -117,6 +120,52 @@ Counts, lengths and item ends are of the offset type, as offsets are.
   strings follow one another without padding, so that all of them are one
   run of bytes from the end of the ends to the last string's end. Each must
   be valid UTF-8 on its own, as a string must be.
+
+### Alignment of nested tables
+
+The alignment of a table is the largest of 1, the alignments of its arrays
+and table fields, and the item alignments of its vectors of tables. A
+schema counts even fields that may be absent and vectors that may be empty.
+For recursive vectors, take the largest alignment reachable through table
+fields and vectors that align their items. A cycle with no such arrays has
+alignment 1.
+
+For a table field, writers pad before the nested table so its start is a
+multiple of its alignment from the start of the parent. A builder uses the
+alignments of the fields set on it. A table supplied as bytes has alignment
+4 by default. Writers can give either an explicit alignment, for example to
+count an array left absent.
+
+For a vector of tables, the format chooses one item alignment `a` for the
+whole vector, one of 1, 2, 4 or 8. The default is 1. An aligned vector in
+a schema uses its item table's alignment. A writer given builders or bytes
+uses the vector's item alignment for all of them. There is no alignment slot.
+
+- An empty vector is just its count, with no padding before or after it.
+- For `n` items, `n > 0`, pad **before the count** with the fewest zero
+  bytes that make `p + (n + 1) × w` a multiple of `a`. Here `p` is the
+  position of the count from the parent table's start, after padding, and
+  `w` is the parent's offset size. The field offset points to the count.
+- After each item except the last, write the fewest zero bytes that align
+  the next item's start to `a` from the parent's start. The preceding
+  item's end **includes** these bytes. Write no padding after the last item
+  for the vector.
+- All this padding counts towards the parent's length alone. A sized item's
+  length slot holds its own length, before the padding. A 255-byte table
+  with one-byte offsets can therefore occupy 256 bytes up to the start of
+  the next item. When supplying an item as bytes, pass the table's bytes
+  alone. The writer adds any padding.
+
+In the suite's [aligned pages](conformance/valid/aligned-pages.bin), the
+previous field ends at 9. Two items need three two-byte slots. One zero
+byte puts the count at 10 and the first item at 16. Its 19 bytes and five
+padding bytes put the next item at 40. The last item ends at 76, where the
+next field starts. The ends in the vector are 30 and 66, counted from 10.
+
+Each table applies these rules from its own start. Readers use the offsets
+and ends as written, including when a table or its arrays arrive unaligned.
+To preserve the alignment of the arrays in memory, the message itself
+must start at a multiple of its alignment in the buffer or stream.
 
 ### Absent fields
 
@@ -147,14 +196,16 @@ table field or a vector item, is read in place: its offsets count from its own
 start, and it reads within the bytes that its parent reads within. A vector
 item read in place isn't bounded by its end, so an offset of its own can lead
 past it. Any other nested table is read as a table of its own, with its own
-layout and within its own bytes: a vector item from its start to its end, and
-a table field from its offset to the end of its parent, since its length isn't
-written.
+layout and within its own bytes: a vector item from its start to its end,
+including any padding before the next item, and a table field from its
+offset to the end of its parent, since its length isn't written. Nested
+reads stay within those bytes, even through further changes of offset type.
 
 Every implementation reads nested tables this way, so that all of them read
-the same values from the same bytes, or fail alike. A vector item whose end
-leaves it only its offsets, for example, reads its fields from the bytes after
-it, which its parent reads within.
+the same values from the same bytes, or fail alike. If a vector item's end
+leaves it only its offsets, an in-place reader can still read fields after
+that end. A reader of an item with another offset type fails when a field
+would extend past it.
 
 ### float16
 
@@ -192,6 +243,11 @@ stored or sent, appends fields, so that each field keeps its index and type
 in every version that has it, and a reader that knows more fields than a
 table holds finds which of them it lacks in one of two ways.
 
+Changing a table's offset type changes the positions and interpretation of
+its slots. Readers and writers must agree on it across revisions. Changing
+the item alignment of a vector can change the bytes a writer produces, but
+readers already find the items from the count and ends alone.
+
 ### Versions
 
 A versioned table's version names its set of fields:
@@ -220,8 +276,8 @@ A table without a version, such as a nested table, has revisions, each of
 which appends fields to the one before it. Its first field is in every
 revision, and isn't absent, so its value is the table's first, and its
 offset is where the table's offsets end, or where the padding after them
-ends, before an aligned array or nested table. A reader of a later revision
-finds field `i` missing from a table of an earlier one:
+ends, before an aligned array, nested table or vector. A reader of a later
+revision finds field `i` missing from a table of an earlier one:
 
 - when the field's offset would end after the first field's value starts,
   `headerSize + (i + 1) × offsetSize > offset[0]`, without reading it, or

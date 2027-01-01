@@ -99,7 +99,15 @@ public sealed record StructArray(Seq<ScalarType> Types, Seq<Seq<Scalar>> Items) 
 /// <summary>A table nested with SetTable, aligned explicitly when an alignment is given.</summary>
 public sealed record TableField(Nested Nested, int? Alignment) : Field;
 
-public sealed record VectorField(Seq<Nested> Items) : Field;
+/// <summary>
+/// A vector of tables set with SetVector: unpadded when no alignment is given, and with one, an
+/// aligned vector, whose items each start at a multiple of it from the start of the vector's table.
+/// </summary>
+public sealed record VectorField(Seq<Nested> Items, int? Alignment = null) : Field
+{
+    /// <summary>The multiple that each item starts at: the alignment, or 1 for a vector without one</summary>
+    public int ItemAlignment => Alignment ?? 1;
+}
 
 /// <summary>A field left out of its table, whose offset is 0, as SetAbsent sets it. Only the cases of presence have it.</summary>
 public sealed record Absent : Field;

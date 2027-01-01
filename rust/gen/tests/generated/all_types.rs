@@ -8,6 +8,7 @@
 #[path = "../golden/all_types/rust/all_types.rs"]
 mod generated;
 
+use std::assert_matches;
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Range;
@@ -446,15 +447,15 @@ fn describe_arrays(fields: &ArraysFields) -> Vec<Value> {
 fn describe_nested(fields: &NestedFields) -> Vec<Value> {
     vec![
         Value::string(fields.label),
-        Value::Table(describe_outer(&fields.outer)),
-        Value::Vector(fields.trees.iter().map(describe_tree).collect()),
+        Value::table(describe_outer(&fields.outer)),
+        Value::vector(fields.trees.iter().map(describe_tree).collect()),
     ]
 }
 
 fn describe_outer(fields: &OuterFields) -> Vec<Value> {
     vec![
         Value::U32(fields.count),
-        Value::Table(describe_inner(&fields.inner)),
+        Value::table(describe_inner(&fields.inner)),
     ]
 }
 
@@ -468,12 +469,12 @@ fn describe_inner(fields: &InnerFields) -> Vec<Value> {
 fn describe_tree(fields: &TreeFields) -> Vec<Value> {
     vec![
         Value::I32(fields.value),
-        Value::Vector(fields.children.iter().map(describe_tree).collect()),
+        Value::vector(fields.children.iter().map(describe_tree).collect()),
     ]
 }
 
 fn describe_reserved(fields: &ReservedFields) -> Vec<Value> {
-    vec![Value::Table(describe_keywords(&fields.keywords))]
+    vec![Value::table(describe_keywords(&fields.keywords))]
 }
 
 fn describe_keywords(fields: &KeywordsFields) -> Vec<Value> {
@@ -548,7 +549,7 @@ fn describe_structs(fields: &StructsFields) -> Vec<Value> {
                 .map(describe_segment)
                 .collect(),
         },
-        Value::Table(describe_path(&fields.path)),
+        Value::table(describe_path(&fields.path)),
     ]
 }
 
@@ -590,7 +591,7 @@ fn describe_enums(fields: &EnumsFields<Mark, OwnedStep>) -> Vec<Value> {
             alignment: Alignment::Eight,
             items: fields.marks.iter().copied().map(describe_mark).collect(),
         },
-        Value::Vector(fields.steps.iter().map(describe_step).collect()),
+        Value::vector(fields.steps.iter().map(describe_step).collect()),
     ]
 }
 
@@ -624,8 +625,8 @@ fn describe_string_vectors(fields: &StringVectorsFields) -> Vec<Value> {
     vec![
         Value::U32(fields.id),
         Value::strings(fields.tags),
-        Value::Table(describe_labels(&fields.labels)),
-        Value::Vector(fields.entries.iter().map(describe_entry).collect()),
+        Value::table(describe_labels(&fields.labels)),
+        Value::vector(fields.entries.iter().map(describe_entry).collect()),
     ]
 }
 
@@ -1679,10 +1680,10 @@ fn a_tag_of_invalid_utf8_fails_alone() {
     let string_vectors = StringVectors::new(&bytes);
     let tags = string_vectors.tags().unwrap();
     assert_eq!(tags.get(0), Some(Ok("ok")));
-    assert!(matches!(
+    assert_matches!(
         tags.get(1),
         Some(Err(DecodeError::InvalidUtf8 { position, .. })) if position == bad
-    ));
+    );
     assert_eq!(tags.get(2), Some(Ok("fine")));
     assert_eq!(tags.to_vec(), Err(tags.get(1).unwrap().unwrap_err()));
 

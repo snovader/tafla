@@ -4,7 +4,11 @@
 //! of fixed size, and neither is a field that holds it. Generated code that
 //! lays them out itself, at positions that the generator works out, writes
 //! them without the runtime's sizer and writer, as Go's, Rust's, C++'s, C#'s,
-//! Swift's and TypeScript's do.
+//! Swift's and TypeScript's do, and Java's for the items of a vector.
+//!
+//! It also finds the nested tables that end in numeric arrays whose padding
+//! the schema fixes, [`ArrayTail`], which Go's, C#'s and Swift's writers
+//! reserve whole.
 //!
 //! Every length and position is checked. One that a `usize` doesn't hold, as
 //! it may not on a 32-bit host such as WebAssembly, is too long for any
@@ -14,13 +18,16 @@
 
 use std::ops::Range;
 
-use crate::model::{Definition, FieldType, Kind, NESTED_OFFSET_SIZE, OffsetType, Schema};
+use crate::model::{Definition, FieldType, Kind, Scalar, Schema};
 
 /// The byte length of each nested table whose fields' sizes the schema
 /// fixes, which generated code may write whole: its offsets and its fields
 pub struct FixedSizes {
     /// By each definition's index, and `None` for every other definition
     tables: Vec<Option<usize>>,
+    /// Sizing a table that contains a variable-length child with its own
+    /// offset type can fail before the root's length is known.
+    checks_lengths: Vec<bool>,
 }
 
 impl FixedSizes {
@@ -33,7 +40,18 @@ impl FixedSizes {
             fixed_table_size(schema, index, max, &mut tables, &mut visited);
         }
 
-        Self { tables }
+        let checks_lengths =
+            schema.containing(|index, _| schema.changes_offsets(index) && tables[index].is_none());
+        Self {
+            tables,
+            checks_lengths,
+        }
+    }
+
+    /// Whether this definition or a nested table needs a separate size
+    /// check. A fixed-size child has already been checked when laid out.
+    pub fn checks_lengths(&self, index: usize) -> bool {
+        self.checks_lengths[index]
     }
 
     /// The byte length of the table at `index`, when its fields' sizes are
@@ -64,6 +82,25 @@ impl FixedSizes {
         Some(prefix)
     }
 
+    /// The fixed fields and arrays of a nested table that a writer can
+    /// reserve in one call, as [`ArrayTail`] describes them. Even with empty
+    /// arrays the table's length, including padding and counts, must fit
+    /// both its own offset type and `max`. Otherwise the sizer rejects every
+    /// value and the generated offsets may be too large for their type.
+    pub fn array_tail(
+        &self,
+        schema: &Schema,
+        definition: &Definition,
+        max: usize,
+    ) -> Option<ArrayTail> {
+        if !definition.is_table() {
+            return None;
+        }
+
+        ArrayTail::lay_out(definition, self.prefix(schema, definition)?)
+            .filter(|tail| tail.length <= tail.prefix.limit.min(max))
+    }
+
     /// What `whole` makes of each message's prefix, by each definition's
     /// index, and `None` for every other definition, and for a message
     /// that has no prefix or that `whole` gives nothing for: how a target's
@@ -78,7 +115,7 @@ impl FixedSizes {
             .iter()
             .map(|definition| match definition.kind {
                 Kind::Message(_) => whole(definition, self.prefix(schema, definition)?),
-                Kind::Table | Kind::Struct(_) => None,
+                Kind::Table(_) | Kind::Struct(_) => None,
             })
             .collect()
     }
@@ -126,7 +163,7 @@ impl FixedPrefix {
                 layout.offset_type.size(),
                 layout.offset_type.max_value(),
             ),
-            Kind::Table => (0, NESTED_OFFSET_SIZE, OffsetType::Uint32.max_value()),
+            Kind::Table(offsets) => (0, offsets.size(), offsets.max_value()),
             Kind::Struct(_) => return None,
         };
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -239,8 +276,106 @@ impl FixedPrefix {
     }
 
     /// The byte length of a table of only fields of fixed size
-    fn table_length(&self) -> Option<usize> {
-        self.length.filter(|_| !self.string)
+    fn table_length(&self, max: usize) -> Option<usize> {
+        self.whole(max).filter(|_| !self.string)
+    }
+}
+
+/// The fields of a nested table that are a prefix of fixed size, which may be
+/// empty, and then only required arrays of numbers, at least one, whose
+/// padding the schema fixes. Generated code reserves such a table in one
+/// call: its length is the arrays' elements after a constant, and each array
+/// starts a constant after the end of the one before.
+///
+/// Writers pad each array so that its elements, after its count, start at a
+/// multiple of their size from the table's start. An array's elements then
+/// end at a multiple of their size too, so the padding of the next array is
+/// constant when its elements are no larger. After smaller elements, it
+/// would depend on their number. An array of bools isn't one of numbers,
+/// since targets convert its elements.
+pub struct ArrayTail {
+    prefix: FixedPrefix,
+    arrays: Vec<TailArray>,
+    /// The table's length while every array is empty
+    length: usize,
+}
+
+/// An array of an [`ArrayTail`]
+pub struct TailArray {
+    field: usize,
+    size: usize,
+    padding: usize,
+}
+
+impl ArrayTail {
+    /// Lays out the arrays after `prefix`, the first fields of `definition`,
+    /// or nothing when another field follows it, or when a position overflows
+    fn lay_out(definition: &Definition, prefix: FixedPrefix) -> Option<Self> {
+        let first = prefix.positions.len();
+        let mut arrays = Vec::with_capacity(definition.fields.len() - first);
+        // Of every array empty, whose elements start and end there
+        let mut length = prefix.end;
+        let mut largest = usize::MAX;
+        for (index, field) in definition.fields.iter().enumerate().skip(first) {
+            let FieldType::Array(scalar) = field.field_type else {
+                return None;
+            };
+            let size = usize::from(scalar.size());
+            if field.optional || scalar == Scalar::Bool || size > largest {
+                return None;
+            }
+
+            let count_end = length.checked_add(prefix.width)?;
+            let elements = count_end.checked_next_multiple_of(size)?;
+            arrays.push(TailArray {
+                field: index,
+                size,
+                padding: elements - count_end,
+            });
+            length = elements;
+            largest = size;
+        }
+
+        (!arrays.is_empty()).then_some(Self {
+            prefix,
+            arrays,
+            length,
+        })
+    }
+
+    /// The fields before the arrays, which may be none
+    pub fn prefix(&self) -> &FixedPrefix {
+        &self.prefix
+    }
+
+    /// The arrays, which are the table's fields after the prefix's, in order
+    pub fn arrays(&self) -> &[TailArray] {
+        &self.arrays
+    }
+
+    /// The table's length while every array is empty, which each array's
+    /// elements add to: its offsets, its prefix, and each array's padding and
+    /// count
+    pub fn length(&self) -> usize {
+        self.length
+    }
+}
+
+impl TailArray {
+    /// The index of the array's field in its table
+    pub fn field(&self) -> usize {
+        self.field
+    }
+
+    /// The byte length of an element, which is its alignment too
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
+    /// The zero bytes before the array's count, from the end of the field
+    /// before it
+    pub fn padding(&self) -> usize {
+        self.padding
     }
 }
 
@@ -261,13 +396,12 @@ fn fixed_table_size(
 
     let definition = schema.definition(index);
     let size = match definition.kind {
-        Kind::Table => FixedPrefix::lay_out(definition, |field_type| {
+        Kind::Table(_) => FixedPrefix::lay_out(definition, |field_type| {
             fixed_field_size(schema, field_type, |nested| {
                 fixed_table_size(schema, nested, max, sizes, visited)
             })
         })
-        .and_then(|prefix| prefix.table_length())
-        .filter(|&size| size <= max),
+        .and_then(|prefix| prefix.table_length(max)),
         Kind::Message(_) | Kind::Struct(_) => None,
     };
 
@@ -330,37 +464,43 @@ mod tests {
     }
 
     #[test]
-    fn tables_longer_than_a_usize_holds_have_no_fixed_size() {
+    fn fixed_tables_must_fit_their_own_offsets_even_with_a_wider_parent() {
+        let schema = crate::parse(
+            "table Child (offset_type: uint8) { a: Block; b: Block; c: Block; d: Block; }
+             table Parent { child: Child; }
+             struct Block { a: uint64; b: uint64; c: uint64; d: uint64;
+                            e: uint64; f: uint64; g: uint64; h: uint64; }",
+        )
+        .unwrap();
+        let fixed = FixedSizes::new(&schema, usize::MAX);
+        assert!(fixed.table(index_of(&schema, "Child")).is_none());
+        assert!(fixed.table(index_of(&schema, "Parent")).is_none());
+    }
+
+    #[test]
+    fn tables_longer_than_their_offsets_address_have_no_fixed_size() {
         // Tables nest at most 64 deep, `Top` among them, which is deep enough
-        // to overflow a 64-bit `usize`, at any maximum
+        // to overflow both 32-bit offsets and a 64-bit `usize`.
         let schema = tables_in_pairs(62, 1);
         let fixed = FixedSizes::new(&schema, usize::MAX);
 
         for index in 0..=62 {
-            let expected = usize::try_from(length_in_pairs(index)).ok();
+            let expected = u32::try_from(length_in_pairs(index))
+                .ok()
+                .map(|size| size as usize);
             let table = index_of(&schema, &format!("T{index}"));
             assert_eq!(fixed.table(table), expected, "T{index}");
         }
-        assert!(fixed.table(index_of(&schema, "T62")).is_none());
     }
 
     #[test]
     fn fields_that_end_beyond_a_usize_have_no_positions() {
-        // The longest table that a `usize` holds, twice
-        let last = (0..63)
-            .take_while(|&index| usize::try_from(length_in_pairs(index)).is_ok())
-            .last()
-            .unwrap();
-        let schema = tables_in_pairs(last, 2);
-        let fixed = FixedSizes::new(&schema, usize::MAX);
+        let schema = tables_in_pairs(0, 2);
         let top = schema.definition(index_of(&schema, "Top"));
 
-        assert!(
-            fixed
-                .table(index_of(&schema, &format!("T{last}")))
-                .is_some()
-        );
-        assert!(fixed.prefix(&schema, top).is_none());
+        // Exercise the arithmetic independently of a child's offset limit.
+        let prefix = FixedPrefix::lay_out(top, |_| Some(usize::MAX / 2));
+        assert!(prefix.is_none());
     }
 
     #[test]
@@ -399,5 +539,101 @@ mod tests {
         assert_eq!(partial.whole(usize::MAX), None);
         assert!(partial.fits(25));
         assert!(!partial.fits(24));
+    }
+
+    /// The length of the array tail of a table of `fields`, while its arrays
+    /// are empty, and each array's element size and padding, when it has one
+    fn tail_of(fields: &str) -> Option<(usize, Vec<(usize, usize)>)> {
+        let schema = crate::parse(&format!(
+            "table Data {{ {fields} }} message Top {{ data: Data; }}"
+        ))
+        .unwrap();
+        let tail = FixedSizes::new(&schema, usize::MAX).array_tail(
+            &schema,
+            schema.definition(index_of(&schema, "Data")),
+            usize::MAX,
+        )?;
+        let arrays = tail.arrays().iter();
+        Some((
+            tail.length(),
+            arrays
+                .map(|array| (array.size(), array.padding()))
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn the_arrays_after_a_prefix_start_after_constant_padding() {
+        // Four offsets, a byte, 3 of padding and a count: the samples start
+        // at 24, and the next elements after 4 of padding and a count
+        assert_eq!(
+            tail_of("a: uint8; b: [float64]; c: [int64]; d: [uint16];"),
+            Some((36, vec![(8, 3), (8, 4), (2, 0)]))
+        );
+        // Without a prefix: the elements of the first start at 8, after an
+        // offset and a count, and at 16, after two offsets, 4 of padding and
+        // a count, and the uint32s at 20
+        assert_eq!(tail_of("a: [uint8];"), Some((8, vec![(1, 0)])));
+        assert_eq!(
+            tail_of("a: [int64]; b: [uint32];"),
+            Some((20, vec![(8, 4), (4, 0)]))
+        );
+
+        // Each byte before the array takes 5 with its offset, so that the
+        // prefix ends at every position modulo 8
+        for (bytes, padding) in [0, 3, 6, 1, 4, 7, 2, 5].into_iter().enumerate() {
+            let mut fields = "x: uint32; ".to_owned();
+            for index in 0..bytes {
+                write!(fields, "b{index}: uint8; ").unwrap();
+            }
+            fields.push_str("v: [float64];");
+
+            let length = 12 + 5 * bytes + padding + 4;
+            assert_eq!(length % 8, 0);
+            assert_eq!(
+                tail_of(&fields),
+                Some((length, vec![(8, padding)])),
+                "{fields}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_fields_and_larger_elements_after_smaller_ones_make_no_array_tail() {
+        for fields in [
+            "a: uint32; b: uint8;",
+            "a: [uint8]; b: [uint16];",
+            "a: [uint32]; b: [float64];",
+            "a: uint8?; b: [int32];",
+            "a: [uint32]?;",
+            "a: [uint32]; b: [uint32]?;",
+            "a: [bool];",
+            "a: [uint8]; b: string;",
+            "a: string; b: [uint8];",
+            "a: [uint8]; b: uint8;",
+            "a: [string];",
+        ] {
+            assert_eq!(tail_of(fields), None, "{fields}");
+        }
+    }
+
+    #[test]
+    fn an_array_tail_is_a_nested_tables_and_within_the_maximum() {
+        let schema = crate::parse(
+            "table Data { a: uint32; b: [uint32]; }
+            message Top { a: uint32; b: [uint32]; data: Data; }
+            message Arrays { a: uint32; b: [uint32]; }",
+        )
+        .unwrap();
+        let fixed = FixedSizes::new(&schema, usize::MAX);
+        let tail = |name: &str, max: usize| {
+            let definition = schema.definition(index_of(&schema, name));
+            fixed.array_tail(&schema, definition, max)
+        };
+
+        // Two offsets, the uint32 and the count
+        assert_eq!(tail("Data", 16).map(|tail| tail.length()), Some(16));
+        assert!(tail("Data", 15).is_none());
+        assert!(tail("Arrays", usize::MAX).is_none());
     }
 }

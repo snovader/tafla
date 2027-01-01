@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "all_types/all_types.hpp"
@@ -120,7 +121,7 @@ struct Turn : StructEntry<all_types::Turn> {
     }
 
     static void push_scalars(const Struct& turn, std::vector<Field>& scalars) {
-        scalars.insert(scalars.end(), {{integer(turn.direction)}, {integer(turn.mask)}});
+        scalars.insert(scalars.end(), {{std::to_underlying(turn.direction)}, {std::to_underlying(turn.mask)}});
     }
 };
 
@@ -133,8 +134,10 @@ struct Mark : StructEntry<all_types::Mark> {
     }
 
     static void push_scalars(const Struct& mark, std::vector<Field>& scalars) {
-        scalars.insert(scalars.end(),
-                       {{integer(mark.level)}, {integer(mark.change)}, {mark.weight}, {integer(mark.extent)}});
+        scalars.insert(scalars.end(), {{std::to_underlying(mark.level)},
+                                       {std::to_underlying(mark.change)},
+                                       {mark.weight},
+                                       {std::to_underlying(mark.extent)}});
         Turn::push_scalars(mark.turn, scalars);
     }
 };
@@ -645,52 +648,43 @@ struct Enums : AllTypesMessage<all_types::Enums, all_types::EnumsFields> {
 
     static std::vector<Field> describe(const Fields& fields) {
         const auto describe_step = [](const all_types::StepFields& step) {
-            return std::vector<Field>{{integer(step.level)}, struct_field<Mark>(step.mark), string_field(step.name)};
+            return std::vector<Field>{
+                {std::to_underlying(step.level)}, struct_field<Mark>(step.mark), string_field(step.name)};
         };
-        return {{integer(fields.level)},
-                {vector_of(fields.levels)},
-                {integer(fields.direction)},
-                {vector_of(fields.directions)},
-                {integer(fields.unit)},
-                {vector_of(fields.units)},
-                {integer(fields.change)},
-                {vector_of(fields.changes)},
-                {integer(fields.status)},
-                {vector_of(fields.statuses)},
-                {integer(fields.sign)},
-                {vector_of(fields.signs)},
-                {integer(fields.mask)},
-                {vector_of(fields.masks)},
-                {integer(fields.extent)},
-                {vector_of(fields.extents)},
-                {integer(fields.word)},
-                struct_field<Mark>(fields.mark),
-                struct_array_field<Mark>(fields.marks),
-                vector_field(fields.steps, describe_step)};
+        return {{std::to_underlying(fields.level)},     {vector_of(fields.levels)},
+                {std::to_underlying(fields.direction)}, {vector_of(fields.directions)},
+                {std::to_underlying(fields.unit)},      {vector_of(fields.units)},
+                {std::to_underlying(fields.change)},    {vector_of(fields.changes)},
+                {std::to_underlying(fields.status)},    {vector_of(fields.statuses)},
+                {std::to_underlying(fields.sign)},      {vector_of(fields.signs)},
+                {std::to_underlying(fields.mask)},      {vector_of(fields.masks)},
+                {std::to_underlying(fields.extent)},    {vector_of(fields.extents)},
+                {std::to_underlying(fields.word)},      struct_field<Mark>(fields.mark),
+                struct_array_field<Mark>(fields.marks), vector_field(fields.steps, describe_step)};
     }
 
     static std::vector<Field> read(const Reader& enums, Items way) {
         const auto read_step = [](const all_types::Step& step) {
             return std::vector<Field>{
-                {integer(step.level())}, struct_field<Mark>(step.mark()), string_field(step.name())};
+                {std::to_underlying(step.level())}, struct_field<Mark>(step.mark()), string_field(step.name())};
         };
-        return {{integer(enums.level())},
+        return {{std::to_underlying(enums.level())},
                 {vector_of(enums.levels())},
-                {integer(enums.direction())},
+                {std::to_underlying(enums.direction())},
                 {enums.directions().to_vector()},
-                {integer(enums.unit())},
+                {std::to_underlying(enums.unit())},
                 {enums.units().to_vector()},
-                {integer(enums.change())},
+                {std::to_underlying(enums.change())},
                 {enums.changes().to_vector()},
-                {integer(enums.status())},
+                {std::to_underlying(enums.status())},
                 {enums.statuses().to_vector()},
-                {integer(enums.sign())},
+                {std::to_underlying(enums.sign())},
                 {enums.signs().to_vector()},
-                {integer(enums.mask())},
+                {std::to_underlying(enums.mask())},
                 {enums.masks().to_vector()},
-                {integer(enums.extent())},
+                {std::to_underlying(enums.extent())},
                 {enums.extents().to_vector()},
-                {integer(enums.word())},
+                {std::to_underlying(enums.word())},
                 struct_field<Mark>(enums.mark()),
                 struct_array_field<Mark>(items_of(enums.marks(), way)),
                 vector_field(items_of(enums.steps(), way), read_step)};

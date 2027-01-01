@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <numeric>
@@ -136,6 +137,34 @@ TEST(ArrayView, AtThrowsPastTheEnd) {
     const ArrayView<std::uint16_t> view(copy.bytes().data(), 2);
     EXPECT_EQ(view.at(1), 2);
     EXPECT_THROW(static_cast<void>(view.at(2)), std::out_of_range);
+}
+
+/// A caller's struct that can be read into an existing value but can't be
+/// copied or moved into a new one
+struct Assignable {
+    static constexpr std::size_t SIZE = 1;
+    static constexpr Alignment ALIGNMENT = Alignment::one;
+
+    std::uint8_t value{};
+
+    Assignable() = default;
+    explicit Assignable(std::uint8_t byte) : value(byte) {}
+    Assignable(const Assignable&) = delete;
+    Assignable& operator=(const Assignable&) = default;
+
+    static Assignable from_bytes(const std::uint8_t* bytes) noexcept {
+        return Assignable(*bytes);
+    }
+
+    void to_bytes(std::uint8_t* bytes) const noexcept {
+        *bytes = value;
+    }
+};
+
+TEST(StructArray, CopiesStructsThatCanOnlyBeAssigned) {
+    const std::uint8_t bytes[]{0, 1, 255};
+    const StructArray<Assignable> view(bytes);
+    EXPECT_TRUE(std::ranges::equal(view.to_vector(), bytes, {}, &Assignable::value));
 }
 
 }  // namespace

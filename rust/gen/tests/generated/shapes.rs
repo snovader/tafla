@@ -8,6 +8,8 @@
 #[path = "../shapes/mod.rs"]
 mod shared;
 
+use std::assert_matches;
+
 use proptest::prelude::*;
 use shared::generated::{
     ColumnsFields, Document, DocumentFields, ItemFields, ItemList, ItemListFields, PairFields,
@@ -326,16 +328,13 @@ fn the_getter_of_a_vector_returns_its_view_and_a_corrupt_item_fails_when_it_is_r
     let first = view.get(0).ok_or("no item")??;
     assert_eq!(read_item(&first), expected(describe_item(&items[0])));
     let second = view.get(1).ok_or("no item")?;
-    assert!(
-        matches!(second, Err(DecodeError::ItemEndsBeforeStart { .. })),
-        "{second:?}"
-    );
+    assert_matches!(second, Err(DecodeError::ItemEndsBeforeStart { .. }));
 
     let mut iterated = view.iter();
     assert!(iterated.next().is_some_and(|item| item.is_ok()));
-    assert!(matches!(
+    assert_matches!(
         iterated.next(),
         Some(Err(DecodeError::ItemEndsBeforeStart { .. }))
-    ));
+    );
     Ok(())
 }

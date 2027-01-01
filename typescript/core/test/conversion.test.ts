@@ -1,6 +1,7 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { writeFloat16, TableBuilder, TableWriter } from 'tafla';
+import * as tafla from 'tafla';
+import { setFloat64Array, writeFloat16, TableBuilder, TableWriter } from 'tafla';
 import { sliceOf, SLICES } from './conformance/arbitraries.ts';
 import { setAttempts, writeAttempts, SCALAR_WRITES } from './scalars.ts';
 
@@ -64,7 +65,7 @@ function roundTrip(type: NumberArrayType, values: ArrayLike<number>): ArrayLike<
     builder[`set${type}Array`](values);
 
     const reader = builder.finalize();
-    return reader[`get${type}Array`](reader.rootOffset(0));
+    return tafla[`get${type}Array`](reader, reader.rootOffset(0));
 }
 
 function expectElements(
@@ -122,7 +123,7 @@ describe.each([
 
                 const reader = builder.finalize();
                 expectElements(
-                    reader[`get${type}Array`](reader.rootOffset(0)),
+                    tafla[`get${type}Array`](reader, reader.rootOffset(0)),
                     TypedArray.from(input)
                 );
             }
@@ -159,7 +160,7 @@ it.prop([doubles, fc.integer({ min: 1, max: 7 })])(
 /** Writes a table of one float64 array into `bytes`, which it fills */
 function writeFloat64Array(bytes: Uint8Array, values: ArrayLike<number>): Uint8Array {
     const writer = new TableWriter(bytes, 1);
-    writer.setFloat64Array(0, values);
+    setFloat64Array(writer, 0, values);
 
     return writer.bytes();
 }

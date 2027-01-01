@@ -418,7 +418,7 @@ RC_GTEST_PROP(TableWriter, WritesAVectorOfFixedTablesAsItsTablesFieldByField, ()
 TableSizer sized(const Table& table) {
     auto sizer = sizer_of(table);
     for (const auto& field : table.fields) {
-        add_field(field, sizer);
+        add_field(field, sizer, table.layout.offset_type);
     }
     return sizer;
 }
@@ -437,7 +437,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 13), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 15), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -502,9 +502,17 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
             case 11:
                 writer.set_fixed_vector<FixedPair>(index, std::vector<FixedPair>(few, {1, 2}));
                 break;
-            default:
+            case 12:
                 if (!vectors.empty()) {
                     writer.set_item_end(vectors.back(), index);
+                }
+                break;
+            case 13:
+                vectors.push_back(writer.set_vector(index, count, alignment));
+                break;
+            default:
+                if (!vectors.empty()) {
+                    writer.set_item_end(vectors.back(), index, alignment);
                 }
                 break;
         }
@@ -855,14 +863,17 @@ TEST(TableWriter, WritesFloat16sAsTableBuilderDoes) {
 }
 
 TEST(TableWriter, FailsForMoreFloat16sThanThoseSized) {
-    TableSizer sizer(1, TableLayout());
-    sizer.add_float16_array(1);
-    auto writer = sizer.writer();
-    writer.set_float16_array(0, std::vector<float>{1.0F, 2.0F});
+    for (const auto count : {2U, 16U, 33U}) {
+        SCOPED_TRACE(count);
+        TableSizer sizer(1, TableLayout());
+        sizer.add_float16_array(count - 1);
+        auto writer = sizer.writer();
+        writer.set_float16_array(0, std::vector<float>(count, 1.5F));
 
-    // The offset and count were written before the float16s didn't fit
-    EXPECT_TRUE(
-        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 10)));
+        // The offset and count were written before the float16s didn't fit
+        const auto error = build_error_of([&] { static_cast<void>(writer.finish()); });
+        EXPECT_TRUE(same_details(error, BuildError::not_as_sized(8, sizer.byte_length())));
+    }
 }
 
 TEST(TableWriter, FailsForMoreBoolsThanThoseSized) {

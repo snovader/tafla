@@ -3,7 +3,13 @@
 from collections.abc import Buffer, Iterator, Sequence
 from typing import Final, TypedDict, Unpack
 
-from tafla import FixedFields, StringVector, TableLayout, TableReader, TableWriter
+from tafla import (
+    FixedFields as _FixedFields,
+    StringVector,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 class StringList:
@@ -158,7 +164,7 @@ class Name:
     alignment of its arrays and nested tables, or 1
     """
 
-    _FIXED_FIELDS: Final = FixedFields(1, string=True)
+    _FIXED_FIELDS: Final = _FixedFields(1, string=True)
 
     def __init__(self, reader: TableReader, position: int) -> None:
         """Reads the table at ``position``, as its parent's getter finds it"""

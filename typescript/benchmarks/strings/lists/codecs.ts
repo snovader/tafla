@@ -9,9 +9,21 @@ import type { Packr as TypedPackr } from 'msgpackr';
 // The plain JavaScript entry point, as the comparison suite uses it
 import { Packr as UntypedPackr } from 'msgpackr/pack';
 import protobuf from 'protobufjs';
-import { StringVector, TableBuilder, TableReader } from 'tafla';
+import {
+    getString,
+    getStrings,
+    getVectorOffsets,
+    StringVector,
+    TableBuilder,
+    TableReader
+} from 'tafla';
 import { Strings as FlatStrings } from '../generated/flatbuffers.ts';
-import { NameList, StringList } from './generated/lists.ts';
+import {
+    serializeNameList,
+    serializeStringList,
+    NameList,
+    StringList
+} from './generated/lists.ts';
 
 /** One library's encoding of a list of strings */
 export interface ListCodec {
@@ -28,7 +40,7 @@ export interface ListCodec {
 
 /**
  * The vector of strings, written with `TableBuilder` and read with
- * `TableReader.getStrings()`, or a string from its ends with a
+ * `getStrings()`, or a string from its ends with a
  * `StringVector`
  */
 export const taflaStrings: ListCodec = {
@@ -42,7 +54,7 @@ export const taflaStrings: ListCodec = {
     deserialize(bytes) {
         const reader = new TableReader(bytes);
 
-        return reader.getStrings(reader.rootOffset(0));
+        return getStrings(reader, reader.rootOffset(0));
     },
     readLast(bytes) {
         const reader = new TableReader(bytes);
@@ -80,7 +92,7 @@ export const taflaStringsEach: ListCodec = {
 export const taflaGenStrings: ListCodec = {
     name: 'tafla-gen [string]',
     serialize(items) {
-        return StringList.serialize({ items });
+        return serializeStringList({ items });
     },
     deserialize(bytes) {
         return new StringList(bytes).items().toArray();
@@ -109,10 +121,10 @@ export const taflaTables: ListCodec = {
     },
     deserialize(bytes) {
         const reader = new TableReader(bytes);
-        const offsets = reader.getVectorOffsets(reader.rootOffset(0));
+        const offsets = getVectorOffsets(reader, reader.rootOffset(0));
         const strings = new Array<string>(offsets.length);
         for (let i = 0; i < offsets.length; i++) {
-            strings[i] = reader.getString(reader.fieldOffset(offsets[i], 0));
+            strings[i] = getString(reader, reader.fieldOffset(offsets[i], 0));
         }
 
         return strings;
@@ -122,7 +134,8 @@ export const taflaTables: ListCodec = {
         const vector = reader.rootOffset(0);
         const last = reader.getVectorLength(vector) - 1;
 
-        return reader.getString(
+        return getString(
+            reader,
             reader.fieldOffset(reader.getVectorOffset(vector, last), 0)
         );
     }
@@ -141,7 +154,7 @@ export const taflaGenTables: ListCodec = {
             items[i] = { value: strings[i] };
         }
 
-        return NameList.serialize({ items });
+        return serializeNameList({ items });
     },
     deserialize(bytes) {
         const items = new NameList(bytes).items();

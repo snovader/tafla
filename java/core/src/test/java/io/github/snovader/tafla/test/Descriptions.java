@@ -80,6 +80,108 @@ final class Descriptions {
             .filter(table -> table.layout().offsetType() != OffsetType.UINT32);
     }
 
+    /**
+     * {@return tables that nest tables in about half their fields, each without a header and of
+     * another offset type than the table that holds it, narrower or wider, two levels deep}. A
+     * table whose fields need wider offsets than it drew has those, which may be its parent's.
+     */
+    static Arbitrary<TableDescription> mixedOffsetTypeTables() {
+        return Combinators.combine(nestingTables(), Arbitraries.longs())
+            .as((table, seed) -> withOtherOffsetTypes(table, new Random(seed)));
+    }
+
+    /**
+     * {@return tables of a value, a vector of one to three items and another value}, whose items
+     * have no header and another offset type than the table's, so that their ends bound them, and
+     * nest tables of other offset types than their own
+     */
+    static Arbitrary<TableDescription> tablesOfBoundedItems() {
+        var items = mixedOffsetTypeTables().list().ofMinSize(1).ofMaxSize(MAX_ITEMS);
+
+        return Combinators.combine(headers(LAYOUTS), values(), items, values(), Arbitraries.longs())
+            .as(Descriptions::tableOfBoundedItems)
+            .filter(Descriptions::holdsItemsOfOtherOffsetTypes);
+    }
+
+    private static TableDescription tableOfBoundedItems(
+        Header header,
+        FieldDescription before,
+        List<TableDescription> tables,
+        FieldDescription after,
+        long seed
+    ) {
+        var random = new Random(seed);
+        var offsetType = header.layout().offsetType();
+        var items = tables.stream()
+            .map(table -> new NestedTable(Source.BUILDER, ofOtherOffsetType(table, offsetType, random)))
+            .toList();
+
+        return fitted(header, List.of(before, new VectorField(items), after));
+    }
+
+    /**
+     * {@return tables of a value, a vector of one to three items that are padded to an alignment
+     * of 1, 2, 4 or 8, and another value}, whose items come from their builders or their bytes,
+     * have no header and any offset type, and nest tables, some in vectors with alignments of
+     * their own
+     */
+    static Arbitrary<TableDescription> tablesOfAlignedItems() {
+        var items = Combinators.combine(
+            Arbitraries.of(Source.class),
+            tables(HEADERLESS_LAYOUTS, MAX_DEPTH - 1, Nesting.OCCASIONAL)
+        ).as(NestedTable::new).list().ofMinSize(1).ofMaxSize(MAX_ITEMS);
+        var alignments = Arbitraries.of(1, 2, 4, 8).map(OptionalInt::of);
+
+        return Combinators.combine(headers(LAYOUTS), values(), items, alignments, values())
+            .as((header, before, tables, alignment, after) ->
+                fitted(header, List.of(before, new VectorField(tables, alignment), after))
+            );
+    }
+
+    /** {@return whether no item of the table's vector, its second field, has its offset type} */
+    private static boolean holdsItemsOfOtherOffsetTypes(TableDescription table) {
+        var vector = (VectorField) table.fields().get(1);
+        return vector.items().stream()
+            .noneMatch(item -> item.table().layout().offsetType() == table.layout().offsetType());
+    }
+
+    /** {@return the table with each table that it nests made one of another offset type than its own} */
+    private static TableDescription withOtherOffsetTypes(TableDescription table, Random random) {
+        var fields = fieldsOfOtherOffsetTypes(table.fields(), table.layout().offsetType(), random);
+        return fitted(new Header(table.layout(), table.version()), fields);
+    }
+
+    private static List<FieldDescription> fieldsOfOtherOffsetTypes(
+        List<FieldDescription> fields,
+        OffsetType offsetType,
+        Random random
+    ) {
+        return fields.stream().map(field -> switch (field) {
+            case TableField nested -> new TableField(
+                nested.from(),
+                ofOtherOffsetType(nested.table(), offsetType, random),
+                nested.alignment()
+            );
+            case VectorField vector -> new VectorField(vector.items().stream()
+                .map(item -> new NestedTable(item.from(), ofOtherOffsetType(item.table(), offsetType, random)))
+                .toList(), vector.alignment());
+            default -> field;
+        }).toList();
+    }
+
+    /**
+     * {@return the nested table without a header and with one of the two offset types that aren't
+     * {@code parentType}}, and the tables that it nests likewise, or with wider offsets if its
+     * fields need them
+     */
+    private static TableDescription ofOtherOffsetType(TableDescription nested, OffsetType parentType, Random random) {
+        var others = Arrays.stream(OffsetType.values()).filter(type -> type != parentType).toList();
+        var offsetType = others.get(random.nextInt(others.size()));
+        var fields = fieldsOfOtherOffsetTypes(nested.fields(), offsetType, random);
+
+        return fitted(new Header(LayoutDescription.headerless(offsetType), OptionalLong.empty()), fields);
+    }
+
     /** {@return tables without a header, which can be nested with {@code setTable()}} */
     static Arbitrary<TableDescription> headerlessTables() {
         return tables(HEADERLESS_LAYOUTS, MAX_DEPTH, Nesting.OCCASIONAL);
@@ -142,8 +244,9 @@ final class Descriptions {
             case StructArrayField array -> StructBytes.alignment(array.fields()) - 1 + width
                 + (long) array.items().size() * StructBytes.size(array.fields());
             case TableField table -> Long.BYTES - 1 + maxLength(table.table());
+            // An alignment pads each item, the first before the vector's count
             case VectorField vector -> width + vector.items().stream()
-                .mapToLong(item -> width + maxLength(item.table()))
+                .mapToLong(item -> width + vector.alignment().orElse(1) - 1 + maxLength(item.table()))
                 .sum();
             case StringVectorField vector -> width + vector.values().stream()
                 .mapToLong(string -> width + (long) string.getBytes(StandardCharsets.UTF_8).length)
@@ -233,7 +336,7 @@ final class Descriptions {
             case TableField nested -> new TableField(nested.from(), lengthened(nested.table(), times), nested.alignment());
             case VectorField vector -> new VectorField(vector.items().stream()
                 .map(item -> new NestedTable(item.from(), lengthened(item.table(), times)))
-                .toList());
+                .toList(), vector.alignment());
             case ScalarField scalar -> scalar;
             case BoolField bool -> bool;
             case StructField struct -> struct;
@@ -491,11 +594,24 @@ final class Descriptions {
             .as(TableField::new);
     }
 
+    /**
+     * {@return vectors of tables of any layout, half of them with an alignment that their items
+     * are padded to}, 1 too, which pads nothing
+     */
     private static Arbitrary<FieldDescription> vectors(int depth, Nesting nesting) {
-        return Combinators.combine(Arbitraries.of(Source.class), tables(LAYOUTS, depth, nesting))
+        var items = Combinators.combine(Arbitraries.of(Source.class), tables(LAYOUTS, depth, nesting))
             .as(NestedTable::new)
             .list()
-            .ofMaxSize(MAX_ITEMS)
-            .map(VectorField::new);
+            .ofMaxSize(MAX_ITEMS);
+
+        return Combinators.combine(items, vectorAlignments()).as(VectorField::new);
+    }
+
+    /** {@return the alignments that a vector's items are padded to: none, or 1, 2, 4 or 8} */
+    static Arbitrary<OptionalInt> vectorAlignments() {
+        return Arbitraries.oneOf(
+            Arbitraries.just(OptionalInt.empty()),
+            Arbitraries.of(1, 2, 4, 8).map(OptionalInt::of)
+        );
     }
 }

@@ -34,9 +34,25 @@ It takes the arguments, prints the errors and exits with the codes of the
 module decides them for both. `tafla-gen --help` describes them. The message of
 a file that can't be read or written is Node's rather than Rust's.
 
-The generated TypeScript and JavaScript import tafla's runtime from
-[`tafla`](https://www.npmjs.com/package/tafla), which the project that runs them
-depends on.
+The generated TypeScript and JavaScript use
+[`tafla`](https://www.npmjs.com/package/tafla) and its `tafla/generated` entry.
+Install the matching runtime in the project that uses the generated files. With
+the `runtime` option the generator imports both entries' names from one module,
+such as a copy of `dist/runtime.js`.
+
+Import just the operations you use. For example, a consumer of the generated
+`shapes` module can read a whole `Point` without bundling its serializer or its
+view class.
+
+```ts
+import { readPoint } from './shapes.js';
+
+const point = readPoint(bytes);
+```
+
+For selected fields use `new Point(bytes)` and its getters. To write a message,
+import `serializePoint` or `serializePointInto`. Regenerate both targets when
+migrating from the class's static methods.
 
 ## API
 

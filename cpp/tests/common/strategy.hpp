@@ -33,6 +33,9 @@ rc::Gen<Layout> layouts(rc::Gen<OffsetType> offset_types);
 
 rc::Gen<OffsetType> offset_type();
 
+/// The alignments: 1, 2, 4 and 8 bytes
+rc::Gen<Alignment> alignment();
+
 /// Floats of every class and sign, NaNs with any payload among them, and -0,
 /// NaN, the infinities and the limits more often than chance
 rc::Gen<float> float32();

@@ -110,12 +110,10 @@ const fn as_bytes<T: Element>(values: &[T]) -> &[u8] {
 /// no order and are always aligned.
 #[inline]
 pub fn elements_in_place<T: Element>(bytes: &[u8]) -> Option<&[T]> {
-    let pointer = bytes.as_ptr().cast::<T>();
-    let in_host_order = cfg!(target_endian = "little") || size_of::<T>() == 1;
-
-    if !in_host_order || !pointer.is_aligned() {
+    if cfg!(target_endian = "big") && size_of::<T>() != 1 {
         return None;
     }
+    let pointer = bytes.as_ptr().try_cast_aligned::<T>()?;
 
     // SAFETY: The elements are integers, floats or `F16`s, which are
     // transparent `u16`s, for which every bit pattern is valid, in the host's

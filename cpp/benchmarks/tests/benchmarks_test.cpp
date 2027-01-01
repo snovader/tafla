@@ -1,12 +1,14 @@
 // Checks that every codec reads back exactly what it wrote on every workload,
 // every shape of strings and every list of strings, that the nested writes
 // write the bytes written in place, which read back as the input, that the
-// item access ways sum the items alike, and that the generators make the
+// item access ways sum the items alike, that tafla-gen's code reads back and
+// sums the vectors of series, and that the generators make the
 // TypeScript suites' values, which these were printed from, so that the
 // languages' benchmarks time the same work
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iterator>
@@ -28,7 +30,7 @@ namespace {
 TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
     const Inputs inputs;
     const auto all = benchmarks(inputs);
-    EXPECT_EQ(all.size(), 22U);
+    EXPECT_EQ(all.size(), 34U);
 
     for (const auto& benchmark : all) {
         EXPECT_GE(benchmark.variants.size(), 2U) << benchmark.name;
@@ -36,6 +38,138 @@ TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
             variant.loop(1);
         }
     }
+}
+
+/// The vector with narrow offsets follows the vector of nested tables, with
+/// its serialize and deserialize and the two reads of its items, each through
+/// tafla-gen's code and its A/A pair
+TEST(NarrowOffsets, FollowTheVectorOfNestedTablesThroughTaflaGenAlone) {
+    const Inputs inputs;
+    const auto all = benchmarks(inputs);
+    const auto first =
+        std::ranges::find(all, "vector of 100 nested tables, narrow offsets: serialize", &Benchmark::name);
+    ASSERT_GE(std::distance(first, all.end()), 4);
+    ASSERT_NE(first, all.begin());
+    EXPECT_EQ(std::prev(first)->name, "vector of 100 nested tables: deserialize");
+
+    const std::vector<std::string> groups{first[0].name, first[1].name, first[2].name, first[3].name};
+    EXPECT_EQ(groups, (std::vector<std::string>{"vector of 100 nested tables, narrow offsets: serialize",
+                                                "vector of 100 nested tables, narrow offsets: deserialize",
+                                                "vector of 100 nested tables, narrow offsets: read the last item",
+                                                "vector of 100 nested tables, narrow offsets: sum every item"}));
+    for (std::size_t index = 0; index < 4; ++index) {
+        std::vector<std::string> variants;
+        for (const auto& variant : first[static_cast<std::ptrdiff_t>(index)].variants) {
+            variants.push_back(variant.name);
+        }
+        EXPECT_EQ(variants, (std::vector<std::string>{"tafla-gen", "tafla-gen A/A"})) << groups[index];
+    }
+}
+
+/// tafla-gen's code reads back the vector with narrow offsets, whose items
+/// take 16 bytes each after their 2-byte ends, with the bits of every float,
+/// and sums its items as the list's are summed
+TEST(NarrowOffsets, TaflaGenReadsBackTheItemsAndSumsThem) {
+    const auto nan = std::bit_cast<float>(0x7fc0'1234U);
+    const auto infinity = std::numeric_limits<float>::infinity();
+    const Inputs inputs;
+
+    for (const auto& list : {inputs.list, List{{{-0.0F, nan, infinity}, {0.0F, -0.0F, -infinity}}}}) {
+        const auto bytes = TaflaGen().serialize(NarrowListShape{}, list);
+        EXPECT_EQ(bytes.size(), 2 + 2 + list.items.size() * (2 + 16));
+        EXPECT_TRUE(same(TaflaGen().deserialize(NarrowListShape{}, bytes.span()), list));
+        EXPECT_NO_THROW(check_narrow_items(TaflaGenItems(), list, bytes));
+    }
+
+    const auto empty = TaflaGen().serialize(NarrowListShape{}, List{});
+    EXPECT_TRUE(TaflaGen().deserialize(NarrowListShape{}, empty.span()).items.empty());
+}
+
+/// The vectors of series follow the vector with narrow offsets, the one
+/// whose items follow one another and then the aligned one, each with its
+/// serialize and deserialize and the two reads of its arrays, through
+/// tafla-gen's code and its A/A pair
+TEST(Series, FollowTheVectorWithNarrowOffsetsThroughTaflaGenAlone) {
+    const Inputs inputs;
+    const auto all = benchmarks(inputs);
+    const auto first = std::ranges::find(all, "vector of 100 series: serialize", &Benchmark::name);
+    ASSERT_GE(std::distance(first, all.end()), 9);
+    ASSERT_NE(first, all.begin());
+    EXPECT_EQ(std::prev(first)->name, "vector of 100 nested tables, narrow offsets: sum every item");
+    EXPECT_EQ(first[8].name, "array of 100 structs: serialize");
+
+    std::vector<std::string> groups;
+    for (std::ptrdiff_t index = 0; index < 8; ++index) {
+        groups.push_back(first[index].name);
+
+        std::vector<std::string> variants;
+        for (const auto& variant : first[index].variants) {
+            variants.push_back(variant.name);
+        }
+        EXPECT_EQ(variants, (std::vector<std::string>{"tafla-gen", "tafla-gen A/A"})) << groups.back();
+    }
+    EXPECT_EQ(groups,
+              (std::vector<std::string>{
+                  "vector of 100 series: serialize", "vector of 100 series: deserialize",
+                  "vector of 100 series: read the last item's array", "vector of 100 series: sum every item's array",
+                  "vector of 100 series, aligned: serialize", "vector of 100 series, aligned: deserialize",
+                  "vector of 100 series, aligned: read the last item's array",
+                  "vector of 100 series, aligned: sum every item's array"}));
+}
+
+/// Whether `column`'s values lie within `bytes`
+template <class T>
+bool lies_within(std::span<const T> column, std::span<const std::uint8_t> bytes) {
+    const auto begin = reinterpret_cast<std::uintptr_t>(column.data());
+    const auto start = reinterpret_cast<std::uintptr_t>(bytes.data());
+    return begin >= start && begin + column.size_bytes() <= start + bytes.size();
+}
+
+/// tafla-gen's code reads back both vectors of series, of the lengths that
+/// every language's suite writes, and sums the last array and all of them to
+/// the sums of the values. Every item of the aligned vector starts at a
+/// multiple of 8, so that its array is a view of the bytes, where the other
+/// vector's items follow one another and most of their arrays are copies.
+TEST(Series, TaflaGenReadsBackTheSeriesAndSumsThem) {
+    const Inputs inputs;
+    const TaflaGen codec;
+    ASSERT_EQ(inputs.series.series.size(), 100U);
+
+    const auto unaligned = codec.serialize(SeriesListShape{}, inputs.series);
+    const auto aligned = codec.serialize(AlignedSeriesListShape{}, inputs.series);
+    EXPECT_EQ(unaligned.size(), 8'508U);
+    EXPECT_EQ(aligned.size(), 9'201U);
+
+    const auto read = codec.deserialize(SeriesListShape{}, unaligned.span());
+    const auto read_aligned = codec.deserialize(AlignedSeriesListShape{}, aligned.span());
+    EXPECT_TRUE(same(read, inputs.series));
+    EXPECT_TRUE(same(read_aligned, inputs.series));
+
+    EXPECT_EQ(codec.sum_last(SeriesListShape{}, unaligned.span()), 1'591.0);
+    EXPECT_EQ(codec.sum_every(SeriesListShape{}, unaligned.span()), 79'900.0);
+    EXPECT_EQ(codec.sum_last(AlignedSeriesListShape{}, aligned.span()), 1'591.0);
+    EXPECT_EQ(codec.sum_every(AlignedSeriesListShape{}, aligned.span()), 79'900.0);
+    EXPECT_NO_THROW(check_series_sums<SeriesListShape>(codec, inputs.series, unaligned.span()));
+    EXPECT_NO_THROW(check_series_sums<AlignedSeriesListShape>(codec, inputs.series, aligned.span()));
+
+    if constexpr (std::endian::native == std::endian::little) {
+        std::size_t copied = 0;
+        for (const auto& series : read.series) {
+            copied += series.values.is_borrowed() ? 0U : 1U;
+        }
+        EXPECT_GT(copied, 50U);
+
+        const auto items = ::workloads::AlignedSeriesList(aligned.span()).series().vector();
+        for (std::size_t index = 0; index < read_aligned.series.size(); ++index) {
+            const auto& values = read_aligned.series[index].values;
+            EXPECT_TRUE(values.is_borrowed()) << index;
+            EXPECT_TRUE(lies_within(values.span(), aligned.span())) << index;
+            EXPECT_EQ((items.get(index).data() - aligned.data()) % 8, 0) << index;
+        }
+    }
+
+    const auto empty = codec.serialize(AlignedSeriesListShape{}, SeriesList{});
+    EXPECT_TRUE(codec.deserialize(AlignedSeriesListShape{}, empty.span()).series.empty());
 }
 
 /// The nested writes come last, each group with tafla's writer in place
@@ -145,6 +279,24 @@ TEST(Workloads, GeneratesTheTypeScriptDocumentOf100000Rows) {
     EXPECT_EQ(hash_columns(doc), 1'138'446'770U);
 }
 
+/// Series `i` has the id `i` and the values `(8 * i + j) / 4`, as the
+/// TypeScript comparison's `seriesListInput()` makes them
+TEST(Workloads, GeneratesTheTypeScriptSeries) {
+    const auto series = series_list(kListItems).series;
+    ASSERT_EQ(series.size(), 100U);
+
+    for (const std::size_t item : {std::size_t{0}, std::size_t{1}, std::size_t{99}}) {
+        EXPECT_EQ(series[item].id, item);
+        const auto values = series[item].values.span();
+        ASSERT_EQ(values.size(), 8U);
+        for (std::size_t index = 0; index < values.size(); ++index) {
+            EXPECT_EQ(values[index], static_cast<double>(8 * item + index) / 4.0) << item;
+        }
+    }
+    EXPECT_EQ(series[99].values.span().front(), 198.0);
+    EXPECT_EQ(series[99].values.span().back(), 199.75);
+}
+
 TEST(Workloads, GeneratesTheTypeScriptVectorOfNestedTables) {
     const auto items = list(kListItems).items;
     const auto bits = [](const Item& item) {
@@ -156,14 +308,6 @@ TEST(Workloads, GeneratesTheTypeScriptVectorOfNestedTables) {
     EXPECT_EQ(bits(items[0]), (std::array<std::uint32_t, 3>{0x41d2'acb6, 0xbfce'db15, 0x41e3'2e23}));
     EXPECT_EQ(bits(items[1]), (std::array<std::uint32_t, 3>{0x41c1'2b3a, 0x3ea9'43c1, 0x422e'ae51}));
     EXPECT_EQ(bits(items[99]), (std::array<std::uint32_t, 3>{0x4193'd915, 0x3f97'9e05, 0x418f'26e1}));
-}
-
-/// Whether `column`'s values lie within `bytes`
-template <class T>
-bool lies_within(std::span<const T> column, std::span<const std::uint8_t> bytes) {
-    const auto begin = reinterpret_cast<std::uintptr_t>(column.data());
-    const auto start = reinterpret_cast<std::uintptr_t>(bytes.data());
-    return begin >= start && begin + column.size_bytes() <= start + bytes.size();
 }
 
 /// tafla's columns are read in place, as views of the bytes, as FlatBuffers'

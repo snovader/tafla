@@ -23,7 +23,7 @@ use tafla::{BuildError, DecodeError};
 
 use crate::tables::{
     CASES, Fields, Header, Value, ViewOrder, arbitrary_bytes, build, integers, overwrites,
-    placements, truncations, written_as_built,
+    placements, truncations, try_build, written_as_built,
 };
 
 /// A message of a schema, with its generated code behind functions of the
@@ -186,11 +186,11 @@ fn config() -> ProptestConfig {
 pub fn is_written_as_table_builder_writes_it_or_fails_as_it_fails<O: Debug>(message: &Message<O>) {
     proptest!(config(), |(owned in (message.strategy)())| {
         let values = (message.describe)(&owned);
-        let by_hand = build(message.header, &values);
+        let by_hand = try_build(message.header, &values);
         let written = (message.serialize)(&owned);
 
         prop_assert!(
-            written_as_built(&written, &by_hand, values.len()),
+            written_as_built(&written, &by_hand),
             "{}: {:?} rather than {:?}",
             message.name,
             written,
@@ -486,12 +486,15 @@ message_tests! {
         track => TRACK;
         label => LABEL;
         span => SPAN;
+        series => SERIES;
     }
     layouts {
         uint8_offsets_versioned => UINT8_OFFSETS_VERSIONED, versioned;
         uint16_offsets_sized => UINT16_OFFSETS_SIZED;
         uint16_offsets_versioned => UINT16_OFFSETS_VERSIONED, versioned;
         uint32_offsets_sized => UINT32_OFFSETS_SIZED;
+        batch => BATCH;
+        small_batch => SMALL_BATCH;
     }
     presence {
         record => RECORD, versioned;

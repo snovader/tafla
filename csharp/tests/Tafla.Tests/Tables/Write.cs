@@ -5,8 +5,9 @@ namespace Tafla.Tests.Tables;
 
 /// <summary>
 /// Writes tables from their descriptions with <see cref="TableSizer"/> and <see cref="TableWriter"/>,
-/// which write nested tables in place, so those must have no header and their parent's offset type,
-/// as <see cref="NestedInPlace"/> makes them.
+/// which write nested tables in place, so those must have no header, as <see cref="NestedHeaderless"/>
+/// makes them. Each is written with its own offset type, which the writer starts it with when it
+/// isn't its parent's.
 /// </summary>
 public static class Write
 {
@@ -17,7 +18,7 @@ public static class Write
 
         foreach (var field in table.Fields)
         {
-            Add(ref sizer, field);
+            Add(ref sizer, field, table.Layout.OffsetType);
         }
 
         return sizer;
@@ -67,7 +68,7 @@ public static class Write
         {
             if (count == 0)
             {
-                Add(ref sizer, table.Fields[first]);
+                Add(ref sizer, table.Fields[first], offsetType);
                 continue;
             }
 
@@ -79,7 +80,7 @@ public static class Write
         {
             if (count == 0)
             {
-                Set(ref writer, first, table.Fields[first], index => index);
+                Set(ref writer, first, table.Fields[first], offsetType, index => index);
                 continue;
             }
 
@@ -142,7 +143,7 @@ public static class Write
     {
         for (var index = 0; index < table.Fields.Count; index++)
         {
-            Set(ref writer, indices(index), table.Fields[index], indices);
+            Set(ref writer, indices(index), table.Fields[index], table.Layout.OffsetType, indices);
         }
     }
 
@@ -152,6 +153,14 @@ public static class Write
     /// </summary>
     public static Table NestedInPlace(this Table table) =>
         table with { Fields = new Seq<Field>(table.Fields.Select(field => InPlace(field, table.Layout.OffsetType))) };
+
+    /// <summary>
+    /// Returns the description with every table nested in it made one that a writer writes: without
+    /// a header. Each keeps its offset type, its parent's or another, and whether it's nested from
+    /// its builder or its bytes, which only decides how a field's table is aligned.
+    /// </summary>
+    public static Table NestedHeaderless(this Table table) =>
+        table with { Fields = new Seq<Field>(table.Fields.Select(Headerless)) };
 
     /// <summary>
     /// Returns the alignment that SPEC.md gives a nested table: its own, or by default 4 for bytes,
@@ -177,6 +186,7 @@ public static class Write
         field switch
         {
             TableField table => Alignment(table),
+            VectorField vector => vector.ItemAlignment,
             ArrayField array => array.Type.Size(),
             StructArray array => Scalars.StructAlignment(array.Types),
             _ => 1,
@@ -186,8 +196,22 @@ public static class Write
         field switch
         {
             TableField table => new TableField(InPlace(table.Nested, offsetType), table.Alignment),
-            VectorField vector => new VectorField(new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType)))),
+            VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(item => InPlace(item, offsetType))) },
             _ => field,
+        };
+
+    private static Field Headerless(Field field) =>
+        field switch
+        {
+            TableField table => table with { Nested = Headerless(table.Nested) },
+            VectorField vector => vector with { Items = new Seq<Nested>(vector.Items.Select(Headerless)) },
+            _ => field,
+        };
+
+    private static Nested Headerless(Nested nested) =>
+        nested with
+        {
+            Table = nested.Table.NestedHeaderless() with { Layout = Layout.Headerless(nested.Table.Layout.OffsetType), Version = 0 },
         };
 
     private static Nested InPlace(Nested nested, OffsetType offsetType)
@@ -198,8 +222,11 @@ public static class Write
         return new Nested(Source.Builder, table);
     }
 
-    /// <summary>Adds the field to the sizer with the method of its type, and then a nested table's fields.</summary>
-    private static void Add(ref TableSizer sizer, Field field)
+    /// <summary>
+    /// Adds the field of a table of <paramref name="offsetType"/> to the sizer with the method of its
+    /// type, and then a nested table's fields.
+    /// </summary>
+    private static void Add(ref TableSizer sizer, Field field, OffsetType offsetType)
     {
         switch (field)
         {
@@ -241,14 +268,20 @@ public static class Write
 
             case TableField table:
                 sizer.AddTable(Alignment(table));
-                AddNested(ref sizer, table.Nested.Table);
+                AddNested(ref sizer, table.Nested.Table, offsetType);
                 break;
 
             case VectorField vector:
                 sizer.AddVector(vector.Items.Count);
                 foreach (var item in vector.Items)
                 {
-                    AddNested(ref sizer, item.Table);
+                    // An aligned vector's padding, before each item: the sizer has no other call for it
+                    if (vector.Alignment is { } itemAlignment)
+                    {
+                        sizer.AddTable(itemAlignment);
+                    }
+
+                    AddNested(ref sizer, item.Table, offsetType);
                 }
 
                 break;
@@ -258,19 +291,40 @@ public static class Write
         }
     }
 
-    private static void AddNested(ref TableSizer sizer, Table table)
+    /// <summary>
+    /// Adds a nested table's fields. A table of another offset type than <paramref name="parent"/>,
+    /// its parent's, has a sizer of its own, which checks its length against its own offset type, and
+    /// the parent's sizer adds that length.
+    /// </summary>
+    private static void AddNested(ref TableSizer sizer, Table table, OffsetType parent)
     {
-        var parent = sizer.StartTable(table.Fields.Count);
-        foreach (var field in table.Fields)
+        var offsetType = table.Layout.OffsetType;
+        if (offsetType != parent)
         {
-            Add(ref sizer, field);
+            var nested = new TableSizer(table.Fields.Count, new TableLayout { OffsetType = offsetType });
+            foreach (var field in table.Fields)
+            {
+                Add(ref nested, field, offsetType);
+            }
+
+            sizer.AddTableBytes(1, nested.GetByteLength());
+            return;
         }
 
-        sizer.EndTable(parent);
+        var started = sizer.StartTable(table.Fields.Count);
+        foreach (var field in table.Fields)
+        {
+            Add(ref sizer, field, offsetType);
+        }
+
+        sizer.EndTable(started);
     }
 
-    /// <summary>Writes field <paramref name="index"/> with the setter of its type, and then a nested table's fields.</summary>
-    private static void Set(ref TableWriter writer, int index, Field field, Func<int, int> indices)
+    /// <summary>
+    /// Writes field <paramref name="index"/> of a table of <paramref name="offsetType"/> with the
+    /// setter of its type, and then a nested table's fields.
+    /// </summary>
+    private static void Set(ref TableWriter writer, int index, Field field, OffsetType offsetType, Func<int, int> indices)
     {
         switch (field)
         {
@@ -313,14 +367,24 @@ public static class Write
 
             case TableField table:
                 writer.SetTable(index, Alignment(table));
-                SetNested(ref writer, table.Nested.Table, indices);
+                SetNested(ref writer, table.Nested.Table, offsetType, indices);
+                break;
+
+            case VectorField { Alignment: { } itemAlignment } vector:
+                var aligned = writer.SetVectorAligned(index, vector.Items.Count, itemAlignment);
+                for (var item = 0; item < vector.Items.Count; item++)
+                {
+                    SetNested(ref writer, vector.Items[item].Table, offsetType, indices);
+                    writer.SetItemEndAligned(aligned, indices(item), vector.Items.Count, itemAlignment);
+                }
+
                 break;
 
             case VectorField vector:
                 var position = writer.SetVector(index, vector.Items.Count);
                 for (var item = 0; item < vector.Items.Count; item++)
                 {
-                    SetNested(ref writer, vector.Items[item].Table, indices);
+                    SetNested(ref writer, vector.Items[item].Table, offsetType, indices);
                     writer.SetItemEnd(position, indices(item));
                 }
 
@@ -331,11 +395,16 @@ public static class Write
         }
     }
 
-    private static void SetNested(ref TableWriter writer, Table table, Func<int, int> indices)
+    /// <summary>
+    /// Writes a nested table's fields, started with its offset type when that isn't
+    /// <paramref name="parent"/>, its parent's.
+    /// </summary>
+    private static void SetNested(ref TableWriter writer, Table table, OffsetType parent, Func<int, int> indices)
     {
-        var parent = writer.StartTable(table.Fields.Count);
+        var offsetType = table.Layout.OffsetType;
+        var started = offsetType == parent ? writer.StartTable(table.Fields.Count) : writer.StartTable(table.Fields.Count, offsetType);
         SetFields(ref writer, table, indices);
-        writer.EndTable(parent);
+        writer.EndTable(started);
     }
 
     private static void AddScalar(ref TableSizer sizer, ScalarType type)

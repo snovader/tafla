@@ -20,13 +20,14 @@ from .float16 import float16_bytes
 from .layout import (
     ALIGNMENTS,
     MAX_LENGTHS,
+    OFFSET_SIZES,
     OFFSET_TYPES,
     TableLayout,
     alignment_error,
     header_length,
 )
 from .structs import OFFSET_CODES, OFFSET_STRUCTS
-from .types import ElementSize, OffsetSize, TypeCode
+from .types import ElementSize, OffsetSize, OffsetType, TypeCode
 
 # The scalars' Structs, assigned rather than imported, as in table_reader.py,
 # so that their methods' calls specialize
@@ -64,12 +65,19 @@ class TableWriter:
     Fields are set in order, each with its index in its table. A nested table
     follows its parent's ``set_table()``, between ``start_table()`` and
     ``end_table()``; the items of a vector follow its ``set_vector()`` the same
-    way, each followed by ``set_item_end()``, which writes where it ends. Each
-    field's offset is written as the writer reaches the field. ``TableBuilder``
-    writes through a writer too, once it has recorded its fields and counted
-    their length, so the two write the same bytes for the same fields, and
-    convert arrays, strings and structs the same way, with the same errors: a
-    struct that isn't a C-contiguous buffer raises ``TypeError``.
+    way, each followed by ``set_item_end()``, which writes where it ends. A
+    vector whose items are aligned starts with ``set_vector_aligned()``
+    instead, and each item is followed by ``set_item_end_aligned()``, which
+    pad the items. A nested table or item of another offset type than its
+    parent's lies between ``start_table_with_offset_type()`` and
+    ``end_table_with_offset_type()`` instead, or is written whole by
+    ``write_table_with_offset_type()`` or
+    ``write_array_table_with_offset_type()``. Each field's offset is written
+    as the writer reaches the field. ``TableBuilder`` writes through a writer
+    too, once it has recorded its fields and counted their length, so the two
+    write the same bytes for the same fields, and convert arrays, strings and
+    structs the same way, with the same errors: a struct that isn't a
+    C-contiguous buffer raises ``TypeError``.
 
     An array from a list or tuple of ``int``, ``float`` and ``bool`` values
     holds them as they are at one moment, whatever another thread does to the
@@ -81,8 +89,10 @@ class TableWriter:
     ``set_fields()`` writes a table's leading fields whose offsets depend on no
     value, which a ``FixedFields`` describes, in one call: scalars, structs,
     tables nested with only those, and a string after them. ``write_table()``
-    writes a nested table of only those fields whole. Both write the bytes
-    that the setters would, and raise what they would.
+    writes a nested table of only those fields whole, and
+    ``write_array_table()`` one of such fields, if any, and then only arrays
+    of numbers. They write the bytes that the setters would, and raise what
+    they would.
 
     It's the target of the code that tafla-gen generates, whose calls follow
     from the schema, so it doesn't check them again: every field is set, in
@@ -91,7 +101,10 @@ class TableWriter:
     vector, writes an offset or end over another slot or field, so the table's
     bytes are undefined, though never outside them: a slot past them raises
     ``ValueError``. Without a sizer, the writer can't tell a field that wasn't
-    set: ``bytes()`` returns a table without it, whose offset is 0.
+    set: ``bytes()`` returns a table without it, whose offset is 0. Nor can
+    it tell an item or a count given to ``set_item_end_aligned()`` that isn't
+    the item's or the vector's, which pads where the vector isn't padded, or
+    doesn't where it is, so the table's length is another.
     Hand-written tables use ``TableBuilder``, which checks every field.
 
     The bytes grow as fields are appended, and ``bytes()`` returns a view of
@@ -116,6 +129,7 @@ class TableWriter:
         "__header_size",
         "__length",
         "__max_length",
+        "__origin",
         "__size",
         "__sized",
         "__slots",
@@ -265,9 +279,9 @@ class TableWriter:
         would enclose: after its parent's ``set_table()``, or as a vector item
         before its ``set_item_end()``. ``TableBuilder`` copies the tables that
         it can't write in place with it: tables nested as bytes, builders that
-        were written already, and builders whose layout has a header or
-        another offset type. Generated code writes every nested table in
-        place, so it isn't public."""
+        were written already, and builders whose layout has a header.
+        Generated code writes every nested table in place, so it isn't
+        public."""
         self.__data += table
 
     def start_table(self, fields: int) -> int:
@@ -287,6 +301,75 @@ class TableWriter:
         data += _ZEROS[slots] if slots < len(_ZEROS) else self.__zeros(slots)
 
         return parent
+
+    def start_table_with_offset_type(
+        self, fields: int, offset_type: OffsetType
+    ) -> tuple[int, OffsetSize, int]:
+        """Starts the fields of a nested table or vector item as
+        ``start_table()`` does, for a table of ``offset_type``, which may be
+        another than its parent's: its offsets, counts and item ends, and
+        those of the tables that ``start_table()`` starts within it, are of
+        that offset type until ``end_table_with_offset_type()`` ends it. It
+        returns the parent's start and offset type, which that call takes
+        back. The parent's own slots keep its offset type: the table's offset
+        from ``set_table()``, and its end from ``set_item_end()``. The
+        writer's offset type is the table's until that call, which
+        ``bytes()`` follows.
+
+        The writer has no sizer, so a setter raises ``BuildError`` when an
+        offset, count or item end doesn't fit in ``offset_type``, and
+        ``end_table_with_offset_type()`` when the table's last field makes it
+        longer than ``offset_type`` addresses. The error holds the length of
+        this table rather than the message's, and its offset type.
+
+        Raises ``ValueError`` if ``offset_type`` isn't ``"uint8"``,
+        ``"uint16"`` or ``"uint32"``, and ``BuildError`` if the table's slots
+        alone are longer than it addresses.
+        """
+        try:
+            size = OFFSET_SIZES[offset_type]
+        except KeyError, TypeError:
+            raise ValueError(f"{offset_type!r} isn't an offset type") from None
+
+        parent = (self.__table, self.__size, self.__origin_of())
+        self.__origin = len(self.__data)
+        self.__use_offset_size(size)
+        self.start_table(fields)
+
+        return parent
+
+    def end_table_with_offset_type(self, parent: tuple[int, OffsetSize, int]) -> None:
+        """Ends the fields of the table that
+        ``start_table_with_offset_type()`` started, and restores its parent's
+        offset type.
+
+        Raises ``BuildError`` if the table is longer than its offset type
+        addresses, which only its last field's bytes can make it, since each
+        setter checks the offset or count that it writes.
+        """
+        data = self.__data
+        if len(data) - self.__table > self.__max_length:
+            raise self.__too_long(len(data))
+
+        table, size, origin = parent
+        self.__origin = origin
+        self.__use_offset_size(size)
+        self.end_table(table)
+
+    def __use_offset_size(self, size: OffsetSize) -> None:
+        self.__size = size
+        self.__length = OFFSET_STRUCTS[size]
+        self.__max_length = MAX_LENGTHS[size]
+
+    def __origin_of(self) -> int:
+        """Where the length of a ``BuildError`` counts from: the start of the
+        nearest table that was started with an offset type, or 0, the
+        root's. Only ``start_table_with_offset_type()`` assigns it, so that
+        a constructor, which every message calls, doesn't."""
+        try:
+            return self.__origin
+        except AttributeError:
+            return 0
 
     def __zeros(self, slots: int) -> builtins.bytes:
         """The zeros of ``slots`` bytes of a table's slots, more than
@@ -368,6 +451,152 @@ class TableWriter:
         data = self.__data
         data += packed
         data += encoded
+
+    def write_array_table(self, fields: FixedFields, values: tuple[Any, ...]) -> None:
+        """Writes a nested table of the fields that ``fields`` describes and the
+        arrays after them, which are all its fields, from the fixed fields'
+        values, as ``write_table()`` takes them, followed by each array, in
+        place of ``start_table()``, their setters and ``end_table()``, and
+        raises what they raise."""
+        size = self.__size
+        arrays = fields._arrays
+        index = len(values) - len(arrays)
+        data = self.__data
+        table = len(data)
+        try:
+            data += fields._packers[size](*values[:index])
+        except _FIELD_ERRORS:
+            parent = self.start_table(fields._fields)
+            self.__set_each(fields, iter(values[:index]), "")
+            self.end_table(parent)
+
+        # Each array as __set_array() writes it, with that method's steps
+        # repeated here: calling it for each array, in a table that this
+        # method would start and end for it, takes the time that one call for
+        # the table saves. test_array_tables.py compares the two.
+        max_length = self.__max_length
+        pack, pack_into = self.__length.pack, self.__length.pack_into
+        slot = table + len(fields._formats) * size
+        for type_code, item_size in arrays:
+            array = values[index]
+            index += 1
+            if type_code == "e":
+                array = as_float16_elements(array)
+            source = little_endian_bytes(type_code, as_elements(type_code, array))
+            length = len(source)
+
+            offset = len(data) - table
+            padding = -(offset + size) % item_size
+            if padding:
+                data += _ZEROS[padding]
+                offset += padding
+            count = length // item_size
+            if offset > max_length:
+                raise self.__too_long(len(data))
+            if count > max_length:
+                raise self.__too_long(len(data) + size + length)
+
+            pack_into(data, slot, offset)
+            slot += size
+            data += pack(count)
+            data += source
+
+    # The two calls below write a table of an offset type of its own whole.
+    # They're methods of their own, rather than an argument of write_table()
+    # and write_array_table(), so that a table of its parent's offset type,
+    # as every table of a schema without narrow offset types is, runs what
+    # it ran before them.
+
+    def write_table_with_offset_type(
+        self, fields: FixedFields, values: tuple[Any, ...], string: str = ""
+    ) -> None:
+        """Writes a nested table whose fields ``fields`` describes whole, as
+        ``write_table()`` does, for a table of the offset type of the layout
+        that ``fields`` was created with, which may be another than its
+        parent's: in place of ``start_table_with_offset_type()``,
+        ``set_fields()`` and ``end_table_with_offset_type()``. It writes the
+        bytes that they write, and raises ``BuildError`` as they do, for a
+        table longer than its offset type addresses, with that table's
+        length and offset type. The writer's offset type is its parent's
+        again when it returns.
+
+        Raises ``TypeError`` if the layout of ``fields`` has a header, which
+        only a message's has. Fields without a layout are a table of this
+        table's offset type, as ``write_table()`` writes them, but checked
+        against it.
+
+        Generated code calls it to write such a table of an offset type of
+        its own."""
+        size = fields._item_size(self.__size)
+        pack = fields._packers[size]
+        limit = MAX_LENGTHS[size]
+        encoded = b""
+        count = 0
+        try:
+            if fields._string:
+                encoded = string.encode()
+                count = len(encoded)
+                # An oversized count would fail after converting the values.
+                packed = pack(*values, count) if count <= limit else None
+            else:
+                packed = pack(*values)
+        except _FIELD_ERRORS:
+            packed = None
+
+        if packed is None:
+            # The setters identify the field that couldn't be packed.
+            parent = self.start_table_with_offset_type(
+                fields._fields, OFFSET_TYPES[size]
+            )
+            self.__set_each(fields, iter(values), string)
+            self.end_table_with_offset_type(parent)
+            return
+
+        # Packing has already converted the values, which may be single-use.
+        length = len(packed) + count
+        if length > limit:
+            raise BuildError.too_long(
+                index=None, length=length, offset_type=OFFSET_TYPES[size]
+            )
+
+        data = self.__data
+        data += packed
+        data += encoded
+
+    def write_array_table_with_offset_type(
+        self, fields: FixedFields, values: tuple[Any, ...]
+    ) -> None:
+        """Writes a nested table of the fields that ``fields`` describes and
+        the arrays after them, as ``write_array_table()`` does, for a table
+        of the offset type of the layout that ``fields`` was created with,
+        which may be another than its parent's: in place of
+        ``start_table_with_offset_type()``, the fields' setters and
+        ``end_table_with_offset_type()``. It writes the bytes that they
+        write, and raises what they raise: ``BuildError`` for an offset or
+        count that doesn't fit the table's offset type, or for a last array
+        that makes the table longer than it addresses, with that table's
+        length and offset type. The writer's offset type is its parent's
+        again when it returns, and the table's when it raises.
+
+        Raises ``TypeError`` if the layout of ``fields`` has a header.
+
+        Generated code calls it to write such a table of an offset type of
+        its own."""
+        size = fields._item_size(self.__size)
+        data = self.__data
+        parent, origin = self.__size, self.__origin_of()
+
+        # The table's offset type and origin, as
+        # start_table_with_offset_type() takes them, around the call that
+        # writes a table of the writer's offset type
+        self.__origin = table = len(data)
+        self.__use_offset_size(size)
+        self.write_array_table(fields, values)
+        if len(data) - table > self.__max_length:
+            raise self.__too_long(len(data))
+
+        self.__origin = origin
+        self.__use_offset_size(parent)
 
     def __set_each(
         self, fields: FixedFields, values: Iterator[Any], string: str
@@ -768,6 +997,53 @@ class TableWriter:
 
         return vector
 
+    def set_vector_aligned(self, index: int, count: int, alignment: ElementSize) -> int:
+        """Writes the offset and count of a vector of ``count`` tables as
+        ``set_vector()`` does, for a vector whose items each start at a
+        multiple of ``alignment`` from the start of the table that holds it,
+        so that the arrays of every item can be read in place. Each item is
+        then followed by ``set_item_end_aligned()`` rather than
+        ``set_item_end()``. Returns the vector's position, which that call
+        takes.
+
+        It pads before the count, so that the first item, which follows the
+        count and the ``count`` ends, is aligned, and writes no padding for
+        an empty vector. The writer has no sizer to count the padding with,
+        as the other runtimes' ``add_vector()`` and ``add_table()`` do: it
+        appends the zeros, here and in ``set_item_end_aligned()``, and
+        checks the offsets, ends and lengths that follow them as it checks
+        any other, so padding that makes the table too long for its offset
+        type raises ``BuildError`` from the call whose value doesn't fit.
+
+        Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8. An
+        alignment of 1 writes what ``set_vector()`` does.
+        """
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if count:
+            self.__pad(len(self.__data) + (count + 1) * self.__size, alignment)
+
+        return self.set_vector(index, count)
+
+    def set_item_end_aligned(
+        self, vector: int, item: int, count: int, alignment: ElementSize
+    ) -> None:
+        """Writes the end of item ``item`` of a vector of ``count`` items that
+        ``set_vector_aligned()`` started, which was just written, after the
+        zeros that pad the next item to ``alignment``, so that the end is
+        where the next item starts. The last item is followed by no padding.
+
+        Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
+        """
+        if type(alignment) is not int or alignment not in ALIGNMENTS:
+            raise alignment_error(alignment)
+
+        if item + 1 < count:
+            self.__pad(len(self.__data), alignment)
+
+        self.set_item_end(vector, item)
+
     def set_item_end(self, vector: int, item: int) -> None:
         """Writes the end of item ``item`` of the vector, which was just
         written"""
@@ -792,7 +1068,18 @@ class TableWriter:
         Raises ``ValueError`` if iterating ``items`` gives more or fewer than
         their ``len()``, after which the table is undefined.
 
+        Items whose ``fields`` has a layout are tables of its offset type,
+        which each item is checked against as
+        ``end_table_with_offset_type()`` checks it, while the vector's count
+        and ends are of this table's.
+
         Generated code calls it to write a vector of such tables."""
+        if fields._layout is not None:
+            size = fields._item_size(self.__size)
+            if size != self.__size:
+                self.__set_vector_tables_of(size, index, fields, items)
+                return
+
         count = len(items)
         vector = self.set_vector(index, count)
         has_string = fields._string
@@ -823,6 +1110,55 @@ class TableWriter:
 
         # A sequence whose len() isn't its number of items has ends over its
         # items, or ends left at 0, and the table is undefined
+        if item + 1 != count:
+            raise _items_error(count, item + 1)
+
+    def __set_vector_tables_of(
+        self,
+        size: OffsetSize,
+        index: int,
+        fields: FixedFields,
+        items: Sequence[tuple[Any, ...]],
+    ) -> None:
+        """Writes a vector as ``set_vector_tables()`` does, of tables of the
+        offset size ``size``, which isn't this table's"""
+        count = len(items)
+        vector = self.set_vector(index, count)
+        has_string = fields._string
+        pack = fields._packers[size]
+        max_length = MAX_LENGTHS[size]
+        data = self.__data
+
+        item = -1
+        for item, values in enumerate(items):
+            if has_string:
+                table, string = values[:-1], values[-1]
+            else:
+                table, string = values, ""
+            encoded = b""
+            try:
+                if has_string:
+                    encoded = string.encode()
+                    packed = pack(*table, len(encoded))
+                else:
+                    packed = pack(*table)
+            except _FIELD_ERRORS:
+                packed = None
+
+            if packed is not None and len(packed) + len(encoded) <= max_length:
+                data += packed
+                data += encoded
+            else:
+                # The setters raise for the value that can't be written, or
+                # for the item's length, between the calls that check it
+                parent = self.start_table_with_offset_type(
+                    fields._fields, OFFSET_TYPES[size]
+                )
+                self.__set_each(fields, iter(table), string)
+                self.end_table_with_offset_type(parent)
+
+            self.set_item_end(vector, item)
+
         if item + 1 != count:
             raise _items_error(count, item + 1)
 
@@ -897,7 +1233,9 @@ class TableWriter:
         for its offset type, which an offset, count or item end then doesn't
         fit in. The writer doesn't count fields, so it names none."""
         offset_type = OFFSET_TYPES[self.__size]
-        return BuildError.too_long(index=None, length=length, offset_type=offset_type)
+        return BuildError.too_long(
+            index=None, length=length - self.__origin_of(), offset_type=offset_type
+        )
 
 
 def _items_error(length: int, count: int) -> ValueError:

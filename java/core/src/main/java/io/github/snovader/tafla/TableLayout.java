@@ -5,7 +5,8 @@ import java.util.*;
 /**
  * The header and offset type of a table. A format creates its layout once and passes it to both
  * the {@link TableBuilder} that writes the table and the {@link TableReader} that reads it, so that
- * the two can't disagree. Nested tables use {@link #DEFAULT}.
+ * the two can't disagree. A nested table has no header, and takes its offset type from its
+ * builder's layout, {@link #DEFAULT} unless it's given another.
  *
  * {@snippet :
  * // The response's length and format version, then its field offsets

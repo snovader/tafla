@@ -103,7 +103,7 @@ func describeBatch(optional, required [][125]byte, optional32, optional128 int) 
 		}
 		vector := tables.Vector{}
 		for _, row := range rows[:count] {
-			vector = append(vector, item(row[:]))
+			vector.Items = append(vector.Items, item(row[:]))
 		}
 		return vector
 	}

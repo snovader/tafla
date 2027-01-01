@@ -7,7 +7,9 @@ Criterion benchmarks. It runs the workloads of the TypeScript comparison in
 compare, and a comparison of how the crates write and read strings, which
 [Strings](#strings) describes. Its suite of
 [lists of strings](#lists-of-strings) times a vector of strings against a
-vector of tables of one string each. The comparison ends with the
+vector of tables of one string each, and its suite of
+[packed items](#packed-items) how tafla-gen's code writes small vector items
+as words and field by field. The comparison ends with the
 [nested writes](#nested-writes), which time tafla's ways of nesting the
 document's columns and the vector's items, and replace the suite of
 [nested builders](#nested-builders). Run the commands below from `rust/`.
@@ -20,6 +22,29 @@ document's columns and the vector's items, and replace the suite of
   uint32 and two float32.
 - **vector of 100 nested tables**: a table holding a vector of tables, each a
   float32 and a nested table of two float32s.
+- **vector of 100 nested tables, narrow offsets**: the same items in tables
+  of `uint8` offsets, in a table of `uint16` offsets, `NarrowItemList` of the
+  shared schema. Only tafla-gen's code writes and reads it, as in the other
+  languages' suites: it's serialized and deserialized, and its last item
+  and every item are read, as the four groups below read the vector of
+  nested tables; `narrow_items.rs` holds it. An item's offset type isn't
+  its vector's table's, so the generated views read each item within its
+  own bytes, to its end.
+- **vector of 100 series**, and **vector of 100 series, aligned**: a table
+  holding a vector of tables, each an array of eight float64s and a `uint8`
+  after it, which makes the table 81 bytes long. In the first, `SeriesList`
+  of the shared schema, the items follow one another, so that seven arrays
+  in eight lie unaligned. The second is `AlignedSeriesList`, whose vector is
+  `(aligned)`: each item is padded to start at a multiple of 8, so that
+  every array lies aligned in bytes that start at such a multiple in
+  memory, as a `Vec`'s do from the system's allocator. Series `i` has the id
+  `i` and the values `(8 * i + j) / 4`, which are exact, as are their sums.
+  Only tafla-gen's code writes and reads them, as in the other languages'
+  suites: they're serialized and deserialized, with each array read as
+  `ArrayView::to_cow()` returns it, the bytes themselves where it lies
+  aligned and a copy otherwise, and two more groups **read the last item's
+  array** and **sum every item's array**, each as that slice;
+  `series.rs` holds them.
 - **array of 100 structs**: a table holding the same items as an array of
   structs of their three float32s, 12 bytes each.
 - **fixed-size record**: a uint32 and two float32s at fixed offsets.
@@ -51,8 +76,8 @@ the same items written as sized tables, whose headers hold their lengths.
 `Vector::get()` returns such an item as a table of its own, from its start
 to its end, rather than in place, and tafla reads it with `TableReader`'s
 getters by hand; `sized_items.rs` holds it. The workloads' schema has no such
-vector, and tafla-gen's views read only items in place, so tafla-gen and the
-other languages' suites don't time it.
+vector, and tafla-gen's nested tables have no headers, so tafla-gen and
+the other languages' suites don't time it.
 
 `cargo run -p tafla-benchmarks --bin encoding` prints each crate's encoded
 sizes and what it does with a truncated document, as the TypeScript comparison
@@ -285,10 +310,8 @@ struct's unused lifetimes, its `Default` implemented by hand, and the `as`
 casts of the raw pointers that copy its scalars. prost's messages pass as they
 are.
 
-The crate builds on Rust 1.88, the workspace's `rust-version`, so
-`cargo +1.88 test` runs its tests too. Cargo's resolver picks versions of its
-dependencies that support 1.88, which leaves the other crates' dependencies as
-they were.
+The crate shares the workspace's minimum Rust version, 1.101, so
+`cargo +1.101 test` runs its tests too.
 
 ## Limitations
 
@@ -994,6 +1017,43 @@ deserialize groups, with a way that read each string with
 `StringVector::iter()`, which the suite doesn't keep: `to_vec()` read lists
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
+
+## Packed items
+
+`cargo bench -p tafla-benchmarks --bench packed_items` compares two ways
+of writing a vector of 100 nested tables with narrow offsets. The generated
+Rust code combines offsets and field bits in four-byte words when a field
+crosses a word boundary. If a field crosses the first boundary, WebAssembly
+builds store the first two words together to save shifts. On x86-64 the
+16-byte item uses the same store. The compiler selects the store width
+when building the generated code. Items larger than 16 bytes keep
+their field-by-field writes because packing can prevent LLVM from copying
+adjacent fields together.
+
+The schema in `benches/packed_items/packed_items.tafla` covers both sizes
+that pack. Both vectors have `uint16` offsets. The **12-byte** item holds
+a float32 and a nested table of one float32 with `uint16` offsets. The
+**16-byte** item is the comparison's narrow item, a float32 and a nested
+table of two float32s with `uint8` offsets.
+
+The suite compiles the schema's usual code in `generated/` beside a
+field-by-field version in `unpacked/` that only tafla-gen's tests generate.
+The two differ only in the items' `to_bytes()`. The benchmark and
+`tests/round_trip.rs` check that they write identical bytes and read
+back the same float bits. The test also checks the bytes against
+`TableBuilder`. Reads use the same getters and serve as a control.
+
+Each group times **tafla-gen packed**, **tafla-gen unpacked** and
+**tafla-gen packed A/A**, a repeat of the packed measurement. Alternate
+which writer runs first with `PACKED_ITEMS_UNPACKED_FIRST=1`. Run several
+rounds after a warm-up and compare the fastest samples.
+
+```sh
+uptime
+cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline packed-first
+PACKED_ITEMS_UNPACKED_FIRST=1 cargo bench -p tafla-benchmarks --bench packed_items -- --save-baseline unpacked-first
+cargo run -p tafla-benchmarks --bin report -- target/criterion-packed-items --baseline packed-first --baseline unpacked-first
+```
 
 ## Nested writes
 

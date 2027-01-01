@@ -17,9 +17,10 @@ namespace Tafla;
 /// <remarks>
 /// <para>
 /// Each field's offset is written as the writer reaches the field. A nested table follows its
-/// parent's <see cref="SetTable"/>, between <see cref="StartTable"/> and <see cref="EndTable"/>; the
+/// parent's <see cref="SetTable"/>, between <see cref="StartTable(int)"/> and <see cref="EndTable"/>; the
 /// items of a vector follow its <see cref="SetVector"/> the same way, each followed by
-/// <see cref="SetItemEnd"/>, which writes where it ends. Arrays and nested tables are padded as the
+/// <see cref="SetItemEnd"/>, which writes where it ends, or for an aligned vector, its
+/// <see cref="SetVectorAligned"/> and <see cref="SetItemEndAligned"/>. Arrays and nested tables are padded as the
 /// sizer and <see cref="TableBuilder"/> pad them, so that each field lands where they counted it, and
 /// the table's bytes are those that a builder of the same fields writes. The writer writes every
 /// byte of the table, its padding's zeros too, so the bytes that it's given needn't be zero. Values
@@ -53,13 +54,13 @@ public struct TableWriter
     /// <summary>The table's length, from the start of the bytes</summary>
     private readonly int _length;
 
-    private readonly OffsetType _offsetType;
+    private OffsetType _offsetType;
 
     /// <summary>The root's start in the bytes: 0, but for a table written forward into bytes that hold others before it</summary>
     private readonly int _start;
 
-    /// <summary>The length of the root's header slots, which its offsets follow</summary>
-    private readonly int _headerSize;
+    /// <summary>The position of the root's first offset, after its header slots</summary>
+    private readonly int _rootSlots;
 
     /// <summary>Where the next field goes</summary>
     private int _position;
@@ -93,8 +94,8 @@ public struct TableWriter
         _length = start + length;
         _offsetType = layout.OffsetType;
         _table = start;
-        _headerSize = layout.HeaderSize;
-        _slots = start + _headerSize;
+        _rootSlots = start + layout.HeaderSize;
+        _slots = _rootSlots;
         _position = start + header;
     }
 
@@ -204,7 +205,8 @@ public struct TableWriter
 
     /// <summary>
     /// Starts the fields of a nested table or vector item of <paramref name="fields"/> fields, after
-    /// its parent's <see cref="SetTable"/> or <see cref="SetVector"/>.
+    /// its parent's <see cref="SetTable"/> or <see cref="SetVector"/>. The table has the offset type
+    /// of its parent.
     /// </summary>
     /// <returns>The parent table, which <see cref="EndTable"/> takes back.</returns>
     /// <exception cref="BuildException">The nested table's offsets end past the table.</exception>
@@ -222,12 +224,64 @@ public struct TableWriter
         return parent;
     }
 
-    /// <summary>Ends the fields of the table that <see cref="StartTable"/> started.</summary>
+    /// <summary>
+    /// Starts the fields of a nested table or vector item as <see cref="StartTable(int)"/> does, for a
+    /// table with an offset type of its own: its offsets, counts, lengths and item ends are of
+    /// <paramref name="offsetType"/> until <see cref="EndTable"/>, which returns to its parent's.
+    /// The parent's <see cref="SetTable"/>, <see cref="SetVector"/> and <see cref="SetItemEnd"/>
+    /// around it write in the parent's offset type.
+    /// </summary>
+    /// <remarks>
+    /// The writer doesn't check the table's length against <paramref name="offsetType"/>: its sizer
+    /// does. That's a <see cref="TableSizer"/> of the table's own, in a headerless layout of that
+    /// offset type, whose <see cref="TableSizer.GetByteLength"/> throws for a table that's too long,
+    /// and which the parent's sizer adds with <see cref="TableSizer.AddTableBytes"/>. A writer of a
+    /// <see cref="BufferWriterTable"/> has no sizer, so its caller keeps the table's room within what
+    /// the offset type addresses.
+    /// </remarks>
+    /// <returns>The parent table, which <see cref="EndTable"/> takes back.</returns>
+    /// <exception cref="BuildException">The nested table's offsets end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fields"/> is negative, or <paramref name="offsetType"/> isn't one of the offset types.
+    /// </exception>
+    public WriterParent StartTable(int fields, OffsetType offsetType)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(fields);
+        if (!OffsetTypeExtensions.IsDefined(offsetType))
+        {
+            OffsetTypeExtensions.ThrowNotDefined(offsetType, nameof(offsetType));
+        }
+
+        var parent = new WriterParent(_table, _offsetType);
+        var start = _position;
+        Reserve(0, (long)fields * offsetType.Size);
+        _table = start;
+        _slots = start;
+        _offsetType = offsetType;
+
+        return parent;
+    }
+
+    /// <summary>
+    /// Ends the fields of the table that <see cref="StartTable(int)"/> or
+    /// <see cref="StartTable(int, OffsetType)"/> started, and returns to its parent's offset type.
+    /// </summary>
     public void EndTable(WriterParent parent)
     {
+        var table = parent.Table;
+        _table = table;
+
         // Only the root starts at _start, and only its offsets follow a header
-        _table = parent.Table;
-        _slots = parent.Table == _start ? _start + _headerSize : parent.Table;
+        _slots = table == _start ? _rootSlots : table;
+
+        // Only a table that was started with an offset type returns to its parent's. Storing the
+        // offset type after every table, though it's the same, would keep the JIT from taking it as
+        // the constant that it is in a loop that writes the items of a vector, where it then chooses
+        // the width of every offset, count and end as it writes them
+        if (parent.ChangesOffsetType)
+        {
+            _offsetType = parent.OffsetType;
+        }
     }
 
     // Scalars aren't aligned, so they need no padding
@@ -420,7 +474,10 @@ public struct TableWriter
         var slot = _slots + index * width;
         if (_offsetType == OffsetType.UInt32)
         {
-            // The offset type of most tables, whose slots are written and read without a switch
+            // The offset type of most tables, whose slots are written and read without a switch.
+            // Tables of uint8 and uint16 offsets share the loop after it, which chooses the width at
+            // each slot: a loop for each of them would add its IL to this method, which tables of
+            // uint32 offsets call too, to save a predicted branch a string
             var bytes = _bytes.AsSpan();
             for (var field = 0; field < count; field++)
             {
@@ -587,7 +644,7 @@ public struct TableWriter
     /// <summary>
     /// Writes the offset of field <paramref name="index"/>, a nested table, padded to start at a
     /// multiple of <paramref name="alignment"/>, as the sizer's <see cref="TableSizer.AddTable"/> padded
-    /// it. Its fields then follow between <see cref="StartTable"/> and <see cref="EndTable"/>.
+    /// it. Its fields then follow between <see cref="StartTable(int)"/> and <see cref="EndTable"/>.
     /// </summary>
     /// <exception cref="BuildException">The padding ends past the table.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="alignment"/> isn't 1, 2, 4 or 8.</exception>
@@ -599,7 +656,7 @@ public struct TableWriter
 
     /// <summary>
     /// Writes the offset and count of field <paramref name="index"/>, a vector of
-    /// <paramref name="count"/> tables, whose items then follow, each between <see cref="StartTable"/>
+    /// <paramref name="count"/> tables, whose items then follow, each between <see cref="StartTable(int)"/>
     /// and <see cref="EndTable"/>, and then <see cref="SetItemEnd"/>.
     /// </summary>
     /// <returns>The vector's position, which <see cref="SetItemEnd"/> takes.</returns>
@@ -617,11 +674,49 @@ public struct TableWriter
     }
 
     /// <summary>
+    /// Writes the offset and count of field <paramref name="index"/>, a vector of
+    /// <paramref name="count"/> tables, as <see cref="SetVector"/> does, for an aligned vector: one
+    /// whose items each start at a multiple of <paramref name="alignment"/> from the start of the table
+    /// that holds the vector, so that a reader takes the arrays of every item in place. The padding
+    /// that aligns the first item goes before the count, and an empty vector has none. The items then
+    /// follow as <see cref="SetVector"/>'s do, each ended by <see cref="SetItemEndAligned"/> in place of
+    /// <see cref="SetItemEnd"/>, with the same <paramref name="count"/> and <paramref name="alignment"/>.
+    /// An alignment of 1 writes the bytes that <see cref="SetVector"/> and <see cref="SetItemEnd"/> write.
+    /// </summary>
+    /// <remarks>
+    /// The sizer has no call of its own for an aligned vector: it adds one with
+    /// <see cref="TableSizer.AddVector"/> and then <see cref="TableSizer.AddTable"/> with
+    /// <paramref name="alignment"/> before each item, the first included. The sizer so pads after the
+    /// count and the ends, where the writer pads before the count, and the two paddings are equal, as
+    /// are those between items.
+    /// </remarks>
+    /// <returns>The vector's position, which <see cref="SetItemEndAligned"/> takes.</returns>
+    /// <exception cref="BuildException">
+    /// The padding, the vector's count and its ends end past the table, before anything is written.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="count"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// </exception>
+    public VectorPosition SetVectorAligned(int index, int count, int alignment)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        TableLayout.CheckAlignment(alignment);
+
+        var header = (count + 1L) * Width;
+        var padding = count == 0 ? 0 : TableLayout.Padding(_position - _table + header, alignment);
+        var position = _position + padding;
+        StartField(index, padding, header);
+        WriteSlot(position, (uint)count);
+
+        return new VectorPosition(position);
+    }
+
+    /// <summary>
     /// Returns the <paramref name="size"/> bytes of a nested table to write whole,
     /// as <see cref="TableSizer.AddTableBytes"/> added it, for the caller to write every one of them:
     /// its offsets, from its own start, and its fields, little-endian. It's a field's table, after
     /// <see cref="SetTable"/>, or a vector's item, before its <see cref="SetItemEnd"/>, and takes the
-    /// place of the table's <see cref="StartTable"/>, setters and <see cref="EndTable"/>.
+    /// place of the table's <see cref="StartTable(int)"/>, setters and <see cref="EndTable"/>.
     /// </summary>
     /// <remarks>
     /// It's for the code that tafla-gen generates, as Go's <c>ReserveTableBytes()</c> is. The bytes
@@ -656,7 +751,8 @@ public struct TableWriter
     /// </summary>
     /// <remarks>
     /// For tafla-gen, which computes the padding and reserves the whole table before writing
-    /// it. The table must have 32-bit offsets. Each element must be a scalar of the array's wire
+    /// it. The table must have 32-bit offsets: the overload that takes an <see cref="OffsetType"/>
+    /// writes the arrays of any other table. Each element must be a scalar of the array's wire
     /// type, other than a bool. It has only the table's bytes, not a writer, so an array that they
     /// don't hold throws an <see cref="ArgumentOutOfRangeException"/> rather than a
     /// <see cref="BuildException"/>, and its padding, offset and count may already be written.
@@ -678,6 +774,76 @@ public struct TableWriter
         BinaryPrimitives.WriteInt32LittleEndian(table[slot..], position);
         BinaryPrimitives.WriteInt32LittleEndian(table[position..], values.Length);
         position += sizeof(int);
+        var length = checked(values.Length * Unsafe.SizeOf<T>());
+        Elements.Write(values, table.Slice(position, length));
+        return position + length;
+    }
+
+    /// <summary>
+    /// Writes a numeric array as <see cref="WriteArray{T}(Span{byte}, int, int, ReadOnlySpan{T}, int)"/>
+    /// does, in a nested table whose offsets and counts are of <paramref name="offsetType"/>: a table
+    /// of <c>uint8</c> or <c>uint16</c> offsets, whether or not its parent has the same.
+    /// </summary>
+    /// <remarks>
+    /// For tafla-gen, as the other overload is, which tables of <c>uint32</c> offsets keep calling. It
+    /// doesn't check the table's length against <paramref name="offsetType"/>, as
+    /// <see cref="StartTable(int, OffsetType)"/> doesn't: the table's sizer does, or its parent's when
+    /// that has the same offset type, before the table is reserved. An offset or a count that the
+    /// offset type doesn't hold is written without its high bytes, within <paramref name="table"/>.
+    /// A value that isn't one of the offset types writes as <see cref="OffsetType.UInt32"/> does.
+    /// </remarks>
+    /// <returns>The position after the last element, from the table's start.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The slot, padding, count or elements lie outside <paramref name="table"/>.
+    /// </exception>
+    /// <exception cref="OverflowException">The elements take more bytes than an <see cref="int"/> counts.</exception>
+    // A method of its own, rather than an offset type that the other overload takes: tables of uint32
+    // offsets then call what they called before, whose IL counts against the inlining budget of the
+    // generated WriteTo() that inlines it, also where the JIT folds the choice of the width away.
+    // Inlined, since its IL is past what the JIT inlines unasked, as it does the other overload:
+    // generated code names the offset type, so only its case is left, where a call would choose the
+    // width for each array. A WriteTo() of three arrays so compiled to 800 bytes of code rather than
+    // 644 and a 480 to 508-byte copy for each element type, on .NET 10.0 on arm64, without tiering.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int WriteArray<T>(
+        Span<byte> table,
+        OffsetType offsetType,
+        int slot,
+        int position,
+        ReadOnlySpan<T> values,
+        int padding = 0
+    )
+        where T : unmanaged
+    {
+        if (padding != 0)
+        {
+            table.Slice(position, padding).Clear();
+            position += padding;
+        }
+
+        switch (offsetType)
+        {
+            case OffsetType.UInt8:
+                // Slices, as the wider offsets are written into, so that a slot or a count outside the
+                // table throws what they throw
+                table.Slice(slot, sizeof(byte))[0] = (byte)position;
+                table.Slice(position, sizeof(byte))[0] = (byte)values.Length;
+                position += sizeof(byte);
+                break;
+
+            case OffsetType.UInt16:
+                BinaryPrimitives.WriteUInt16LittleEndian(table[slot..], (ushort)position);
+                BinaryPrimitives.WriteUInt16LittleEndian(table[position..], (ushort)values.Length);
+                position += sizeof(ushort);
+                break;
+
+            default:
+                BinaryPrimitives.WriteInt32LittleEndian(table[slot..], position);
+                BinaryPrimitives.WriteInt32LittleEndian(table[position..], values.Length);
+                position += sizeof(int);
+                break;
+        }
+
         var length = checked(values.Length * Unsafe.SizeOf<T>());
         Elements.Write(values, table.Slice(position, length));
         return position + length;
@@ -715,6 +881,29 @@ public struct TableWriter
     /// <exception cref="ArgumentOutOfRangeException">The item's end lies outside the bytes.</exception>
     public readonly void SetItemEnd(VectorPosition vector, int item) =>
         WriteSlot(vector.Position + (item + 1) * Width, (uint)(_position - vector.Position));
+
+    /// <summary>
+    /// Writes the end of item <paramref name="item"/>, which was just written, of
+    /// <paramref name="vector"/>, which <see cref="SetVectorAligned"/> started with
+    /// <paramref name="count"/> items and <paramref name="alignment"/>. The padding that aligns the next
+    /// item is written first and belongs to this item, whose end follows it. The last item has no
+    /// padding after it.
+    /// </summary>
+    /// <exception cref="BuildException">The padding ends past the table, before anything is written.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="alignment"/> isn't 1, 2, 4 or 8, or the item's end lies outside the bytes.
+    /// </exception>
+    public void SetItemEndAligned(VectorPosition vector, int item, int count, int alignment)
+    {
+        TableLayout.CheckAlignment(alignment);
+
+        if (item + 1 < count)
+        {
+            Reserve(TableLayout.Padding(_position - _table, alignment), 0);
+        }
+
+        SetItemEnd(vector, item);
+    }
 
     private void SetArray<T>(int index, ReadOnlySpan<T> values)
         where T : unmanaged
@@ -828,16 +1017,34 @@ public struct TableWriter
 /// <summary>The table that a nested table or vector item was started in, which <see cref="TableWriter.EndTable"/> takes back.</summary>
 public readonly struct WriterParent
 {
+    /// <summary>The parent of a table that has its offset type</summary>
     internal WriterParent(int table)
     {
         Table = table;
     }
 
+    /// <summary>The parent of a table that was started with an offset type of its own</summary>
+    internal WriterParent(int table, OffsetType offsetType)
+    {
+        Table = table;
+        OffsetType = offsetType;
+        ChangesOffsetType = true;
+    }
+
     /// <summary>The parent's start, which its offsets count from</summary>
     internal int Table { get; }
+
+    /// <summary>The parent's offset type, when <see cref="ChangesOffsetType"/></summary>
+    internal OffsetType OffsetType { get; }
+
+    /// <summary>Whether the table was started with an offset type of its own, so that its end returns to the parent's</summary>
+    internal bool ChangesOffsetType { get; }
 }
 
-/// <summary>The position of a vector that <see cref="TableWriter.SetVector"/> wrote, which <see cref="TableWriter.SetItemEnd"/> takes.</summary>
+/// <summary>
+/// The position of a vector that <see cref="TableWriter.SetVector"/> or <see cref="TableWriter.SetVectorAligned"/>
+/// wrote, which <see cref="TableWriter.SetItemEnd"/> and <see cref="TableWriter.SetItemEndAligned"/> take.
+/// </summary>
 public readonly struct VectorPosition
 {
     internal VectorPosition(int position)
