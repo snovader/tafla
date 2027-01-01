@@ -248,9 +248,10 @@ repository's first commits, for code built from its source before the release.
   `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They use
   the same generated code and return a plain `Uint8Array` from serializers such
   as `serializeDocument()`. A separate TypeScript project checks the Node
-  companions against their portable counterparts. The published declarations
-  omit the companions and need no Node types. CI tests both builds on Node and
-  the latest stable Bun, including UTF-8 replacement of lone surrogates.
+  companions against their portable counterparts. The package includes only the
+  declarations reachable from its two entries and needs no Node types. CI tests
+  both builds on Node and the latest stable Bun, including UTF-8 replacement of
+  lone surrogates.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.

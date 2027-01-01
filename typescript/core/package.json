@@ -78,7 +78,7 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && rolldown -c && tsc -p ./tsconfig.dist.json && rm dist/*.isomorphic.d.ts dist/text-encoder.d.ts",
+    "build": "rm -rf dist && rolldown -c && tsc -p ./tsconfig.dist.json && node --no-strip-types --import @snovader/node-hooks/register prune-declarations.ts",
     "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {

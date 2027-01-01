@@ -5,6 +5,8 @@
     },
     "include": [
         "*.ts",
+        "core/package.json",
+        "core/prune-declarations.ts",
         "core/rolldown.config.ts",
         "gen/build-wasm.ts"
     ],

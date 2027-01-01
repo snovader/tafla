@@ -140,8 +140,8 @@ platform. In `dist`, the portable entries `index.js` and `generated.js`
 re-export their names from `runtime.js`. In Node, `tafla` and `tafla/generated`
 resolve to `index.node.js` and `generated.node.js`, which both re-export their
 names from `runtime.node.js`. Both builds use the declarations that tsc emits
-from the portable project. The build removes the private declarations of the
-companions and `text-encoder.ts`.
+from the portable project. `core/prune-declarations.ts` asks TypeScript which
+declarations the published entries reach and removes the rest.
 
 In one module, the package's functions and classes are local, and rolldown
 writes the value of each constant, such as `SIZEOF_64`, where it's used. V8
