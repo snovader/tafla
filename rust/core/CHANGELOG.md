@@ -161,6 +161,11 @@ first commits, for code built from its source before the release.
   tafla-gen's view took 159 ns instead of 270 ns on an Apple M2 Pro.
 - `TableReader::version()` can be inlined into generated code, where the
   layout fixes the position and width of the version slot.
+- `TableSizer::byte_length()` can be inlined into generated code, where
+  the layout fixes the limit on the table's length. The sizer saturates
+  only the running total when adding a string. The writer skips copying
+  a string after an earlier error. Together these changes made the
+  benchmarks' generated string writer smaller and faster on an Apple M2 Pro.
 - `TableWriter`'s record of a write that differs from what was sized can
   be inlined into another crate. Without link-time optimization, the
   compiler had to assume that the call changed the writer, and generated

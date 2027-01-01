@@ -699,7 +699,7 @@ fn test_rejects_a_table_of_uint32_offsets_past_4_gib_before_allocating_it() {
 
 #[test]
 fn test_counts_lengths_past_any_usize_without_overflowing() {
-    let mut sizer = TableSizer::new(3, TableLayout::DEFAULT).unwrap();
+    let mut sizer = TableSizer::new(4, TableLayout::DEFAULT).unwrap();
     sizer.add_u8();
     sizer.add_f64_array(usize::MAX);
     sizer.add_vector(usize::MAX);
@@ -709,15 +709,15 @@ fn test_counts_lengths_past_any_usize_without_overflowing() {
         sizer.add_table(Alignment::Eight);
         sizer.end_table(parent);
     }
+    sizer.add_str("x");
 
-    assert_matches!(
-        sizer.writer(),
-        Err(BuildError::TooLong {
-            index: 2,
-            offset_type: OffsetType::Uint32,
-            ..
-        })
-    );
+    let error = BuildError::TooLong {
+        index: 3,
+        length: u64::MAX,
+        offset_type: OffsetType::Uint32,
+    };
+    assert_eq!(sizer.byte_length(), Err(error));
+    assert_eq!(sizer.writer().unwrap_err(), error);
 }
 
 #[test]
@@ -837,6 +837,34 @@ fn test_fails_for_a_string_longer_than_the_one_sized() {
         length: 9,
     };
     assert_eq!(writer.into_bytes(), Err(error));
+}
+
+#[test]
+fn test_keeps_the_first_error_when_writing_more_strings() {
+    let mut sizer = TableSizer::new(2, TableLayout::DEFAULT).unwrap();
+    sizer.add_str("");
+    sizer.add_str("");
+
+    // The two offsets and the first length leave four bytes for five.
+    let mut writer = sizer.writer().unwrap();
+    writer.set_str(0, "abcde");
+    writer.set_str(1, "x");
+    writer.set_str(2, "");
+    assert_eq!(
+        writer.into_bytes(),
+        Err(BuildError::NotAsSized {
+            written: 12,
+            length: 16,
+        })
+    );
+
+    let mut writer = sizer.writer().unwrap();
+    writer.set_str(2, "");
+    writer.set_str(0, "abcde");
+    assert_eq!(
+        writer.into_bytes(),
+        Err(BuildError::TooManyFields { fields: 2 })
+    );
 }
 
 /// Strings, items of vectors of strings and structs of each length are
