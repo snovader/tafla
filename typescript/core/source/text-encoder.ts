@@ -5,7 +5,11 @@ const encoder = /* @__PURE__ */ new TextEncoder();
 /** Allocated on the first length that needs `TextEncoder.encodeInto()` */
 let scratch: Uint8Array | undefined;
 
-/** Writes the whole string, including any ASCII already written. */
+/**
+ * Writes the whole string, including any ASCII already written. The portable
+ * companion exports this as `writeBulkUtf8()`, whose Node implementation
+ * uses the ASCII prefix length to decide whether to use `Buffer`.
+ */
 export function writeWithEncoder(
     string: string,
     bytes: Uint8Array,

@@ -15,8 +15,11 @@ import { createLongUtf8Length, writeWithEncoder } from './text-encoder.ts';
  * of 16 strings of 27 to 30 characters with one of 3 bytes took 1.27–1.55
  * times as long to write in Node 24 and 26, and of 28 characters of ASCII
  * 0.99–1.11 times.
+ *
+ * Re-export the binding so Rolldown can inline it in one pass. With a
+ * separate constant, that pass only inlines its initializer.
  */
-export const ASCII_LIMIT = SHORT_STRING;
+export { SHORT_STRING as ASCII_LIMIT };
 
 /**
  * The longest rest of a string after its ASCII that `encodeInto()` writes a

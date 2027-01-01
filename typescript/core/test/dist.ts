@@ -102,6 +102,12 @@ function checkBundle(file: URL): void {
         assert.match(bundle, /\bBuffer\b/);
     }
 
+    // Both builds should use literals for the encoding companion's limits.
+    const lookup = /\b(?:ASCII|COUNT|LOOP)_LIMIT\b/.exec(bundle);
+    if (lookup != null) {
+        throw new Error(`${file.pathname} still reads ${lookup[0]}`);
+    }
+
     // V8 keeps a module's source on its heap, at two bytes per character rather
     // than one if a single character is outside Latin-1.
     const wide = /[Ā-\u{10ffff}]/u.exec(bundle);
