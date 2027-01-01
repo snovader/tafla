@@ -145,7 +145,9 @@ def _rule_files(repository: Repository, rule: dict[str, Any]) -> list[str]:
 
 def _starts_with(repository: Repository, path: str, header: bytes) -> bool:
     file = repository.root / path
-    if not file.is_file():
+    # Git tracks a symlink as a path. Check the header of its target, such
+    # as the generated Swift file that AppSize links to, at the target's path.
+    if file.is_symlink() or not file.is_file():
         return False
     with file.open("rb") as stream:
         return header in stream.read(512).lower()
