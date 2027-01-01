@@ -293,9 +293,11 @@ between them: the author does.
   ordinary module. Register each pair in `typescript/core/companions.ts` so
   the Node project checks their exports against each other. The portable
   project checks shared code and the isomorphic companions without Node types.
-  Oxlint restricts runtime imports to local modules and the platform map.
-  It forbids Node built-ins and Node globals, including through `globalThis`,
-  except for `Buffer` in `*.node.ts`.
+  Oxlint forbids Node globals in the runtime and restricts imports to local
+  modules and the platform map, with one exception. Only
+  `core/source/buffer.node.ts` may import `node:buffer`. Use its `NodeBuffer`
+  constant in Node companions and tests that need a Buffer. The global
+  `Buffer` is forbidden throughout TypeScript, including through `globalThis`.
 
 ## Repository commands
 

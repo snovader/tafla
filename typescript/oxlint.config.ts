@@ -1,3 +1,4 @@
+import { builtinModules } from 'node:module';
 import oxlint from '@snovader/oxc-config/oxlint';
 import hypotes from '@snovader/oxc-config/oxlint/hypotes';
 import { defineConfig, type OxlintConfig } from 'oxlint';
@@ -16,8 +17,21 @@ const nodeImports = {
     message: 'Import only shared or Node modules in a Node companion.'
 };
 
-// Buffer is the one Node global available to the Node companions.
+const bufferImports = {
+    group: ['*', '!node:buffer'],
+    caseSensitive: true,
+    message: 'Import only node:buffer in buffer.node.ts.'
+};
+
+// no-restricted-imports misses import(`node:buffer`). no-nodejs-modules
+// checks it too, and takes the modules to allow. The shared configuration
+// requires the node: prefix.
+const otherBuiltins = builtinModules
+    .map(name => (name.startsWith('node:') ? name : `node:${name}`))
+    .filter(name => name !== 'node:buffer');
+
 const nodeGlobals = [
+    'Buffer',
     'process',
     'global',
     'require',
@@ -33,8 +47,8 @@ const nodeGlobals = [
 // no-restricted-globals misses destructuring, such as
 // `const { process } = globalThis`. Check the properties separately.
 function restrictGlobals(globals: string[]): OxlintConfig['rules'] {
-    const properties = ['globalThis', 'self', 'window'].flatMap(object =>
-        globals.map(property => ({ object, property }))
+    const properties = ['globalThis', 'global', 'self', 'window'].flatMap(
+        object => globals.map(property => ({ object, property }))
     );
 
     return {
@@ -47,6 +61,14 @@ export default defineConfig<OxlintConfig>({
     extends: [oxlint, hypotes],
     ignorePatterns: ['.cache', 'core/.bundle', '.yarn', '**/dist'],
     rules: {
+        // Use the constructor from core/source/buffer.node.ts, even in
+        // tests that supply a Buffer as input with the global removed.
+        ...restrictGlobals(['Buffer']),
+        'import/no-nodejs-modules': ['error', { allow: otherBuiltins }],
+        'typescript/no-restricted-types': [
+            'error',
+            { types: { Buffer: true, 'globalThis.Buffer': true } }
+        ],
         // `.slice()`, which copies a typed array
         'unicorn/prefer-spread': 'off',
         // Escapes of code units in lower case, as JSON writes them
@@ -71,14 +93,12 @@ export default defineConfig<OxlintConfig>({
         {
             files: ['core/source/**/*.ts'],
             rules: {
-                // no-restricted-imports misses a dynamic import whose
-                // specifier is a template literal, such as import(`node:fs`).
-                'import/no-nodejs-modules': 'error',
+                'import/no-nodejs-modules': ['error', { allow: [] }],
                 'eslint/no-restricted-imports': [
                     'error',
                     { patterns: [portableImports] }
                 ],
-                ...restrictGlobals(['Buffer', ...nodeGlobals])
+                ...restrictGlobals(nodeGlobals)
             }
         },
         {
@@ -87,8 +107,25 @@ export default defineConfig<OxlintConfig>({
                 'eslint/no-restricted-imports': [
                     'error',
                     { patterns: [nodeImports] }
+                ]
+            }
+        },
+        {
+            files: ['core/source/buffer.node.ts'],
+            rules: {
+                // The unqualified Buffer here is the imported type.
+                'typescript/no-restricted-types': [
+                    'error',
+                    { types: { 'globalThis.Buffer': true } }
                 ],
-                ...restrictGlobals(nodeGlobals)
+                'import/no-nodejs-modules': [
+                    'error',
+                    { allow: ['node:buffer'] }
+                ],
+                'eslint/no-restricted-imports': [
+                    'error',
+                    { patterns: [bufferImports] }
+                ]
             }
         },
         {

@@ -1,7 +1,7 @@
-import { Buffer } from 'node:buffer';
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { DecodeError } from 'tafla';
+import { NodeBuffer } from '../../source/buffer.node.ts';
 import { corruptionOf, sliceOf, BYTE_OFFSETS, CORRUPTIONS } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
 import { fieldsOf, readFields, structBytes, IN_ORDER, SHORT, type TableShape } from './kinds.ts';
@@ -98,9 +98,9 @@ describe.each(TARGETS)('%s', target => {
             'should write into a slice of a Node Buffer with %s extra bytes and leave the rest untouched',
             extra => {
                 const table = shapes.serializePoint(point);
-                const buffer = Buffer.alloc(7 + table.length + extra + 9, 0xa5);
+                const buffer = NodeBuffer.alloc(7 + table.length + extra + 9, 0xa5);
                 const target = buffer.subarray(7, -9);
-                const expected = Buffer.from(buffer);
+                const expected = NodeBuffer.from(buffer);
                 expected.set(table, 7);
 
                 const written = shapes.serializePointInto(point, target);

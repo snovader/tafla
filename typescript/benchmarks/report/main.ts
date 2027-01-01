@@ -182,7 +182,7 @@ async function fingerprint(executable: string): Promise<string> {
     }
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(executable)) {
-        hash.update(chunk as Buffer);
+        hash.update(chunk as Uint8Array);
     }
     return hash.digest('hex');
 }

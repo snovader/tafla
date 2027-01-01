@@ -76,8 +76,9 @@ fields and counts their length as they're set, and then writes them through a
 
 The same import works in Node and in a browser. The Node build requires
 [Node 24.13.1](https://nodejs.org/en/blog/release/v24.13.1) or later on the 24.x
-line, or Node 26 or later. It uses `Buffer` methods to count, write and copy
-UTF-8 directly in a `Uint8Array`. In both builds, generated serializers such as
+line, or Node 26 or later. It imports `Buffer` from `node:buffer` to count,
+write and copy UTF-8 directly in a `Uint8Array`. The portable build has no Node
+dependencies. In both builds, generated serializers such as
 `serializeDocument()` return a fresh, plain `Uint8Array` whose backing buffer
 holds exactly the serialized bytes.
 

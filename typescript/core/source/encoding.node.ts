@@ -1,4 +1,4 @@
-import { bufferPrototype, NodeBuffer } from './buffer.node.ts';
+import { NodeBuffer } from './buffer.node.ts';
 import { MAX_CHARACTER_BYTES, SHORT_STRING } from './constants.ts';
 import { createLongUtf8Length, writeWithEncoder } from './text-encoder.ts';
 
@@ -96,7 +96,7 @@ export function writeBulkUtf8(
             // The defaults are UTF-8 and the remaining room. Passing the
             // length makes Node validate it too, leaving V8 less room to
             // inline the write when string tables warm up first.
-            const written = (bufferPrototype.write as WriteUtf8).call(
+            const written = (NodeBuffer.prototype.write as WriteUtf8).call(
                 bytes,
                 string,
                 position

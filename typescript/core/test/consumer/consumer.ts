@@ -120,10 +120,11 @@ export class Consumer {
                 );
             }
 
+            const bytes = new TextEncoder().encode(chunk.code);
             return {
                 code: chunk.code,
-                bytes: Buffer.byteLength(chunk.code),
-                gzipBytes: gzipSync(chunk.code, { level: 9 }).length
+                bytes: bytes.length,
+                gzipBytes: gzipSync(bytes, { level: 9 }).length
             };
         } finally {
             await build.close();

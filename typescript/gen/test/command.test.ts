@@ -199,9 +199,9 @@ describe('tafla-gen', () => {
     it("should reject a schema that isn't UTF-8, at its first such bytes", () => {
         const directory = writeSchemas({
             // A doc comment in Latin-1 rather than UTF-8
-            'point.tafla': Buffer.from(
+            'point.tafla': Uint8Array.from(
                 'message Point {\n    /// café au lait\n    x: float64;\n}\n',
-                'latin1'
+                character => character.charCodeAt(0)
             )
         });
         const out = temporaryDirectory();

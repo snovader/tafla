@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
@@ -30,6 +29,7 @@ import {
     DecodeError,
     StructWriter
 } from 'tafla';
+import { NodeBuffer } from '../source/buffer.node.ts';
 import { sliceOf, SLICES, STRINGS } from './conformance/arbitraries.ts';
 import { LONG_STRINGS, SHORTFALL_STRINGS } from './long-strings.ts';
 
@@ -136,7 +136,7 @@ it.prop([fc.array(FIELD_PAIRS, { maxLength: 8 })])(
 );
 
 it('should copy each struct written into a slice of a Node Buffer', () => {
-    const bytes = Buffer.alloc(4).subarray(1, 3);
+    const bytes = NodeBuffer.alloc(4).subarray(1, 3);
     const writer = new StructWriter(bytes);
 
     writer.setUint16(0x0201);

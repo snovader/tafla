@@ -101,8 +101,11 @@ Without it, as for the package's users, they resolve to the build in `dist`.
 
 The private imports `#platform/encoding` and `#platform/string-scratch` select
 the `.node.ts` companions in Node and the `.isomorphic.ts` companions elsewhere.
-`buffer.node.ts` reads the global `Buffer` and its prototype once, outside the
-string loops. Each lookup is marked pure so a bundler can drop it for readers.
+`buffer.node.ts` imports `Buffer` from `node:buffer` and assigns the constructor
+to one local constant, `NodeBuffer`. With that constant V8 inlines
+`Buffer.prototype.write` and `copy`. Using the live import at each call took
+25–32% longer to write 16 strings of 64 ASCII characters into an exact fit on
+Node 24, 26 and 27. Rolldown can drop the constant and the import for readers.
 Both encoding companions use `text-encoder.ts` for the long-string counter and
 writes with `TextEncoder`. Each companion sets its own limits for counting and
 writing. TypeScript resolves `#platform/` to the isomorphic signatures through
@@ -114,9 +117,11 @@ and references the portable project. Its compile-only `core/companions.ts`
 checks that each pair has the same exports and compatible signatures in both
 directions, allowing the numeric limits to differ. Both projects run under
 `yarn typecheck` and oxlint's type-aware rules. Shared code selects companions
-through `#platform/`. Oxlint rejects imports of Node built-ins and access to
-Node globals, including through `globalThis`. The one exception is `Buffer` in
-`.node.ts` files. Consumers need no Node types.
+through `#platform/`. Oxlint rejects Node globals in the runtime. Its only
+built-in import is `node:buffer` in `core/source/buffer.node.ts`. Oxlint bans
+that import everywhere else and the global `Buffer` throughout the workspace,
+including through `globalThis`. Tests that supply a Node buffer as input use
+`NodeBuffer` too. Consumers need no Node types.
 
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
@@ -159,10 +164,12 @@ heap, at two bytes per character if one is outside Latin-1.
 first. The package holds only `dist`, so its `publishConfig` replaces `exports`
 and `imports` with copies that omit the workspace conditions and source paths.
 Pack and publish it with Yarn, since npm doesn't apply them.
-`yarn package:check` builds it and imports the build to read back a table. It
-checks that the portable build has no Node dependencies and that `writeField()`,
-`#writeFields()` and `encodeIntoOutOfLine()` in both builds take more bytecode
-than V8's limit for inlining, 460 bytes, so that V8 compiles each on its own.
+`yarn package:check` loads the Node entry and reads back a table with the global
+`Buffer` removed. It checks that the Node runtime imports only `Buffer` from
+`node:buffer` and that the portable runtime has no imports or references to
+`Buffer`. In both builds `writeField()`, `#writeFields()` and
+`encodeIntoOutOfLine()` must take more bytecode than V8's limit for inlining,
+460 bytes, so that V8 compiles each on its own.
 
 `yarn package:check` then bundles the TypeScript and JavaScript that tafla-gen
 generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
@@ -191,13 +198,14 @@ initializer that Rolldown keeps exceeds. The script also checks that
 `readUint32`'s bundle takes at most 4% of every export's and caps the shares of
 `TableReader` and `TableWriter` with and without the string functions. The
 limits in `core/test/consumer/runtime.ts` catch bulk operations retained by a
-scalar-only caller. It bundles the reader, sizer and writer with and without the
-exports of `tafla/generated`, and checks that the classes alone leave those
-functions out, and that the functions write and read a nested table of another
-offset type. It bundles every export again with the properties whose names start
-with `_` renamed, as a consumer's minifier may rename them, and runs the same
-checks. Every read and write of those fields must use the same property access,
-as `writer._bytes`, so that it's renamed alike: a name in brackets, as
+scalar-only caller. Scalar and reader bundles must also drop `node:buffer`. It
+bundles the reader, sizer and writer with and without the exports of
+`tafla/generated`, and checks that the classes alone leave those functions out,
+and that the functions write and read a nested table of another offset type. It
+bundles every export again with the properties whose names start with `_`
+renamed, as a consumer's minifier may rename them, and runs the same checks.
+Every read and write of those fields must use the same property access, as
+`writer._bytes`, so that it's renamed alike: a name in brackets, as
 `writer['_bytes']`, keeps its name, and reads undefined. The check of the string
 scratch writes a vector changed after the sizer encoded it, which only a writer
 that copies the sizer's vectors writes as the sizer encoded it.

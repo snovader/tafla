@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { parseSync } from 'rolldown/utils';
 import {
     addTable,
     getString,
@@ -30,10 +31,11 @@ assert.equal(
 );
 
 const builder = new TableBuilder(1);
-builder.setString('tafla');
+const string = 'taflá'.repeat(16);
+builder.setString(string);
 const reader = new TableReader(builder.bytes());
 
-if (getString(reader, reader.rootOffset(0)) !== 'tafla') {
+if (getString(reader, reader.rootOffset(0)) !== string) {
     throw new Error('The build read back another string');
 }
 
@@ -92,15 +94,30 @@ for (const file of [node, portable]) {
     }
 }
 
-function checkBundle(file: URL): void {
-    const bundle = readFileSync(file, 'utf8');
+/** Each runtime is self-contained apart from Node's Buffer import. */
+function checkImports(file: URL, bundle: string): void {
+    const { module } = parseSync(file.pathname, bundle);
+    const imports = module.staticImports.map(({ moduleRequest, entries }) => ({
+        from: moduleRequest.value,
+        names: entries.map(entry => entry.importName.name)
+    }));
 
-    assert.doesNotMatch(bundle, /node:/);
+    assert.deepEqual(module.dynamicImports, []);
+    for (const { entries } of module.staticExports) {
+        assert.ok(entries.every(entry => entry.moduleRequest == null));
+    }
+
     if (file === portable) {
+        assert.deepEqual(imports, []);
         assert.doesNotMatch(bundle, /\bBuffer\b/);
     } else {
-        assert.match(bundle, /\bBuffer\b/);
+        assert.deepEqual(imports, [{ from: 'node:buffer', names: ['Buffer'] }]);
     }
+}
+
+function checkBundle(file: URL): void {
+    const bundle = readFileSync(file, 'utf8');
+    checkImports(file, bundle);
 
     // Both builds should use literals for the encoding companion's limits.
     const lookup = /\b(?:ASCII|COUNT|LOOP)_LIMIT\b/.exec(bundle);
