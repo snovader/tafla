@@ -417,8 +417,11 @@ it.each([
  * Checks the UTF-8 size and the write into exactly that many bytes, as
  * generated code does, and expects RangeError in a byte fewer.
  */
-function expectWrittenExactly(string: string, offset: number): void {
-    const encoded = ENCODER.encode(string);
+function expectWrittenExactly(
+    string: string,
+    offset: number,
+    encoded = ENCODER.encode(string)
+): void {
     const length = utf8Length(string);
     expect(length).toBe(encoded.length);
 
@@ -453,6 +456,22 @@ it.each([
         expectWrittenExactly(string, offset);
     }
 });
+
+// Check the bytes independently of TextEncoder at the counting and writing
+// limits. The high and low surrogates on either side of the pair are lone.
+it.each([21, 22, 32, 33, 48, 49, 256, 257])(
+    'should replace each lone surrogate with U+FFFD and preserve the pair in %s UTF-16 units',
+    length => {
+        const tail = '\uD800😀\uDC00';
+        const ascii = length - tail.length;
+        const replacement = [0xef, 0xbf, 0xbd];
+        const ending = [...replacement, 0xf0, 0x9f, 0x98, 0x80, ...replacement];
+        const expected = new Uint8Array(ascii + ending.length).fill(0x61);
+        expected.set(ending, ascii);
+
+        expectWrittenExactly('a'.repeat(ascii) + tail, 3, expected);
+    }
+);
 
 // Where Node's Buffer writes a string, it stops before a character that
 // doesn't fit without throwing, so these strings end at, before and past the

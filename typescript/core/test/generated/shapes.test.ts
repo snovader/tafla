@@ -79,6 +79,21 @@ describe.each(TARGETS)('%s', target => {
             expect(shapes.readPoint(second)).toEqual(point);
         });
 
+        it('should replace lone surrogates and keep the last character in fresh and reused bytes', () => {
+            // Node 26's encodeInto() stops at 650 of the 651 bytes when
+            // the name fits exactly (nodejs/node#65994).
+            const fields = { ...point, name: `${'\uDFFF\uD800😀'.repeat(65)}a` };
+            const expected = { ...point, name: `${'\uFFFD\uFFFD😀'.repeat(65)}a` };
+            const table = shapes.serializePoint(fields);
+            expect(shapes.readPoint(table)).toEqual(expected);
+
+            for (const spare of [0, 256]) {
+                const bytes = new Uint8Array(table.length + spare);
+                const written = shapes.serializePointInto(fields, bytes);
+                expect(written).toStrictEqual(table);
+            }
+        });
+
         it.each([0, 256])(
             'should write into a slice of a Node Buffer with %s extra bytes and leave the rest untouched',
             extra => {

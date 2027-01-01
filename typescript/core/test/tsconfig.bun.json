@@ -1,0 +1,9 @@
+{
+    "extends": "../../tsconfig.node.json",
+    "compilerOptions": {
+        "types": ["bun"],
+        "outDir": "../../.cache/typescript/core/test/bun"
+    },
+    "include": ["./*.bun.ts"],
+    "references": [{ "path": ".." }, { "path": "." }]
+}

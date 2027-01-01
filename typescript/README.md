@@ -21,6 +21,10 @@ yarn typecheck
 yarn test
 ```
 
+With Bun installed, `yarn test:bun` runs the same runtime tests on Bun. Both
+commands use Node to build the bundles. Run them one at a time, since they share
+`core/.bundle`.
+
 `yarn test:gen` builds `@tafla/gen` and runs its tests against the build, as its
 users run it. It builds the generator's module with cargo, so it needs Rust with
 the `wasm32-unknown-unknown` target, which the other commands don't:
@@ -65,26 +69,26 @@ hand. The JavaScript of the other schemas is their TypeScript without the types:
 program that each parses to, but not the JSDoc of the JavaScript that isn't
 kept, which nothing type-checks.
 
-Tests run in Node's test runner, `node:test`, through
+The runtime tests use `node:test` through
 [hypotes](https://github.com/snovader/hypotes), which declares them with
 Vitest's API and asserts with Vitest's matchers. Tests import `describe`, `it`,
 `expect` and `vi` from `hypotes`, as they would from `vitest`, and `fc` and
 `it`, with `it.prop()`, from `hypotes/fast-check`, as they would from
 `@fast-check/vitest`. oxlint's rules for Vitest see only what is imported from
 `vitest`, so the rules of `hypotes/oxlint` lint these tests, such as that each
-test asserts. CI runs them on Node 24.13.1 and the latest 24.x and 26.x.
+test asserts. CI runs them on Node 24.13.1, the latest 24.x and 26.x, and the
+latest stable Bun. `bun test` provides the `node:test` API that hypotes uses.
 
 Node runs this project's TypeScript through the hook of
 [`@snovader/node-hooks`](https://github.com/snovader/tooling/tree/main/packages/node-hooks),
-which strips the types with oxc, rather than through its own stripping. Every
-script that runs a `.ts` file passes Node
-`--no-strip-types --import @snovader/node-hooks/register`, for `bundle.ts` and
-for the command that it runs, since the tests and the benchmarks are TypeScript
-even when the package comes from the bundle. Pass the same flags to run a `.ts`
-file by hand. Node's own stripping of a module larger than about 1.2–1.7 KB
-detaches an `ArrayBuffer`, and V8's optimized code then checks every access to a
-typed array for a detached buffer, for the rest of the process. Use Node 24.13.1
-or later on the 24.x line, or Node 26 or later. These versions support calling
+which strips the types with oxc. The scripts pass
+`--no-strip-types --import @snovader/node-hooks/register` to Node for
+`bundle.ts` and for the tests and benchmarks that Node runs. Bun loads the
+TypeScript tests directly. Pass the same flags to run a `.ts` file by hand with
+Node. Node's own stripping of a module larger than about 1.2–1.7 KB detaches an
+`ArrayBuffer`, and V8's optimized code then checks every access to a typed array
+for a detached buffer, for the rest of the process. Use Node 24.13.1 or later on
+the 24.x line, or Node 26 or later. These versions support calling
 `Buffer.prototype.write` on a plain `Uint8Array`.
 
 ## Source and build
@@ -116,18 +120,18 @@ Node globals, including through `globalThis`. The one exception is `Buffer` in
 Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
 runs a command, and removes the bundle. It builds for Node by default.
-`yarn test` runs the tests once with that build and again with
-`bundle.ts --portable`. The second run and `yarn bench:strings:no-buffer` also
-preload `core/test/no-buffer.ts` to remove Node's global `Buffer`.
+`yarn test` and `yarn test:bun` each run the tests once with that build and
+again with `bundle.ts --portable`. The second run and
+`yarn bench:strings:no-buffer` preload `core/test/no-buffer.ts` to remove the
+global `Buffer`.
 
-The big-endian tests run separately on the source. They mock
-`source/constants.ts`, which is part of the bundle once built. `vi.mock()` needs
-the preload `hypotes/register`, which that process and `yarn test:watch` import
-after `@snovader/node-hooks`. Node runs the hook registered last first, and the
-TypeScript hook ends the chain, so hypotes' hook hoists the mocks in the
-JavaScript that oxc writes. `yarn test:watch` runs every test of the source,
-each file in a process of its own, as nothing bundles the package again when it
-changes.
+The big-endian tests run separately on the source. Before importing the shared
+tests in `core/test/big-endian.ts`, each runner mocks `IS_LITTLE_ENDIAN` in
+`source/constants.ts`. Node uses `vi.doMock()` with the `hypotes/register`
+preload. Bun uses `mock.module()` from `bun:test` because it lacks the Node
+module hooks that preload needs. Only `core/test/tsconfig.bun.json` loads
+`@types/bun`, for the `*.bun.ts` test entry. `yarn test:watch` runs the Node
+tests on the source, each file in its own process.
 
 `yarn workspace tafla build` bundles `source/runtime.ts` with rolldown for each
 platform. In `dist`, the portable entries `index.js` and `generated.js`

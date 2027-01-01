@@ -83,6 +83,7 @@
   },
   "devDependencies": {
     "@snovader/pack": "^0.2.0",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "fast-check": "^5.0.1",
     "hypotes": "^0.4.0",

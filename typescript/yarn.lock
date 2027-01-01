@@ -833,6 +833,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/bun@npm:^1.5.0":
+  version: 1.5.0
+  resolution: "@types/bun@npm:1.5.0"
+  dependencies:
+    bun-types: "npm:1.5.0"
+  checksum: 10c0/f6302c0eb8ec69eea855c9b626e007280c04698ca0cc5188b9ea3703b868658736ce7f6cd42db9f48bb6bfeae008ee8cca5525926812f9f62ff39e51f267c5cb
+  languageName: node
+  linkType: hard
+
 "@types/chai@npm:^5.2.2":
   version: 5.2.3
   resolution: "@types/chai@npm:5.2.3"
@@ -850,7 +859,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:^26.6.12":
+"@types/node@npm:*, @types/node@npm:^26.6.12":
   version: 26.6.12
   resolution: "@types/node@npm:26.6.12"
   dependencies:
@@ -1051,6 +1060,16 @@ __metadata:
   version: 2.0.1
   resolution: "assertion-error@npm:2.0.1"
   checksum: 10c0/bbbcb117ac6480138f8c93cf7f535614282dea9dc828f540cdece85e3c665e8f78958b96afac52f29ff883c72638e6a87d469ecc9fe5bc902df03ed24a55dba8
+  languageName: node
+  linkType: hard
+
+"bun-types@npm:1.5.0":
+  version: 1.5.0
+  resolution: "bun-types@npm:1.5.0"
+  dependencies:
+    "@types/node": "npm:*"
+    undici-types: "npm:*"
+  checksum: 10c0/14d7aab4113f5f9008facb8577d6de144f23e3ef86a8f46e7e08a3f1fa27e27c090c8908ddf51742f792ebd406b89126d8b837b9908620c2ffcadb7fab7143f8
   languageName: node
   linkType: hard
 
@@ -1556,6 +1575,7 @@ __metadata:
   resolution: "tafla@workspace:core"
   dependencies:
     "@snovader/pack": "npm:^0.2.0"
+    "@types/bun": "npm:^1.5.0"
     "@types/node": "npm:^26.6.12"
     fast-check: "npm:^5.0.1"
     hypotes: "npm:^0.4.0"
@@ -1769,6 +1789,13 @@ __metadata:
   bin:
     tsc: bin/tsc
   checksum: 10c0/d76d6b12e9bedfcf47cd52c54362ecb3d11974aeca65cc03b7b58326df3b909990585a9d39625b840b550d21af0811f84ab0ed70e800682c8dd0a93b7affa664
+  languageName: node
+  linkType: hard
+
+"undici-types@npm:*":
+  version: 8.14.1
+  resolution: "undici-types@npm:8.14.1"
+  checksum: 10c0/40a0792c8dc1ad9c8862f68474f766b8363d5019fb7d34d8034cac765ccb35c728dc92f694726477fe1aa2a29dd585c4a52f39d1b5c6f40fbb59b7e9dca18205
   languageName: node
   linkType: hard
 
