@@ -505,14 +505,15 @@ public final class TableBuilder {
      * padded to {@code alignment}}, which the padding before each item is then added to: the
      * first item's lies before the count when written, and is as long after the ends
      *
-     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
+     * @throws IllegalArgumentException if the vector is empty and the alignment isn't 1, 2, 4 or 8
      */
     private long alignedSlots(int count, int alignment) {
-        var slots = (count + 1L) * offsetType.size();
-        // A vector without items isn't padded, so only this checks its alignment
-        TableLayout.padding(slots, alignment);
+        // The first item's padding checks the alignment unless the vector is empty.
+        if (count == 0) {
+            TableLayout.checkAlignment(alignment);
+        }
 
-        return slots;
+        return (count + 1L) * offsetType.size();
     }
 
     /**

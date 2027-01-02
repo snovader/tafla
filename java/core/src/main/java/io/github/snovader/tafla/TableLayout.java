@@ -173,14 +173,18 @@ public final class TableLayout {
      * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8
      */
     static int padding(long offset, int alignment) {
+        checkAlignment(alignment);
+
+        // The alignment is a power of 2, so its mask is the remainder's
+        return (int) (-offset & (alignment - 1));
+    }
+
+    static void checkAlignment(int alignment) {
         if (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) {
             throw new IllegalArgumentException(
                 String.format("An alignment of %d isn't 1, 2, 4 or 8 bytes", alignment)
             );
         }
-
-        // The alignment is a power of 2, so its mask is the remainder's
-        return (int) (-offset & (alignment - 1));
     }
 
     @Override

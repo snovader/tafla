@@ -713,6 +713,18 @@ describe('bytes that are part of a larger buffer', () => {
         }
     );
 
+    it('should write nothing when the count of an empty aligned vector would end past the slice', () => {
+        const buffer = new Uint8Array(8).fill(99);
+        const writer = new TableWriter(buffer.subarray(0, 5), 1);
+        const before = buffer.slice();
+
+        expect(() => setVectorAligned(writer, 0, 0, 8)).toThrow(RangeError);
+        expect(buffer).toStrictEqual(before);
+
+        writer.setUint8(0, 7);
+        expect(writer.bytes()).toStrictEqual(Uint8Array.of(4, 0, 0, 0, 7));
+    });
+
     it('should throw RangeError for an array past the slice before writing it', () => {
         const buffer = new Uint8Array(32).fill(99);
         const writer = new TableWriter(buffer.subarray(0, 8), 1);
