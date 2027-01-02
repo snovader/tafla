@@ -14,7 +14,7 @@ first commits, for code built from its source before the release.
 
 ### Added
 
-- `TableReader::get_struct_bytes::<N>(position)` returns a borrowed
+- `TableReader::get_fixed_struct::<N>(position)` returns a borrowed
   `&[u8; N]` after checking that the struct fits at `position`. Generated
   readers can pass it directly to the struct's `from_bytes()`.
 - A nested table or vector item can have an offset type of its own,

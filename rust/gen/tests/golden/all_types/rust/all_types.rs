@@ -1402,7 +1402,7 @@ impl<'a> Structs<'a> {
     pub fn packed(&self) -> Result<Packed, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Packed::from_bytes(bytes))
     }
@@ -1433,7 +1433,7 @@ impl<'a> Structs<'a> {
     pub fn segment(&self) -> Result<Segment, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Segment::from_bytes(bytes))
     }
@@ -1549,7 +1549,7 @@ impl<'a> Path<'a> {
     pub fn start(&self) -> Result<Point, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Point::from_bytes(bytes))
     }
@@ -2218,7 +2218,7 @@ impl<'a> Enums<'a> {
     pub fn mark(&self) -> Result<Mark, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(17)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Mark::from_bytes(bytes))
     }
@@ -2403,7 +2403,7 @@ impl<'a> Step<'a> {
     pub fn mark(&self) -> Result<Mark, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Mark::from_bytes(bytes))
     }

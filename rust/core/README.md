@@ -139,7 +139,7 @@ and then the fields in the order they were set:
   read without the comparison reads the bytes at the table's start.
 - A struct is its scalars, one after another without padding, which
   `set_struct()` writes from their bytes and `get_struct()` returns.
-  When the size is known at compile time, `get_struct_bytes::<N>()`
+  When the size is known at compile time, `get_fixed_struct::<N>(position)`
   borrows the same bytes as a `&[u8; N]`.
 - Arrays, strings and arrays of structs start with their count. Arrays are
   padded so that their elements are aligned to their size from the table's

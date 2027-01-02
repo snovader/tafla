@@ -463,7 +463,7 @@ impl<'a> Past32<'a> {
     pub fn z(&self) -> Result<Tagged, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 2)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Tagged::from_bytes(bytes))
     }
@@ -575,7 +575,7 @@ impl<'a> At128<'a> {
     pub fn value(&self) -> Result<Block, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Block::from_bytes(bytes))
     }
@@ -681,7 +681,7 @@ impl<'a> Past128ByteItemLimit<'a> {
     pub fn value(&self) -> Result<TaggedBlock, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(TaggedBlock::from_bytes(bytes))
     }

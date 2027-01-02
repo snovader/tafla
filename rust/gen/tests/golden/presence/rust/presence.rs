@@ -227,7 +227,7 @@ impl<'a> Record<'a> {
             return Ok(None);
         }
 
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Some(Extent::from_bytes(bytes)))
     }

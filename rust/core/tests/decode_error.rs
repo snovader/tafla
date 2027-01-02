@@ -118,11 +118,11 @@ proptest! {
     ) {
         let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
         prop_assert_eq!(
-            reader.get_struct_bytes::<16>(position).map(<[u8; 16]>::as_slice),
+            reader.get_fixed_struct::<16>(position).map(<[u8; 16]>::as_slice),
             reader.get_struct(position, 16)
         );
         prop_assert_eq!(
-            reader.get_struct_bytes::<0>(position).map(<[u8; 0]>::as_slice),
+            reader.get_fixed_struct::<0>(position).map(<[u8; 0]>::as_slice),
             reader.get_struct(position, 0)
         );
     }

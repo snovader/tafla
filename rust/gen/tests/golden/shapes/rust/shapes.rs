@@ -697,7 +697,7 @@ impl<'a> Task<'a> {
     pub fn step(&self) -> Result<Step, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Step::from_bytes(bytes))
     }

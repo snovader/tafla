@@ -1489,7 +1489,7 @@ impl Generator<'_> {
             }
             FieldType::Struct(index) => {
                 let structure = &self.schema.definition(index).name;
-                writer.line("let bytes = reader.get_struct_bytes(position)?;");
+                writer.line("let bytes = reader.get_fixed_struct(position)?;");
                 writer.blank();
                 writer.line(format!("{open}{structure}::from_bytes(bytes){close}"));
             }

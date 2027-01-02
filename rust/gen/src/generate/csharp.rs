@@ -2503,6 +2503,8 @@ impl Generator<'_> {
             .collect()
     }
 
+    /// Emits two constructors for reading a struct from a span.
+    ///
     /// The public constructor and field getters both check the whole
     /// struct with `GetStruct()`. A nested struct or array element already
     /// fits, so it uses the internal constructor directly.

@@ -106,7 +106,7 @@ fn check_position(reader: &TableReader<'_>, position: usize) {
     check_result(bytes, reader.get_str(position), string);
 
     let expected = bytes.get(position..).and_then(|bytes| bytes.get(..13));
-    match reader.get_struct_bytes::<13>(position) {
+    match reader.get_fixed_struct::<13>(position) {
         Ok(read) => check_in(read, expected),
         Err(error) => check_error(bytes, &error, expected.is_none()),
     }

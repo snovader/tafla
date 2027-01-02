@@ -585,7 +585,7 @@ impl<'a> Measurement<'a> {
     pub fn reading(&self) -> Result<Reading, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Reading::from_bytes(bytes))
     }
@@ -1231,7 +1231,7 @@ impl<'a> Kinds<'a> {
     pub fn span(&self) -> Result<Span, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct_bytes(position)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
         Ok(Span::from_bytes(bytes))
     }

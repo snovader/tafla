@@ -241,15 +241,16 @@ impl<'a, const VERSIONED: bool> TableReader<'a, VERSIONED> {
         self.range(position, size as u64)
     }
 
-    /// Reads a struct of a known byte length at `position`. Generated
-    /// getters pass the array straight to the struct's `from_bytes()`.
+    /// Borrows the `N` bytes of the struct at `position` as an array.
+    /// Its length is known at compile time, so generated getters can pass
+    /// it directly to the struct's `from_bytes()`.
     ///
     /// # Errors
     ///
     /// [`DecodeError::OutOfRange`] if the struct doesn't lie within the
     /// bytes.
     #[inline]
-    pub fn get_struct_bytes<const N: usize>(
+    pub fn get_fixed_struct<const N: usize>(
         &self,
         position: usize,
     ) -> Result<&'a [u8; N], DecodeError> {
