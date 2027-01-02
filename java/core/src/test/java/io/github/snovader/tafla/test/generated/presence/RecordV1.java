@@ -53,7 +53,6 @@ public final class RecordV1 {
             sizer.addFloat64Array(fields.values().length);
         }
         if (fields.origin() != null) {
-            sizer.addTable(PointV1.ALIGNMENT);
             PointV1.size(sizer, fields.origin());
         }
         if (fields.flag() != null) {
@@ -132,7 +131,6 @@ public final class RecordV1 {
             sizer.addFloat64Array(fields.values().length);
         }
         if (fields.origin() != null) {
-            sizer.addTable(PointV1.ALIGNMENT);
             PointV1.size(sizer, fields.origin());
         }
         if (fields.flag() != null) {

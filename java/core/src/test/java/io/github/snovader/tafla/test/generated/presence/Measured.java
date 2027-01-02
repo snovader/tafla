@@ -76,7 +76,6 @@ public final class Measured {
             sizer.addStringVector(fields.names());
         }
         if (fields.detail() != null) {
-            sizer.addTable(Detail.ALIGNMENT);
             Detail.size(sizer, fields.detail());
         }
         sizer.addStringVector(fields.tags());
@@ -143,7 +142,6 @@ public final class Measured {
             sizer.addStringVector(fields.names());
         }
         if (fields.detail() != null) {
-            sizer.addTable(Detail.ALIGNMENT);
             Detail.size(sizer, fields.detail());
         }
         sizer.addStringVector(fields.tags());

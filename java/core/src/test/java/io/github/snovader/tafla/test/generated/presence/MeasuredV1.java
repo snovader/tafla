@@ -60,7 +60,6 @@ public final class MeasuredV1 {
             sizer.addStringVector(fields.names());
         }
         if (fields.detail() != null) {
-            sizer.addTable(DetailV1.ALIGNMENT);
             DetailV1.size(sizer, fields.detail());
         }
 
@@ -123,7 +122,6 @@ public final class MeasuredV1 {
             sizer.addStringVector(fields.names());
         }
         if (fields.detail() != null) {
-            sizer.addTable(DetailV1.ALIGNMENT);
             DetailV1.size(sizer, fields.detail());
         }
 

@@ -1051,7 +1051,6 @@ public readonly record struct ReservedFields
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(1, Reserved.TableLayout);
-        sizer.AddTable(alignment: 1);
         Keywords.AddTo(ref sizer);
 
         var writer = sizer.CreateWriter();
@@ -1073,7 +1072,6 @@ public readonly record struct ReservedFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(1, Reserved.TableLayout);
-        sizer.AddTable(alignment: 1);
         Keywords.AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
@@ -1181,7 +1179,6 @@ public readonly record struct StringVectorsFields
         var sizer = new global::Tafla.TableSizer(4, StringVectors.TableLayout);
         sizer.AddUInt32();
         strings.AddStringVector(ref sizer, Tags.Span);
-        sizer.AddTable(alignment: 1);
         Labels.AddTo(ref sizer, ref strings);
         sizer.AddVector(Entries.Length);
         foreach (ref readonly var item in Entries.Span)
@@ -1222,7 +1219,6 @@ public readonly record struct StringVectorsFields
         var sizer = new global::Tafla.TableSizer(4, StringVectors.TableLayout);
         sizer.AddUInt32();
         sizer.AddStringVector(Tags.Span);
-        sizer.AddTable(alignment: 1);
         Labels.AddTo(ref sizer, ref strings);
         sizer.AddVector(Entries.Length);
         foreach (ref readonly var item in Entries.Span)

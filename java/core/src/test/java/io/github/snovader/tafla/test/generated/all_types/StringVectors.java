@@ -27,7 +27,6 @@ public final class StringVectors {
         var sizer = new TableSizer(4, LAYOUT);
         sizer.addUint32();
         sizer.addStringVector(fields.tags());
-        sizer.addTable(Labels.ALIGNMENT);
         Labels.size(sizer, fields.labels());
         sizer.addVector(fields.entries().size());
         for (var item : fields.entries()) {
@@ -64,7 +63,6 @@ public final class StringVectors {
         var sizer = new TableSizer(4, LAYOUT);
         sizer.addUint32();
         sizer.addStringVector(fields.tags());
-        sizer.addTable(Labels.ALIGNMENT);
         Labels.size(sizer, fields.labels());
         sizer.addVector(fields.entries().size());
         for (var item : fields.entries()) {

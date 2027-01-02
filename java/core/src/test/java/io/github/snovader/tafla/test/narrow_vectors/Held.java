@@ -21,9 +21,7 @@ public final class Held {
     /** Writes a {@code Held} with every field */
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(2, LAYOUT);
-        sizer.addTable(Held8.ALIGNMENT);
         Held8.size(sizer, fields.ends8());
-        sizer.addTable(Held16.ALIGNMENT);
         Held16.size(sizer, fields.ends16());
 
         var writer = sizer.writer();
@@ -48,9 +46,7 @@ public final class Held {
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(2, LAYOUT);
-        sizer.addTable(Held8.ALIGNMENT);
         Held8.size(sizer, fields.ends8());
-        sizer.addTable(Held16.ALIGNMENT);
         Held16.size(sizer, fields.ends16());
 
         var writer = sizer.writer(bytes);

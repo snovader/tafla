@@ -46,7 +46,6 @@ public final class NarrowItem {
     public static void size(TableSizer sizer, Fields fields) {
         var parent = sizer.startTable(2, OFFSET_TYPE);
         sizer.addFloat32();
-        sizer.addTable(NarrowPair.ALIGNMENT);
         NarrowPair.size(sizer, fields.pair());
         sizer.endTableWithOffsetType(parent);
     }

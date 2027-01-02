@@ -2098,10 +2098,9 @@ impl Generator<'_> {
                 self.schema.definition(index).struct_layout().alignment
             ),
             FieldType::Table(index) => {
-                writer.line(format!(
-                    "sizer.AddTable(alignment: {});",
-                    self.schema.table_alignment(index)
-                ));
+                if let Some(alignment) = self.schema.padding_alignment(index) {
+                    writer.line(format!("sizer.AddTable(alignment: {alignment});"));
+                }
                 match self.fixed.table(index) {
                     Some(size) => format!("sizer.AddTableBytes(1, size: {size});"),
                     None => format!("{value}.AddTo(ref sizer{});", strings(index)),
@@ -3915,11 +3914,8 @@ mod tests {
         {
             item.AddTo(ref sizer, ref strings);
         }
-        sizer.AddTable(alignment: 1);
         First.AddTo(ref sizer, ref strings);
-        sizer.AddTable(alignment: 1);
         Point.AddTo(ref sizer);
-        sizer.AddTable(alignment: 1);
         Note.AddTo(ref sizer);
 
         var writer = sizer.CreateWriter();
@@ -4007,7 +4003,6 @@ mod tests {
 
             var sizer = new global::Tafla.TableSizer(2, Page.TableLayout);
             sizer.AddEncodedStrings(end0);
-            sizer.AddTable(alignment: 1);
             Body.AddTo(ref sizer, ref strings);
 
             var writer = sizer.CreateWriter();

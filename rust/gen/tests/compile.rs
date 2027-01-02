@@ -122,6 +122,35 @@ fn typescript_imports_the_functions_of_nested_offset_types_from_the_generated_en
     }
 }
 
+#[test]
+fn typescript_imports_add_table_only_for_alignments_greater_than_one() {
+    for (element, padded) in [("uint8", false), ("uint16", true)] {
+        let schema = format!(
+            "message Record {{ detail: Detail; }}
+             table Detail {{ column: Column?; }}
+             table Column {{ values: [{element}]; }}"
+        );
+
+        for target in ["typescript", "javascript"] {
+            let [file] = &generate("record.tafla", &schema, target, &Options::default())[..] else {
+                panic!("{target} generates one module");
+            };
+            let code = &file.contents;
+            assert_eq!(code.contains("    addTable,\n"), padded, "{target}: {code}");
+            // Detail inherits the alignment of its optional child.
+            assert_eq!(
+                code.contains("addTable(sizer, DETAIL_ALIGNMENT);"),
+                padded,
+                "{target}: {code}"
+            );
+            assert!(
+                code.contains("setTable(writer, 0, DETAIL_ALIGNMENT);"),
+                "{target}: {code}"
+            );
+        }
+    }
+}
+
 /// A vector whose items are padded for their arrays, of tables of their
 /// parent's offset type, so that the reads need no nested layout
 const ALIGNED_VECTOR: &str = "message Book { pages: [Page] (aligned); }\n\

@@ -9,7 +9,6 @@ import {
     addString,
     addStringVector,
     addStruct,
-    addTable,
     addUint8Array,
     addVector,
     getFloat16Array,
@@ -719,7 +718,6 @@ export function serializeRecord(fields) {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_ALIGNMENT);
         sizePoint(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -821,7 +819,6 @@ function encodeRecord(fields, bytes) {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_ALIGNMENT);
         sizePoint(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -1413,7 +1410,6 @@ export function serializeRecordV1(fields) {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_V1_ALIGNMENT);
         sizePointV1(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -1500,7 +1496,6 @@ function encodeRecordV1(fields, bytes) {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_V1_ALIGNMENT);
         sizePointV1(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -2423,7 +2418,6 @@ export function serializeMeasured(fields) {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_ALIGNMENT);
         sizeDetail(sizer, fields.detail);
     }
     addStringVector(sizer, fields.tags);
@@ -2554,7 +2548,6 @@ function encodeMeasured(fields, bytes) {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_ALIGNMENT);
         sizeDetail(sizer, fields.detail);
     }
     addStringVector(sizer, fields.tags);
@@ -2878,7 +2871,6 @@ export function serializeMeasuredV1(fields) {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_V1_ALIGNMENT);
         sizeDetailV1(sizer, fields.detail);
     }
 
@@ -3001,7 +2993,6 @@ function encodeMeasuredV1(fields, bytes) {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_V1_ALIGNMENT);
         sizeDetailV1(sizer, fields.detail);
     }
 

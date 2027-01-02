@@ -1179,7 +1179,6 @@ public struct ReservedFields: Hashable, Sendable {
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
         var sizer = try TableSizer(fields: 1, layout: Reserved.layout)
-        sizer.addTable(alignment: KeywordsFields.alignment)
         self.keywords.add(to: &sizer)
 
         return try sizer.bytes { writer in
@@ -1287,7 +1286,6 @@ public struct StringVectorsFields: Hashable, Sendable {
         var sizer = try TableSizer(fields: 4, layout: StringVectors.layout)
         sizer.addUInt32()
         sizer.addStringVector(self.tags)
-        sizer.addTable(alignment: LabelsFields.alignment)
         self.labels.add(to: &sizer)
         sizer.addVector(count: self.entries.count)
         for item in self.entries {

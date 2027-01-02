@@ -23,7 +23,6 @@ public final class Track {
         var sizer = new TableSizer(5, LAYOUT);
         sizer.addUint32();
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
         sizer.addFloat32Array(fields.points().length);
         sizer.addString(fields.name());
@@ -54,7 +53,6 @@ public final class Track {
         var sizer = new TableSizer(5, LAYOUT);
         sizer.addUint32();
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
         sizer.addFloat32Array(fields.points().length);
         sizer.addString(fields.name());

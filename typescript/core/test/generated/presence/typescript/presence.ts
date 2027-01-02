@@ -8,7 +8,6 @@ import {
     addString,
     addStringVector,
     addStruct,
-    addTable,
     addUint8Array,
     addVector,
     getFloat16Array,
@@ -613,7 +612,6 @@ export function serializeRecord(fields: RecordFields): Uint8Array {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_ALIGNMENT);
         sizePoint(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -711,7 +709,6 @@ function encodeRecord(fields: RecordFields, bytes?: Uint8Array): Uint8Array {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_ALIGNMENT);
         sizePoint(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -1232,7 +1229,6 @@ export function serializeRecordV1(fields: RecordV1Fields): Uint8Array {
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_V1_ALIGNMENT);
         sizePointV1(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -1318,7 +1314,6 @@ function encodeRecordV1(
         addFloat64Array(sizer, fields.values.length);
     }
     if (fields.origin != null) {
-        addTable(sizer, POINT_V1_ALIGNMENT);
         sizePointV1(sizer, fields.origin);
     }
     if (fields.flag != null) {
@@ -2122,7 +2117,6 @@ export function serializeMeasured(fields: MeasuredFields): Uint8Array {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_ALIGNMENT);
         sizeDetail(sizer, fields.detail);
     }
     addStringVector(sizer, fields.tags);
@@ -2250,7 +2244,6 @@ function encodeMeasured(fields: MeasuredFields, bytes: Uint8Array): Uint8Array {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_ALIGNMENT);
         sizeDetail(sizer, fields.detail);
     }
     addStringVector(sizer, fields.tags);
@@ -2530,7 +2523,6 @@ export function serializeMeasuredV1(fields: MeasuredV1Fields): Uint8Array {
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_V1_ALIGNMENT);
         sizeDetailV1(sizer, fields.detail);
     }
 
@@ -2653,7 +2645,6 @@ function encodeMeasuredV1(
         addStringVector(sizer, fields.names);
     }
     if (fields.detail != null) {
-        addTable(sizer, DETAIL_V1_ALIGNMENT);
         sizeDetailV1(sizer, fields.detail);
     }
 

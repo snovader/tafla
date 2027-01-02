@@ -282,7 +282,6 @@ public readonly record struct RecordFields
             }
             if (Origin is not null)
             {
-                sizer.AddTable(alignment: 1);
                 Origin.GetValueOrDefault().AddTo(ref sizer);
             }
             if (Flag is not null)
@@ -547,7 +546,6 @@ public readonly record struct RecordFields
         }
         if (Origin is not null)
         {
-            sizer.AddTable(alignment: 1);
             Origin.GetValueOrDefault().AddTo(ref sizer);
         }
         if (Flag is not null)
@@ -834,7 +832,6 @@ public readonly record struct RecordV1Fields
             }
             if (Origin is not null)
             {
-                sizer.AddTable(alignment: 1);
                 sizer.AddTableBytes(1, size: 24);
             }
             if (Flag is not null)
@@ -1074,7 +1071,6 @@ public readonly record struct RecordV1Fields
         }
         if (Origin is not null)
         {
-            sizer.AddTable(alignment: 1);
             sizer.AddTableBytes(1, size: 24);
         }
         if (Flag is not null)
@@ -2336,7 +2332,6 @@ public readonly record struct MeasuredFields
         }
         if (Detail is not null)
         {
-            sizer.AddTable(alignment: 1);
             Detail.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
         strings.AddStringVector(ref sizer, Tags.Span);
@@ -2425,7 +2420,6 @@ public readonly record struct MeasuredFields
         }
         if (Detail is not null)
         {
-            sizer.AddTable(alignment: 1);
             Detail.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
         sizer.AddStringVector(Tags.Span);
@@ -2751,7 +2745,6 @@ public readonly record struct MeasuredV1Fields
         }
         if (Detail is not null)
         {
-            sizer.AddTable(alignment: 1);
             sizer.AddTableBytes(1, size: 5);
         }
 
@@ -2835,7 +2828,6 @@ public readonly record struct MeasuredV1Fields
         }
         if (Detail is not null)
         {
-            sizer.AddTable(alignment: 1);
             sizer.AddTableBytes(1, size: 5);
         }
 

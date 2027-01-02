@@ -281,7 +281,6 @@ public struct RecordFields: Hashable, Sendable {
             sizer.addFloat64Array(count: value.count)
         }
         if let value = self.origin {
-            sizer.addTable(alignment: PointFields.alignment)
             value.add(to: &sizer)
         }
         if self.flag != nil {
@@ -556,7 +555,6 @@ public struct RecordV1Fields: Hashable, Sendable {
             sizer.addFloat64Array(count: value.count)
         }
         if let value = self.origin {
-            sizer.addTable(alignment: PointV1Fields.alignment)
             value.add(to: &sizer)
         }
         if self.flag != nil {
@@ -1741,7 +1739,6 @@ public struct MeasuredFields: Hashable, Sendable {
             sizer.addStringVector(value)
         }
         if let value = self.detail {
-            sizer.addTable(alignment: DetailFields.alignment)
             value.add(to: &sizer)
         }
         sizer.addStringVector(self.tags)
@@ -1971,7 +1968,6 @@ public struct MeasuredV1Fields: Hashable, Sendable {
             sizer.addStringVector(value)
         }
         if let value = self.detail {
-            sizer.addTable(alignment: DetailV1Fields.alignment)
             value.add(to: &sizer)
         }
 

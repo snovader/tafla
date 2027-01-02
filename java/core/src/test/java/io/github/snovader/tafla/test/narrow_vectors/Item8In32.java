@@ -45,9 +45,7 @@ public final class Item8In32 {
     public static void size(TableSizer sizer, Fields fields) {
         var parent = sizer.startTable(4, OFFSET_TYPE);
         sizer.addUint16();
-        sizer.addTable(Pair8.ALIGNMENT);
         Pair8.size(sizer, fields.own());
-        sizer.addTable(Pair16.ALIGNMENT);
         Pair16.size(sizer, fields.other());
         sizer.addUint8();
         sizer.endTableWithOffsetType(parent);

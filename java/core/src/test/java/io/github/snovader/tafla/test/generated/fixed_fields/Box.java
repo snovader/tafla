@@ -42,7 +42,6 @@ public final class Box {
         var sizer = new TableSizer(3, LAYOUT);
         sizer.addStruct(Vec2.SIZE);
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
 
         var writer = sizer.writer();
@@ -69,7 +68,6 @@ public final class Box {
         var sizer = new TableSizer(3, LAYOUT);
         sizer.addStruct(Vec2.SIZE);
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
 
         var writer = sizer.writer(bytes);

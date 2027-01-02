@@ -18,7 +18,6 @@ public final class Reserved {
     /** Writes a {@code Reserved} with every field */
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addTable(Keywords.ALIGNMENT);
         Keywords.size(sizer, fields.keywords());
 
         var writer = sizer.writer();
@@ -41,7 +40,6 @@ public final class Reserved {
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(1, LAYOUT);
-        sizer.addTable(Keywords.ALIGNMENT);
         Keywords.size(sizer, fields.keywords());
 
         var writer = sizer.writer(bytes);

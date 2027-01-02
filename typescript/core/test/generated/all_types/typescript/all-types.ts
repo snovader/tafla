@@ -1375,7 +1375,6 @@ export class Reserved {
 /** Writes a `Reserved` with every field */
 export function serializeReserved(fields: ReservedFields): Uint8Array {
     const sizer = newTableSizer(1, RESERVED_LAYOUT);
-    addTable(sizer, KEYWORDS_ALIGNMENT);
     sizeKeywords(sizer, fields.keywords);
 
     const writer = sizer.writer();
@@ -1426,7 +1425,6 @@ export function serializeReservedInto(
  */
 function encodeReserved(fields: ReservedFields, bytes: Uint8Array): Uint8Array {
     const sizer = newTableSizer(1, RESERVED_LAYOUT);
-    addTable(sizer, KEYWORDS_ALIGNMENT);
     sizeKeywords(sizer, fields.keywords);
 
     const writer = sizer.writer(bytes);
@@ -1703,7 +1701,6 @@ export function serializeStringVectors(
     );
     sizer.addUint32();
     addStringVector(sizer, fields.tags);
-    addTable(sizer, LABELS_ALIGNMENT);
     sizeLabels(sizer, fields.labels);
     addVector(sizer, fields.entries.length);
     for (const item of fields.entries) {
@@ -1784,7 +1781,6 @@ function encodeStringVectors(
     const sizer = newTableSizer(4, STRING_VECTORS_LAYOUT);
     sizer.addUint32();
     addStringVector(sizer, fields.tags);
-    addTable(sizer, LABELS_ALIGNMENT);
     sizeLabels(sizer, fields.labels);
     addVector(sizer, fields.entries.length);
     for (const item of fields.entries) {

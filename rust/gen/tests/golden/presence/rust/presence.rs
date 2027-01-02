@@ -270,7 +270,6 @@ where
             sizer.add_f64_array(value.len());
         }
         if let Some(value) = &self.origin {
-            sizer.add_table(PointFields::ALIGNMENT);
             value.size(&mut sizer);
         }
         if self.flag.is_some() {
@@ -543,7 +542,6 @@ where
             sizer.add_f64_array(value.len());
         }
         if let Some(value) = &self.origin {
-            sizer.add_table(PointV1Fields::ALIGNMENT);
             value.size(&mut sizer);
         }
         if self.flag.is_some() {
@@ -1668,7 +1666,6 @@ impl MeasuredFields<'_> {
             sizer.add_str_vector(value);
         }
         if let Some(value) = &self.detail {
-            sizer.add_table(DetailFields::ALIGNMENT);
             value.size(&mut sizer);
         }
         sizer.add_str_vector(self.tags);
@@ -1886,7 +1883,6 @@ impl MeasuredV1Fields<'_> {
             sizer.add_str_vector(value);
         }
         if let Some(value) = &self.detail {
-            sizer.add_table(DetailV1Fields::ALIGNMENT);
             value.size(&mut sizer);
         }
 

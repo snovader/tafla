@@ -553,6 +553,16 @@ impl Schema {
         self.table_alignments[index]
     }
 
+    /// The alignment of a nested table, or `None` if it can start at any byte
+    pub(crate) fn padding_alignment(&self, index: usize) -> Option<u8> {
+        let alignment = self.table_alignment(index);
+        (alignment > 1).then_some(alignment)
+    }
+
+    pub(crate) fn table_may_need_padding(&self, index: usize) -> bool {
+        self.padding_alignment(index).is_some()
+    }
+
     /// The alignment of an `aligned` vector's items. The checker requires
     /// it to be greater than 1.
     pub fn item_alignment(&self, field: &Field) -> Option<u8> {

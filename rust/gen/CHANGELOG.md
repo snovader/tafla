@@ -343,6 +343,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- In TypeScript, JavaScript, Java, C#, Go, Rust and Swift, sizers skip the
+  padding call for a nested table with one-byte alignment. The bytes are
+  unchanged.
 - **Breaking for TypeScript and JavaScript.** Serializers, whole-message
   readers and constants are module exports. For example, replace
   `Point.serialize(fields)` with `serializePoint(fields)` and
