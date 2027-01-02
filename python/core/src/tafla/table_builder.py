@@ -1,4 +1,5 @@
-from collections.abc import Buffer, Callable, Collection, Iterable, Sequence
+from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Sequence
+from itertools import chain, repeat
 from typing import Any, Final
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
@@ -19,13 +20,13 @@ type _Record = tuple[_Write, ElementSize, Any]
 # that it lies within: one for a table recorded in place, two for an item of
 # a vector recorded in place or a builder nested with set_table(), and three
 # for a builder that is a vector's item. So writing tables 128 deep takes at
-# most 384 frames, and recording them in place 256 of tafla's and the
-# caller's fills, of the 1,000 that CPython allows by default: the rest is
-# left to the code that calls the builder.
+# most 384 frames. Recording them in place takes at most as many, counting
+# the setter, the caller's fill and, for long vectors of one-field items,
+# __record_single_fields(). CPython allows 1,000 by default.
 _MAX_DEPTH = 128
 
 # The writer's setters of the fields that take more than their index and
-# value, which __write_fields() tells apart from the others by identity
+# value, which __write_fields() and __write_vector() recognize by identity
 _SET_STRUCT_ARRAY = TableWriter.set_struct_array
 _SET_TABLE = TableWriter.set_table
 _SET_VECTOR = TableWriter.set_vector
@@ -37,8 +38,8 @@ _SET_VECTOR = TableWriter.set_vector
 _UNALIGNED: ElementSize = SIZEOF_8
 
 # The writer's constructor for arguments that the builder's own constructor
-# checked, bound once: called through this name, it took 244 ns, and through
-# the class 265 ns
+# checked, bound once. The native writer reserves the length that the
+# builder counted, including the fields.
 _checked_writer = TableWriter._checked
 
 # The writer's conversions of arrays, which the array setters make when
@@ -48,6 +49,36 @@ _checked_writer = TableWriter._checked
 _as_elements = TableWriter._as_elements
 _as_float16_elements = TableWriter._as_float16_elements
 _bool_bytes = TableWriter._bool_bytes
+
+
+class _SingleFields:
+    """One field per vector item. Keep just the values while the setter and
+    alignment stay the same. From the first change on, keep flat triples
+    of setter, alignment and value, so even a change on the last item
+    leaves the earlier items as they are.
+    """
+
+    __slots__ = ("__alignment", "__rest", "__values", "__write")
+
+    def __init__(
+        self, write: _Write, alignment: ElementSize, values: list[Any], rest: list[Any]
+    ) -> None:
+        self.__write = write
+        self.__alignment = alignment
+        self.__values = values
+        self.__rest = rest
+
+    def __len__(self) -> int:
+        return len(self.__values) + len(self.__rest) // 3
+
+    def __iter__(self) -> Iterator[_Record]:
+        same = zip(repeat(self.__write), repeat(self.__alignment), self.__values)
+        if not self.__rest:
+            return same
+
+        # Each step of zip takes three consecutive entries of one iterator.
+        rest = iter(self.__rest)
+        return chain(same, zip(rest, rest, rest))
 
 
 class TableBuilder:
@@ -627,8 +658,8 @@ class TableBuilder:
         another table.
 
         ``fill`` runs within this call, so tables that it records in place in
-        turn recurse through it, two Python frames per level. They nest at
-        most ``MAX_IN_PLACE_DEPTH`` tables deep, this builder's own included:
+        turn recurse through it, up to three Python frames per level. They
+        nest at most ``MAX_IN_PLACE_DEPTH`` tables deep, this builder's own included:
         a table recorded in place deeper raises ``BuildError`` before ``fill``
         runs. Builders nested in them are written at any depth, as
         ``set_table()`` describes.
@@ -742,30 +773,41 @@ class TableBuilder:
             self.__offset,
             self.__alignment,
         )
-        header = fields * self.__size
-        items: list[list[_Record]] = []
+
+        # Each item counts its length from its own start. Its fields can
+        # raise __alignment, but the vector doesn't pad its items, so only
+        # the parent's alignment needs restoring, once after the last item.
         self.__fields = fields
         self.__level = level + 1
         try:
-            # Each item counts its length and alignment from its own start,
-            # as a builder does
-            for value in values:
-                if len(items) == count:
+            items: list[list[_Record]] | _SingleFields
+            # Setting up the compact representation took 12% longer for 8
+            # tables of one uint8 each in CPython 3.14 with the native
+            # classes. At 64 it was 4% faster in 3.14 and about even in 3.15.
+            if count >= 64 and fields == 1:
+                items, length = self.__record_single_fields(values, fill, count)
+                byte_length += length
+            else:
+                items = []
+                header = fields * self.__size
+                for value in values:
+                    if len(items) == count:
+                        raise _count_error(count)
+
+                    item: list[_Record] = []
+                    self.__records = item
+                    self.__offset = header
+                    fill(self, value)
+                    if len(item) != fields:
+                        raise _unset_fields_error(
+                            len(item), fields, f"item {len(items)}'s"
+                        )
+
+                    byte_length += self.__offset
+                    items.append(item)
+
+                if len(items) != count:
                     raise _count_error(count)
-
-                item: list[_Record] = []
-                self.__records = item
-                self.__offset = header
-                self.__alignment = _UNALIGNED
-                fill(self, value)
-                if len(item) != fields:
-                    raise _unset_fields_error(len(item), fields, f"item {len(items)}'s")
-
-                byte_length += self.__offset
-                items.append(item)
-
-            if len(items) != count:
-                raise _count_error(count)
         except BaseException:
             self.__depth = depth
             raise
@@ -791,6 +833,54 @@ class TableBuilder:
         self.__offset = length
         if count and self.__depth <= level:
             self.__depth = level + 1
+
+    def __record_single_fields[T](
+        self,
+        values: Collection[T],
+        fill: Callable[[TableBuilder, T], object],
+        count: int,
+    ) -> tuple[_SingleFields, int]:
+        """The fields of a long vector of one-field tables and the sum of
+        their lengths. Reuse the list that fill() records into. A loop of
+        its own keeps short vectors and tables of several fields from
+        checking the representation for every item.
+        """
+        item: list[_Record] = []
+        self.__records = item
+        header = self.__size
+        length = 0
+        seen = 0
+
+        first: _Write | None = None
+        first_alignment: ElementSize = _UNALIGNED
+        same: list[Any] = []
+        rest: list[Any] = []
+
+        for value in values:
+            if seen == count:
+                raise _count_error(count)
+
+            self.__offset = header
+            fill(self, value)
+            if len(item) != 1:
+                raise _unset_fields_error(len(item), 1, f"item {seen}'s")
+            length += self.__offset
+
+            record = item.pop()
+            write, alignment, data = record
+            if first is None:
+                first, first_alignment = write, alignment
+
+            if not rest and write is first and alignment == first_alignment:
+                same.append(data)
+            else:
+                rest += record
+            seen += 1
+
+        if seen != count or first is None:
+            raise _count_error(count)
+
+        return _SingleFields(first, first_alignment, same, rest), length
 
     def __check_room(self, byte_length: int) -> int:
         """Checks that a field of at least ``byte_length`` bytes can be set, as
@@ -823,7 +913,10 @@ class TableBuilder:
         self.__align_to(item_size)
 
     def __align_to(self, alignment: ElementSize) -> None:
-        self.__alignment = max(self.__alignment, alignment)
+        # Calling max() for each item made building and writing a vector
+        # of 2,000 byte arrays 3% slower with the native classes in CPython 3.14.
+        if alignment > self.__alignment:  # noqa: PLR1730
+            self.__alignment = alignment
 
     def __add_field(
         self,
@@ -885,29 +978,20 @@ class TableBuilder:
         Raises ``ValueError`` if fewer fields were set than the table holds, or
         the fields wrote another length than they counted when they were set.
         """
-        self.__assert_complete()
+        # The table is unwritten here. Checking its field count directly
+        # saved enough time on the small record to share __finish() below.
+        if len(self.__records) != self.__fields:
+            raise _unset_fields_error(len(self.__records), self.__fields, "the table's")
 
-        writer = _checked_writer(self.__fields, self.__layout)
+        writer = _checked_writer(self.__fields, self.__layout, self.__offset)
         self.__write_fields(writer, self.__records)
 
-        # __finish(), inlined: the call took 1% of the time to write the
-        # record
-        data = writer.bytes()
-
-        # The writer writes each offset as it reaches its field, so a buffer
-        # whose length changed since it was set shows in the table's length
-        if len(data) != self.__offset:
-            raise self.__length_changed_error(len(data))
-
-        # Release the values, which may be large arrays
-        self.__records = []
-        self.__written = data
-
-        return data
+        return self.__finish(writer)
 
     def __finish(self, writer: TableWriter) -> memoryview[int]:
-        """Takes the table's bytes from the writer that wrote its fields, and
-        releases the values, as ``__write()`` does"""
+        """Checks the length before releasing the values, so that a buffer
+        whose length changed since it was set can be restored and the write
+        retried."""
         data = writer.bytes()
         if len(data) != self.__offset:
             raise self.__length_changed_error(len(data))
@@ -971,21 +1055,21 @@ class TableBuilder:
         self,
         writer: TableWriter,
         index: int,
-        items: tuple[TableBuilder | Buffer, ...] | list[list[_Record]],
+        items: tuple[TableBuilder | Buffer, ...] | list[list[_Record]] | _SingleFields,
     ) -> None:
         """Writes a vector of tables nested from builders or bytes, or of
         tables nested in place, from their records"""
         vector = writer.set_vector(index, len(items))
 
         item = 0
-        if isinstance(items, list):
+        if type(items) is list:
             for records in items:
                 parent = writer.start_table(len(records))
                 self.__write_fields(writer, records)
                 writer.end_table(parent)
                 writer.set_item_end(vector, item)
                 item += 1
-        else:
+        elif type(items) is tuple:
             # Bytes are copied without __write_table()'s call, which made
             # recording and writing the vector of 100 items given as bytes
             # take 22 µs, where it takes 11 µs so
@@ -994,6 +1078,31 @@ class TableBuilder:
                     writer._copy_table(table)
                 else:
                     self.__write_table(writer, table)
+                writer.set_item_end(vector, item)
+                item += 1
+        elif type(items) is _SingleFields:
+            # As in __write_fields(), always at index 0. Calling it once per
+            # item took 11% longer than the old representation for 2,000
+            # uint8s. Checking for a vector in its loop slowed ordinary
+            # records and the vector of 100 nested tables by 2% to 3%.
+            for write, alignment, value in items:
+                parent = writer.start_table(1)
+                if write is _SET_TABLE:
+                    writer.set_table(0, alignment)
+                    if type(value) is list:
+                        outer = writer.start_table(len(value))
+                        self.__write_fields(writer, value)
+                        writer.end_table(outer)
+                    else:
+                        self.__write_table(writer, value)
+                elif write is _SET_VECTOR:
+                    self.__write_vector(writer, 0, value)
+                elif write is _SET_STRUCT_ARRAY:
+                    data, size = value
+                    writer.set_struct_array(0, data, size, alignment)
+                else:
+                    write(writer, 0, value)
+                writer.end_table(parent)
                 writer.set_item_end(vector, item)
                 item += 1
 
@@ -1030,7 +1139,7 @@ class TableBuilder:
         if self.__written is not None:
             writer._copy_table(self.bytes())
         elif self.__layout.header_size():
-            own = _checked_writer(self.__fields, self.__layout)
+            own = _checked_writer(self.__fields, self.__layout, self.__offset)
             self.__write_fields(own, self.__records)
             writer._copy_table(self.__finish(own))
         elif self.__size == size:
@@ -1065,7 +1174,7 @@ class TableBuilder:
         elif table.__written is not None:
             writer._copy_table(table.bytes())
         elif table.__layout.header_size():
-            own = _checked_writer(table.__fields, table.__layout)
+            own = _checked_writer(table.__fields, table.__layout, table.__offset)
             table.__write_fields(own, table.__records)
             writer._copy_table(table.__finish(own))
         else:

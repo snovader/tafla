@@ -198,6 +198,14 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder.set_vector_in_place()` uses less memory for long vectors
+  with one field per item. Items can still use different setters and
+  alignments. The native writer also reserves the length that the builder
+  counted for any table. A vector of 2,000 items, each with a byte array
+  of 4 bytes except for the first of 10,000 bytes, makes a table of 42,004
+  bytes. On CPython 3.14, `tracemalloc`'s peak while building and writing
+  it, including the arrays, fell from 482 KB to 144 KB with the native
+  classes and from 468 KB to 149 KB with the pure-Python ones.
 - Building the native module from source now requires Rust 1.101 or later,
   up from 1.88, to match the Rust runtime it uses. Installing a wheel
   still requires no Rust toolchain.
