@@ -1404,8 +1404,8 @@ export function setVector(
     return startVector(writer, index, count, SIZEOF_8);
 }
 
-// Keep the zero-length check here so inlining drops the padding calculation
-// and the call to writePadding() from setVector(), whose alignment is 1.
+// Keep `vector += length` inside the `alignment !== 1` branch. Inlining
+// then removes all padding work from setVector(), which passes 1.
 /* @inline */
 function startVector(
     writer: TableWriter,
@@ -1416,18 +1416,21 @@ function startVector(
     const state = stateOf(writer);
     assertCount(count);
 
+    let vector = state._position;
     const slots = vectorBytes(count, state._size);
-    const length =
-        alignment === 1 ? 0 : vectorPadding(state, count, slots, alignment);
-    const end = state._position + length + slots;
+    let length = 0;
+    if (alignment !== 1) {
+        length = vectorPadding(state, count, slots, alignment);
+        vector += length;
+    }
 
     // Check the whole reservation before writing even the padding.
+    const end = vector + slots;
     assertFits(state._bytes, end);
     if (length !== 0) {
         writePadding(state, length);
     }
 
-    const vector = state._position;
     setOffset(state, index);
     setLength(state, vector, count);
     state._position = end;
