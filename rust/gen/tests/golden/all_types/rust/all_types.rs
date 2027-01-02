@@ -1021,7 +1021,6 @@ impl ReservedFields<'_> {
     #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, Reserved::LAYOUT)?;
-        sizer.add_table(KeywordsFields::ALIGNMENT);
         self.keywords.size(&mut sizer);
 
         let mut writer = sizer.writer()?;
@@ -1126,7 +1125,6 @@ where
         let mut sizer = TableSizer::new(4, StringVectors::LAYOUT)?;
         sizer.add_u32();
         sizer.add_str_vector(self.tags);
-        sizer.add_table(LabelsFields::ALIGNMENT);
         self.labels.size(&mut sizer);
         sizer.add_vector(self.entries.len());
         for item in self.entries {

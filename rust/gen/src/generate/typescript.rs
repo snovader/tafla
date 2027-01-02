@@ -817,7 +817,12 @@ impl Generator<'_> {
                 public.push("addStructArray".to_owned());
                 generated.push("reserveStructArray".to_owned());
             }
-            FieldType::Table(_) => public.extend(["addTable", "setTable"].map(str::to_owned)),
+            FieldType::Table(index) => {
+                if self.schema.padding_alignment(index).is_some() {
+                    public.push("addTable".to_owned());
+                }
+                public.push("setTable".to_owned());
+            }
             FieldType::Vector(item) => {
                 public.push("addVector".to_owned());
                 if self.fixed.table(item).is_some() {
@@ -4123,11 +4128,13 @@ impl Generator<'_> {
                     )
                 }
                 FieldType::Table(index) => {
-                    let table = &self.schema.definition(index).name;
-                    writer.line(format!(
-                        "addTable(sizer, {});",
-                        constant(table, "ALIGNMENT")
-                    ));
+                    if self.schema.padding_alignment(index).is_some() {
+                        let table = &self.schema.definition(index).name;
+                        writer.line(format!(
+                            "addTable(sizer, {});",
+                            constant(table, "ALIGNMENT")
+                        ));
+                    }
                     writer.statement(
                         &STYLE,
                         "",

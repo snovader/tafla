@@ -609,7 +609,6 @@ public readonly record struct ViewsFields
         sizer.AddStruct(size: 4);
         sizer.AddVector(Range.Length);
         sizer.AddTableBytes(Range.Length, size: 5);
-        sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 5);
 
         var writer = sizer.CreateWriter();
@@ -741,7 +740,6 @@ public readonly record struct ViewsFields
         sizer.AddStruct(size: 4);
         sizer.AddVector(Range.Length);
         sizer.AddTableBytes(Range.Length, size: 5);
-        sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 5);
 
         var writer = sizer.CreateWriter(bytes);

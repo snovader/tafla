@@ -22,9 +22,7 @@ public final class Span {
     public static byte[] serialize(Fields fields) {
         var sizer = new TableSizer(4, LAYOUT);
         sizer.addString(fields.name());
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
-        sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
         sizer.addFixedVector(fields.ranges().size(), Range.SIZE);
 
@@ -53,9 +51,7 @@ public final class Span {
     public static int serializeInto(Fields fields, byte[] bytes) {
         var sizer = new TableSizer(4, LAYOUT);
         sizer.addString(fields.name());
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
-        sizer.addTable(Frame.ALIGNMENT);
         Frame.size(sizer, fields.frame());
         sizer.addFixedVector(fields.ranges().size(), Range.SIZE);
 

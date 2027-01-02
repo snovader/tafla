@@ -43,7 +43,6 @@ public final class Reading {
     public static void size(TableSizer sizer, Fields fields) {
         var parent = sizer.startTable(2, OFFSET_TYPE);
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
         sizer.endTableWithOffsetType(parent);
     }

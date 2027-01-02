@@ -72,7 +72,6 @@ public struct GroupsFields: Hashable, Sendable {
         for item in self.groups {
             item.add(to: &sizer)
         }
-        sizer.addTable(alignment: GroupFields.alignment)
         self.one.add(to: &sizer)
 
         return try sizer.bytes { writer in

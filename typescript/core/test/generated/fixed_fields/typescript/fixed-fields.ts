@@ -5,7 +5,6 @@ import {
     addFloat32Array,
     addString,
     addStruct,
-    addTable,
     addUint8Array,
     addUint16Array,
     addVector,
@@ -1705,7 +1704,6 @@ export function serializeTrack(fields: TrackFields): Uint8Array {
     const sizer = newTableSizer(5, TRACK_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
-    addTable(sizer, FRAME_ALIGNMENT);
     sizeFrame(sizer, fields.frame);
     addFloat32Array(sizer, fields.points.length);
     const run4 = addStringRun(sizer, end4);
@@ -1743,7 +1741,6 @@ function encodeTrack(fields: TrackFields, bytes?: Uint8Array): Uint8Array {
     const sizer = newTableSizer(5, TRACK_LAYOUT);
     sizer.addUint32();
     addStruct(sizer, VEC2_SIZE);
-    addTable(sizer, FRAME_ALIGNMENT);
     sizeFrame(sizer, fields.frame);
     addFloat32Array(sizer, fields.points.length);
     addString(sizer, fields.name);
@@ -2000,9 +1997,7 @@ export function serializeSpan(fields: SpanFields): Uint8Array {
 
     const sizer = newTableSizer(4, SPAN_LAYOUT);
     const run0 = addStringRun(sizer, end0);
-    addTable(sizer, RANGE_ALIGNMENT);
     sizeRange(sizer, fields.range);
-    addTable(sizer, FRAME_ALIGNMENT);
     sizeFrame(sizer, fields.frame);
     addVector(sizer, fields.ranges.length);
     addTableBytes(sizer, fields.ranges.length, RANGE_SIZE);
@@ -2045,9 +2040,7 @@ export function serializeSpan(fields: SpanFields): Uint8Array {
 function encodeSpan(fields: SpanFields, bytes?: Uint8Array): Uint8Array {
     const sizer = newTableSizer(4, SPAN_LAYOUT);
     addString(sizer, fields.name);
-    addTable(sizer, RANGE_ALIGNMENT);
     sizeRange(sizer, fields.range);
-    addTable(sizer, FRAME_ALIGNMENT);
     sizeFrame(sizer, fields.frame);
     addVector(sizer, fields.ranges.length);
     addTableBytes(sizer, fields.ranges.length, RANGE_SIZE);

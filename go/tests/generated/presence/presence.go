@@ -281,7 +281,6 @@ func (f RecordFields) AppendBinary(bytes []byte) ([]byte, error) {
 		sizer.AddFloat64Array(len(value))
 	}
 	if value, ok := f.Origin.Get(); ok {
-		sizer.AddTable(tafla.Align1)
 		value.size(&sizer)
 	}
 	if _, ok := f.Flag.Get(); ok {
@@ -562,7 +561,6 @@ func (f RecordV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
 		sizer.AddFloat64Array(len(value))
 	}
 	if _, ok := f.Origin.Get(); ok {
-		sizer.AddTable(tafla.Align1)
 		sizer.AddTableBytes(1, 24)
 	}
 	if _, ok := f.Flag.Get(); ok {
@@ -1765,7 +1763,6 @@ func (f MeasuredFields) AppendBinary(bytes []byte) ([]byte, error) {
 		sizer.AddStringVector(value)
 	}
 	if value, ok := f.Detail.Get(); ok {
-		sizer.AddTable(tafla.Align1)
 		value.size(&sizer)
 	}
 	sizer.AddStringVector(f.Tags)
@@ -2003,7 +2000,6 @@ func (f MeasuredV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
 		sizer.AddStringVector(value)
 	}
 	if _, ok := f.Detail.Get(); ok {
-		sizer.AddTable(tafla.Align1)
 		sizer.AddTableBytes(1, 5)
 	}
 

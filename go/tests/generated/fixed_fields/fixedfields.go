@@ -2056,9 +2056,7 @@ func (f SpanFields) AppendBinary(bytes []byte) ([]byte, error) {
 		return nil, err
 	}
 	sizer.AddString(f.Name)
-	sizer.AddTable(tafla.Align1)
 	sizer.AddTableBytes(1, 16)
-	sizer.AddTable(tafla.Align1)
 	sizer.AddTableBytes(1, 38)
 	sizer.AddVector(len(f.Ranges))
 	sizer.AddTableBytes(len(f.Ranges), 16)

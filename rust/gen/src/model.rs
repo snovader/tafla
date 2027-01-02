@@ -553,6 +553,13 @@ impl Schema {
         self.table_alignments[index]
     }
 
+    /// The alignment of a nested table, or `None` if it can start at any byte.
+    /// C++ still adds every table to its sizer to count the field.
+    pub(crate) fn padding_alignment(&self, index: usize) -> Option<u8> {
+        let alignment = self.table_alignment(index);
+        (alignment > 1).then_some(alignment)
+    }
+
     /// The alignment of an `aligned` vector's items. The checker requires
     /// it to be greater than 1.
     pub fn item_alignment(&self, field: &Field) -> Option<u8> {

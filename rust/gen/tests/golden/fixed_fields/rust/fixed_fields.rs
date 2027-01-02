@@ -1080,7 +1080,6 @@ impl TrackFields<'_> {
         let mut sizer = TableSizer::new(5, Track::LAYOUT)?;
         sizer.add_u32();
         sizer.add_struct(Vec2::SIZE);
-        sizer.add_table(FrameFields::ALIGNMENT);
         self.frame.size(&mut sizer);
         sizer.add_f32_array(self.points.len());
         sizer.add_str(self.name);
@@ -1233,9 +1232,7 @@ where
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(4, Span::LAYOUT)?;
         sizer.add_str(self.name);
-        sizer.add_table(RangeFields::ALIGNMENT);
         self.range.size(&mut sizer);
-        sizer.add_table(FrameFields::ALIGNMENT);
         self.frame.size(&mut sizer);
         sizer.add_vector(self.ranges.len());
         sizer.add_table_bytes(self.ranges.len(), RangeFields::SIZE);

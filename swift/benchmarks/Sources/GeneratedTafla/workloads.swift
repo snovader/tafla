@@ -432,7 +432,6 @@ public struct ItemFields: Hashable, Sendable {
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
-        sizer.addTable(alignment: PairFields.alignment)
         self.pair.add(to: &sizer)
         sizer.endTable(parent)
     }
@@ -709,7 +708,6 @@ public struct NarrowItemFields: Hashable, Sendable {
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2, offsetType: .uint8)
         sizer.addFloat32()
-        sizer.addTable(alignment: NarrowPairFields.alignment)
         self.pair.add(to: &sizer)
         sizer.endTable(parent)
     }

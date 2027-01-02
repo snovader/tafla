@@ -41,7 +41,6 @@ public final class Item {
     public static void size(TableSizer sizer, Fields fields) {
         var parent = sizer.startTable(2);
         sizer.addFloat32();
-        sizer.addTable(Pair.ALIGNMENT);
         Pair.size(sizer, fields.pair());
         sizer.endTable(parent);
     }

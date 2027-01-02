@@ -1737,7 +1737,6 @@ func (f ReservedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddTable(tafla.Align1)
 	f.Keywords.size(&sizer)
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -1843,7 +1842,6 @@ func (f StringVectorsFields) AppendBinary(bytes []byte) ([]byte, error) {
 	}
 	sizer.AddUint32()
 	sizer.AddStringVector(f.Tags)
-	sizer.AddTable(tafla.Align1)
 	f.Labels.size(&sizer)
 	sizer.AddVector(len(f.Entries))
 	for index := range f.Entries {

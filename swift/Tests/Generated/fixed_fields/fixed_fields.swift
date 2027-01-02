@@ -403,7 +403,6 @@ public struct FrameFields: Hashable, Sendable {
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 3)
         sizer.addStruct(size: Vec2.size)
-        sizer.addTable(alignment: RangeFields.alignment)
         self.range.add(to: &sizer)
         sizer.addUInt16()
         sizer.endTable(parent)
@@ -937,7 +936,6 @@ public struct BoxFields: Hashable, Sendable {
         var sizer = try TableSizer(fields: 3, layout: Box.layout)
         sizer.addStruct(size: Vec2.size)
         sizer.addStruct(size: Vec2.size)
-        sizer.addTable(alignment: RangeFields.alignment)
         self.range.add(to: &sizer)
 
         return try sizer.bytes { writer in
@@ -1044,7 +1042,6 @@ public struct TrackFields: Hashable, Sendable {
         var sizer = try TableSizer(fields: 5, layout: Track.layout)
         sizer.addUInt32()
         sizer.addStruct(size: Vec2.size)
-        sizer.addTable(alignment: FrameFields.alignment)
         self.frame.add(to: &sizer)
         sizer.addFloat32Array(count: self.points.count)
         sizer.addString(self.name)
@@ -1205,9 +1202,7 @@ public struct SpanFields: Hashable, Sendable {
     public func serialize() throws(BuildError) -> [UInt8] {
         var sizer = try TableSizer(fields: 4, layout: Span.layout)
         sizer.addString(self.name)
-        sizer.addTable(alignment: RangeFields.alignment)
         self.range.add(to: &sizer)
-        sizer.addTable(alignment: FrameFields.alignment)
         self.frame.add(to: &sizer)
         sizer.addVector(count: self.ranges.count, tableSize: 16)
 
@@ -1426,7 +1421,6 @@ public struct ReadingFields: Hashable, Sendable {
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2, offsetType: .uint8)
         sizer.addStruct(size: Vec2.size)
-        sizer.addTable(alignment: RangeFields.alignment)
         self.range.add(to: &sizer)
         sizer.endTable(parent)
     }

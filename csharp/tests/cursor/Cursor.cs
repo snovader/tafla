@@ -139,7 +139,6 @@ public readonly record struct PageFields
             {
                 strings.AddStringVector(ref sizer, Notes.GetValueOrDefault().Span);
             }
-            sizer.AddTable(alignment: 1);
             Body.AddTo(ref sizer, ref strings);
             sizer.AddVector(Shelves.Length);
             foreach (ref readonly var item in Shelves.Span)
@@ -148,7 +147,6 @@ public readonly record struct PageFields
             }
             if (Tree is not null)
             {
-                sizer.AddTable(alignment: 1);
                 Tree.GetValueOrDefault().AddTo(ref sizer, ref strings);
             }
 
@@ -336,7 +334,6 @@ public readonly record struct PageFields
         {
             sizer.AddStringVector(Notes.GetValueOrDefault().Span);
         }
-        sizer.AddTable(alignment: 1);
         Body.AddTo(ref sizer, ref strings);
         sizer.AddVector(Shelves.Length);
         foreach (ref readonly var item in Shelves.Span)
@@ -345,7 +342,6 @@ public readonly record struct PageFields
         }
         if (Tree is not null)
         {
-            sizer.AddTable(alignment: 1);
             Tree.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
     }
@@ -472,7 +468,6 @@ public readonly record struct ShelfFields
     {
         var parent = sizer.StartTable(2);
         sizer.AddString(Label);
-        sizer.AddTable(alignment: 1);
         Book.AddTo(ref sizer, ref strings);
         sizer.EndTable(parent);
     }
@@ -664,7 +659,6 @@ public readonly record struct TreeFields
         {
             item.AddTo(ref sizer, ref strings);
         }
-        sizer.AddTable(alignment: 1);
         Leaf.AddTo(ref sizer, ref strings);
         sizer.EndTable(parent);
     }
@@ -1107,7 +1101,6 @@ public readonly record struct ReportFields
 
             var sizer = new global::Tafla.TableSizer(4, Report.TableLayout);
             sizer.AddEncodedStrings(end0);
-            sizer.AddTable(alignment: 1);
             Section.AddTo(ref sizer, ref strings);
             sizer.AddVector(Sections.Length);
             foreach (ref readonly var item in Sections.Span)
@@ -1238,7 +1231,6 @@ public readonly record struct ReportFields
     private void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
     {
         sizer.AddString(Title);
-        sizer.AddTable(alignment: 1);
         Section.AddTo(ref sizer, ref strings);
         sizer.AddVector(Sections.Length);
         foreach (ref readonly var item in Sections.Span)
@@ -1329,7 +1321,6 @@ public readonly record struct SectionFields
     {
         var sizer = new global::Tafla.TableSizer(5, Section.TableLayout);
         sizer.AddString(Heading);
-        sizer.AddTable(alignment: 1);
         Note.AddTo(ref sizer, ref strings);
         strings.AddStringVector(ref sizer, Lines.Span);
         sizer.AddVector(Notes.Length);

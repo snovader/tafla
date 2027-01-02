@@ -1450,9 +1450,7 @@ public readonly record struct SpanFields
 
             var sizer = new global::Tafla.TableSizer(4, Span.TableLayout);
             sizer.AddEncodedStrings(end0);
-            sizer.AddTable(alignment: 1);
             sizer.AddTableBytes(1, size: 16);
-            sizer.AddTable(alignment: 1);
             sizer.AddTableBytes(1, size: 38);
             sizer.AddVector(Ranges.Length);
             sizer.AddTableBytes(Ranges.Length, size: 16);
@@ -1575,9 +1573,7 @@ public readonly record struct SpanFields
     private void AddTo(ref global::Tafla.TableSizer sizer)
     {
         sizer.AddString(Name);
-        sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 16);
-        sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 38);
         sizer.AddVector(Ranges.Length);
         sizer.AddTableBytes(Ranges.Length, size: 16);

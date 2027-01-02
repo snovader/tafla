@@ -9,7 +9,6 @@ import {
     addInt64Array,
     addString,
     addStructArray,
-    addTable,
     addUint8Array,
     addUint16Array,
     addUint32Array,
@@ -2871,7 +2870,6 @@ export function serializeRecord(fields) {
     const sizer = newTableSizer(3, RECORD_LAYOUT);
     sizer.addUint32();
     const run1 = addStringRun(sizer, end1);
-    addTable(sizer, PAIR_ALIGNMENT);
     sizePair(sizer, fields.pair);
 
     const writer = sizer.writer();
@@ -2909,7 +2907,6 @@ function encodeRecord(fields, bytes) {
     const sizer = newTableSizer(3, RECORD_LAYOUT);
     sizer.addUint32();
     addString(sizer, fields.name);
-    addTable(sizer, PAIR_ALIGNMENT);
     sizePair(sizer, fields.pair);
 
     const writer = sizer.writer(bytes);

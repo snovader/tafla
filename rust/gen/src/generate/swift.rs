@@ -933,10 +933,12 @@ impl Generator<'_> {
                 writer.statement(&STYLE, "", &call("sizer.addStructArray", arguments), "");
             }
             FieldType::Table(index) => {
-                let table = &self.schema.definition(index).name;
-                writer.line(format!(
-                    "sizer.addTable(alignment: {table}Fields.alignment)"
-                ));
+                if self.schema.padding_alignment(index).is_some() {
+                    let table = &self.schema.definition(index).name;
+                    writer.line(format!(
+                        "sizer.addTable(alignment: {table}Fields.alignment)"
+                    ));
+                }
                 writer.line(format!("{value}.add(to: &sizer)"));
             }
             FieldType::Vector(index) => {

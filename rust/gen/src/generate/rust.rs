@@ -1175,9 +1175,11 @@ impl Generator<'_> {
                 )
             }
             FieldType::Table(index) => {
-                let table = &self.schema.definition(index).name;
-                let alignment = text(format!("{table}Fields::ALIGNMENT"));
-                writer.statement(&STYLE, "", &call("sizer.add_table", vec![alignment]), ";");
+                if self.schema.padding_alignment(index).is_some() {
+                    let table = &self.schema.definition(index).name;
+                    let alignment = text(format!("{table}Fields::ALIGNMENT"));
+                    writer.statement(&STYLE, "", &call("sizer.add_table", vec![alignment]), ";");
+                }
                 writer.statement(
                     &STYLE,
                     "",

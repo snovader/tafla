@@ -2003,8 +2003,9 @@ impl<'a> Generator<'a> {
                 ));
             }
             FieldType::Table(index) => {
-                let alignment = self.schema.table_alignment(index);
-                writer.line(format!("sizer.AddTable({})", alignment_constant(alignment)));
+                if let Some(alignment) = self.schema.padding_alignment(index) {
+                    writer.line(format!("sizer.AddTable({})", alignment_constant(alignment)));
+                }
                 match self.fixed.table(index) {
                     Some(size) => writer.line(format!("sizer.AddTableBytes(1, {size})")),
                     None => writer.line(format!("{value}.size({sizer})")),

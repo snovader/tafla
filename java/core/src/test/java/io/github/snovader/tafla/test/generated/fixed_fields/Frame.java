@@ -31,7 +31,6 @@ public final class Frame {
     public static void size(TableSizer sizer, Fields fields) {
         var parent = sizer.startTable(3);
         sizer.addStruct(Vec2.SIZE);
-        sizer.addTable(Range.ALIGNMENT);
         Range.size(sizer, fields.range());
         sizer.addUint16();
         sizer.endTable(parent);

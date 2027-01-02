@@ -5,7 +5,6 @@ import {
     addFloat64Array,
     addString,
     addStringVector,
-    addTable,
     addUint32Array,
     addVector,
     getFloat64Array,
@@ -1524,7 +1523,6 @@ export function serializeNested(fields: NestedFields): Uint8Array {
     const sizer = withStringScratch(5, NESTED_LAYOUT, strings, end0);
     const run0 = addStringRun(sizer, end0);
     addStringVector(sizer, fields.tags);
-    addTable(sizer, PAGE_ALIGNMENT);
     sizePage(sizer, fields.page);
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
@@ -1569,7 +1567,6 @@ function encodeNested(fields: NestedFields, bytes?: Uint8Array): Uint8Array {
     const sizer = newTableSizer(5, NESTED_LAYOUT);
     addString(sizer, fields.title);
     addStringVector(sizer, fields.tags);
-    addTable(sizer, PAGE_ALIGNMENT);
     sizePage(sizer, fields.page);
     addVector(sizer, fields.pages.length);
     for (const item of fields.pages) {
