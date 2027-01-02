@@ -531,7 +531,7 @@ pub struct Tagged<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Tagged<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 3;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT
@@ -718,7 +718,7 @@ pub struct Pixel<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Pixel<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 2;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT
@@ -891,7 +891,7 @@ pub struct Box<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Box<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 1;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);

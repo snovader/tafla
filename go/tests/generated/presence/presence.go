@@ -27,8 +27,7 @@ type Record struct {
 	version uint32
 }
 
-// RecordFormatVersion is the version of the format, which the header carries
-// and [NewRecord] checks.
+// RecordFormatVersion is the format version that the writer puts in the header.
 const RecordFormatVersion uint32 = 2
 
 // RecordFirstVersion is the first version of the format that [NewRecord] reads,
@@ -54,7 +53,7 @@ func NewRecord(bytes []byte) (Record, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func RecordVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Record{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Record{}.layout()).GetUint32(4)
 }
 
 // layout returns the layout of a [Record], which its getters read it in
@@ -359,8 +358,8 @@ type RecordV1 struct {
 	bytes []byte
 }
 
-// RecordV1FormatVersion is the version of the format, which the header carries
-// and [NewRecordV1] checks.
+// RecordV1FormatVersion is the format version that the writer puts in the
+// header.
 const RecordV1FormatVersion uint32 = 1
 
 // NewRecordV1 reads a [RecordV1] from bytes, which it keeps rather than copying
@@ -382,7 +381,7 @@ func NewRecordV1(bytes []byte) (RecordV1, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func RecordV1VersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, RecordV1{}.layout()).Version()
+	return tafla.NewTableReader(bytes, RecordV1{}.layout()).GetUint32(4)
 }
 
 // layout returns the layout of a [RecordV1], which its getters read it in
@@ -1520,8 +1519,8 @@ type Measured struct {
 	version uint32
 }
 
-// MeasuredFormatVersion is the version of the format, which the header carries
-// and [NewMeasured] checks.
+// MeasuredFormatVersion is the format version that the writer puts in the
+// header.
 const MeasuredFormatVersion uint32 = 2
 
 // MeasuredFirstVersion is the first version of the format that [NewMeasured]
@@ -1547,7 +1546,7 @@ func NewMeasured(bytes []byte) (Measured, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func MeasuredVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Measured{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Measured{}.layout()).GetUint32(4)
 }
 
 // layout returns the layout of a [Measured], which its getters read it in
@@ -1810,8 +1809,8 @@ type MeasuredV1 struct {
 	bytes []byte
 }
 
-// MeasuredV1FormatVersion is the version of the format, which the header
-// carries and [NewMeasuredV1] checks.
+// MeasuredV1FormatVersion is the format version that the writer puts in the
+// header.
 const MeasuredV1FormatVersion uint32 = 1
 
 // NewMeasuredV1 reads a [MeasuredV1] from bytes, which it keeps rather than
@@ -1834,7 +1833,7 @@ func NewMeasuredV1(bytes []byte) (MeasuredV1, error) {
 // version. It fails with a [*tafla.DecodeError] if the header doesn't fit in
 // bytes.
 func MeasuredV1VersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, MeasuredV1{}.layout()).Version()
+	return tafla.NewTableReader(bytes, MeasuredV1{}.layout()).GetUint32(4)
 }
 
 // layout returns the layout of a [MeasuredV1], which its getters read it in
@@ -2286,8 +2285,7 @@ type Wide struct {
 	version uint32
 }
 
-// WideFormatVersion is the version of the format, which the header carries and
-// [NewWide] checks.
+// WideFormatVersion is the format version that the writer puts in the header.
 const WideFormatVersion uint32 = 4294967295
 
 // WideFirstVersion is the first version of the format that [NewWide] reads,
@@ -2302,7 +2300,7 @@ func NewWide(bytes []byte) (Wide, error) {
 	if err != nil {
 		return Wide{}, err
 	}
-	if version < WideFirstVersion || version > WideFormatVersion {
+	if version < WideFirstVersion {
 		return Wide{}, tafla.NewUnsupportedVersionError(version, WideFormatVersion)
 	}
 
@@ -2313,7 +2311,7 @@ func NewWide(bytes []byte) (Wide, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func WideVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Wide{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Wide{}.layout()).GetUint32(0)
 }
 
 // layout returns the layout of a [Wide], which its getters read it in
@@ -2415,8 +2413,7 @@ type WideV1 struct {
 	bytes []byte
 }
 
-// WideV1FormatVersion is the version of the format, which the header carries
-// and [NewWideV1] checks.
+// WideV1FormatVersion is the format version that the writer puts in the header.
 const WideV1FormatVersion uint32 = 2147483647
 
 // NewWideV1 reads a [WideV1] from bytes, which it keeps rather than copying
@@ -2438,7 +2435,7 @@ func NewWideV1(bytes []byte) (WideV1, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func WideV1VersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, WideV1{}.layout()).Version()
+	return tafla.NewTableReader(bytes, WideV1{}.layout()).GetUint32(0)
 }
 
 // layout returns the layout of a [WideV1], which its getters read it in
@@ -2532,8 +2529,8 @@ type Interval struct {
 	bytes []byte
 }
 
-// IntervalFormatVersion is the version of the format, which the header carries
-// and [NewInterval] checks.
+// IntervalFormatVersion is the format version that the writer puts in the
+// header.
 const IntervalFormatVersion uint32 = 2
 
 // IntervalFirstVersion is the first version of the format that [NewInterval]
@@ -2559,7 +2556,7 @@ func NewInterval(bytes []byte) (Interval, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func IntervalVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Interval{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Interval{}.layout()).GetUint32(0)
 }
 
 // layout returns the layout of an [Interval], which its getters read it in
@@ -2675,8 +2672,8 @@ type IntervalV1 struct {
 	bytes []byte
 }
 
-// IntervalV1FormatVersion is the version of the format, which the header
-// carries and [NewIntervalV1] checks.
+// IntervalV1FormatVersion is the format version that the writer puts in the
+// header.
 const IntervalV1FormatVersion uint32 = 1
 
 // NewIntervalV1 reads an [IntervalV1] from bytes, which it keeps rather than
@@ -2699,7 +2696,7 @@ func NewIntervalV1(bytes []byte) (IntervalV1, error) {
 // version. It fails with a [*tafla.DecodeError] if the header doesn't fit in
 // bytes.
 func IntervalV1VersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, IntervalV1{}.layout()).Version()
+	return tafla.NewTableReader(bytes, IntervalV1{}.layout()).GetUint32(0)
 }
 
 // layout returns the layout of an [IntervalV1], which its getters read it in

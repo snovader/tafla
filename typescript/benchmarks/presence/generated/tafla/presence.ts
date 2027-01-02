@@ -587,10 +587,7 @@ export interface FullFields {
     label: string;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const EXACT_FORMAT_VERSION = 2;
 
 const EXACT_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -650,7 +647,7 @@ export class Exact {
 function openExact(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, EXACT_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== EXACT_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',
@@ -790,10 +787,7 @@ export interface ExactFields {
     z: number;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const RANGED_FORMAT_VERSION = 2;
 
 /**
@@ -821,7 +815,7 @@ export class Ranged {
     constructor(bytes: Uint8Array) {
         this._reader = newTableReader(bytes, RANGED_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint32(0);
         if (version < RANGED_FIRST_VERSION || version > RANGED_FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
@@ -980,10 +974,7 @@ export interface RangedFields {
     z: number;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const RANGED_V1_FORMAT_VERSION = 1;
 
 const RANGED_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -1037,7 +1028,7 @@ export class RangedV1 {
 function openRangedV1(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, RANGED_V1_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== RANGED_V1_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

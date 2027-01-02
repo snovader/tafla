@@ -477,10 +477,7 @@ export interface NarrowRunsFields {
     values: ArrayLike<number> | Float64Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const SHORT_RUNS_FORMAT_VERSION = 3;
 
 const SHORT_RUNS_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -496,7 +493,7 @@ export class ShortRuns {
     constructor(bytes: Uint8Array) {
         this._reader = newTableReader(bytes, SHORT_RUNS_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint16(0);
         if (version !== SHORT_RUNS_FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',

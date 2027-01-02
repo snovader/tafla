@@ -12,7 +12,7 @@ import java.util.List;
 
 /** A record in its second version, which reads the first too */
 public final class Record {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 2;
 
     /**
@@ -37,7 +37,7 @@ public final class Record {
     public Record(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint32(4);
         if (version < FIRST_VERSION || version > FORMAT_VERSION) {
             throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
@@ -51,7 +51,7 @@ public final class Record {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(4);
     }
 
     /** Writes a {@code Record} with every field */

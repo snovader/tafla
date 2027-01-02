@@ -396,10 +396,7 @@ export interface ColumnsFields {
     b: ArrayLike<number> | Float32Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const DOCUMENT_FORMAT_VERSION = 1;
 
 const DOCUMENT_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -457,7 +454,7 @@ export class Document {
 function openDocument(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, DOCUMENT_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(4);
     if (version !== DOCUMENT_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

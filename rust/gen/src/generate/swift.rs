@@ -77,12 +77,12 @@
 
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::inlining::{in_vector_items, inlined_tables, with_nested_tables};
-use super::prose::{indefinite_article, length_error};
+use super::prose::{FORMAT_VERSION_DOC, indefinite_article, length_error};
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
-    ScalarValue, Schema,
+    ScalarValue, Schema, VersionCheck,
 };
 use crate::naming::camel_case;
 
@@ -278,10 +278,7 @@ impl Generator<'_> {
         writer.line("@frozen");
         writer.open(format!("public struct {name}: ~Escapable {{"));
         if let Some(version) = layout.version {
-            swift_doc(
-                writer,
-                &["The version of the format, which the header carries and the initializer checks"],
-            );
+            swift_doc(writer, &[FORMAT_VERSION_DOC]);
             writer.line(format!(
                 "public static let formatVersion: UInt32 = {version}"
             ));
@@ -341,7 +338,14 @@ impl Generator<'_> {
             writer.open(
                 "public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {",
             );
-            writer.line("try TableReader(bytes, layout: Self.layout).version");
+            let width = layout.offset_type.name();
+            let position = layout.version_position();
+            let read = format!("TableReader(bytes, layout: Self.layout).{width}(at: {position})");
+            if layout.offset_type == OffsetType::Uint32 {
+                writer.line(format!("try {read}"));
+            } else {
+                writer.line(format!("try UInt32({read})"));
+            }
             writer.close("}");
         } else {
             swift_doc(
@@ -1523,12 +1527,13 @@ fn reader_property(writer: &mut CodeWriter, reader: &str, doc: &str) {
     writer.close("}");
 }
 
-/// A versioned message's initializer, which checks that the version is
-/// the message's own, or within the versions that it reads when it has a
-/// first version, which it then holds when the getters of the fields that
-/// later versions added need it
+/// A versioned message's initializer, which keeps the version for fields
+/// added later
 fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
-    let throws = if layout.since.is_some() {
+    let check = layout.version_check();
+    let throws = if check.is_none() {
+        "Throws a `DecodeError` if the header doesn't fit in `bytes`."
+    } else if layout.since.is_some() {
         "Throws a `DecodeError` if `bytes` are in a format version before `firstVersion` or after `formatVersion`."
     } else {
         "Throws a `DecodeError` if `bytes` are in another format version."
@@ -1550,19 +1555,35 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
     writer.open("public init(_ bytes: RawSpan) throws(DecodeError) {");
     writer.line("_bytes = bytes");
     writer.blank();
-    writer.line("let version = try TableReader(bytes, layout: Self.layout).version");
-    if layout.since.is_some() {
-        writer.line("let supported = Self.firstVersion...Self.formatVersion");
-        writer.open("guard supported.contains(version) else {");
-        writer.line("throw .versionOutsideRange(version: version, supported: supported)");
+    if let Some(check) = check {
+        writer.line("let version = try Self.version(of: bytes)");
+        let supported = "let supported = Self.firstVersion...Self.formatVersion";
+        if check == VersionCheck::Between {
+            writer.line(supported);
+        }
+        writer.open(match check {
+            VersionCheck::Exact => "guard version == Self.formatVersion else {",
+            VersionCheck::AtLeast => "guard version >= Self.firstVersion else {",
+            VersionCheck::AtMost => "guard version <= Self.formatVersion else {",
+            VersionCheck::Between => "guard supported.contains(version) else {",
+        });
+        if layout.since.is_some() {
+            if check != VersionCheck::Between {
+                writer.line(supported);
+            }
+            writer.line("throw .versionOutsideRange(version: version, supported: supported)");
+        } else {
+            writer
+                .line("throw .unsupportedVersion(version: version, supported: Self.formatVersion)");
+        }
         writer.close("}");
         if holds_version {
             writer.line("_version = version");
         }
+    } else if holds_version {
+        writer.line("_version = try Self.version(of: bytes)");
     } else {
-        writer.open("guard version == Self.formatVersion else {");
-        writer.line("throw .unsupportedVersion(version: version, supported: Self.formatVersion)");
-        writer.close("}");
+        writer.line("_ = try Self.version(of: bytes)");
     }
     writer.close("}");
 }

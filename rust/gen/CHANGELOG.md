@@ -343,6 +343,12 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Readers in all nine targets skip version comparisons guaranteed by the
+  width of the unsigned header slot. A message that reads every version
+  still requires the slot and uses it to find fields added later. For
+  versioned messages, regenerated Python code needs the matching `tafla`
+  runtime in this release with `TableReader._version_slot()`. Custom
+  Python runtimes still use `TableReader.version()`.
 - C# and Java check that a struct fits once when reading it, including
   any structs nested in it. Rust getters pass the fixed-size array from
   the runtime's new `TableReader::get_fixed_struct()` to `from_bytes()`

@@ -2470,10 +2470,7 @@ export interface ScalarsFields {
     modes: ArrayLike<DataView> | globalThis.Uint8Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const RECORD_FORMAT_VERSION = 2;
 
 const RECORD_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -2521,7 +2518,7 @@ export class Record {
 function openRecord(bytes: globalThis.Uint8Array): TableReader {
     const reader = newTableReader(bytes, RECORD_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== RECORD_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

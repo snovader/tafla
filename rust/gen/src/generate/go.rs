@@ -56,7 +56,7 @@
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes, TailArray};
 use super::prose::{indefinite_article, length_error};
 use super::writer::CodeWriter;
-use super::{GeneratedFile, Options};
+use super::{GeneratedFile, Options, version_mismatch};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
     Scalar, ScalarValue, Schema, strongly_connected_components,
@@ -578,10 +578,9 @@ impl<'a> Generator<'a> {
 
         if let Some(version) = layout.version {
             writer.blank();
-            writer.lines(&prose(&[
-                format!("{name}FormatVersion is the version of the format, which the header"),
-                format!("carries and [New{name}] checks."),
-            ]));
+            writer.lines(&prose(&[format!(
+                "{name}FormatVersion is the format version that the writer puts in the header."
+            )]));
             writer.line(format!("const {name}FormatVersion uint32 = {version}"));
 
             if let Some(since) = layout.since {
@@ -594,7 +593,7 @@ impl<'a> Generator<'a> {
                 writer.line(format!("const {name}FirstVersion uint32 = {since}"));
             }
 
-            constructor(writer, name, layout.since, definition.holds_version());
+            constructor(writer, name, layout, definition.holds_version());
 
             writer.blank();
             writer.lines(&prose(&[
@@ -606,9 +605,16 @@ impl<'a> Generator<'a> {
             writer.open(format!(
                 "func {name}VersionOf(bytes []byte) (uint32, error) {{"
             ));
-            writer.line(format!(
-                "return tafla.NewTableReader(bytes, {name}{{}}.layout()).Version()"
-            ));
+            let width = exported(layout.offset_type.name());
+            let position = layout.version_position();
+            let read =
+                format!("tafla.NewTableReader(bytes, {name}{{}}.layout()).Get{width}({position})");
+            if layout.offset_type == OffsetType::Uint32 {
+                writer.line(format!("return {read}"));
+            } else {
+                writer.line(format!("version, err := {read}"));
+                writer.line("return uint32(version), err");
+            }
             writer.close("}");
         } else {
             writer.blank();
@@ -2539,10 +2545,10 @@ fn lies_in_place(schema: &Schema, index: usize) -> bool {
     layout.size.is_multiple_of(usize::from(layout.alignment))
 }
 
-/// A versioned message's `New<Message>`, which reads its version and
-/// checks it: that it's the message's own, or from its first version,
-/// `since`, to its own, which it then holds when `holds_version`
-fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>, holds_version: bool) {
+/// A versioned message's `New<Message>`, which reads its version and keeps
+/// it for the getters of fields added later
+fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
+    let check = layout.version_check();
     let mut docs = vec![
         format!(
             "New{name} reads {} from bytes, which it keeps rather",
@@ -2550,7 +2556,9 @@ fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>, holds_ve
         ),
         format!("than copying them. It fails with a {DECODE_ERROR} if bytes are"),
     ];
-    if since.is_some() {
+    if check.is_none() {
+        docs.push("too short to hold the header.".to_owned());
+    } else if layout.since.is_some() {
         docs.push(format!(
             "in a format version before [{name}FirstVersion] or after [{name}FormatVersion]."
         ));
@@ -2561,22 +2569,28 @@ fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>, holds_ve
     writer.lines(&prose(&docs));
 
     writer.open(format!("func New{name}(bytes []byte) ({name}, error) {{"));
-    writer.line(format!("version, err := {name}VersionOf(bytes)"));
+    let version = if check.is_some() || holds_version {
+        "version"
+    } else {
+        "_"
+    };
+    writer.line(format!("{version}, err := {name}VersionOf(bytes)"));
     writer.open("if err != nil {");
     writer.line(format!("return {name}{{}}, err"));
     writer.close("}");
-    // A first version of 0 leaves no version before it, whose unsigned
-    // comparison staticcheck would find always false
-    let rejected = match since {
-        Some(0) => format!("version > {name}FormatVersion"),
-        Some(_) => format!("version < {name}FirstVersion || version > {name}FormatVersion"),
-        None => format!("version != {name}FormatVersion"),
-    };
-    writer.open(format!("if {rejected} {{"));
-    writer.line(format!(
-        "return {name}{{}}, tafla.NewUnsupportedVersionError(version, {name}FormatVersion)"
-    ));
-    writer.close("}");
+    if let Some(check) = check {
+        let condition = version_mismatch(
+            check,
+            "version",
+            &format!("{name}FirstVersion"),
+            &format!("{name}FormatVersion"),
+        );
+        writer.open(format!("if {condition} {{"));
+        writer.line(format!(
+            "return {name}{{}}, tafla.NewUnsupportedVersionError(version, {name}FormatVersion)"
+        ));
+        writer.close("}");
+    }
     writer.blank();
     if holds_version {
         writer.line(format!(

@@ -130,7 +130,7 @@ pub struct Document<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Document<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 1;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT

@@ -1058,9 +1058,7 @@ class Tagged:
     __slots__ = ("_reader",)
 
     FORMAT_VERSION: Final = 3
-    """The version of the format, which the header carries and the constructor
-    checks
-    """
+    """The format version that the writer puts in the header"""
 
     _LAYOUT: Final = TableLayout(
         sized=True, version=FORMAT_VERSION, offset_type="uint8"
@@ -1073,7 +1071,7 @@ class Tagged:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.version()
+        version = self._reader._version_slot()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1086,7 +1084,7 @@ class Tagged:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).version()
+        return TableReader(data, cls._LAYOUT)._version_slot()
 
     @classmethod
     def serialize(cls, **fields: Unpack[TaggedFields]) -> bytes:
@@ -1276,9 +1274,7 @@ class Pixel:
     __slots__ = ("_reader",)
 
     FORMAT_VERSION: Final = 2
-    """The version of the format, which the header carries and the constructor
-    checks
-    """
+    """The format version that the writer puts in the header"""
 
     _LAYOUT: Final = TableLayout(
         sized=True, version=FORMAT_VERSION, offset_type="uint16"
@@ -1291,7 +1287,7 @@ class Pixel:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.version()
+        version = self._reader._version_slot()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1304,7 +1300,7 @@ class Pixel:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).version()
+        return TableReader(data, cls._LAYOUT)._version_slot()
 
     @classmethod
     def serialize(cls, **fields: Unpack[PixelFields]) -> bytes:
@@ -1481,9 +1477,7 @@ class Box:
     __slots__ = ("_reader",)
 
     FORMAT_VERSION: Final = 1
-    """The version of the format, which the header carries and the constructor
-    checks
-    """
+    """The format version that the writer puts in the header"""
 
     _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
     _FIXED_FIELDS: Final = _FixedFields(
@@ -1496,7 +1490,7 @@ class Box:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.version()
+        version = self._reader._version_slot()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1509,7 +1503,7 @@ class Box:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).version()
+        return TableReader(data, cls._LAYOUT)._version_slot()
 
     @classmethod
     def serialize(cls, **fields: Unpack[BoxFields]) -> bytes:

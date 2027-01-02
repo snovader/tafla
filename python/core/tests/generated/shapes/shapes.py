@@ -133,9 +133,7 @@ class Document:
     __slots__ = ("_reader",)
 
     FORMAT_VERSION: Final = 1
-    """The version of the format, which the header carries and the constructor
-    checks
-    """
+    """The format version that the writer puts in the header"""
 
     _LAYOUT: Final = TableLayout(sized=True, version=FORMAT_VERSION)
     _FIXED_FIELDS: Final = _FixedFields(4, "d", "d", string=True, layout=_LAYOUT)
@@ -146,7 +144,7 @@ class Document:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.version()
+        version = self._reader._version_slot()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -159,7 +157,7 @@ class Document:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).version()
+        return TableReader(data, cls._LAYOUT)._version_slot()
 
     @classmethod
     def serialize(cls, **fields: Unpack[DocumentFields]) -> memoryview:
@@ -250,7 +248,7 @@ class Document:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.version()
+        version = reader._version_slot()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION

@@ -202,7 +202,7 @@ public readonly record struct PointFields
 /// </summary>
 public readonly ref struct Document
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 1;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, Version = FormatVersion };
@@ -215,7 +215,7 @@ public readonly ref struct Document
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt32(4);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -228,7 +228,7 @@ public readonly ref struct Document
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt32(4);
 
     public double X => _reader.GetFloat64(_reader.RootOffset(0));
 

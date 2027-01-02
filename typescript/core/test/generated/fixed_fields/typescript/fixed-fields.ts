@@ -905,10 +905,7 @@ export interface TinyFields {
     kind: number;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const TAGGED_FORMAT_VERSION = 3;
 
 const TAGGED_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -961,7 +958,7 @@ export class Tagged {
 function openTagged(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, TAGGED_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint8(1);
     if (version !== TAGGED_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',
@@ -1211,10 +1208,7 @@ export interface HeaderFields {
     values: ArrayLike<number> | Uint8Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const PIXEL_FORMAT_VERSION = 2;
 
 const PIXEL_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -1261,7 +1255,7 @@ export class Pixel {
 function openPixel(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, PIXEL_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint16(2);
     if (version !== PIXEL_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',
@@ -1475,10 +1469,7 @@ export interface StripFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const BOX_FORMAT_VERSION = 1;
 
 const BOX_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -1526,7 +1517,7 @@ export class Box {
 function openBox(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, BOX_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== BOX_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

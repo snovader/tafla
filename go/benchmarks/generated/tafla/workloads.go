@@ -190,8 +190,8 @@ type Document struct {
 	bytes []byte
 }
 
-// DocumentFormatVersion is the version of the format, which the header carries
-// and [NewDocument] checks.
+// DocumentFormatVersion is the format version that the writer puts in the
+// header.
 const DocumentFormatVersion uint32 = 1
 
 // NewDocument reads a [Document] from bytes, which it keeps rather than copying
@@ -213,7 +213,7 @@ func NewDocument(bytes []byte) (Document, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func DocumentVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Document{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Document{}.layout()).GetUint32(4)
 }
 
 // layout returns the layout of a [Document], which its getters read it in

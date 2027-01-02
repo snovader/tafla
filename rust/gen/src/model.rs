@@ -78,8 +78,7 @@ pub struct StructLayout {
 pub struct Layout {
     pub sized: bool,
     pub version: Option<u32>,
-    /// The first version that the message's reader reads, which its `since`
-    /// attribute names, when it reads more versions than its own
+    /// The first version that the message's reader reads, if given by `since`
     pub since: Option<u32>,
     pub offset_type: OffsetType,
 }
@@ -108,6 +107,37 @@ impl Layout {
             .map(|version| (self.since.unwrap_or(version), version))
     }
 
+    /// The byte position of a versioned message's version, after its length
+    /// when it has one
+    pub const fn version_position(&self) -> usize {
+        if self.sized {
+            self.offset_type.size()
+        } else {
+            0
+        }
+    }
+
+    /// The comparisons left after reading the unsigned version slot. Even
+    /// when every value fits the interval, readers still need the slot to
+    /// fit in the bytes and may need its value for fields added later.
+    pub fn version_check(&self) -> Option<VersionCheck> {
+        let (first, last) = self.versions()?;
+        if first == last {
+            return Some(VersionCheck::Exact);
+        }
+        match (first > 0, u64::from(last) < self.offset_type.max_value()) {
+            (true, true) => Some(VersionCheck::Between),
+            (true, false) => Some(VersionCheck::AtLeast),
+            (false, true) => Some(VersionCheck::AtMost),
+            (false, false) => None,
+        }
+    }
+
+    /// Whether a version is required but any value in its slot is supported
+    pub fn reads_all_versions(&self) -> bool {
+        self.version.is_some() && self.version_check().is_none()
+    }
+
     /// The number of slots in the message's header, each of its offset
     /// size: its length's, when it's sized, and its version's, when it has
     /// one
@@ -120,6 +150,16 @@ impl Layout {
     pub fn header_size(&self) -> usize {
         self.header_slots() * self.offset_type.size()
     }
+}
+
+/// Which versions a message accepts. An explicit `since` can equal the
+/// message's version, so even an exact check can report a range error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionCheck {
+    Exact,
+    AtLeast,
+    AtMost,
+    Between,
 }
 
 /// The offset type of a message or table, which its `offset_type` attribute names
@@ -842,6 +882,31 @@ mod tests {
             since: None,
             offset_type,
         })
+    }
+
+    #[test]
+    fn a_version_check_omits_bounds_guaranteed_by_the_slot() {
+        for offset_type in [OffsetType::Uint8, OffsetType::Uint16, OffsetType::Uint32] {
+            let max = u32::try_from(offset_type.max_value()).unwrap();
+            for (since, last, expected) in [
+                (Some(0), max, None),
+                (Some(0), max - 1, Some(VersionCheck::AtMost)),
+                (Some(1), max, Some(VersionCheck::AtLeast)),
+                (Some(1), max - 1, Some(VersionCheck::Between)),
+                (Some(0), 0, Some(VersionCheck::Exact)),
+                (Some(1), 1, Some(VersionCheck::Exact)),
+                (Some(max), max, Some(VersionCheck::Exact)),
+                (None, max, Some(VersionCheck::Exact)),
+            ] {
+                let layout = Layout {
+                    sized: false,
+                    version: Some(last),
+                    since,
+                    offset_type,
+                };
+                assert_eq!(layout.version_check(), expected, "{layout:?}");
+            }
+        }
     }
 
     #[test]

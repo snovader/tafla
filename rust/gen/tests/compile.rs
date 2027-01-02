@@ -232,6 +232,27 @@ fn typescript_views_choose_an_items_bounds_only_for_parents_of_both_kinds() {
     }
 }
 
+/// A reader that accepts every version still documents `DecodeError` for a
+/// short header, but only the runtime raises it. An unused import would
+/// fail the consumer's lint or type checks.
+#[test]
+fn imports_decode_error_only_if_a_version_can_be_rejected() {
+    for (first, last, imports_error) in [(0, 255, false), (0, 254, true), (255, 255, true)] {
+        let schema = format!(
+            "message Point (offset_type: uint8, version: {last}, since: {first}) {{ x: int16; }}"
+        );
+        for target in ["typescript", "javascript", "python"] {
+            let files = generate("point.tafla", &schema, target, &Options::default());
+            let (imports, _) = files[0].contents.split_once("class Point").unwrap();
+            assert_eq!(
+                imports.contains("DecodeError"),
+                imports_error,
+                "{target}: {schema}"
+            );
+        }
+    }
+}
+
 /// An unused `JSDoc` import fails a consumer's `noUnusedLocals` check.
 /// A private TypeScript field always names the reader. JavaScript infers
 /// that field, but still names the reader in functions' signatures.

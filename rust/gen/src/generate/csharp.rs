@@ -40,13 +40,13 @@
 use std::collections::BTreeMap;
 
 use super::fixed::{ArrayTail, FixedPrefix, FixedSizes};
-use super::prose::{indefinite_article, length_error};
+use super::prose::{FORMAT_VERSION_DOC, indefinite_article, length_error};
 use super::room::{
     FieldRoom, VaryingRoom, has_varying_items, offsets_room, room_bytes, varying_items,
 };
 use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
-use super::{GeneratedFile, Options};
+use super::{GeneratedFile, Options, version_mismatch};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
     ScalarValue, Schema,
@@ -335,11 +335,7 @@ impl Generator<'_> {
         summary(writer, &schema_docs(&definition.docs));
         open_block(writer, format!("public readonly ref struct {name}"));
         if let Some(version) = layout.version {
-            summary(
-                writer,
-                &["The version of the format, which the header carries and the constructor checks."
-                    .to_owned()],
-            );
+            summary(writer, &[format!("{FORMAT_VERSION_DOC}.")]);
             writer.line(format!("public const uint FormatVersion = {version};"));
             writer.blank();
         }
@@ -388,8 +384,9 @@ impl Generator<'_> {
             writer.line("public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>");
             writer.indent();
             writer.line(format!(
-                "new {}(bytes, TableLayout).GetVersion();",
-                self.runtime_type("TableReader")
+                "new {}(bytes, TableLayout).{};",
+                self.runtime_type("TableReader"),
+                version_getter(layout)
             ));
             writer.dedent();
         }
@@ -419,7 +416,11 @@ impl Generator<'_> {
                 cref(name)
             )],
         );
-        if layout.since.is_some() {
+        if layout.reads_all_versions() {
+            writer.line(format!(
+                "/// <exception cref=\"{decode_exception}\">The bytes don't hold the header.</exception>"
+            ));
+        } else if layout.since.is_some() {
             writer.line(format!("/// <exception cref=\"{decode_exception}\">"));
             writer.line(
                 "/// The bytes don't hold the header, or are in a format version before <see cref=\"FirstVersion\"/> or after",
@@ -451,22 +452,26 @@ impl Generator<'_> {
         }
         if layout.version.is_some() {
             writer.blank();
-            writer.line("var version = _reader.GetVersion();");
-            writer.line(if layout.since.is_some() {
-                "if (version < FirstVersion || version > FormatVersion)"
+            let getter = version_getter(layout);
+            if let Some(check) = layout.version_check() {
+                writer.line(format!("var version = _reader.{getter};"));
+                let condition = version_mismatch(check, "version", "FirstVersion", "FormatVersion");
+                writer.line(format!("if ({condition})"));
+                writer.line("{");
+                writer.indent();
+                writer.line(format!(
+                    "throw {decode_exception}.UnsupportedVersion(version, FormatVersion);"
+                ));
+                writer.close("}");
+                if holds_version {
+                    writer.blank();
+                    writer.line("_version = version;");
+                }
+            } else if holds_version {
+                writer.line(format!("_version = _reader.{getter};"));
             } else {
-                "if (version != FormatVersion)"
-            });
-            writer.line("{");
-            writer.indent();
-            writer.line(format!(
-                "throw {decode_exception}.UnsupportedVersion(version, FormatVersion);"
-            ));
-            writer.close("}");
-        }
-        if holds_version {
-            writer.blank();
-            writer.line("_version = version;");
+                writer.line(format!("_ = _reader.{getter};"));
+            }
         }
         writer.close("}");
     }
@@ -3649,6 +3654,12 @@ fn namespace_name(name: &str) -> String {
     } else {
         name
     }
+}
+
+/// The schema fixes the position and width of the unsigned version slot.
+fn version_getter(layout: Layout) -> String {
+    let width = offset_type_name(layout.offset_type);
+    format!("Get{width}({})", layout.version_position())
 }
 
 /// The name of an offset type in the runtime's `OffsetType`

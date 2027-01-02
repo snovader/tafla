@@ -261,7 +261,7 @@ struct ColumnsFields {
  */
 class Document {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */

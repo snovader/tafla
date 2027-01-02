@@ -34,7 +34,7 @@ using PageVector = ::tafla::TableVector<Page, 1>;
 /** `uint8` offsets, after the largest version they hold */
 class Uint8OffsetsVersioned {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 255;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -131,7 +131,7 @@ struct Uint16OffsetsSizedFields {
 /** `uint16` offsets, after the largest version they hold */
 class Uint16OffsetsVersioned {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 65535;
 
     /** The layout of the table, which its writer writes and its reader reads */

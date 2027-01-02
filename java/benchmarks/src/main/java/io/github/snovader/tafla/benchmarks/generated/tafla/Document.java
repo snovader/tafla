@@ -11,7 +11,7 @@ import io.github.snovader.tafla.TableSizer;
  * nested table of an int64 and three columns of the same length
  */
 public final class Document {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 1;
 
     private static final TableLayout LAYOUT = TableLayout.builder()
@@ -25,7 +25,7 @@ public final class Document {
     public Document(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint32(4);
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -38,7 +38,7 @@ public final class Document {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(4);
     }
 
     /** Writes a {@code Document} with every field */

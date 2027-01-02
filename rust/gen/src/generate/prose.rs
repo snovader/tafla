@@ -3,6 +3,9 @@
 use super::fixed::FixedSizes;
 use crate::model::Definition;
 
+/// A reader can accept more versions than the one its writer writes.
+pub const FORMAT_VERSION_DOC: &str = "The format version that the writer puts in the header";
+
 /// The length error of a message's serializer. Even a message that fits
 /// can hold a table that doesn't fit its own, narrower offsets.
 pub fn length_error(message: &Definition, sizes: &FixedSizes, offsets: &str) -> String {

@@ -140,7 +140,7 @@ public struct PointFields: Hashable, Sendable {
 /// table of columns of the same length
 @frozen
 public struct Document: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 1
 
     /// The layout that a `Document` is written and read in
@@ -159,7 +159,7 @@ public struct Document: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -171,7 +171,7 @@ public struct Document: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try TableReader(bytes, layout: Self.layout).uint32(at: 4)
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined

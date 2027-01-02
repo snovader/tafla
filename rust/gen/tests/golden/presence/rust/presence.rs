@@ -27,7 +27,7 @@ pub struct Record<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Record<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 2;
 
     /// The first version of the format that [`Self::new`] reads, whose tables lack
@@ -347,7 +347,7 @@ pub struct RecordV1<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> RecordV1<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 1;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT
@@ -1443,7 +1443,7 @@ pub struct Measured<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Measured<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 2;
 
     /// The first version of the format that [`Self::new`] reads, whose tables lack
@@ -1714,7 +1714,7 @@ pub struct MeasuredV1<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> MeasuredV1<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 1;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT
@@ -2148,7 +2148,7 @@ pub struct Wide<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Wide<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 4_294_967_295;
 
     /// The first version of the format that [`Self::new`] reads, whose tables lack
@@ -2167,7 +2167,7 @@ impl<'a> Wide<'a> {
         let reader = TableReader::new(bytes, Self::LAYOUT);
 
         let version = reader.version()?;
-        if !(Self::FIRST_VERSION..=Self::FORMAT_VERSION).contains(&version) {
+        if version < Self::FIRST_VERSION {
             return Err(DecodeError::VersionOutsideRange {
                 version,
                 first: Self::FIRST_VERSION,
@@ -2280,7 +2280,7 @@ pub struct WideV1<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> WideV1<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 2_147_483_647;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
@@ -2359,7 +2359,7 @@ pub struct Interval<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Interval<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 2;
 
     /// The first version of the format that [`Self::new`] reads, whose tables lack
@@ -2455,7 +2455,7 @@ pub struct IntervalV1<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> IntervalV1<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 1;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
