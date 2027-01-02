@@ -613,7 +613,7 @@ public readonly ref struct Past32
 
     public ulong Y => _reader.GetUInt64(_reader.FieldOffset(_position, 1));
 
-    public Tagged Z => new(_reader.GetStruct(_reader.FieldOffset(_position, 2), 5));
+    public Tagged Z => new(_reader.GetStruct(_reader.FieldOffset(_position, 2), 5), 0);
 }
 
 /// <summary>The fields of a <see cref="Past32"/>, to write.</summary>
@@ -702,7 +702,7 @@ public readonly ref struct At128
         _position = position;
     }
 
-    public Block Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 124));
+    public Block Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 124), 0);
 }
 
 /// <summary>The fields of an <see cref="At128"/>, to write.</summary>
@@ -783,7 +783,7 @@ public readonly ref struct Past128ByteItemLimit
         _position = position;
     }
 
-    public TaggedBlock Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 125));
+    public TaggedBlock Value => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 125), 0);
 }
 
 /// <summary>The fields of a <see cref="Past128ByteItemLimit"/>, to write.</summary>
@@ -865,11 +865,16 @@ public readonly record struct Tagged
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Tagged(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Tagged(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Value = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes);
         Tag = bytes[4];
     }
@@ -924,12 +929,17 @@ public readonly record struct TaggedBlock
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public TaggedBlock(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
-        Block = new(bytes);
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal TaggedBlock(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
+        Block = new(bytes, 0);
         Tag = bytes[124];
     }
 
@@ -983,16 +993,21 @@ public readonly record struct Block
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Block(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
-        First = new(bytes);
-        Second = new(bytes[24..]);
-        Third = new(bytes[48..]);
-        Fourth = new(bytes[72..]);
-        Fifth = new(bytes[96..]);
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Block(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
+        First = new(bytes, 0);
+        Second = new(bytes, 24);
+        Third = new(bytes, 48);
+        Fourth = new(bytes, 72);
+        Fifth = new(bytes, 96);
         Last = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes[120..]);
     }
 
@@ -1058,11 +1073,16 @@ public readonly record struct Words
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Words(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Words(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         A = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes);
         B = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes[8..]);
         C = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes[16..]);

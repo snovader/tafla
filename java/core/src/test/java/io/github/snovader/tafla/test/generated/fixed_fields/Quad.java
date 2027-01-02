@@ -30,6 +30,14 @@ public record Quad(double a, double b, double c, double d, double e, double f, d
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Quad} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Quad readUnchecked(byte[] bytes, int offset) {
         return new Quad(
             (double) FLOAT64.get(bytes, offset),
             (double) FLOAT64.get(bytes, offset + 8),
@@ -56,9 +64,8 @@ public record Quad(double a, double b, double c, double d, double e, double f, d
     }
 
     /**
-     * Reads a {@code Quad} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Quad} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Quad readUnchecked(ByteBuffer view, int offset) {
         return new Quad(

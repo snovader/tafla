@@ -55,6 +55,14 @@ public record Packed(
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Packed} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Packed readUnchecked(byte[] bytes, int offset) {
         return new Packed(
             bytes[offset],
             (short) Byte.toUnsignedInt(bytes[offset + 1]),
@@ -85,9 +93,8 @@ public record Packed(
     }
 
     /**
-     * Reads a {@code Packed} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Packed} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Packed readUnchecked(ByteBuffer view, int offset) {
         return new Packed(

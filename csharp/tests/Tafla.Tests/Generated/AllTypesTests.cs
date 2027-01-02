@@ -312,8 +312,28 @@ public class AllTypesTests
     [Fact]
     public void ASegmentHoldsItsPointsBytesInItsPlace() =>
         Segments.Check(segment =>
-            Assert.Equal([.. segment.Start.Serialize(), .. segment.End.Serialize()], segment.Serialize())
-        );
+        {
+            byte[] expected = [.. segment.Start.Serialize(), .. segment.End.Serialize()];
+            Assert.Equal(expected, segment.Serialize());
+
+            byte[] padded = [0, .. expected, 0];
+            Assert.Equal(expected, new AllTypes.Segment(padded.AsSpan(1)).Serialize());
+        });
+
+    [Fact]
+    public void ATruncatedSegmentReportsTheRangeOfTheWholeStruct()
+    {
+        var bytes = new byte[AllTypes.Segment.Size];
+        for (var length = 0; length < bytes.Length; length++)
+        {
+            var error = Assert.Throws<DecodeException>(() => new AllTypes.Segment(bytes.AsSpan(0, length)));
+
+            Assert.Equal(DecodeErrorKind.OutOfRange, error.Kind);
+            Assert.Equal(0, error.Position);
+            Assert.Equal(AllTypes.Segment.Size, error.ByteLength);
+            Assert.Equal(length, error.Available);
+        }
+    }
 
     [Fact]
     public void AnArrayOfPointsKeepsEachCoordinatesBitsAtAnyAlignment() =>

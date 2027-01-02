@@ -29,12 +29,20 @@ public record Block(Words first, Words second, Words third, Words fourth, Words 
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Block} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Block readUnchecked(byte[] bytes, int offset) {
         return new Block(
-            Words.read(bytes, offset),
-            Words.read(bytes, offset + 24),
-            Words.read(bytes, offset + 48),
-            Words.read(bytes, offset + 72),
-            Words.read(bytes, offset + 96),
+            Words.readUnchecked(bytes, offset),
+            Words.readUnchecked(bytes, offset + 24),
+            Words.readUnchecked(bytes, offset + 48),
+            Words.readUnchecked(bytes, offset + 72),
+            Words.readUnchecked(bytes, offset + 96),
             Integer.toUnsignedLong((int) INT32.get(bytes, offset + 120))
         );
     }
@@ -53,9 +61,8 @@ public record Block(Words first, Words second, Words third, Words fourth, Words 
     }
 
     /**
-     * Reads a {@code Block} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Block} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Block readUnchecked(ByteBuffer view, int offset) {
         return new Block(

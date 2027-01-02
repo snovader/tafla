@@ -32,6 +32,14 @@ public record Sample(long key, float a, float b) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Sample} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Sample readUnchecked(byte[] bytes, int offset) {
         return new Sample(
             Integer.toUnsignedLong((int) INT32.get(bytes, offset)),
             (float) FLOAT32.get(bytes, offset + 4),
@@ -53,9 +61,8 @@ public record Sample(long key, float a, float b) {
     }
 
     /**
-     * Reads a {@code Sample} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Sample} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Sample readUnchecked(ByteBuffer view, int offset) {
         return new Sample(

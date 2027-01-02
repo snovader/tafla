@@ -43,6 +43,14 @@ public record Documented(short one, int two, long undocumented) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Documented} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Documented readUnchecked(byte[] bytes, int offset) {
         return new Documented(
             (short) Byte.toUnsignedInt(bytes[offset]),
             Short.toUnsignedInt((short) INT16.get(bytes, offset + 1)),
@@ -64,9 +72,8 @@ public record Documented(short one, int two, long undocumented) {
     }
 
     /**
-     * Reads a {@code Documented} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Documented} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Documented readUnchecked(ByteBuffer view, int offset) {
         return new Documented(

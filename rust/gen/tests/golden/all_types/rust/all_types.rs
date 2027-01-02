@@ -1402,9 +1402,9 @@ impl<'a> Structs<'a> {
     pub fn packed(&self) -> Result<Packed, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
-        let bytes = reader.get_struct(position, Packed::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Packed::read(bytes)
+        Ok(Packed::from_bytes(bytes))
     }
 
     /// An array of structs of 7 bytes, aligned to 4
@@ -1433,9 +1433,9 @@ impl<'a> Structs<'a> {
     pub fn segment(&self) -> Result<Segment, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
-        let bytes = reader.get_struct(position, Segment::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Segment::read(bytes)
+        Ok(Segment::from_bytes(bytes))
     }
 
     /// A view of the structs, which reads each [`Segment`] when it's asked for
@@ -1549,9 +1549,9 @@ impl<'a> Path<'a> {
     pub fn start(&self) -> Result<Point, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct(position, Point::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Point::read(bytes)
+        Ok(Point::from_bytes(bytes))
     }
 
     /// A view of the structs, which reads each [`Point`] when it's asked for
@@ -2218,9 +2218,9 @@ impl<'a> Enums<'a> {
     pub fn mark(&self) -> Result<Mark, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(17)?;
-        let bytes = reader.get_struct(position, Mark::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Mark::read(bytes)
+        Ok(Mark::from_bytes(bytes))
     }
 
     /// A view of the structs, which reads each [`Mark`] when it's asked for
@@ -2403,9 +2403,9 @@ impl<'a> Step<'a> {
     pub fn mark(&self) -> Result<Mark, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
-        let bytes = reader.get_struct(position, Mark::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Mark::read(bytes)
+        Ok(Mark::from_bytes(bytes))
     }
 
     /// # Errors

@@ -79,7 +79,7 @@ const BUFFER_WRITER_MAX_ROOM: u64 = 0x7FFF_FFC7;
 /// Layout attributes and byte copies for arrays of structs
 const INTEROP: &str = "global::System.Runtime.InteropServices";
 
-/// Inlining gives a writer the constant length of its caller's span.
+/// Inlining gives a reader or writer the constant length of its caller's span.
 const INLINE: &str = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
 
 /// The standard library's little-endian reads and writes of scalars
@@ -586,7 +586,7 @@ impl Generator<'_> {
             }
             FieldType::String => format!("_reader.GetString({offset})"),
             FieldType::Struct(index) => format!(
-                "new(_reader.GetStruct({offset}, {}))",
+                "new(_reader.GetStruct({offset}, {}), 0)",
                 self.struct_size(index)
             ),
             FieldType::StructArray(index) => format!(
@@ -2503,10 +2503,14 @@ impl Generator<'_> {
             .collect()
     }
 
-    /// The constructor that reads a struct from the start of a span, which
-    /// fails with the decode error if the span is shorter than the struct
+    /// Emits two constructors for reading a struct from a span.
+    ///
+    /// The public constructor and field getters both check the whole
+    /// struct with `GetStruct()`. A nested struct or array element already
+    /// fits, so it uses the internal constructor directly.
     fn struct_constructor(&self, writer: &mut CodeWriter, name: &str, fields: &[StructField]) {
         let decode_exception = self.runtime_type("DecodeException");
+        let reader = self.runtime_type("TableReader");
 
         summary(
             writer,
@@ -2526,18 +2530,28 @@ impl Generator<'_> {
             writer,
             format!("public {name}(global::System.ReadOnlySpan<byte> bytes)"),
         );
-        open_block(writer, "if (bytes.Length < Size)");
-        writer.line(format!(
-            "throw {decode_exception}.OutOfRange(0, Size, bytes.Length);"
-        ));
+        writer.line(format!("var reader = new {reader}(bytes);"));
+        writer.line("this = new(reader.GetStruct(0, Size), 0);");
         writer.close("}");
         writer.blank();
+
+        writer.line("// The caller has checked that the whole struct fits at offset.");
+        writer.line("[global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]");
+        // Inline into the caller with its exact span so the JIT can drop
+        // the scalar bounds checks. Without this hint .NET 10 arm64 kept
+        // them in a 256-byte Block of four Quads.
+        writer.line(INLINE);
+        open_block(
+            writer,
+            format!("internal {name}(global::System.ReadOnlySpan<byte> bytes, int offset)"),
+        );
+        writer.line("bytes = bytes[offset..];");
         for field in fields {
             let value = match field.field_type {
                 FieldType::Scalar(scalar) => {
                     to_enum(field.enumeration, scalar_read(scalar, field.offset))
                 }
-                FieldType::Struct(_) => format!("new({})", bytes_from(field.offset)),
+                FieldType::Struct(_) => format!("new(bytes, {})", field.offset),
                 _ => unreachable!("structs hold scalars and structs only"),
             };
             assignment(writer, &format!("{} = ", field.property), &value);
@@ -3196,8 +3210,11 @@ fn struct_array_view(writer: &mut CodeWriter, definition: &Definition) {
         "global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);",
     );
     writer.blank();
+    // Keep an exact slice here, in ToArray and in Current. Passing the
+    // whole array and an offset made indexed reads of nested structs
+    // about 50% slower on .NET 10 arm64.
     writer.line(format!(
-        "return new {structure}(_bytes.Slice(index * {size}, {size}));"
+        "return new {structure}(_bytes.Slice(index * {size}, {size}), 0);"
     ));
     writer.close("}");
     writer.close("}");
@@ -3231,7 +3248,7 @@ fn struct_array_to_array(writer: &mut CodeWriter, definition: &Definition) {
     open_block(writer, format!("public {structure}[] ToArray()"));
     if bulk {
         open_block(writer, format!("if (_bytes.Length == {size})"));
-        writer.line(format!("return [new {structure}(_bytes)];"));
+        writer.line(format!("return [new {structure}(_bytes, 0)];"));
         writer.close("}");
         writer.blank();
         open_block(writer, "if (_bytes.IsEmpty)");
@@ -3267,7 +3284,7 @@ fn struct_array_to_array(writer: &mut CodeWriter, definition: &Definition) {
         "for (var index = 0; index < structs.Length; index++)",
     );
     writer.line(format!(
-        "structs[index] = new {structure}(_bytes.Slice(index * {size}, {size}));"
+        "structs[index] = new {structure}(_bytes.Slice(index * {size}, {size}), 0);"
     ));
     writer.close("}");
     writer.blank();
@@ -3304,7 +3321,7 @@ fn struct_array_enumerator(writer: &mut CodeWriter, structure: &str, name: &str,
         &["The struct that <see cref=\"MoveNext\"/> moved to.".to_owned()],
     );
     writer.line(format!(
-        "public readonly {structure} Current => new(_bytes.Slice(_start, {size}));"
+        "public readonly {structure} Current => new(_bytes.Slice(_start, {size}), 0);"
     ));
     writer.blank();
     summary(

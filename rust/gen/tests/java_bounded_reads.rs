@@ -1,12 +1,7 @@
-//! Java reads a struct straight from the reader's bytes, `X.read(bytes,
-//! position)`, which checks the read against the bytes' end. A reader that a
-//! vector item of another offset type bounds ends before the bytes do, so
-//! only the tables that such a reader may read check their structs against
-//! its end, with `structOffset()`: the items of a vector whose table has
-//! another offset type, and the tables nested in those items. Every other
-//! table, and so every table of a schema of `uint32` offsets alone, keeps the
-//! read without that check, and gets none of the calls that read a table of
-//! another offset type.
+//! A struct must fit within its reader. Java's `X.read(bytes, position)`
+//! checks the backing array. A vector item of another offset type can end
+//! sooner, so the item and its nested tables check the reader's limit with
+//! `structOffset()` and pass the checked position to `X.readUnchecked()`.
 
 use tafla_gen::{Options, Target, compile};
 
@@ -122,14 +117,14 @@ fn java_checks_a_struct_against_the_readers_end_only_within_a_bounded_item() {
     for name in ["Item", "Inner", "Wide", "Leaf"] {
         let java = class(&files, name);
 
-        // The same read, of a position that the reader checked, on lines of its own
+        // The reader has checked the whole struct against the item's end.
         let getter = mark_getter(&java);
         let read: Vec<&str> = getter.lines().map(str::trim).collect();
 
         assert_eq!(
             read,
             [
-                "return Mark.read(",
+                "return Mark.readUnchecked(",
                 "reader.bytes(),",
                 "reader.structOffset(reader.fieldOffset(position, 0), Mark.SIZE)",
                 ");"

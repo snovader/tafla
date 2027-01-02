@@ -14,6 +14,9 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableReader::get_fixed_struct::<N>(position)` returns a borrowed
+  `&[u8; N]` after checking that the struct fits at `position`. Generated
+  readers can pass it directly to the struct's `from_bytes()`.
 - A nested table or vector item can have an offset type of its own,
   `uint8`, `uint16` or `uint32`, whatever its parent's, as
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#reading-nested-tables)

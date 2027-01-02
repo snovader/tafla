@@ -386,9 +386,9 @@ impl<'a> Frame<'a> {
     pub fn origin(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -585,9 +585,9 @@ impl<'a> Tagged<'a> {
     pub fn position(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -762,9 +762,9 @@ impl<'a> Pixel<'a> {
     pub fn position(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -837,9 +837,9 @@ impl<'a> Strip<'a> {
     pub fn origin(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -932,9 +932,9 @@ impl<'a> Box<'a> {
     pub fn min(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -944,9 +944,9 @@ impl<'a> Box<'a> {
     pub fn max(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -1023,9 +1023,9 @@ impl<'a> Track<'a> {
     pub fn origin(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors
@@ -1282,9 +1282,9 @@ impl<'a> Overflow<'a> {
     pub fn block(&self) -> Result<Block, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
-        let bytes = reader.get_struct(position, Block::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Block::read(bytes)
+        Ok(Block::from_bytes(bytes))
     }
 }
 
@@ -1400,9 +1400,9 @@ impl<'a> Reading<'a> {
     pub fn origin(&self) -> Result<Vec2, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.field_offset(self.position, 0)?;
-        let bytes = reader.get_struct(position, Vec2::SIZE)?;
+        let bytes = reader.get_fixed_struct(position)?;
 
-        Vec2::read(bytes)
+        Ok(Vec2::from_bytes(bytes))
     }
 
     /// # Errors

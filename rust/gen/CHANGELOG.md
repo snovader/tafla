@@ -343,6 +343,10 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- C# and Java check that a struct fits once when reading it, including
+  any structs nested in it. Rust getters pass the fixed-size array from
+  the runtime's new `TableReader::get_fixed_struct()` to `from_bytes()`
+  without checking its length again.
 - In TypeScript, JavaScript and Python, `fields()` reads vectors of tables
   without constructing temporary vector views or checking their counts twice.
   TypeScript and JavaScript also skip the view for arrays of structs.

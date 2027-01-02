@@ -90,7 +90,7 @@ public final class Reading {
     }
 
     public Vec2 origin() {
-        return Vec2.read(
+        return Vec2.readUnchecked(
             reader.bytes(),
             reader.structOffset(reader.fieldOffset(position, 0), Vec2.SIZE)
         );

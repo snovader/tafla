@@ -1434,11 +1434,16 @@ public readonly record struct Triple
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Triple(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Triple(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Value = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes);
         First = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
         Second = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]);
@@ -1519,7 +1524,7 @@ public readonly ref struct TripleArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new Triple(_bytes.Slice(index * 12, 12));
+            return new Triple(_bytes.Slice(index * 12, 12), 0);
         }
     }
 
@@ -1528,7 +1533,7 @@ public readonly ref struct TripleArray
     {
         if (_bytes.Length == 12)
         {
-            return [new Triple(_bytes)];
+            return [new Triple(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -1547,7 +1552,7 @@ public readonly ref struct TripleArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new Triple(_bytes.Slice(index * 12, 12));
+            structs[index] = new Triple(_bytes.Slice(index * 12, 12), 0);
         }
 
         return structs;
@@ -1571,7 +1576,7 @@ public readonly ref struct TripleArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly Triple Current => new(_bytes.Slice(_start, 12));
+        public readonly Triple Current => new(_bytes.Slice(_start, 12), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()
@@ -1602,11 +1607,16 @@ public readonly record struct Sample
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Sample(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Sample(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Key = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes);
         A = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
         B = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]);
