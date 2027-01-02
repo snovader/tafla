@@ -370,7 +370,7 @@ struct TinyFields {
  */
 class Tagged {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 3;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -470,7 +470,7 @@ struct HeaderFields {
  */
 class Pixel {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 2;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -563,7 +563,7 @@ struct StripFields {
 /** A version: a struct and a nested table among fixed fields, written whole */
 class Box {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */

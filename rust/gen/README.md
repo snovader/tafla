@@ -1591,6 +1591,11 @@ const document = new Document(bytes); // reads version 1 or 2
 document.label(); // undefined in version 1
 ```
 
+The reader skips comparisons that the width of the version slot makes
+unnecessary. For example, with `offset_type: uint8, version: 255, since: 0`,
+it accepts every byte. It still rejects a missing version slot and uses
+the version to tell which fields the message holds.
+
 An application whose versions differ in other ways than appended fields,
 declared with the same header as `message DocumentV1 (sized, version: 1)`
 and `message Document (sized, version: 2)`, so that their versions lie in

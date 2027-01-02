@@ -29,7 +29,7 @@ mod writer;
 pub use java_package::{InvalidJavaPackage, JavaPackage};
 
 use crate::lexer::garbles_text;
-use crate::model::Schema;
+use crate::model::{Schema, VersionCheck};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -124,6 +124,17 @@ pub fn generate(
         Target::Cpp => cpp::generate(schema, stem(file_name), &header, options),
         Target::Swift => swift::generate(schema, stem(file_name), &header, options),
         Target::CSharp => csharp::generate(schema, stem(file_name), &header, options),
+    }
+}
+
+/// The rejection condition shared by C++, C#, Java and Go, each with its
+/// own names for the version and the bounds
+fn version_mismatch(check: VersionCheck, version: &str, first: &str, last: &str) -> String {
+    match check {
+        VersionCheck::Exact => format!("{version} != {last}"),
+        VersionCheck::AtLeast => format!("{version} < {first}"),
+        VersionCheck::AtMost => format!("{version} > {last}"),
+        VersionCheck::Between => format!("{version} < {first} || {version} > {last}"),
     }
 }
 

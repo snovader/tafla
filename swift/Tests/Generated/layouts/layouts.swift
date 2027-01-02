@@ -5,7 +5,7 @@ import Tafla
 /// `uint8` offsets, after the largest version they hold
 @frozen
 public struct Uint8OffsetsVersioned: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 255
 
     /// The layout that a `Uint8OffsetsVersioned` is written and read in
@@ -24,7 +24,7 @@ public struct Uint8OffsetsVersioned: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -36,7 +36,7 @@ public struct Uint8OffsetsVersioned: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try UInt32(TableReader(bytes, layout: Self.layout).uint8(at: 0))
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined
@@ -179,7 +179,7 @@ public struct Uint16OffsetsSizedFields: Hashable, Sendable {
 /// `uint16` offsets, after the largest version they hold
 @frozen
 public struct Uint16OffsetsVersioned: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 65535
 
     /// The layout that a `Uint16OffsetsVersioned` is written and read in
@@ -198,7 +198,7 @@ public struct Uint16OffsetsVersioned: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -210,7 +210,7 @@ public struct Uint16OffsetsVersioned: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try UInt32(TableReader(bytes, layout: Self.layout).uint16(at: 0))
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined

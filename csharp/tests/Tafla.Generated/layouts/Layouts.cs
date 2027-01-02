@@ -10,7 +10,7 @@ namespace Layouts;
 /// <summary><c>uint8</c> offsets, after the largest version they hold</summary>
 public readonly ref struct Uint8OffsetsVersioned
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 255;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion, OffsetType = global::Tafla.OffsetType.UInt8 };
@@ -23,7 +23,7 @@ public readonly ref struct Uint8OffsetsVersioned
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt8(0);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -36,7 +36,7 @@ public readonly ref struct Uint8OffsetsVersioned
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt8(0);
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 
@@ -328,7 +328,7 @@ public readonly record struct Uint16OffsetsSizedFields
 /// <summary><c>uint16</c> offsets, after the largest version they hold</summary>
 public readonly ref struct Uint16OffsetsVersioned
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 65535;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion, OffsetType = global::Tafla.OffsetType.UInt16 };
@@ -341,7 +341,7 @@ public readonly ref struct Uint16OffsetsVersioned
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt16(0);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -354,7 +354,7 @@ public readonly ref struct Uint16OffsetsVersioned
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt16(0);
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 

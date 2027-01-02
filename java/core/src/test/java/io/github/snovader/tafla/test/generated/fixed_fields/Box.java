@@ -8,7 +8,7 @@ import io.github.snovader.tafla.TableSizer;
 
 /** A version: a struct and a nested table among fixed fields, written whole */
 public final class Box {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 1;
 
     private static final TableLayout LAYOUT = TableLayout.builder()
@@ -21,7 +21,7 @@ public final class Box {
     public Box(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint32(0);
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -34,7 +34,7 @@ public final class Box {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(0);
     }
 
     /** Writes a {@code Box} with every field */

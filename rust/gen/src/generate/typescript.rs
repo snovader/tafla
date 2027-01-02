@@ -11,7 +11,7 @@
 //! that its fields can take, and counts the table first in any other bytes.
 
 use super::fixed::{FixedPrefix, FixedSizes};
-use super::prose::article;
+use super::prose::{FORMAT_VERSION_DOC, article};
 use super::room::{
     FieldRoom, VaryingRoom, has_varying_items, offsets_room, room_bytes, varying_items,
 };
@@ -22,7 +22,7 @@ use super::writer::{
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
-    Scalar, ScalarValue, Schema, strongly_connected_components,
+    Scalar, ScalarValue, Schema, VersionCheck, strongly_connected_components,
 };
 use crate::naming::{camel_case, pascal_case};
 use std::collections::BTreeSet;
@@ -905,7 +905,7 @@ impl Generator<'_> {
 
         // (class, whether it's only a type here)
         let mut classes = Vec::new();
-        if versioned {
+        if kinds(|kind| matches!(kind, Kind::Message(layout) if layout.version_check().is_some())) {
             classes.push(("DecodeError", false));
         }
         if self.has_string_vectors() {
@@ -1112,10 +1112,7 @@ impl Generator<'_> {
         let name = &definition.name;
 
         if let Some(version) = layout.version {
-            writer.lines(&doc_comment(&[
-                "The version of the format, which the header carries and the".to_owned(),
-                "constructor checks".to_owned(),
-            ]));
+            writer.lines(&doc_comment(&[FORMAT_VERSION_DOC.to_owned()]));
             writer.line(format!(
                 "export const {} = {version};",
                 constant(name, "FORMAT_VERSION")
@@ -1188,10 +1185,8 @@ impl Generator<'_> {
         }
     }
 
-    /// A message's constructor, which checks a versioned message's version:
-    /// that it's the message's own, or within the versions that it reads
-    /// when it has a first version, which it then holds when the getters of
-    /// the fields that later versions added need it
+    /// The constructor shares a versioned message's header read with the
+    /// eager reader when the message has one.
     fn constructor(
         &self,
         writer: &mut CodeWriter,
@@ -1202,7 +1197,9 @@ impl Generator<'_> {
     ) {
         let bytes = self.built_in("Uint8Array");
         let mut tags = vec![format!("@param {{{bytes}}} bytes")];
-        if layout.since.is_some() {
+        if layout.reads_all_versions() {
+            tags.push("@throws {DecodeError} If the header doesn't fit in `bytes`.".to_owned());
+        } else if layout.since.is_some() {
             tags.push("@throws {DecodeError} If `bytes` are in a format version before".to_owned());
             tags.push("`FIRST_VERSION` or after `FORMAT_VERSION`.".to_owned());
         } else if layout.version.is_some() {
@@ -1217,7 +1214,7 @@ impl Generator<'_> {
         };
         writer.statement(&STYLE, "this._reader = ", &reader, ";");
         if !whole {
-            Self::check_version(writer, name, layout, "this._reader", holds_version);
+            self.check_version(writer, name, layout, "this._reader", holds_version);
         }
         writer.close("}");
     }
@@ -1251,70 +1248,84 @@ impl Generator<'_> {
             "TableReader",
         );
         writer.statement(&STYLE, "const reader = ", &self.message_reader(name), ";");
-        Self::check_version(writer, name, layout, "reader", false);
+        self.check_version(writer, name, layout, "reader", false);
         writer.blank();
         writer.line("return reader;");
         writer.close("}");
     }
 
     fn check_version(
+        &self,
         writer: &mut CodeWriter,
         name: &str,
         layout: Layout,
         reader: &str,
         holds_version: bool,
     ) {
-        if layout.since.is_some() {
-            writer.blank();
-            writer.line(format!("const version = {reader}.version();"));
-            let first = format!("version < {}", constant(name, "FIRST_VERSION"));
-            let last = format!("version > {}", constant(name, "FORMAT_VERSION"));
-            let condition = format!("if ({first} || {last}) {{");
-            if writer.fits(&STYLE, &condition) {
-                writer.open(condition);
+        if layout.version.is_none() {
+            return;
+        }
+
+        writer.blank();
+        let read = if self.standard_runtime {
+            let width = pascal_case(layout.offset_type.name());
+            format!("{reader}.get{width}({})", layout.version_position())
+        } else {
+            format!("{reader}.version()")
+        };
+        let Some(check) = layout.version_check() else {
+            if holds_version {
+                writer.line(format!("this._version = {read};"));
             } else {
-                writer.line("if (");
-                writer.indent();
-                writer.line(format!("{first} ||"));
-                writer.line(last);
-                writer.dedent();
-                writer.open(") {");
+                writer.line(format!("{read};"));
             }
-            let detail = Expr::Object(vec![
+            return;
+        };
+
+        writer.line(format!("const version = {read};"));
+        let first = constant(name, "FIRST_VERSION");
+        let last = constant(name, "FORMAT_VERSION");
+        match check {
+            VersionCheck::Exact => writer.open(format!("if (version !== {last}) {{")),
+            VersionCheck::AtLeast => writer.open(format!("if (version < {first}) {{")),
+            VersionCheck::AtMost => writer.open(format!("if (version > {last}) {{")),
+            VersionCheck::Between => {
+                let condition = format!("if (version < {first} || version > {last}) {{");
+                if writer.fits(&STYLE, &condition) {
+                    writer.open(condition);
+                } else {
+                    writer.line("if (");
+                    writer.indent();
+                    writer.line(format!("version < {first} ||"));
+                    writer.line(format!("version > {last}"));
+                    writer.dedent();
+                    writer.open(") {");
+                }
+            }
+        }
+        let detail = if layout.since.is_some() {
+            Expr::Object(vec![
                 ("kind".to_owned(), "'version-outside-range'".to_owned()),
                 ("version".to_owned(), "version".to_owned()),
-                ("first".to_owned(), constant(name, "FIRST_VERSION")),
-                ("last".to_owned(), constant(name, "FORMAT_VERSION")),
-            ]);
-            writer.statement(
-                &STYLE,
-                "throw ",
-                &call("new DecodeError", vec![detail]),
-                ";",
-            );
-            writer.close("}");
-            if holds_version {
-                writer.line("this._version = version;");
-            }
-        } else if layout.version.is_some() {
-            writer.blank();
-            writer.line(format!("const version = {reader}.version();"));
-            writer.open(format!(
-                "if (version !== {}) {{",
-                constant(name, "FORMAT_VERSION")
-            ));
-            let detail = Expr::Object(vec![
+                ("first".to_owned(), first),
+                ("last".to_owned(), last),
+            ])
+        } else {
+            Expr::Object(vec![
                 ("kind".to_owned(), "'unsupported-version'".to_owned()),
                 ("version".to_owned(), "version".to_owned()),
-                ("supported".to_owned(), constant(name, "FORMAT_VERSION")),
-            ]);
-            writer.statement(
-                &STYLE,
-                "throw ",
-                &call("new DecodeError", vec![detail]),
-                ";",
-            );
-            writer.close("}");
+                ("supported".to_owned(), last),
+            ])
+        };
+        writer.statement(
+            &STYLE,
+            "throw ",
+            &call("new DecodeError", vec![detail]),
+            ";",
+        );
+        writer.close("}");
+        if holds_version {
+            writer.line("this._version = version;");
         }
     }
 
@@ -4643,7 +4654,7 @@ impl Generator<'_> {
         ));
         let read = self.runtime_function("readVersion");
         let size = layout.offset_type.size();
-        let position = if layout.sized { size } else { 0 };
+        let position = layout.version_position();
         writer.line(format!("return {read}(bytes, {position}, {size});"));
         writer.close("}");
     }

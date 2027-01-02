@@ -43,10 +43,7 @@ import {
     takeStringScratch
 } from 'tafla/generated';
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const UINT8_OFFSETS_VERSIONED_FORMAT_VERSION = 255;
 
 const UINT8_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -101,7 +98,7 @@ export class Uint8OffsetsVersioned {
 function openUint8OffsetsVersioned(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, UINT8_OFFSETS_VERSIONED_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint8(0);
     if (version !== UINT8_OFFSETS_VERSIONED_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',
@@ -400,10 +397,7 @@ export interface Uint16OffsetsSizedFields {
     values: ArrayLike<number> | Uint16Array;
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const UINT16_OFFSETS_VERSIONED_FORMAT_VERSION = 65535;
 
 const UINT16_OFFSETS_VERSIONED_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -458,7 +452,7 @@ export class Uint16OffsetsVersioned {
 function openUint16OffsetsVersioned(bytes: Uint8Array): TableReader {
     const reader = newTableReader(bytes, UINT16_OFFSETS_VERSIONED_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint16(0);
     if (version !== UINT16_OFFSETS_VERSIONED_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

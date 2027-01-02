@@ -13,7 +13,7 @@ pub struct Uint8OffsetsVersioned<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Uint8OffsetsVersioned<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 255;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT
@@ -196,7 +196,7 @@ pub struct Uint16OffsetsVersioned<'a> {
 
 #[allow(clippy::inline_always)]
 impl<'a> Uint16OffsetsVersioned<'a> {
-    /// The version of the format, which the header carries and [`Self::new`] checks
+    /// The format version that the writer puts in the header
     pub const FORMAT_VERSION: u32 = 65_535;
 
     const LAYOUT: TableLayout<true> = TableLayout::DEFAULT

@@ -13,7 +13,7 @@ import java.util.List;
 
 /** The first version of a measured message */
 public final class MeasuredV1 {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 1;
 
     private static final TableLayout LAYOUT = TableLayout.builder()
@@ -27,7 +27,7 @@ public final class MeasuredV1 {
     public MeasuredV1(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint32(4);
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -40,7 +40,7 @@ public final class MeasuredV1 {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(4);
     }
 
     /** Writes a {@code MeasuredV1} with every field */

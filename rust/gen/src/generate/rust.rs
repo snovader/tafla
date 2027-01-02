@@ -15,12 +15,12 @@ use std::fmt::Display;
 use std::ops::Range;
 
 use super::fixed::{FixedPrefix, FixedSizes};
-use super::prose::{indefinite_article, length_error};
+use super::prose::{FORMAT_VERSION_DOC, indefinite_article, length_error};
 use super::writer::{CodeWriter, Expr, Style, call, closure, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Scalar,
-    ScalarValue, Schema, strongly_connected_components,
+    ScalarValue, Schema, VersionCheck, strongly_connected_components,
 };
 
 /// The runtime's crate, unless [`Options::runtime`] names another
@@ -334,13 +334,7 @@ impl Generator<'_> {
 
         open_reader_impl(writer, definition);
         if let Some(version) = layout.version {
-            rust_doc(
-                writer,
-                &[
-                    "The version of the format, which the header carries and [`Self::new`] checks"
-                        .to_owned(),
-                ],
-            );
+            rust_doc(writer, &[FORMAT_VERSION_DOC.to_owned()]);
             writer.line(format!(
                 "pub const FORMAT_VERSION: u32 = {};",
                 integer(&version)
@@ -1824,13 +1818,14 @@ fn presence_method(
     writer.close("}");
 }
 
-/// A versioned message's `new()`, which checks its version: that it's the
-/// message's own, or within the versions that it reads when it has a first
-/// version, which it then holds when the getters of the fields that later
-/// versions added need it
+/// Reads the version even when no comparison is needed. Only getters of
+/// fields added later need the constructor to keep it.
 fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
+    let check = layout.version_check();
     let mut docs = vec![format!("Reads {} from `bytes`", article(name))];
-    if layout.since.is_some() {
+    if check.is_none() {
+        docs.extend(errors_doc("if the header doesn't fit in `bytes`"));
+    } else if layout.since.is_some() {
         docs.extend(
             [
                 "",
@@ -1849,22 +1844,34 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
     writer.open("pub fn new(bytes: &'a [u8]) -> Result<Self, DecodeError> {");
     writer.line("let reader = TableReader::new(bytes, Self::LAYOUT);");
     writer.blank();
-    writer.line("let version = reader.version()?;");
-    if layout.since.is_some() {
-        writer.open("if !(Self::FIRST_VERSION..=Self::FORMAT_VERSION).contains(&version) {");
-        writer.open("return Err(DecodeError::VersionOutsideRange {");
-        writer.line("version,");
-        writer.line("first: Self::FIRST_VERSION,");
-        writer.line("last: Self::FORMAT_VERSION,");
+    writer.line(if check.is_some() || holds_version {
+        "let version = reader.version()?;"
     } else {
-        writer.open("if version != Self::FORMAT_VERSION {");
-        writer.open("return Err(DecodeError::UnsupportedVersion {");
-        writer.line("version,");
-        writer.line("supported: Self::FORMAT_VERSION,");
+        "reader.version()?;"
+    });
+    if let Some(check) = check {
+        writer.open(match check {
+            VersionCheck::Exact => "if version != Self::FORMAT_VERSION {",
+            VersionCheck::AtLeast => "if version < Self::FIRST_VERSION {",
+            VersionCheck::AtMost => "if version > Self::FORMAT_VERSION {",
+            VersionCheck::Between => {
+                "if !(Self::FIRST_VERSION..=Self::FORMAT_VERSION).contains(&version) {"
+            }
+        });
+        if layout.since.is_some() {
+            writer.open("return Err(DecodeError::VersionOutsideRange {");
+            writer.line("version,");
+            writer.line("first: Self::FIRST_VERSION,");
+            writer.line("last: Self::FORMAT_VERSION,");
+        } else {
+            writer.open("return Err(DecodeError::UnsupportedVersion {");
+            writer.line("version,");
+            writer.line("supported: Self::FORMAT_VERSION,");
+        }
+        writer.close("});");
+        writer.close("}");
+        writer.blank();
     }
-    writer.close("});");
-    writer.close("}");
-    writer.blank();
     writer.line(if holds_version {
         "Ok(Self { bytes, version })"
     } else {

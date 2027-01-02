@@ -9,7 +9,7 @@ import io.github.snovader.tafla.TableSizer;
 
 /** {@code uint16} offsets, after the largest version they hold */
 public final class Uint16OffsetsVersioned {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 65535;
 
     private static final TableLayout LAYOUT = TableLayout.builder()
@@ -23,7 +23,7 @@ public final class Uint16OffsetsVersioned {
     public Uint16OffsetsVersioned(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint16(0);
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -36,7 +36,7 @@ public final class Uint16OffsetsVersioned {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint16(0);
     }
 
     /** Writes a {@code Uint16OffsetsVersioned} with every field */

@@ -183,7 +183,7 @@ struct PointFields {
 /** A record in its second version, which reads the first too */
 class Record {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 2;
 
     /**
@@ -402,7 +402,7 @@ struct PointV1Fields {
 /** The first version of a record */
 class RecordV1 {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -864,7 +864,7 @@ struct DetailFields {
  */
 class Measured {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 2;
 
     /**
@@ -1035,7 +1035,7 @@ struct DetailV1Fields {
 /** The first version of a measured message */
 class MeasuredV1 {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -1127,7 +1127,7 @@ struct MeasuredV1Fields {
  */
 class Wide {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 4294967295;
 
     /**
@@ -1204,7 +1204,7 @@ struct WideFields {
 /** The last version of a wide message before `label` and `count` */
 class WideV1 {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 2147483647;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -1254,7 +1254,7 @@ struct WideV1Fields {
  */
 class Interval {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 2;
 
     /**
@@ -1310,7 +1310,7 @@ struct IntervalFields {
 /** The first version of an interval, with the same fields */
 class IntervalV1 {
 public:
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */
@@ -3050,7 +3050,7 @@ inline std::size_t MeasuredV1Fields::serialize_into(std::span<std::uint8_t> byte
 }
 
 inline Wide::Wide(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
-    if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
+    if (version_ < FIRST_VERSION) {
         ::tafla::throw_unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
     }
 }

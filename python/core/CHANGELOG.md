@@ -198,6 +198,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- Generated readers can read the version slot directly in both the
+  native and pure-Python implementations. `TableReader.version()` still
+  rejects layouts without a version.
 - `TableBuilder.set_vector_in_place()` uses less memory for long vectors
   with one field per item. Items can still use different setters and
   alignments. The native writer also reserves the length that the builder

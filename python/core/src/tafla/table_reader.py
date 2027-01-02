@@ -123,11 +123,16 @@ class TableReader:
 
         Raises ``TypeError`` if the reader's layout isn't versioned.
         """
-        layout = self.__layout
-        if not layout.is_versioned():
+        if not self.__layout.is_versioned():
             raise TypeError("The table has no version")
 
-        return self.__get_size(self.__size if layout.is_sized() else 0)
+        return self._version_slot()
+
+    def _version_slot(self) -> int:
+        """Reads the last header slot of a versioned message. Generated code
+        knows the layout has a version, but the bytes still have to hold it.
+        """
+        return self.__get_size(self.__header_size - self.__size)
 
     # root_offset() and field_offset() read their slot as __get_size() does,
     # written out as the scalar getters below are, since every field's read

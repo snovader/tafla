@@ -14,8 +14,8 @@ type Uint8OffsetsVersioned struct {
 	bytes []byte
 }
 
-// Uint8OffsetsVersionedFormatVersion is the version of the format, which the
-// header carries and [NewUint8OffsetsVersioned] checks.
+// Uint8OffsetsVersionedFormatVersion is the format version that the writer puts
+// in the header.
 const Uint8OffsetsVersionedFormatVersion uint32 = 255
 
 // NewUint8OffsetsVersioned reads a [Uint8OffsetsVersioned] from bytes, which it
@@ -38,7 +38,8 @@ func NewUint8OffsetsVersioned(bytes []byte) (Uint8OffsetsVersioned, error) {
 // that version. It fails with a [*tafla.DecodeError] if the header doesn't fit
 // in bytes.
 func Uint8OffsetsVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint8OffsetsVersioned{}.layout()).Version()
+	version, err := tafla.NewTableReader(bytes, Uint8OffsetsVersioned{}.layout()).GetUint8(0)
+	return uint32(version), err
 }
 
 // layout returns the layout of a [Uint8OffsetsVersioned], which its getters
@@ -361,8 +362,8 @@ type Uint16OffsetsVersioned struct {
 	bytes []byte
 }
 
-// Uint16OffsetsVersionedFormatVersion is the version of the format, which the
-// header carries and [NewUint16OffsetsVersioned] checks.
+// Uint16OffsetsVersionedFormatVersion is the format version that the writer
+// puts in the header.
 const Uint16OffsetsVersionedFormatVersion uint32 = 65535
 
 // NewUint16OffsetsVersioned reads a [Uint16OffsetsVersioned] from bytes, which
@@ -385,7 +386,8 @@ func NewUint16OffsetsVersioned(bytes []byte) (Uint16OffsetsVersioned, error) {
 // that version. It fails with a [*tafla.DecodeError] if the header doesn't fit
 // in bytes.
 func Uint16OffsetsVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint16OffsetsVersioned{}.layout()).Version()
+	version, err := tafla.NewTableReader(bytes, Uint16OffsetsVersioned{}.layout()).GetUint16(0)
+	return uint32(version), err
 }
 
 // layout returns the layout of a [Uint16OffsetsVersioned], which its getters

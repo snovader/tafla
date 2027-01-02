@@ -53,9 +53,9 @@ use std::collections::HashSet;
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::inlining::inlined_tables;
-use super::prose::{indefinite_article, length_error};
+use super::prose::{FORMAT_VERSION_DOC, indefinite_article, length_error};
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
-use super::{GeneratedFile, Options};
+use super::{GeneratedFile, Options, version_mismatch};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
     Scalar, ScalarValue, Schema,
@@ -511,11 +511,7 @@ impl Generator<'_> {
         writer.line("public:");
         writer.indent();
         if let Some(version) = layout.version {
-            cpp_doc(
-                writer,
-                &["The version of the format, which the header carries and the constructor checks"
-                    .to_owned()],
-            );
+            cpp_doc(writer, &[FORMAT_VERSION_DOC.to_owned()]);
             writer.line(format!(
                 "static constexpr std::uint32_t FORMAT_VERSION = {version};"
             ));
@@ -547,16 +543,17 @@ impl Generator<'_> {
         writer.blank();
 
         if layout.version.is_some() {
-            let versions = if layout.since.is_some() {
-                "a format version before `FIRST_VERSION` or after `FORMAT_VERSION`"
+            let failure = if layout.version_check().is_none() {
+                "the header doesn't fit in `bytes`"
+            } else if layout.since.is_some() {
+                "they're in a format version before `FIRST_VERSION` or after `FORMAT_VERSION`"
             } else {
-                "another format version"
+                "they're in another format version"
             };
             cpp_doc(
                 writer,
                 &[format!(
-                    "Reads {} from `bytes`, which it views, or throws a `tafla::DecodeError` if \
-                     they're in {versions}",
+                    "Reads {} from `bytes`, which it views, or throws a `tafla::DecodeError` if {failure}",
                     article(name)
                 )],
             );
@@ -729,7 +726,16 @@ impl Generator<'_> {
         if let Kind::Message(layout) = definition.kind
             && layout.version.is_some()
         {
-            version_definitions(writer, class, layout, definition.holds_version());
+            writer.blank();
+            versioned_constructor(writer, class, layout, definition.holds_version());
+            writer.blank();
+            writer.line(format!(
+                "inline std::uint32_t {class}::version_of(std::span<const std::uint8_t> bytes) {{"
+            ));
+            writer.line(format!(
+                "{INDENT}return ::tafla::TableReader(bytes, LAYOUT).version();"
+            ));
+            writer.line("}");
         }
 
         for (index, field) in definition.fields.iter().enumerate() {
@@ -2373,58 +2379,56 @@ fn enumerator_value(value: i128) -> String {
     }
 }
 
-/// The definitions of a versioned message's constructor, which checks the
-/// version: that it's the message's own, or within the versions that it
-/// reads when it has a first version, which it then holds in `version_` when
-/// the getters of the fields that later versions added need it; and of
-/// `version_of()`
-fn version_definitions(writer: &mut CodeWriter, class: &str, layout: Layout, holds_version: bool) {
-    writer.blank();
-    let version = if holds_version {
-        // Broken before the initializers when it's too long, as clang-format
-        // breaks it
-        let signature = format!("inline {class}::{class}(std::span<const std::uint8_t> bytes)");
-        let initializers = ": bytes_(bytes), version_(version_of(bytes)) {";
-        if signature.len() + 1 + initializers.len() <= WIDTH {
-            writer.line(format!("{signature} {initializers}"));
-        } else {
-            writer.line(signature);
-            writer.line(format!("{INDENT}{initializers}"));
-        }
-        writer.indent();
-        "version_"
-    } else {
-        writer.line(format!(
-            "inline {class}::{class}(std::span<const std::uint8_t> bytes) : bytes_(bytes) {{"
-        ));
-        writer.indent();
-        writer.line("const auto version = version_of(bytes);");
-        "version"
+/// A versioned message's constructor. Its initializer stores the version
+/// only when fields added later need it.
+fn versioned_constructor(
+    writer: &mut CodeWriter,
+    class: &str,
+    layout: Layout,
+    holds_version: bool,
+) {
+    let check = layout.version_check();
+    let signature = format!("inline {class}::{class}(std::span<const std::uint8_t> bytes)");
+    let initializers = match (holds_version, check) {
+        (false, _) => ": bytes_(bytes) {",
+        (true, Some(_)) => ": bytes_(bytes), version_(version_of(bytes)) {",
+        (true, None) => ": bytes_(bytes), version_(version_of(bytes)) {}",
     };
-
-    if layout.since.is_some() {
-        writer.line(format!(
-            "if ({version} < FIRST_VERSION || {version} > FORMAT_VERSION) {{"
-        ));
-        writer.line(format!(
-            "{INDENT}::tafla::throw_unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
-        ));
+    // Break before the initializers when the line is too long, as clang-format does.
+    if signature.len() + 1 + initializers.len() <= WIDTH {
+        writer.line(format!("{signature} {initializers}"));
     } else {
-        writer.line("if (version != FORMAT_VERSION) {");
-        writer.line(format!(
-            "{INDENT}::tafla::throw_unsupported_version(version, FORMAT_VERSION);"
-        ));
+        writer.line(signature);
+        writer.line(format!("{INDENT}{initializers}"));
     }
-    writer.line("}");
+    if holds_version && check.is_none() {
+        return;
+    }
+
+    writer.indent();
+    if !holds_version {
+        writer.line(if check.is_some() {
+            "const auto version = version_of(bytes);"
+        } else {
+            "static_cast<void>(version_of(bytes));"
+        });
+    }
+    if let Some(check) = check {
+        let version = if holds_version { "version_" } else { "version" };
+        let condition = version_mismatch(check, version, "FIRST_VERSION", "FORMAT_VERSION");
+        writer.line(format!("if ({condition}) {{"));
+        if layout.since.is_some() {
+            writer.line(format!(
+                "{INDENT}::tafla::throw_unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
+            ));
+        } else {
+            writer.line(format!(
+                "{INDENT}::tafla::throw_unsupported_version(version, FORMAT_VERSION);"
+            ));
+        }
+        writer.line("}");
+    }
     writer.dedent();
-    writer.line("}");
-    writer.blank();
-    writer.line(format!(
-        "inline std::uint32_t {class}::version_of(std::span<const std::uint8_t> bytes) {{"
-    ));
-    writer.line(format!(
-        "{INDENT}return ::tafla::TableReader(bytes, LAYOUT).version();"
-    ));
     writer.line("}");
 }
 

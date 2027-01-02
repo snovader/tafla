@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
  * and whose fields after {@code id} were added by version 2,147,483,648
  */
 public final class Wide {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 4294967295L;
 
     /**
@@ -38,8 +38,8 @@ public final class Wide {
     public Wide(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
-        if (version < FIRST_VERSION || version > FORMAT_VERSION) {
+        long version = reader.getUint32(0);
+        if (version < FIRST_VERSION) {
             throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
         this.version = version;
@@ -52,7 +52,7 @@ public final class Wide {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(0);
     }
 
     /** Writes a {@code Wide} with every field */

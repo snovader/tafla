@@ -12,7 +12,7 @@ import io.github.snovader.tafla.TableSizer;
  * fixed fields, written whole
  */
 public final class Pixel {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 2;
 
     private static final TableLayout LAYOUT = TableLayout.builder()
@@ -27,7 +27,7 @@ public final class Pixel {
     public Pixel(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint16(2);
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -40,7 +40,7 @@ public final class Pixel {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint16(2);
     }
 
     /** Writes a {@code Pixel} with every field */

@@ -99,6 +99,12 @@ impl TableReader {
         tafla::TableReader::new(self.bytes_slice(), self.shape.core())
     }
 
+    /// Reads the slot of a layout known to be versioned. The value in the
+    /// Rust layout is only for writers.
+    fn version_slot(&self) -> Result<u32, tafla::DecodeError> {
+        tafla::TableReader::new(self.bytes_slice(), self.shape.core().with_version(0)).version()
+    }
+
     #[inline]
     pub(crate) const fn offset_size(&self) -> usize {
         self.shape.size()
@@ -468,8 +474,7 @@ impl TableReader {
         };
 
         if let Some(version) = version {
-            let layout = shape.core().with_version(0);
-            let Ok(found) = tafla::TableReader::new(reader.bytes_slice(), layout).version() else {
+            let Ok(found) = reader.version_slot() else {
                 return Ok(None);
             };
             if !version.eq(found)? {
@@ -508,9 +513,13 @@ impl TableReader {
         if !self.shape.versioned() {
             return Err(PyTypeError::new_err("The table has no version"));
         }
-        tafla::TableReader::new(self.bytes_slice(), self.shape.core().with_version(0))
-            .version()
-            .map_err(|error| core_error(py, &error))
+        self._version_slot(py)
+    }
+
+    /// Reads the last header slot of a versioned message. Generated code
+    /// knows the layout has a version, but the bytes still have to hold it.
+    fn _version_slot(&self, py: Python<'_>) -> PyResult<u32> {
+        self.version_slot().map_err(|error| core_error(py, &error))
     }
 
     /// Returns the position of field ``index`` of the root table.

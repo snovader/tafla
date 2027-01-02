@@ -476,7 +476,7 @@ public readonly record struct TinyFields
 /// </summary>
 public readonly ref struct Tagged
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 3;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, Version = FormatVersion, OffsetType = global::Tafla.OffsetType.UInt8 };
@@ -489,7 +489,7 @@ public readonly ref struct Tagged
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt8(1);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -502,7 +502,7 @@ public readonly ref struct Tagged
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt8(1);
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 
@@ -765,7 +765,7 @@ public readonly record struct HeaderFields
 /// </summary>
 public readonly ref struct Pixel
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 2;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, Version = FormatVersion, OffsetType = global::Tafla.OffsetType.UInt16 };
@@ -778,7 +778,7 @@ public readonly ref struct Pixel
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt16(2);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -791,7 +791,7 @@ public readonly ref struct Pixel
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt16(2);
 
     public Vec2 Position => new(_reader.GetStruct(_reader.RootOffset(0), 8), 0);
 
@@ -996,7 +996,7 @@ public readonly record struct StripFields
 /// <summary>A version: a struct and a nested table among fixed fields, written whole</summary>
 public readonly ref struct Box
 {
-    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    /// <summary>The format version that the writer puts in the header.</summary>
     public const uint FormatVersion = 1;
 
     internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion };
@@ -1009,7 +1009,7 @@ public readonly ref struct Box
     {
         _reader = new global::Tafla.TableReader(bytes, TableLayout);
 
-        var version = _reader.GetVersion();
+        var version = _reader.GetUInt32(0);
         if (version != FormatVersion)
         {
             throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
@@ -1022,7 +1022,7 @@ public readonly ref struct Box
     /// </summary>
     /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
-        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+        new global::Tafla.TableReader(bytes, TableLayout).GetUInt32(0);
 
     public Vec2 Min => new(_reader.GetStruct(_reader.RootOffset(0), 8), 0);
 

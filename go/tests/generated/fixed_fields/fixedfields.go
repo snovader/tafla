@@ -620,8 +620,7 @@ type Tagged struct {
 	bytes []byte
 }
 
-// TaggedFormatVersion is the version of the format, which the header carries
-// and [NewTagged] checks.
+// TaggedFormatVersion is the format version that the writer puts in the header.
 const TaggedFormatVersion uint32 = 3
 
 // NewTagged reads a [Tagged] from bytes, which it keeps rather than copying
@@ -643,7 +642,8 @@ func NewTagged(bytes []byte) (Tagged, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func TaggedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Tagged{}.layout()).Version()
+	version, err := tafla.NewTableReader(bytes, Tagged{}.layout()).GetUint8(1)
+	return uint32(version), err
 }
 
 // layout returns the layout of a [Tagged], which its getters read it in
@@ -951,8 +951,7 @@ type Pixel struct {
 	bytes []byte
 }
 
-// PixelFormatVersion is the version of the format, which the header carries and
-// [NewPixel] checks.
+// PixelFormatVersion is the format version that the writer puts in the header.
 const PixelFormatVersion uint32 = 2
 
 // NewPixel reads a [Pixel] from bytes, which it keeps rather than copying them.
@@ -973,7 +972,8 @@ func NewPixel(bytes []byte) (Pixel, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func PixelVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Pixel{}.layout()).Version()
+	version, err := tafla.NewTableReader(bytes, Pixel{}.layout()).GetUint16(2)
+	return uint32(version), err
 }
 
 // layout returns the layout of a [Pixel], which its getters read it in
@@ -1255,8 +1255,7 @@ type Box struct {
 	bytes []byte
 }
 
-// BoxFormatVersion is the version of the format, which the header carries and
-// [NewBox] checks.
+// BoxFormatVersion is the format version that the writer puts in the header.
 const BoxFormatVersion uint32 = 1
 
 // NewBox reads a [Box] from bytes, which it keeps rather than copying them. It
@@ -1277,7 +1276,7 @@ func NewBox(bytes []byte) (Box, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func BoxVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Box{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Box{}.layout()).GetUint32(0)
 }
 
 // layout returns the layout of a [Box], which its getters read it in

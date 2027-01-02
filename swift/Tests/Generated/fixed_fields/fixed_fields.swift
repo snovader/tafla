@@ -495,7 +495,7 @@ public struct TinyFields: Hashable, Sendable {
 /// a string after them, written whole
 @frozen
 public struct Tagged: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 3
 
     /// The layout that a `Tagged` is written and read in
@@ -514,7 +514,7 @@ public struct Tagged: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -526,7 +526,7 @@ public struct Tagged: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try UInt32(TableReader(bytes, layout: Self.layout).uint8(at: 1))
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined
@@ -673,7 +673,7 @@ public struct HeaderFields: Hashable, Sendable {
 /// fixed fields, written whole
 @frozen
 public struct Pixel: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 2
 
     /// The layout that a `Pixel` is written and read in
@@ -692,7 +692,7 @@ public struct Pixel: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -704,7 +704,7 @@ public struct Pixel: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try UInt32(TableReader(bytes, layout: Self.layout).uint16(at: 2))
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined
@@ -843,7 +843,7 @@ public struct StripFields: Hashable, Sendable {
 /// A version: a struct and a nested table among fixed fields, written whole
 @frozen
 public struct Box: ~Escapable {
-    /// The version of the format, which the header carries and the initializer checks
+    /// The format version that the writer puts in the header
     public static let formatVersion: UInt32 = 1
 
     /// The layout that a `Box` is written and read in
@@ -862,7 +862,7 @@ public struct Box: ~Escapable {
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _bytes = bytes
 
-        let version = try TableReader(bytes, layout: Self.layout).version
+        let version = try Self.version(of: bytes)
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -874,7 +874,7 @@ public struct Box: ~Escapable {
     /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
     @inlinable
     public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
-        try TableReader(bytes, layout: Self.layout).version
+        try TableReader(bytes, layout: Self.layout).uint32(at: 0)
     }
 
     /// The reader of the bytes in `layout`, made where a getter is inlined

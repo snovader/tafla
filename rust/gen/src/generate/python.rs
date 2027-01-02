@@ -23,12 +23,12 @@
 
 use std::collections::HashSet;
 
-use super::prose::article;
+use super::prose::{FORMAT_VERSION_DOC, article};
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, ItemBounds, Kind, Layout, OffsetType, Presence,
-    Scalar, ScalarValue, Schema,
+    Scalar, ScalarValue, Schema, VersionCheck,
 };
 
 /// The runtime's package, unless [`Options::runtime`] names another
@@ -82,6 +82,13 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
+    // Keep custom runtimes on the public reader API. Passing a position
+    // to a scalar getter costs an extra Python argument on the native path.
+    let version_getter = if runtime == RUNTIME {
+        "_version_slot()"
+    } else {
+        "version()"
+    };
 
     let mut writer = CodeWriter::new(STYLE.indent);
     writer.line(format!("# {header}"));
@@ -97,7 +104,9 @@ pub fn generate(
     for (index, definition) in schema.definitions.iter().enumerate() {
         writer.blanks(2);
         match definition.kind {
-            Kind::Message(layout) => message(&mut writer, schema, &missing, index, layout),
+            Kind::Message(layout) => {
+                message(&mut writer, schema, &missing, index, layout, version_getter);
+            }
             Kind::Table(_) => table(&mut writer, schema, &missing, index),
             Kind::Struct(_) => structure(&mut writer, schema, definition),
         }
@@ -163,14 +172,10 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
         .iter()
         .flat_map(|definition| &definition.fields)
         .any(|field| field.optional);
-    let versioned = has(|definition| {
-        matches!(
-            definition.kind,
-            Kind::Message(Layout {
-                version: Some(_),
-                ..
-            })
-        )
+    let checks_version = has(|definition| {
+        definition
+            .layout()
+            .is_some_and(|layout| layout.version_check().is_some())
     });
 
     let mut abc = Vec::new();
@@ -212,7 +217,7 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     }
 
     let mut runtime_names = Vec::new();
-    if versioned || has_struct {
+    if checks_version || has_struct {
         runtime_names.push("DecodeError");
     }
     // By a name that no declaration takes, since declarations start with a
@@ -331,6 +336,7 @@ fn message(
     missing: &MissingFields,
     index: usize,
     layout: Layout,
+    version_getter: &str,
 ) {
     let definition = schema.definition(index);
     let name = &definition.name;
@@ -350,14 +356,7 @@ fn message(
 
     if let Some(version) = layout.version {
         writer.line(format!("FORMAT_VERSION: Final = {version}"));
-        docstring(
-            writer,
-            &[
-                "The version of the format, which the header carries and the constructor"
-                    .to_owned(),
-                "checks".to_owned(),
-            ],
-        );
+        docstring(writer, &[FORMAT_VERSION_DOC.to_owned()]);
         writer.blank();
     }
     if let Some(since) = layout.since {
@@ -382,11 +381,11 @@ fn message(
     }
     writer.blank();
 
-    constructor(writer, layout, holds_version);
+    constructor(writer, layout, holds_version, version_getter);
     writer.blank();
 
     if layout.version.is_some() {
-        version_of(writer);
+        version_of(writer, version_getter);
         writer.blank();
     }
 
@@ -405,19 +404,24 @@ fn message(
         if fixed > 0 && fixed == definition.fields.len() {
             read_values(writer, schema, definition, layout);
         } else {
-            read_values_by_reader(writer, schema, index, layout);
+            read_values_by_reader(writer, schema, index, layout, version_getter);
         }
     }
     writer.dedent();
 }
 
-/// A message's constructor, which checks a versioned message's version:
-/// that it's the message's own, or within the versions that it reads when
-/// it has a first version, which it then holds when the getters of the
-/// fields that later versions added need it
-fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
+/// A message's constructor keeps the version for fields added later.
+fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool, version_getter: &str) {
     writer.open("def __init__(self, data: Buffer) -> None:");
-    if layout.since.is_some() {
+    if layout.reads_all_versions() {
+        docstring(
+            writer,
+            &[
+                "Raises `TypeError` if `data` isn't C-contiguous, and `DecodeError` if".to_owned(),
+                "the header doesn't fit in it.".to_owned(),
+            ],
+        );
+    } else if layout.since.is_some() {
         docstring(
             writer,
             &[
@@ -443,23 +447,46 @@ fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
     writer.line(format!("self._reader = {}", table_reader(layout, "self")));
     if layout.version.is_some() {
         writer.blank();
-        writer.line("version = self._reader.version()");
-        version_check(writer, layout, "self");
-        if holds_version {
-            writer.line("self._version = version");
-        }
+        version_check(
+            writer,
+            layout,
+            &format!("self._reader.{version_getter}"),
+            "self",
+            holds_version,
+        );
     }
     writer.dedent();
 }
 
-/// Raises `DecodeError` for a `version` that a versioned message doesn't
-/// read: another than its own, or one outside the versions that it reads
-/// when it has a first version. `owner` is the instance or the class.
-fn version_check(writer: &mut CodeWriter, layout: Layout, owner: &str) {
+/// Both the constructor and `read_values()` must read the header, even
+/// when all its versions are supported.
+fn version_check(
+    writer: &mut CodeWriter,
+    layout: Layout,
+    read: &str,
+    owner: &str,
+    holds_version: bool,
+) {
+    let Some(check) = layout.version_check() else {
+        if holds_version {
+            writer.line(format!("self._version = {read}"));
+        } else {
+            writer.line(read);
+        }
+        return;
+    };
+
+    writer.line(format!("version = {read}"));
+    let condition = match check {
+        VersionCheck::Exact => format!("version != {owner}.FORMAT_VERSION"),
+        VersionCheck::AtLeast => format!("version < {owner}.FIRST_VERSION"),
+        VersionCheck::AtMost => format!("version > {owner}.FORMAT_VERSION"),
+        VersionCheck::Between => {
+            format!("not {owner}.FIRST_VERSION <= version <= {owner}.FORMAT_VERSION")
+        }
+    };
+    writer.open(format!("if {condition}:"));
     let error = if layout.since.is_some() {
-        writer.open(format!(
-            "if not {owner}.FIRST_VERSION <= version <= {owner}.FORMAT_VERSION:"
-        ));
         call(
             "DecodeError.version_outside_range",
             vec![
@@ -469,7 +496,6 @@ fn version_check(writer: &mut CodeWriter, layout: Layout, owner: &str) {
             ],
         )
     } else {
-        writer.open(format!("if version != {owner}.FORMAT_VERSION:"));
         call(
             "DecodeError.unsupported_version",
             vec![
@@ -480,13 +506,22 @@ fn version_check(writer: &mut CodeWriter, layout: Layout, owner: &str) {
     };
     writer.statement(&STYLE, "raise ", &error, "");
     writer.dedent();
+    if holds_version {
+        writer.line("self._version = version");
+    }
 }
 
 /// The `read_values()` of a message with other fields than fixed ones, which
 /// reads them as `field_values()` does, from a `TableReader` of its own,
 /// without an instance of the message, and checks its version as the
 /// constructor does
-fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layout) {
+fn read_values_by_reader(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    index: usize,
+    layout: Layout,
+    version_getter: &str,
+) {
     let definition = schema.definition(index);
     let name = &definition.name;
     let fixed = fixed_fields(schema, index);
@@ -515,8 +550,13 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
     docstring(writer, &docs);
     writer.line(format!("reader = {}", table_reader(layout, "cls")));
     if layout.version.is_some() {
-        writer.line("version = reader.version()");
-        version_check(writer, layout, "cls");
+        version_check(
+            writer,
+            layout,
+            &format!("reader.{version_getter}"),
+            "cls",
+            false,
+        );
     }
     if fixed > 0 {
         writer.line("values = reader.get_fields(0, cls._FIXED_FIELDS)");
@@ -531,13 +571,13 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
 
 /// The end of the docstring of a message's `read_values()`: the bytes that
 /// it raises `DecodeError` for, which its constructor would raise for too
-const fn decode_error_docs(layout: Layout) -> &'static str {
-    if layout.since.is_some() {
-        "bytes that the getters can't read or of a version that it doesn't read."
-    } else if layout.version.is_some() {
-        "bytes that the getters can't read or of another format version."
-    } else {
+fn decode_error_docs(layout: Layout) -> &'static str {
+    if layout.version_check().is_none() {
         "bytes that the getters can't read."
+    } else if layout.since.is_some() {
+        "bytes that the getters can't read or of a version that it doesn't read."
+    } else {
+        "bytes that the getters can't read or of another format version."
     }
 }
 
@@ -548,8 +588,6 @@ const fn decode_error_docs(layout: Layout) -> &'static str {
 /// message's, which the instance raises for, or reads when it's an earlier
 /// one of the versions that the message reads
 fn read_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, layout: Layout) {
-    let versioned = layout.version.is_some();
-
     writer.blank();
     writer.line("@classmethod");
     let alias = values_alias(definition);
@@ -568,7 +606,9 @@ fn read_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definition
     ];
     docstring(writer, &docs);
     let mut arguments = vec![text("data"), text("cls._FIXED_FIELDS")];
-    if versioned {
+    // The fixed fields start after the entire header. If every version is
+    // supported, a successful unpack already proves that the slot fits.
+    if layout.version_check().is_some() {
         arguments.push(text("cls.FORMAT_VERSION"));
     }
     writer.statement(
@@ -650,7 +690,7 @@ fn serialize(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, 
 /// A versioned message's `version_of()`, which reads the version in a header
 /// without checking it, so that an application can choose the reader of that
 /// version before it constructs one
-fn version_of(writer: &mut CodeWriter) {
+fn version_of(writer: &mut CodeWriter, version_getter: &str) {
     writer.line("@classmethod");
     writer.open("def version_of(cls, data: Buffer) -> int:");
     docstring(
@@ -662,7 +702,9 @@ fn version_of(writer: &mut CodeWriter) {
             "the header doesn't fit in it.".to_owned(),
         ],
     );
-    writer.line("return TableReader(data, cls._LAYOUT).version()");
+    writer.line(format!(
+        "return TableReader(data, cls._LAYOUT).{version_getter}"
+    ));
     writer.dedent();
 }
 

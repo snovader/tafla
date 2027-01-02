@@ -13,15 +13,15 @@ use std::fmt::Write;
 use super::fixed::FixedSizes;
 use super::inlining::in_vector_items;
 use super::java_package::KEYWORDS;
-use super::prose::article;
+use super::prose::{FORMAT_VERSION_DOC, article};
 use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_spans, text};
-use super::{GeneratedFile, JavaPackage, Options};
+use super::{GeneratedFile, JavaPackage, Options, version_mismatch};
 use crate::check::{MAX_JAVA_PARAMETER_SLOTS, java_parameter_slots};
 use crate::model::{
     Added, Definition, Enum, EnumValue, Field, FieldType, ItemBounds, Kind, Layout, OffsetType,
     Presence, Scalar, ScalarValue, Schema,
 };
-use crate::naming::camel_case;
+use crate::naming::{camel_case, pascal_case};
 
 /// The runtime's package, unless [`Options::runtime`] names another
 const RUNTIME: &str = "io.github.snovader.tafla";
@@ -658,7 +658,7 @@ fn is_nullable(field: &Field) -> bool {
 /// A versioned message's `versionOf()`, which reads the version in a header
 /// without checking it, so that an application can choose the reader of that
 /// version before it constructs one
-fn version_of(writer: &mut CodeWriter) {
+fn version_of(writer: &mut CodeWriter, layout: Layout) {
     writer.lines(&doc_comment(&[
         "Returns the format version in the header of {@code bytes}, without checking it, so that an"
             .to_owned(),
@@ -667,7 +667,10 @@ fn version_of(writer: &mut CodeWriter) {
         "@throws DecodeException if the header doesn't fit in {@code bytes}".to_owned(),
     ]));
     writer.open("public static long versionOf(byte[] bytes) {");
-    writer.line("return new TableReader(bytes, LAYOUT).version();");
+    writer.line(format!(
+        "return new TableReader(bytes, LAYOUT).{};",
+        version_getter(layout)
+    ));
     writer.close("}");
 }
 
@@ -683,10 +686,7 @@ fn message(
     writer.lines(&javadoc(&schema_docs(&definition.docs)));
     writer.open(format!("public final class {name} {{"));
     if let Some(version) = layout.version {
-        writer.lines(&doc_comment(&[
-            "The version of the format, which the header carries and the constructor checks"
-                .to_owned(),
-        ]));
+        writer.lines(&doc_comment(&[FORMAT_VERSION_DOC.to_owned()]));
         writer.line(format!(
             "public static final long FORMAT_VERSION = {};",
             version_literal(version)
@@ -722,7 +722,7 @@ fn message(
     writer.blank();
 
     if layout.version.is_some() {
-        version_of(writer);
+        version_of(writer, layout);
         writer.blank();
     }
 
@@ -777,12 +777,19 @@ fn version_literal(version: u32) -> String {
     }
 }
 
-/// A message's constructor, which checks a versioned message's version: that
-/// it's the message's own, or within the versions that it reads when it has
-/// a first version, which it holds for the getters of the fields that later
-/// versions added
+/// The schema fixes the position and width of the unsigned version slot.
+fn version_getter(layout: Layout) -> String {
+    let width = pascal_case(layout.offset_type.name());
+    format!("get{width}({})", layout.version_position())
+}
+
+/// A message's constructor keeps the version for fields added later.
 fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
-    if layout.since.is_some() {
+    if layout.reads_all_versions() {
+        writer.lines(&doc_comment(&[
+            "@throws DecodeException if the header doesn't fit in {@code bytes}".to_owned(),
+        ]));
+    } else if layout.since.is_some() {
         writer.lines(&doc_comment(&[
             "@throws DecodeException if {@code bytes} are in a format version before".to_owned(),
             "    {@code FIRST_VERSION} or after {@code FORMAT_VERSION}".to_owned(),
@@ -795,33 +802,38 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
     writer.open(format!("public {name}(byte[] bytes) {{"));
     writer.line("this.reader = new TableReader(bytes, LAYOUT);");
 
-    if layout.since.is_some() {
+    if layout.version.is_some() {
         writer.blank();
-        writer.line("long version = reader.version();");
-        writer.open("if (version < FIRST_VERSION || version > FORMAT_VERSION) {");
-        let error = call(
-            "DecodeException.versionOutsideRange",
-            vec![
-                text("version"),
-                text("FIRST_VERSION"),
-                text("FORMAT_VERSION"),
-            ],
-        );
-        writer.statement(&STYLE, "throw ", &error, ";");
-        writer.close("}");
-        if holds_version {
-            writer.line("this.version = version;");
+        let getter = version_getter(layout);
+        if let Some(check) = layout.version_check() {
+            writer.line(format!("long version = reader.{getter};"));
+            let condition = version_mismatch(check, "version", "FIRST_VERSION", "FORMAT_VERSION");
+            writer.open(format!("if ({condition}) {{"));
+            let error = if layout.since.is_some() {
+                call(
+                    "DecodeException.versionOutsideRange",
+                    vec![
+                        text("version"),
+                        text("FIRST_VERSION"),
+                        text("FORMAT_VERSION"),
+                    ],
+                )
+            } else {
+                call(
+                    "DecodeException.unsupportedVersion",
+                    vec![text("version"), text("FORMAT_VERSION")],
+                )
+            };
+            writer.statement(&STYLE, "throw ", &error, ";");
+            writer.close("}");
+            if holds_version {
+                writer.line("this.version = version;");
+            }
+        } else if holds_version {
+            writer.line(format!("this.version = reader.{getter};"));
+        } else {
+            writer.line(format!("reader.{getter};"));
         }
-    } else if layout.version.is_some() {
-        writer.blank();
-        writer.line("long version = reader.version();");
-        writer.open("if (version != FORMAT_VERSION) {");
-        let error = call(
-            "DecodeException.unsupportedVersion",
-            vec![text("version"), text("FORMAT_VERSION")],
-        );
-        writer.statement(&STYLE, "throw ", &error, ";");
-        writer.close("}");
     }
     writer.close("}");
 }

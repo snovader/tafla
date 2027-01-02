@@ -509,10 +509,7 @@ export function writeExtentAt(bytes, offset, fields) {
  * @property {number} height
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const RECORD_FORMAT_VERSION = 2;
 
 /**
@@ -536,7 +533,7 @@ export class Record {
     constructor(bytes) {
         this._reader = newTableReader(bytes, RECORD_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint32(4);
         if (version < RECORD_FIRST_VERSION || version > RECORD_FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
@@ -1237,10 +1234,7 @@ export class EntryV1Vector {
     }
 }
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const RECORD_V1_FORMAT_VERSION = 1;
 
 const RECORD_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -1257,7 +1251,7 @@ export class RecordV1 {
     constructor(bytes) {
         this._reader = newTableReader(bytes, RECORD_V1_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint32(4);
         if (version !== RECORD_V1_FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -2212,10 +2206,7 @@ export function roomDetail(fields) {
  * @property {number} [ratio]
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const MEASURED_FORMAT_VERSION = 2;
 
 /**
@@ -2243,7 +2234,7 @@ export class Measured {
     constructor(bytes) {
         this._reader = newTableReader(bytes, MEASURED_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint32(4);
         if (
             version < MEASURED_FIRST_VERSION ||
             version > MEASURED_FORMAT_VERSION
@@ -2712,10 +2703,7 @@ export function writeDetailV1At(bytes, offset, fields) {
  * @property {number} count
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const MEASURED_V1_FORMAT_VERSION = 1;
 
 const MEASURED_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -2732,7 +2720,7 @@ export class MeasuredV1 {
     constructor(bytes) {
         this._reader = newTableReader(bytes, MEASURED_V1_LAYOUT);
 
-        const version = this._reader.version();
+        const version = this._reader.getUint32(4);
         if (version !== MEASURED_V1_FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -3040,10 +3028,7 @@ function encodeMeasuredV1(fields, bytes) {
  * @property {DetailV1Fields} [detail]
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const WIDE_FORMAT_VERSION = 4294967295;
 
 /**
@@ -3070,8 +3055,8 @@ export class Wide {
     constructor(bytes) {
         this._reader = newTableReader(bytes, WIDE_LAYOUT);
 
-        const version = this._reader.version();
-        if (version < WIDE_FIRST_VERSION || version > WIDE_FORMAT_VERSION) {
+        const version = this._reader.getUint32(0);
+        if (version < WIDE_FIRST_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
                 version,
@@ -3233,10 +3218,7 @@ export function serializeWideInto(fields, bytes) {
  * @property {number} count
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const WIDE_V1_FORMAT_VERSION = 2147483647;
 
 const WIDE_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -3280,7 +3262,7 @@ export class WideV1 {
 function openWideV1(bytes) {
     const reader = newTableReader(bytes, WIDE_V1_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== WIDE_V1_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',
@@ -3367,10 +3349,7 @@ export function readWideV1(bytes) {
  * @property {number} id
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const INTERVAL_FORMAT_VERSION = 2;
 
 /**
@@ -3432,7 +3411,7 @@ export class Interval {
 function openInterval(bytes) {
     const reader = newTableReader(bytes, INTERVAL_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version < INTERVAL_FIRST_VERSION || version > INTERVAL_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'version-outside-range',
@@ -3529,10 +3508,7 @@ export function readInterval(bytes) {
  * @property {number} stop
  */
 
-/**
- * The version of the format, which the header carries and the
- * constructor checks
- */
+/** The format version that the writer puts in the header */
 export const INTERVAL_V1_FORMAT_VERSION = 1;
 
 const INTERVAL_V1_LAYOUT = /* @__PURE__ */ schemaLayout({
@@ -3583,7 +3559,7 @@ export class IntervalV1 {
 function openIntervalV1(bytes) {
     const reader = newTableReader(bytes, INTERVAL_V1_LAYOUT);
 
-    const version = reader.version();
+    const version = reader.getUint32(0);
     if (version !== INTERVAL_V1_FORMAT_VERSION) {
         throw new DecodeError({
             kind: 'unsupported-version',

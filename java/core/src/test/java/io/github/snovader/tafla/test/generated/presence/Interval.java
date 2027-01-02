@@ -12,7 +12,7 @@ import io.github.snovader.tafla.TableSizer;
  * reads without holding it
  */
 public final class Interval {
-    /** The version of the format, which the header carries and the constructor checks */
+    /** The format version that the writer puts in the header */
     public static final long FORMAT_VERSION = 2;
 
     /**
@@ -34,7 +34,7 @@ public final class Interval {
     public Interval(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.version();
+        long version = reader.getUint32(0);
         if (version < FIRST_VERSION || version > FORMAT_VERSION) {
             throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
@@ -47,7 +47,7 @@ public final class Interval {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).version();
+        return new TableReader(bytes, LAYOUT).getUint32(0);
     }
 
     /** Writes an {@code Interval} with every field */
