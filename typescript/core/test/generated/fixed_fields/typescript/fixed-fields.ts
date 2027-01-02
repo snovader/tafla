@@ -687,7 +687,19 @@ export class RangeVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): RangeFields[] {
-        return collectRangeVector(this._reader, this._position, this._length);
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const items = new Array<RangeFields>(count);
+        let start = position + (count + 1) * 4;
+
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = readRange_InPlace(reader, start);
+            start = end;
+        }
+
+        return items;
     }
 }
 
@@ -2440,11 +2452,20 @@ export class ReadingVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): ReadingFields[] {
-        return collectReadingVectorWithin(
-            this._reader,
-            this._position,
-            this._length
-        );
+        const reader = this._reader;
+        const position = this._position;
+        const count = this._length;
+        const size = reader.offsetSize();
+        const items = new Array<ReadingFields>(count);
+        let start = position + (count + 1) * size;
+
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = readReading(reader, start, end);
+            start = end;
+        }
+
+        return items;
     }
 }
 
@@ -2472,9 +2493,19 @@ export class Series {
      */
     fields(): SeriesFields {
         const reader = this._reader;
-        return {
-            readings: collectReadingVectorWithin(reader, reader.rootOffset(0))
-        };
+        const position = reader.rootOffset(0);
+        const count = reader.getVectorLength(position);
+        const size = reader.offsetSize();
+        const items = new Array<ReadingFields>(count);
+        let start = position + (count + 1) * size;
+
+        for (let i = 0; i < count; i++) {
+            const end = getVectorItemEnd(reader, position, i, start);
+            items[i] = readReading(reader, start, end);
+            start = end;
+        }
+
+        return { readings: items };
     }
 }
 
@@ -2584,33 +2615,15 @@ export interface SeriesFields {
 
 function collectRangeVector(
     reader: TableReader,
-    position: number,
-    count = reader.getVectorLength(position)
+    position: number
 ): RangeFields[] {
+    const count = reader.getVectorLength(position);
     const items = new Array<RangeFields>(count);
     let start = position + (count + 1) * 4;
 
     for (let i = 0; i < count; i++) {
         const end = getVectorItemEnd(reader, position, i, start);
         items[i] = readRange_InPlace(reader, start);
-        start = end;
-    }
-
-    return items;
-}
-
-function collectReadingVectorWithin(
-    reader: TableReader,
-    position: number,
-    count = reader.getVectorLength(position)
-): ReadingFields[] {
-    const size = reader.offsetSize();
-    const items = new Array<ReadingFields>(count);
-    let start = position + (count + 1) * size;
-
-    for (let i = 0; i < count; i++) {
-        const end = getVectorItemEnd(reader, position, i, start);
-        items[i] = readReading(reader, start, end);
         start = end;
     }
 
