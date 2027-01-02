@@ -481,6 +481,42 @@ TEST(TableBuilder, AnItemThatFailsLeavesTheBuilderAsItWas) {
     expect_as_unfailed(nested_incomplete);
 }
 
+/// A failed fill must release the moved table's values and keep the
+/// parent's. Nest another such table, then keep recording past it.
+TEST(TableBuilder, AFailedFillThatMovesInALargeTableKeepsTheParentsValues) {
+    const auto nested = [] {
+        TableBuilder table(2, TableLayout().with_offset_type(OffsetType::uint16));
+        table.set_float64_array(std::vector<double>{1.5, -0.0});
+        table.set_vector(
+            31, 1, [](std::size_t index, TableBuilder::Item& item) { item.set_string(std::string(index + 1, 's')); });
+        return table;
+    };
+    const auto start = [] {
+        TableBuilder parent(3, TableLayout().sized());
+        parent.set_string(std::string(41, 'p'));
+        return parent;
+    };
+    const auto finish = [](TableBuilder& parent) {
+        parent.set_vector(100, 1, [](std::size_t index, TableBuilder::Item& item) {
+            item.set_uint32(static_cast<std::uint32_t>(index));
+        });
+        return parent.to_bytes();
+    };
+
+    auto expected = start();
+    expected.set_table(nested().to_bytes(), Alignment::eight);
+    auto parent = start();
+    struct CallerError {};
+    EXPECT_THROW(parent.set_table(1,
+                                  [&](TableBuilder::Item& item) {
+                                      item.set_table(nested());
+                                      throw CallerError();
+                                  }),
+                 CallerError);
+    parent.set_table(nested());
+    EXPECT_EQ(finish(parent), finish(expected));
+}
+
 /// A vector recorded in place whose count and items' ends alone make its
 /// table too long reports that length, since its items aren't recorded, where
 /// a vector of their builders reports the length with its items
