@@ -195,6 +195,8 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `StringVector.get()` and `TableReader.getStringVectorItem()` use the string's
+  checked end to compute its length, saving one offset read per lookup.
 - `TableReader` wraps its bytes in a `ByteBuffer` only when a read needs
   one. Creating a reader and keeping it for later reads saves one buffer.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:

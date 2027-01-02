@@ -12,10 +12,20 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * What is particular to the vectors of strings of {@code schemas/all_types.tafla}, whose getters
  * return the runtime's {@code StringVector}, and whose {@code Fields} records hold a {@code List}
- * of the strings: a vector too long for its offsets, and a string that isn't valid UTF-8.
+ * of the strings.
  * {@link GeneratedMessagesTest} checks their messages as it checks every other.
  */
 public class StringVectorsTest {
+    @Example
+    void a_lookup_stops_at_each_strings_end_when_the_next_field_starts_with_invalid_UTF_8() {
+        var fields = new NarrowStringVectors.Fields(List.of("é", "", "東"), (short) 0xff);
+        var names = new NarrowStringVectors(NarrowStringVectors.serialize(fields)).names();
+
+        assertEquals("東", names.get(2));
+        assertEquals("", names.get(1));
+        assertEquals("é", names.get(0));
+    }
+
     // Tables that writers reject
 
     @Example

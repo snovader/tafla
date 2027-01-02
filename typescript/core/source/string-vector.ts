@@ -4,7 +4,11 @@ import {
     decodeShortUtf8,
     decodeString
 } from './encoding.ts';
-import { itemOffset, type TableReader } from './table-reader.ts';
+import {
+    getVectorItemBounds,
+    itemOffset,
+    type TableReader
+} from './table-reader.ts';
 
 /**
  * A vector of strings in a table, which reads each string when it's asked
@@ -434,12 +438,7 @@ export function getStringVectorItem(
     count: number,
     index: number
 ): string {
-    const start = reader.getVectorItemOffset(position, count, index);
-    // The end that getVectorItemOffset() read, and checked against the
-    // start and the bytes
-    const end =
-        position +
-        reader.readSize(position + (index + 1) * reader.offsetSize());
+    const { start, end } = getVectorItemBounds(reader, position, count, index);
 
     return itemString(reader, start, end - start);
 }

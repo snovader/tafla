@@ -234,6 +234,8 @@ repository's first commits, for code built from its source before the release.
 - **Breaking.** Import the string scratch, room, reservation and forward writing
   helpers from `tafla/generated`. Regenerate TypeScript and JavaScript with the
   matching tafla-gen. Both entries share the same classes and scratch storage.
+- `StringVector.get()` and `getStringVectorItem()` use the string's checked end
+  to compute its length, saving one offset read per lookup.
 - The writer skips empty padding and zeros gaps of one to seven bytes in a loop.
   Writing 100 tables with aligned float64 arrays takes about a quarter less time
   on Node 26. Padding in reused buffers is still zeroed.
