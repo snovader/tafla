@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+from pathlib import PurePosixPath
 from typing import Any
 
 from checks import check
@@ -206,7 +207,53 @@ def dependency_config(repository: Repository, fixtures: dict[str, Any]) -> list[
             failures += _check_directory(
                 repository, ecosystem, directory, manifests[ecosystem]
             )
+
+    failures += _check_locks(repository, config, fixtures["dependabot-config"]["locks"])
     return failures
+
+
+def _check_locks(
+    repository: Repository, config: dict[str, Any], locks: dict[str, Any]
+) -> list[str]:
+    """Each tracked lock file lies in a directory that an update of its
+    ecosystem names, or beneath one where the ecosystem reads a directory's
+    whole tree. Dependabot doesn't find a workspace of its own nested in
+    another's directory, such as the fuzz targets' in rust/fuzz."""
+    directories: dict[str, list[PurePosixPath]] = {}
+    for update in config.get("updates", []):
+        named = update.get("directories") or [update.get("directory")]
+        for directory in named:
+            if isinstance(directory, str):
+                directories.setdefault(update.get("package-ecosystem"), []).extend(
+                    _expand(repository, directory)
+                )
+
+    failures = []
+    for path in map(PurePosixPath, repository.tracked()):
+        for ecosystem, lock in locks.items():
+            if path.name not in lock["files"]:
+                continue
+            covered = any(
+                path.parent == directory
+                or (lock.get("within") and path.parent.is_relative_to(directory))
+                for directory in directories.get(ecosystem, [])
+            )
+            if not covered:
+                failures.append(f"dependabot.yml: no {ecosystem} update covers {path}")
+    return failures
+
+
+def _expand(repository: Repository, directory: str) -> list[PurePosixPath]:
+    """The directories that a directory of dependabot.yml names, relative to
+    the repository, with its glob expanded."""
+    pattern = directory.strip("/")
+    if not pattern:
+        return [PurePosixPath(".")]
+    return [
+        PurePosixPath(path.relative_to(repository.root).as_posix())
+        for path in repository.root.glob(pattern)
+        if path.is_dir()
+    ]
 
 
 def _check_directory(
