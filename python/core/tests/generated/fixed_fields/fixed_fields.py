@@ -803,8 +803,11 @@ class RangeVector:
 
         Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
         """
-        reader = self._reader
-        for offset in reader.get_vector_offsets(self._position):
+        return self._items(self._reader, self._position)
+
+    @staticmethod
+    def _items(reader: TableReader, position: int) -> Iterator[Range]:
+        for offset in reader.get_vector_offsets(position):
             yield Range(reader, offset)
 
     def item_field_values(self, index: int) -> RangeFieldValues:
@@ -854,9 +857,13 @@ class RangeVector:
         in one call when the items' offsets are those that their writer writes,
         and otherwise item by item
         """
-        items = self._reader.get_vector_fields(self._position, Range._FIXED_FIELDS)
+        return self._read_fields(self._reader, self._position)
+
+    @staticmethod
+    def _read_fields(reader: TableReader, position: int) -> list[RangeFields]:
+        items = reader.get_vector_fields(position, Range._FIXED_FIELDS)
         if items is None:
-            return [item.fields() for item in self]
+            return [item.fields() for item in RangeVector._items(reader, position)]
 
         return [{"start": values[0], "end": values[1]} for values in items]
 
@@ -1869,7 +1876,7 @@ class Span:
             "name": reader.get_string(reader.root_offset(0)),
             "range": Range(reader, reader.root_offset(1)).fields(),
             "frame": Frame(reader, reader.root_offset(2)).fields(),
-            "ranges": RangeVector(reader, reader.root_offset(3)).fields(),
+            "ranges": RangeVector._read_fields(reader, reader.root_offset(3)),
         }
 
     def field_values(self) -> SpanFieldValues:

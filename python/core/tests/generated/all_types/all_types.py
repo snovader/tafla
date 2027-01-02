@@ -2733,7 +2733,7 @@ class Enums:
             "marks": Mark.read_array(
                 reader.get_struct_array(reader.root_offset(18), Mark.SIZE)
             ),
-            "steps": StepVector(reader, reader.root_offset(19)).fields(),
+            "steps": StepVector._read_fields(reader, reader.root_offset(19)),
         }
 
     def field_values(self) -> EnumsFieldValues:
@@ -2973,8 +2973,11 @@ class StepVector:
 
         Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
         """
-        reader = self._reader
-        for offset in reader.get_vector_offsets(self._position):
+        return self._items(self._reader, self._position)
+
+    @staticmethod
+    def _items(reader: TableReader, position: int) -> Iterator[Step]:
+        for offset in reader.get_vector_offsets(position):
             yield Step(reader, offset)
 
     def item_field_values(self, index: int) -> StepFieldValues:
@@ -3015,9 +3018,13 @@ class StepVector:
         in one call when the items' offsets are those that their writer writes,
         and otherwise item by item
         """
-        items = self._reader.get_vector_fields(self._position, Step._FIXED_FIELDS)
+        return self._read_fields(self._reader, self._position)
+
+    @staticmethod
+    def _read_fields(reader: TableReader, position: int) -> list[StepFields]:
+        items = reader.get_vector_fields(position, Step._FIXED_FIELDS)
         if items is None:
-            return [item.fields() for item in self]
+            return [item.fields() for item in StepVector._items(reader, position)]
 
         return [
             {"level": values[0], "mark": Mark.read(values[1]), "name": values[2]}

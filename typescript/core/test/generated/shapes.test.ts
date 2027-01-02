@@ -112,6 +112,18 @@ describe.each(TARGETS)('%s', target => {
             expect(() => view.get(1)).toThrow(DecodeError);
         });
 
+        it('should reject a count that no longer fits when reading all items', () => {
+            const bytes = shapes.serializeItemList({ items: [] });
+            const list = new shapes.ItemList(bytes);
+            const items = list.items();
+
+            // The empty vector at 4 has room for its count alone.
+            bytes[4] = 1;
+            expect(() => list.fields()).toThrow(DecodeError);
+            expect(() => items.fields()).toThrow(DecodeError);
+            expect(() => shapes.readItemList(bytes)).toThrow(DecodeError);
+        });
+
         it('should read an Item in place, past its end, within the bytes of its ItemList', () => {
             const item = { value: 1.5, pair: { first: 2.5, second: 3.5 } };
             const bytes = shapes.serializeItemList({ items: [item] });
