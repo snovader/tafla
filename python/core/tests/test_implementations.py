@@ -504,6 +504,44 @@ class TestImplementations(unittest.TestCase):
             ):
                 self.native.TableWriter(1, table_layout)
 
+    def test_native_reader_converts_positions_and_field_indices(self) -> None:
+        class InvalidPosition:
+            def __index__(self) -> int:
+                raise LookupError
+
+        reader = self.native.TableReader(struct.pack("<If", 4, -0.0))
+        self.assertEqual(reader.field_offset(Int(0), Index(0)), 4)
+        self.assertEqual(comparable(reader.get_float32(Index(4))), comparable(-0.0))
+        with self.assertRaises(LookupError):
+            reader.get_float32(InvalidPosition())
+        with self.assertRaises(TypeError):
+            reader.get_float32(4.0)
+        with self.assertRaises(OverflowError):
+            reader.field_offset(0, -1)
+
+        # An int that fits in usize reaches the reader's bounds check even
+        # when it's beyond sys.maxsize.
+        maximum = 2 * sys.maxsize + 1
+        for position in (sys.maxsize, maximum):
+            with self.subTest(position=position):
+                with self.assertRaises(tafla.DecodeError) as error:
+                    reader.get_float32(position)
+                self.assertEqual(error.exception.position, position)
+        with self.assertRaises(OverflowError):
+            reader.get_float32(maximum + 1)
+
+    def test_native_reader_doesnt_retry_an_invalid_index(self) -> None:
+        # A second conversion could give a valid position and hide the error.
+        positions = iter((-1, 4))
+
+        class ChangingPosition:
+            def __index__(self) -> int:
+                return next(positions)
+
+        reader = self.native.TableReader(struct.pack("<If", 4, 1.0))
+        with self.assertRaises(OverflowError):
+            reader.get_float32(ChangingPosition())
+
     @given(data())
     def test_read_the_same_values_and_raise_the_same_errors_whatever_the_bytes(
         self, draw: DataObject
