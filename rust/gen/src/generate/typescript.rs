@@ -2182,6 +2182,9 @@ impl Generator<'_> {
                 // In a list message an extra call here can put the item's
                 // scalar reads beyond JavaScriptCore's inlining depth.
                 writer.line("const position = reader.rootOffset(0);");
+                if self.reads.bounded[item] {
+                    writer.line("const count = reader.getVectorLength(position);");
+                }
                 self.collect_items(writer, item, bounded);
                 let key = if field == "items" {
                     String::new()
@@ -2226,23 +2229,7 @@ impl Generator<'_> {
             if !definition.fields.is_empty() {
                 writer.line("const reader = this._reader;");
             }
-            if let Some((field, item, _)) = self.only_collection(definition) {
-                // This path already retains the collection view. Use its
-                // optimized loop without a further call through the getter.
-                let class = view_name(self.schema.definition(item));
-                let view = self.view_constructor(definition, field, &class);
-                let items = call(view, vec![text("reader"), text("reader.rootOffset(0)")]);
-                writer.open("return {");
-                writer.statement(
-                    &STYLE,
-                    &format!("{}: ", identifier(&field.name)),
-                    &items,
-                    ".fields()",
-                );
-                writer.close("};");
-            } else {
-                return_object(writer, &self.table_reads(definition, at));
-            }
+            return_object(writer, &self.table_reads(definition, at));
         } else {
             let end = if at.takes_end() { ", this._end" } else { "" };
             writer.line(format!(
@@ -2599,39 +2586,33 @@ impl Generator<'_> {
     fn collection_readers(&self, writer: &mut CodeWriter) {
         let mut emitted = BTreeSet::new();
         for (index, definition) in self.schema.definitions.iter().enumerate() {
-            if !self.reads.whole[index]
-                || (matches!(definition.kind, Kind::Message(_)) && definition.fields.len() == 1)
-            {
-                continue;
-            }
             for field in &definition.fields {
                 let Some((item, bounded)) = self.collection(definition, field) else {
                     continue;
                 };
+                // A vector of fixed tables has fields() even when its
+                // parent cannot read all its fields at once.
+                let from_view =
+                    matches!(field.field_type, FieldType::Vector(_)) && self.reads.fixed[item];
+                if !self.reads.whole[index] && !from_view {
+                    continue;
+                }
                 if !emitted.insert((item, bounded)) {
                     continue;
                 }
                 let name = self.collection_name(item, bounded);
                 let result = format!("{}Fields[]", self.schema.definition(item).name);
+                let (mut parameters, mut tags) = read_parameters(TableAt::Position);
+                if self.reads.bounded[item] {
+                    // A view already holds the checked count. The parent's
+                    // read checks it here, before allocating the result.
+                    parameters.push(("count = reader.getVectorLength(position)", String::new()));
+                    tags.push("@param {number} [count]".to_owned());
+                }
+                tags.push(format!("@returns {{{result}}}"));
                 writer.blank();
-                self.doc(
-                    writer,
-                    &[],
-                    &[
-                        "@param {TableReader} reader".to_owned(),
-                        "@param {number} position".to_owned(),
-                        format!("@returns {{{result}}}"),
-                    ],
-                );
-                self.signature(
-                    writer,
-                    &format!("function {name}"),
-                    &[
-                        ("reader", "TableReader".to_owned()),
-                        ("position", "number".to_owned()),
-                    ],
-                    &result,
-                );
+                self.doc(writer, &[], &tags);
+                self.signature(writer, &format!("function {name}"), &parameters, &result);
                 self.collect_items(writer, item, bounded);
                 writer.line("return items;");
                 writer.close("}");
@@ -2639,8 +2620,8 @@ impl Generator<'_> {
         }
     }
 
-    /// Emit the same loops as the view methods, after checking the count
-    /// against the input and before allocating the array of results.
+    /// Read all the items at `position`. For a vector with explicit ends
+    /// the caller supplies the checked `count`.
     fn collect_items(&self, writer: &mut CodeWriter, item: usize, bounded: bool) {
         let definition = self.schema.definition(item);
         if definition.is_struct() {
@@ -2653,7 +2634,10 @@ impl Generator<'_> {
             writer.line(format!("const length = data.length / {size};"));
             self.struct_array_loop(writer, definition, "data", "length");
         } else if self.reads.bounded[item] {
-            writer.line("const count = reader.getVectorLength(position);");
+            // A field of another width can share the table even when
+            // every vector reads in place. Keep the single pass over those
+            // vectors: collecting all the ends first would allocate an array
+            // and could report a later bad end before an earlier bad field.
             self.vector_loop(writer, item, bounded);
         } else {
             self.vector_from_offsets(writer, item);
@@ -3650,19 +3634,6 @@ impl Generator<'_> {
             table,
             &["@throws {DecodeError} If an item lies outside the bytes.".to_owned()],
         );
-        // A field of another width can share the table even when every
-        // vector reads in place. Keep the single pass over those vectors:
-        // collecting all the ends first would allocate an array and could
-        // report a later item's bad end before an earlier item's bad field.
-        if !self.reads.bounded[index] {
-            writer.line("const reader = this._reader;");
-            writer.line("const position = this._position;");
-            self.vector_from_offsets(writer, index);
-            writer.line("return items;");
-            writer.close("}");
-            return;
-        }
-
         let bounds = self.schema.item_bounds(index);
         // A caller can also construct the public view directly. Dispatch
         // once before the loop and share the checked loop with the subclass.
@@ -3672,7 +3643,7 @@ impl Generator<'_> {
             writer.line("return this._fieldsWithin();");
             writer.close("}");
             writer.blank();
-            self.view_vector_loop(writer, index, false);
+            self.view_vector_read(writer, index, false);
             writer.close("}");
             writer.blank();
 
@@ -3691,11 +3662,12 @@ impl Generator<'_> {
             };
             self.signature(writer, method, &[], &format!("{table}Fields[]"));
         }
-        self.view_vector_loop(writer, index, bounds != ItemBounds::InPlace);
+        self.view_vector_read(writer, index, bounds != ItemBounds::InPlace);
         writer.close("}");
     }
 
-    /// The ordinary view when the item never needs an explicit end.
+    /// A retained view may see different bytes. The bulk read checks
+    /// the count against them before allocating the array of offsets.
     fn vector_from_offsets(&self, writer: &mut CodeWriter, index: usize) {
         let table = &self.schema.definition(index).name;
         writer.statement(
@@ -3736,12 +3708,13 @@ impl Generator<'_> {
         ));
     }
 
-    fn view_vector_loop(&self, writer: &mut CodeWriter, index: usize, bounded: bool) {
-        writer.line("const reader = this._reader;");
-        writer.line("const position = this._position;");
-        writer.line("const count = this._length;");
-        self.vector_loop(writer, index, bounded);
-        writer.line("return items;");
+    fn view_vector_read(&self, writer: &mut CodeWriter, index: usize, bounded: bool) {
+        let mut arguments = vec![text("this._reader"), text("this._position")];
+        if self.reads.bounded[index] {
+            arguments.push(text("this._length"));
+        }
+        let read = call(self.collection_name(index, bounded), arguments);
+        writer.statement(&STYLE, "return ", &read, ";");
     }
 
     /// One end per item and no array of offsets. Keep the loop with its

@@ -1163,10 +1163,12 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
 
     view_length(writer);
 
-    vector_items(writer, definition, schema.item_bounds(index));
+    let readable = !missing.holds(index);
+    let fixed = readable && is_fixed(schema, index);
+    vector_items(writer, definition, schema.item_bounds(index), fixed);
 
-    if !missing.holds(index) {
-        vector_readers(writer, schema, index);
+    if readable {
+        vector_readers(writer, schema, index, fixed);
     }
     writer.dedent();
 }
@@ -1178,7 +1180,7 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields
 /// such item costs a view of its bytes and a reader. The runtime's calls
 /// that read every item of fixed size at once, `get_vector_fields()` and
 /// `iter_vector_fields()`, bound each item themselves, without either.
-fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds) {
+fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBounds, fixed: bool) {
     let table = &definition.name;
     writer.open(format!("def __getitem__(self, index: int) -> {table}:"));
     docstring(
@@ -1228,12 +1230,22 @@ fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBo
                 .to_owned(),
         ],
     );
-    writer.line("reader = self._reader");
+    // The fallback from get_vector_fields() needs the same iterator,
+    // even when a parent reads all the fields without creating a view.
+    let position = if fixed {
+        shared_vector_reader(writer, "_items", "Iterator", table);
+        "position"
+    } else {
+        writer.line("reader = self._reader");
+        "self._position"
+    };
     if bounds == ItemBounds::ByOffsetType {
         writer.open(format!("if reader.offset_size() != {size}:"));
     }
     if bounds != ItemBounds::InPlace {
-        writer.open("for data in reader.get_vector_item_bytes(self._position):");
+        writer.open(format!(
+            "for data in reader.get_vector_item_bytes({position}):"
+        ));
         writer.line(format!(
             "yield {table}(TableReader(data, {table}._LAYOUT), 0)"
         ));
@@ -1245,22 +1257,39 @@ fn vector_items(writer: &mut CodeWriter, definition: &Definition, bounds: ItemBo
         writer.blank();
     }
     if bounds != ItemBounds::Bounded {
-        writer.open("for offset in reader.get_vector_offsets(self._position):");
+        writer.open(format!(
+            "for offset in reader.get_vector_offsets({position}):"
+        ));
         writer.line(format!("yield {table}(reader, offset)"));
         writer.dedent();
     }
     writer.dedent();
 }
 
+/// Delegate a view's method to a reader that a parent can also call directly.
+fn shared_vector_reader(writer: &mut CodeWriter, method: &str, result: &'static str, item: &str) {
+    writer.line(format!(
+        "return self.{method}(self._reader, self._position)"
+    ));
+    writer.dedent();
+    writer.blank();
+
+    writer.line("@staticmethod");
+    def_line(
+        writer,
+        method,
+        &["reader: TableReader".to_owned(), "position: int".to_owned()],
+        &Annotation::Generic(result, vec![Annotation::Name(item.to_owned())]),
+    );
+    writer.indent();
+}
+
 /// Reads the values of every item of a vector of `table` in one call, and
 /// opens the block for items that it can't read so
-fn vector_fields(writer: &mut CodeWriter, table: &str) {
+fn vector_fields(writer: &mut CodeWriter, table: &str, reader: &str, position: &str) {
     let read = call(
-        "self._reader.get_vector_fields",
-        vec![
-            text("self._position"),
-            text(format!("{table}._FIXED_FIELDS")),
-        ],
+        format!("{reader}.get_vector_fields"),
+        vec![text(position), text(format!("{table}._FIXED_FIELDS"))],
     );
     writer.statement(&STYLE, "items = ", &read, "");
     writer.open("if items is None:");
@@ -2250,14 +2279,12 @@ impl<'a> Reads<'a> {
                     }
                 }
                 FieldType::Vector(index) => {
-                    let view = call(
-                        format!("{}Vector", schema.definition(index).name),
-                        vec![text("reader"), offset],
-                    );
-                    match self.form {
-                        Form::Values => view,
-                        Form::Fields => call(format!("{}.fields", view.flat()), vec![]),
-                    }
+                    let table = &schema.definition(index).name;
+                    let method = match self.form {
+                        Form::Values => format!("{table}Vector"),
+                        Form::Fields => format!("{table}Vector._read_fields"),
+                    };
+                    call(method, vec![text("reader"), offset])
                 }
                 FieldType::Table(index) => {
                     let nested = schema.definition(index);
@@ -2303,6 +2330,26 @@ impl<'a> Reads<'a> {
             elements.push(self.value(key, read, true, false));
         }
         elements
+    }
+
+    /// One field when the fixed prefix cannot be unpacked. A collection's
+    /// read is independent of that prefix. Reuse its expression before any
+    /// assignment to a local, so we don't need a view just to collect it.
+    fn fallback(&self, field: &Field, element: &Element) -> (String, Expr) {
+        let name = identifier(&field.name);
+        let value = match (field.field_type, element) {
+            (
+                FieldType::Vector(_) | FieldType::StructArray(_) | FieldType::StringVector,
+                Element::Value { slot, .. },
+            ) => self.slots[*slot].expression.clone(),
+            (FieldType::Table(index), _) => {
+                let splice = self.form == Form::Values && is_flat(self.schema, index);
+                let prefix = if splice { "*" } else { "" };
+                text(format!("{prefix}self.{name}().{}()", self.form.method()))
+            }
+            _ => text(format!("self.{name}()")),
+        };
+        (name, value)
     }
 
     /// The expression of a slot: its local, or its read
@@ -2551,7 +2598,8 @@ fn holds_struct(schema: &Schema, definition: &Definition, count: usize) -> bool 
 /// that its writer writes, and its other fields after them, those of nested
 /// tables included, in the order that its getters read them, so that its
 /// values and errors are theirs. When its offsets aren't the ones that its
-/// writer writes, it reads every field through the getters.
+/// writer writes, it falls back to getters, keeping the direct reads of
+/// collections that would otherwise need temporary views.
 fn field_reader(
     writer: &mut CodeWriter,
     schema: &Schema,
@@ -2594,7 +2642,7 @@ fn field_reader(
             "values = {reader}.get_fields({position}, self._FIXED_FIELDS)"
         ));
         writer.open("if values is None:");
-        getter_fallback(writer, schema, definition, form);
+        getter_fallback(writer, definition, &reads, &elements);
         writer.dedent();
         writer.blank();
     }
@@ -2627,40 +2675,26 @@ fn return_reads(
 
 /// Returns the fields' values or fields as the getters read them, for a table
 /// whose offsets aren't the ones that its writer writes
-fn getter_fallback(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, form: Form) {
-    let getter = |field: &Field| format!("self.{}()", identifier(&field.name));
-    match form {
+fn getter_fallback(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    reads: &Reads<'_>,
+    elements: &[Element],
+) {
+    let fields = definition
+        .fields
+        .iter()
+        .zip(elements)
+        .map(|(field, element)| reads.fallback(field, element));
+
+    match reads.form {
         Form::Values => {
-            let items = definition
-                .fields
-                .iter()
-                .map(|field| match field.field_type {
-                    FieldType::Table(index) if is_flat(schema, index) => {
-                        format!("*{}.field_values()", getter(field))
-                    }
-                    FieldType::Table(_) => format!("{}.field_values()", getter(field)),
-                    FieldType::StringVector => format!("{}.tolist()", getter(field)),
-                    _ => getter(field),
-                })
-                .map(text)
-                .collect();
+            let items = fields.map(|(_, value)| value).collect();
             writer.statement(&STYLE, "return ", &tuple_of(items), "");
         }
         Form::Fields => {
-            let entries = definition
-                .fields
-                .iter()
-                .map(|field| {
-                    let value = match field.field_type {
-                        FieldType::Table(_) | FieldType::Vector(_) => {
-                            format!("{}.fields()", getter(field))
-                        }
-                        FieldType::StructArray(_) => format!("list({})", getter(field)),
-                        FieldType::StringVector => format!("{}.tolist()", getter(field)),
-                        _ => getter(field),
-                    };
-                    (identifier(&field.name), DictValue::Text(value))
-                })
+            let entries = fields
+                .map(|(key, value)| (key, DictValue::Expr(value)))
                 .collect();
             dict_statement(writer, "return ", &DictValue::Dict(entries));
         }
@@ -2723,21 +2757,6 @@ fn reader_docs(
                 join_clauses(&clauses)
             ))
         }
-        Form::Fields if string_vectors => {
-            let written_by = if is_root { "serialize()" } else { "write()" };
-            let mut clauses = Vec::new();
-            if tables {
-                clauses.push("a nested table's fields as its `fields()` reads them");
-            }
-            if items {
-                clauses.push("the items of vectors and arrays of structs in lists");
-            }
-            clauses.push("the strings of vectors of strings in lists");
-            wrap(&format!(
-                "Reads every field at once, as `{written_by}` takes them, with {}.",
-                join_clauses(&clauses)
-            ))
-        }
         Form::Values if tables => vec![
             "Reads every field's value into a tuple, in the fields' order, as its getter"
                 .to_owned(),
@@ -2751,14 +2770,20 @@ fn reader_docs(
         ],
         Form::Fields => {
             let written_by = if is_root { "serialize()" } else { "write()" };
-            let with = match (tables, items) {
-                (true, true) => {
-                    ", with a nested table's fields as its `fields()` reads them, and the \
-                     items of vectors and arrays of structs in lists"
-                }
-                (true, false) => ", with a nested table's fields as its `fields()` reads them",
-                (false, true) => ", with the items of vectors and arrays of structs in lists",
-                (false, false) => "",
+            let mut clauses = Vec::new();
+            if tables {
+                clauses.push("a nested table's fields as its `fields()` reads them");
+            }
+            if items {
+                clauses.push("the items of vectors and arrays of structs in lists");
+            }
+            if string_vectors {
+                clauses.push("the strings of vectors of strings in lists");
+            }
+            let with = if clauses.is_empty() {
+                String::new()
+            } else {
+                format!(", with {}", join_clauses(&clauses))
             };
             wrap(&format!(
                 "Reads every field at once, as `{written_by}` takes them{with}."
@@ -2770,9 +2795,19 @@ fn reader_docs(
         docs.extend([
             String::new(),
             "It reads the leading fields of fixed size in one call when the table's".to_owned(),
-            "offsets are those that its writer writes, and otherwise every field".to_owned(),
-            "through the getters, which raise `DecodeError` for bytes they can't read.".to_owned(),
         ]);
+        if items || string_vectors {
+            docs.extend([
+                "offsets are those that its writer writes, and otherwise through their".to_owned(),
+                "getters. It raises `DecodeError` for bytes the getters can't read.".to_owned(),
+            ]);
+        } else {
+            docs.extend([
+                "offsets are those that its writer writes, and otherwise every field".to_owned(),
+                "through the getters, which raise `DecodeError` for bytes they can't read."
+                    .to_owned(),
+            ]);
+        }
     } else if !definition.fields.is_empty() {
         docs.extend([
             String::new(),
@@ -2815,7 +2850,7 @@ fn wrap(paragraph: &str) -> Vec<String> {
 /// as the table's `fields()` reads each. A table of fixed size reads every
 /// item in one call when the items' offsets are those that their writer
 /// writes, and otherwise item by item.
-fn vector_readers(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+fn vector_readers(writer: &mut CodeWriter, schema: &Schema, index: usize, fixed: bool) {
     let definition = schema.definition(index);
     let table = &definition.name;
     let values = values_alias(definition);
@@ -2834,8 +2869,8 @@ fn vector_readers(writer: &mut CodeWriter, schema: &Schema, index: usize) {
             "writes, and otherwise item by item".to_owned(),
         ],
     );
-    if is_fixed(schema, index) {
-        vector_fields(writer, table);
+    if fixed {
+        vector_fields(writer, table, "self._reader", "self._position");
         writer.line("return [item.field_values() for item in self]");
         writer.dedent();
         writer.blank();
@@ -2860,7 +2895,7 @@ fn vector_readers(writer: &mut CodeWriter, schema: &Schema, index: usize) {
 
     vector_iter_values(writer, schema, index);
 
-    if !is_flat(schema, index) {
+    if !fixed {
         return;
     }
     writer.blank();
@@ -2873,24 +2908,29 @@ fn vector_readers(writer: &mut CodeWriter, schema: &Schema, index: usize) {
             "and otherwise item by item".to_owned(),
         ],
     );
-    if is_fixed(schema, index) {
-        vector_fields(writer, table);
-        writer.line("return [item.fields() for item in self]");
-        writer.dedent();
-        writer.blank();
-        let mut reads = Reads::new(schema, Form::Fields);
-        let elements = reads.unpacked(definition, definition.fields.len(), "values", &mut 0);
-        let element = reads.dict(&elements);
-        comprehension(
-            writer,
-            "return ",
-            &element.flat(),
-            "for values in items",
-            |writer| dict_statement(writer, "", &element),
-        );
-    } else {
-        writer.line("return [item.fields() for item in self]");
-    }
+    // The bulk read checks the count and ends, including on a retained
+    // view whose bytes may have changed since construction.
+    shared_vector_reader(writer, "_read_fields", "list", &format!("{table}Fields"));
+    vector_fields(writer, table, "reader", "position");
+    comprehension(
+        writer,
+        "return ",
+        "item.fields()",
+        &format!("for item in {table}Vector._items(reader, position)"),
+        |writer| writer.line("item.fields()"),
+    );
+    writer.dedent();
+    writer.blank();
+    let mut reads = Reads::new(schema, Form::Fields);
+    let elements = reads.unpacked(definition, definition.fields.len(), "values", &mut 0);
+    let element = reads.dict(&elements);
+    comprehension(
+        writer,
+        "return ",
+        &element.flat(),
+        "for values in items",
+        |writer| dict_statement(writer, "", &element),
+    );
     writer.dedent();
 }
 
@@ -3427,7 +3467,6 @@ fn def_line(writer: &mut CodeWriter, name: &str, parameters: &[String], annotati
 /// A value of a `TypedDict` of fields that `fields()` returns: an
 /// expression, or a nested table's fields
 enum DictValue {
-    Text(String),
     /// A value that breaks over lines as a call does
     Expr(Expr),
     Dict(Vec<(String, DictValue)>),
@@ -3436,7 +3475,6 @@ enum DictValue {
 impl DictValue {
     fn flat(&self) -> String {
         match self {
-            Self::Text(text) => text.clone(),
             Self::Expr(expression) => expression.flat(),
             Self::Dict(entries) => {
                 let entries: Vec<String> = entries
@@ -3466,7 +3504,7 @@ fn dict_lines(writer: &mut CodeWriter, prefix: &str, value: &DictValue, suffix: 
             writer.close(format!("}}{suffix}"));
         }
         DictValue::Expr(expression) => writer.statement(&STYLE, prefix, expression, suffix),
-        _ => writer.line(line),
+        DictValue::Dict(_) => writer.line(line),
     }
 }
 

@@ -1028,16 +1028,7 @@ export class ItemVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields() {
-        const reader = this._reader;
-        const position = this._position;
-        const offsets = getVectorOffsets(reader, position);
-        const items = /** @type {ItemFields[]} */ (new Array(offsets.length));
-
-        for (let i = 0; i < offsets.length; i++) {
-            items[i] = readItem(reader, offsets[i]);
-        }
-
-        return items;
+        return collectItemVector(this._reader, this._position);
     }
 }
 
@@ -1065,7 +1056,7 @@ export class ItemList {
     fields() {
         const reader = this._reader;
         return {
-            items: new ItemVector(reader, reader.rootOffset(0)).fields()
+            items: collectItemVector(reader, reader.rootOffset(0))
         };
     }
 }
@@ -1642,3 +1633,19 @@ export function readTask(bytes) {
  * @property {StepFields} step
  * @property {string} name
  */
+
+/**
+ * @param {TableReader} reader
+ * @param {number} position
+ * @returns {ItemFields[]}
+ */
+function collectItemVector(reader, position) {
+    const offsets = getVectorOffsets(reader, position);
+    const items = /** @type {ItemFields[]} */ (new Array(offsets.length));
+
+    for (let i = 0; i < offsets.length; i++) {
+        items[i] = readItem(reader, offsets[i]);
+    }
+
+    return items;
+}

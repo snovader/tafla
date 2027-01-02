@@ -112,6 +112,30 @@ class TestItemList(unittest.TestCase):
         with self.assertRaises(DecodeError):
             list(view)
 
+    def test_rejects_a_count_that_no_longer_fits_when_reading_all_items(self) -> None:
+        data = bytearray(ItemList.serialize(items=[]))
+        item_list = ItemList(data)
+        items = item_list.items()
+
+        # The empty vector at 4 has room for its count alone.
+        data[4] = 1
+        with self.assertRaises(DecodeError):
+            item_list.fields()
+        with self.assertRaises(DecodeError):
+            items.fields()
+
+    def test_reads_reversed_offsets_in_a_nested_pair(self) -> None:
+        item: ItemFields = {"value": 1.5, "pair": {"first": 2.5, "second": 3.5}}
+        data = bytearray(ItemList.serialize(items=[item]))
+        item_list = ItemList(data)
+        items = item_list.items()
+
+        # The Pair at 24 still points to both floats, in the opposite order.
+        data[24:28], data[28:32] = data[28:32], data[24:28]
+        expected = [{"value": 1.5, "pair": {"first": 3.5, "second": 2.5}}]
+        self.assertEqual(item_list.fields(), {"items": expected})
+        self.assertEqual(items.fields(), expected)
+
 
 class TestSample(unittest.TestCase):
     def test_raises_value_error_for_a_value_that_doesnt_fit_its_field(self) -> None:

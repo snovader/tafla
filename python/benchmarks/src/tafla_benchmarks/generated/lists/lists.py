@@ -124,7 +124,7 @@ class NameList:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return {"items": NameVector(reader, reader.root_offset(0)).fields()}
+        return {"items": NameVector._read_fields(reader, reader.root_offset(0))}
 
     def field_values(self) -> NameListFieldValues:
         """Reads every field's value into a tuple, in the fields' order, as its getter
@@ -258,8 +258,11 @@ class NameVector:
 
         Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
         """
-        reader = self._reader
-        for offset in reader.get_vector_offsets(self._position):
+        return self._items(self._reader, self._position)
+
+    @staticmethod
+    def _items(reader: TableReader, position: int) -> Iterator[Name]:
+        for offset in reader.get_vector_offsets(position):
             yield Name(reader, offset)
 
     def item_field_values(self, index: int) -> NameFieldValues:
@@ -309,8 +312,12 @@ class NameVector:
         in one call when the items' offsets are those that their writer writes,
         and otherwise item by item
         """
-        items = self._reader.get_vector_fields(self._position, Name._FIXED_FIELDS)
+        return self._read_fields(self._reader, self._position)
+
+    @staticmethod
+    def _read_fields(reader: TableReader, position: int) -> list[NameFields]:
+        items = reader.get_vector_fields(position, Name._FIXED_FIELDS)
         if items is None:
-            return [item.fields() for item in self]
+            return [item.fields() for item in NameVector._items(reader, position)]
 
         return [{"value": values[0]} for values in items]

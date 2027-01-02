@@ -398,7 +398,7 @@ class ItemList:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return {"items": ItemVector(reader, reader.root_offset(0)).fields()}
+        return {"items": ItemVector._read_fields(reader, reader.root_offset(0))}
 
     def field_values(self) -> ItemListFieldValues:
         """Reads every field's value into a tuple, in the fields' order, as its getter
@@ -543,8 +543,11 @@ class ItemVector:
 
         Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
         """
-        reader = self._reader
-        for offset in reader.get_vector_offsets(self._position):
+        return self._items(self._reader, self._position)
+
+    @staticmethod
+    def _items(reader: TableReader, position: int) -> Iterator[Item]:
+        for offset in reader.get_vector_offsets(position):
             yield Item(reader, offset)
 
     def item_field_values(self, index: int) -> ItemFieldValues:
@@ -594,9 +597,13 @@ class ItemVector:
         in one call when the items' offsets are those that their writer writes,
         and otherwise item by item
         """
-        items = self._reader.get_vector_fields(self._position, Item._FIXED_FIELDS)
+        return self._read_fields(self._reader, self._position)
+
+    @staticmethod
+    def _read_fields(reader: TableReader, position: int) -> list[ItemFields]:
+        items = reader.get_vector_fields(position, Item._FIXED_FIELDS)
         if items is None:
-            return [item.fields() for item in self]
+            return [item.fields() for item in ItemVector._items(reader, position)]
 
         return [
             {"value": values[0], "pair": {"first": values[1], "second": values[2]}}
@@ -716,7 +723,7 @@ class NarrowItemList:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return {"items": NarrowItemVector(reader, reader.root_offset(0)).fields()}
+        return {"items": NarrowItemVector._read_fields(reader, reader.root_offset(0))}
 
     def field_values(self) -> NarrowItemListFieldValues:
         """Reads every field's value into a tuple, in the fields' order, as its getter
@@ -863,8 +870,11 @@ class NarrowItemVector:
 
         Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
         """
-        reader = self._reader
-        for data in reader.get_vector_item_bytes(self._position):
+        return self._items(self._reader, self._position)
+
+    @staticmethod
+    def _items(reader: TableReader, position: int) -> Iterator[NarrowItem]:
+        for data in reader.get_vector_item_bytes(position):
             yield NarrowItem(TableReader(data, NarrowItem._LAYOUT), 0)
 
     def item_field_values(self, index: int) -> NarrowItemFieldValues:
@@ -906,9 +916,13 @@ class NarrowItemVector:
         in one call when the items' offsets are those that their writer writes,
         and otherwise item by item
         """
-        items = self._reader.get_vector_fields(self._position, NarrowItem._FIXED_FIELDS)
+        return self._read_fields(self._reader, self._position)
+
+    @staticmethod
+    def _read_fields(reader: TableReader, position: int) -> list[NarrowItemFields]:
+        items = reader.get_vector_fields(position, NarrowItem._FIXED_FIELDS)
         if items is None:
-            return [item.fields() for item in self]
+            return [item.fields() for item in NarrowItemVector._items(reader, position)]
 
         return [
             {"value": values[0], "pair": {"first": values[1], "second": values[2]}}
