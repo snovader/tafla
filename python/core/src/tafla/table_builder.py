@@ -657,12 +657,11 @@ class TableBuilder:
         rather than its own, so ``fill`` mustn't write it or nest it in
         another table.
 
-        ``fill`` runs within this call, so tables that it records in place in
-        turn recurse through it, up to three Python frames per level. They
-        nest at most ``MAX_IN_PLACE_DEPTH`` tables deep, this builder's own included:
-        a table recorded in place deeper raises ``BuildError`` before ``fill``
-        runs. Builders nested in them are written at any depth, as
-        ``set_table()`` describes.
+        This call and ``fill`` together use two Python frames per level.
+        Tables recorded in place nest at most ``MAX_IN_PLACE_DEPTH`` tables
+        deep, this builder's own included. Recording a table any deeper
+        raises ``BuildError`` before ``fill`` runs. Builders nested in them
+        are written at any depth, as ``set_table()`` describes.
 
         Raises ``BuildError`` if the table would nest too deep, or if ``fill``
         leaves fields of the table unset, ``ValueError`` if it wrote the
@@ -742,11 +741,12 @@ class TableBuilder:
         of ``values``, as ``set_table_in_place()`` records a table:
         ``fill(builder, value)`` sets the fields of the value's item in order
         on this builder. Items aren't padded, as ``set_vector()`` doesn't pad
-        them, and the two write the same bytes. The items lie one level
-        deeper than the table that holds the vector, as a table recorded in
-        place does, and tables recorded in place in turn, in items or in their
-        fields, recurse through ``fill`` and nest at most as deep as
-        ``set_table_in_place()`` describes.
+        them, and the two write the same bytes.
+
+        Each item lies one level deeper than the table that holds the
+        vector, with the same depth limit as ``set_table_in_place()``.
+        This call and ``fill`` use two Python frames per level. Recording
+        a long vector of one-field items takes a third frame.
 
         Raises ``BuildError`` if the vector's count makes the table too long,
         or if it has items and they would nest too deep (an empty vector
@@ -1061,6 +1061,9 @@ class TableBuilder:
         tables nested in place, from their records"""
         vector = writer.set_vector(index, len(items))
 
+        # The setters create exact lists and tuples. Using isinstance() for
+        # both took up to 4% longer on vectors of small vectors with the
+        # native writer on CPython 3.14.
         item = 0
         if type(items) is list:
             for records in items:
@@ -1080,7 +1083,10 @@ class TableBuilder:
                     self.__write_table(writer, table)
                 writer.set_item_end(vector, item)
                 item += 1
-        elif type(items) is _SingleFields:
+        else:
+            # The exact checks above leave subclasses in the inferred type.
+            assert isinstance(items, _SingleFields)
+
             # As in __write_fields(), always at index 0. Calling it once per
             # item took 11% longer than the old representation for 2,000
             # uint8s. Checking for a vector in its loop slowed ordinary

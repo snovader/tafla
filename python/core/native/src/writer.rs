@@ -40,9 +40,9 @@ impl Bytes {
     /// The least capacity, which holds a small table without growing
     const MIN_CAPACITY: usize = 64;
 
-    /// Only the header is initialized. A builder can reserve the rest of the
-    /// table without having to zero the bytes that its fields will overwrite.
-    fn zeroed(len: usize, capacity: usize) -> PyResult<Self> {
+    /// Zero the `len` bytes of the header, including the field offsets.
+    /// Leave the remaining capacity uninitialized until the fields are written.
+    fn with_header(len: usize, capacity: usize) -> PyResult<Self> {
         let capacity = capacity.max(len).max(Self::MIN_CAPACITY);
         let pointer = allocate(ptr::null_mut(), capacity)?;
         unsafe { ptr::write_bytes(pointer.as_ptr(), 0, len) };
@@ -310,7 +310,7 @@ impl TableWriter {
     fn create(shape: Shape, length: usize, capacity: usize) -> PyResult<Self> {
         let header_size = shape.header_size();
         let mut writer = Self {
-            data: Bytes::zeroed(length, capacity)?,
+            data: Bytes::with_header(length, capacity)?,
             header_size,
             sized: shape.sized,
             offset_type: shape.offset_type,
