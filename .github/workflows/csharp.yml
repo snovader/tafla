@@ -286,12 +286,20 @@ jobs:
           platforms: s390x
 
       # The tests find the conformance suite above the directory that they
-      # run in, so the container mounts the repository at its own path
+      # run in, so the container mounts the repository at its own path, and
+      # write their report to a directory that the container's user, 1001,
+      # can write
       - name: Run tests on s390x
-        run: >
-          docker run --rm --platform linux/s390x -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD"
-          registry.access.redhat.com/ubi9/dotnet-100-runtime
-          dotnet artifacts/bin/Tafla.Tests/debug/Tafla.Tests.dll
+        id: tests
+        run: |
+          mkdir -m 777 "$RUNNER_TEMP/tests"
+          docker run --rm --platform linux/s390x -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD" \
+              -v "$RUNNER_TEMP/tests:$RUNNER_TEMP/tests" registry.access.redhat.com/ubi9/dotnet-100-runtime \
+              dotnet artifacts/bin/Tafla.Tests/debug/Tafla.Tests.dll -result-ctrf "$RUNNER_TEMP/tests/s390x.json"
+
+      - name: Report the tests that ran
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: scripts/summarize-tests.sh "Tests on s390x" "$RUNNER_TEMP/tests/s390x.json"
 
   # The package that the release publishes to NuGet, which a project restores
   # from a local feed, as a user's would, and runs, just in time and compiled
@@ -486,7 +494,9 @@ jobs:
   # hosts that GitHub gives the job have cores without AArch32, which can't
   # run 32-bit code at all, and the job can't choose its host: on those it
   # skips the tests with a warning, rather than failing for a reason outside
-  # the code.
+  # the code. A manual run of the release, whose checks must cover 32-bit Arm,
+  # fails there instead, and a rerun of the job takes another host. The
+  # summary says how many tests ran, or that none did.
   arm:
     name: Test (32-bit Arm)
     needs: [changes, locks]
@@ -502,15 +512,26 @@ jobs:
 
       # Docker reports a host without AArch32 as an exec format error of the
       # container's first command. Any other failure fails the job.
+      # A manual run is the release's, which calls this workflow, and whose
+      # event a call keeps
       - name: Check that the host runs 32-bit Arm
         id: host
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           docker pull --quiet --platform linux/arm/v7 mcr.microsoft.com/dotnet/runtime:10.0
+          model=$(lscpu | sed -n 's/^Model name: *//p' | head -n 1)
           if error=$(docker run --rm --platform linux/arm/v7 mcr.microsoft.com/dotnet/runtime:10.0 true 2>&1); then
             echo "aarch32=true" >> "$GITHUB_OUTPUT"
+            echo "This host's cores ($model) run 32-bit Arm."
           elif [[ $error == *"exec format error"* ]]; then
-            model=$(lscpu | sed -n 's/^Model name: *//p' | head -n 1)
-            echo "::warning::The tests didn't run on 32-bit Arm: this host's cores ($model) can't run 32-bit code."
+            reason="this host's cores ($model) can't run 32-bit code"
+            printf '### Tests on 32-bit Arm\n\nNo test ran: %s.\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
+            if [[ $EVENT == workflow_dispatch ]]; then
+              echo "::error::A release's checks run the tests on 32-bit Arm, but $reason. Re-run this job, which takes another host."
+              exit 1
+            fi
+            echo "::warning::The tests didn't run on 32-bit Arm: $reason."
           else
             echo "$error" >&2
             exit 1
@@ -527,14 +548,21 @@ jobs:
         run: dotnet build
 
       # The tests find the conformance suite above the directory that they
-      # run in, so the container mounts the repository at its own path. The
-      # runner's banner names the process, 32-bit.
+      # run in, so the container mounts the repository at its own path, and
+      # write their report to another. The runner's banner names the process,
+      # 32-bit.
       - name: Run tests on 32-bit Arm
+        id: tests
         if: steps.host.outputs.aarch32 == 'true'
-        run: >
-          docker run --rm --platform linux/arm/v7 -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD"
-          mcr.microsoft.com/dotnet/runtime:10.0
-          dotnet artifacts/bin/Tafla.Tests/debug/Tafla.Tests.dll
+        run: |
+          mkdir -m 777 "$RUNNER_TEMP/tests"
+          docker run --rm --platform linux/arm/v7 -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" -w "$PWD" \
+              -v "$RUNNER_TEMP/tests:$RUNNER_TEMP/tests" mcr.microsoft.com/dotnet/runtime:10.0 \
+              dotnet artifacts/bin/Tafla.Tests/debug/Tafla.Tests.dll -result-ctrf "$RUNNER_TEMP/tests/arm.json"
+
+      - name: Report the tests that ran
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: scripts/summarize-tests.sh "Tests on 32-bit Arm" "$RUNNER_TEMP/tests/arm.json"
 
   # The reader's fuzz targets, run briefly under libFuzzer through SharpFuzz,
   # so that a change that breaks them, or that they find quickly, fails here;
