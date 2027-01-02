@@ -886,16 +886,7 @@ export class ItemVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): ItemFields[] {
-        const reader = this._reader;
-        const position = this._position;
-        const offsets = getVectorOffsets(reader, position);
-        const items = new Array<ItemFields>(offsets.length);
-
-        for (let i = 0; i < offsets.length; i++) {
-            items[i] = readItem(reader, offsets[i]);
-        }
-
-        return items;
+        return collectItemVector(this._reader, this._position);
     }
 }
 
@@ -920,15 +911,9 @@ export class ItemList {
      */
     fields(): ItemListFields {
         const reader = this._reader;
-        const position = reader.rootOffset(0);
-        const offsets = getVectorOffsets(reader, position);
-        const items = new Array<ItemFields>(offsets.length);
-
-        for (let i = 0; i < offsets.length; i++) {
-            items[i] = readItem(reader, offsets[i]);
-        }
-
-        return { items };
+        return {
+            items: collectItemVector(reader, reader.rootOffset(0))
+        };
     }
 }
 
@@ -1372,20 +1357,11 @@ export class NarrowItemVector {
      * @throws {DecodeError} If an item lies outside the bytes.
      */
     fields(): NarrowItemFields[] {
-        const reader = this._reader;
-        const position = this._position;
-        const count = this._length;
-        const size = reader.offsetSize();
-        const items = new Array<NarrowItemFields>(count);
-        let start = position + (count + 1) * size;
-
-        for (let i = 0; i < count; i++) {
-            const end = getVectorItemEnd(reader, position, i, start);
-            items[i] = readNarrowItem(reader, start, end);
-            start = end;
-        }
-
-        return items;
+        return collectNarrowItemVectorWithin(
+            this._reader,
+            this._position,
+            this._length
+        );
     }
 }
 
@@ -1415,19 +1391,9 @@ export class NarrowItemList {
      */
     fields(): NarrowItemListFields {
         const reader = this._reader;
-        const position = reader.rootOffset(0);
-        const count = reader.getVectorLength(position);
-        const size = reader.offsetSize();
-        const items = new Array<NarrowItemFields>(count);
-        let start = position + (count + 1) * size;
-
-        for (let i = 0; i < count; i++) {
-            const end = getVectorItemEnd(reader, position, i, start);
-            items[i] = readNarrowItem(reader, start, end);
-            start = end;
-        }
-
-        return { items };
+        return {
+            items: collectNarrowItemVectorWithin(reader, reader.rootOffset(0))
+        };
     }
 }
 
@@ -2179,21 +2145,9 @@ export class Triples {
      */
     fields(): TriplesFields {
         const reader = this._reader;
-        const position = reader.rootOffset(0);
-        const data = getStructArray(reader, position, TRIPLE_SIZE);
-        const length = data.length / TRIPLE_SIZE;
-        const items = new Array<TripleFields>(length);
-
-        for (let i = 0; i < items.length; i++) {
-            const offset = i * 12;
-            items[i] = {
-                value: readFloat32(data, offset),
-                first: readFloat32(data, offset + 4),
-                second: readFloat32(data, offset + 8)
-            };
-        }
-
-        return { items };
+        return {
+            items: collectTripleArray(reader, reader.rootOffset(0))
+        };
     }
 }
 
@@ -2412,4 +2366,56 @@ export interface SampleFields {
     key: number;
     a: number;
     b: number;
+}
+
+function collectItemVector(
+    reader: TableReader,
+    position: number
+): ItemFields[] {
+    const offsets = getVectorOffsets(reader, position);
+    const items = new Array<ItemFields>(offsets.length);
+
+    for (let i = 0; i < offsets.length; i++) {
+        items[i] = readItem(reader, offsets[i]);
+    }
+
+    return items;
+}
+
+function collectNarrowItemVectorWithin(
+    reader: TableReader,
+    position: number,
+    count = reader.getVectorLength(position)
+): NarrowItemFields[] {
+    const size = reader.offsetSize();
+    const items = new Array<NarrowItemFields>(count);
+    let start = position + (count + 1) * size;
+
+    for (let i = 0; i < count; i++) {
+        const end = getVectorItemEnd(reader, position, i, start);
+        items[i] = readNarrowItem(reader, start, end);
+        start = end;
+    }
+
+    return items;
+}
+
+function collectTripleArray(
+    reader: TableReader,
+    position: number
+): TripleFields[] {
+    const data = getStructArray(reader, position, TRIPLE_SIZE);
+    const length = data.length / TRIPLE_SIZE;
+    const items = new Array<TripleFields>(length);
+
+    for (let i = 0; i < items.length; i++) {
+        const offset = i * 12;
+        items[i] = {
+            value: readFloat32(data, offset),
+            first: readFloat32(data, offset + 4),
+            second: readFloat32(data, offset + 8)
+        };
+    }
+
+    return items;
 }

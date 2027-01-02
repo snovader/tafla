@@ -343,11 +343,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
-- In Python, `fields()` reads vectors of tables without constructing
-  temporary vector views or checking their counts twice. In TypeScript and
-  JavaScript, so does the `fields()` of a message that holds one vector of
-  tables, and one that holds an array of structs skips its view too. Each
-  keeps the loop over the items in its own body.
+- In TypeScript, JavaScript and Python, `fields()` reads vectors of tables
+  without constructing temporary vector views or checking their counts twice.
+  TypeScript and JavaScript also skip the view for arrays of structs.
 - In TypeScript, JavaScript, Java, C#, Go, Rust and Swift, sizers skip the
   padding call for a nested table with one-byte alignment. The bytes are
   unchanged.

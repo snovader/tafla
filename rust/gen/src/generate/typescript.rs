@@ -2178,7 +2178,20 @@ impl Generator<'_> {
             };
             writer.statement(&STYLE, "const reader = ", &open, ";");
             if let Some((field, item, bounded)) = self.only_collection(definition) {
-                self.return_only_collection(writer, field, item, bounded);
+                let field = identifier(&field.name);
+                // In a list message an extra call here can put the item's
+                // scalar reads beyond JavaScriptCore's inlining depth.
+                writer.line("const position = reader.rootOffset(0);");
+                if self.reads.bounded[item] {
+                    writer.line("const count = reader.getVectorLength(position);");
+                }
+                self.collect_items(writer, item, bounded);
+                let key = if field == "items" {
+                    String::new()
+                } else {
+                    format!("{field}: ")
+                };
+                writer.line(format!("return {{ {key}items }};"));
             } else {
                 return_object(writer, &self.table_reads(definition, TableAt::Root));
             }
@@ -2193,33 +2206,6 @@ impl Generator<'_> {
         };
         let (item, bounded) = self.collection(definition, field)?;
         Some((field, item, bounded))
-    }
-
-    /// Returns the fields of a message that is a list of tables or an array
-    /// of structs, with the loop over its items in the caller's own body.
-    /// A call to the shared collector here puts the item's scalar reads
-    /// beyond `JavaScriptCore`'s inlining depth: reading 100 items then took
-    /// 2.8 times as long.
-    fn return_only_collection(
-        &self,
-        writer: &mut CodeWriter,
-        field: &Field,
-        item: usize,
-        bounded: bool,
-    ) {
-        writer.line("const position = reader.rootOffset(0);");
-        if self.reads.bounded[item] {
-            writer.line("const count = reader.getVectorLength(position);");
-        }
-        self.collect_items(writer, item, bounded);
-
-        let field = identifier(&field.name);
-        let key = if field == "items" {
-            String::new()
-        } else {
-            format!("{field}: ")
-        };
-        writer.line(format!("return {{ {key}items }};"));
     }
 
     /// A table's `fields()`, which reads every field at once: a message's
@@ -2243,11 +2229,7 @@ impl Generator<'_> {
             if !definition.fields.is_empty() {
                 writer.line("const reader = this._reader;");
             }
-            if let Some((field, item, bounded)) = self.only_collection(definition) {
-                self.return_only_collection(writer, field, item, bounded);
-            } else {
-                return_object(writer, &self.table_reads(definition, at));
-            }
+            return_object(writer, &self.table_reads(definition, at));
         } else {
             let end = if at.takes_end() { ", this._end" } else { "" };
             writer.line(format!(
@@ -2608,11 +2590,11 @@ impl Generator<'_> {
                 let Some((item, bounded)) = self.collection(definition, field) else {
                     continue;
                 };
-                // A message of one collection and a vector's view keep the
-                // loop in their own bodies, so only other parents call these.
-                if !self.reads.whole[index]
-                    || (matches!(definition.kind, Kind::Message(_)) && definition.fields.len() == 1)
-                {
+                // A vector of fixed tables has fields() even when its
+                // parent cannot read all its fields at once.
+                let from_view =
+                    matches!(field.field_type, FieldType::Vector(_)) && self.reads.fixed[item];
+                if !self.reads.whole[index] && !from_view {
                     continue;
                 }
                 if !emitted.insert((item, bounded)) {
@@ -2620,14 +2602,17 @@ impl Generator<'_> {
                 }
                 let name = self.collection_name(item, bounded);
                 let result = format!("{}Fields[]", self.schema.definition(item).name);
-                let (parameters, mut tags) = read_parameters(TableAt::Position);
+                let (mut parameters, mut tags) = read_parameters(TableAt::Position);
+                if self.reads.bounded[item] {
+                    // A view already holds the checked count. The parent's
+                    // read checks it here, before allocating the result.
+                    parameters.push(("count = reader.getVectorLength(position)", String::new()));
+                    tags.push("@param {number} [count]".to_owned());
+                }
                 tags.push(format!("@returns {{{result}}}"));
                 writer.blank();
                 self.doc(writer, &[], &tags);
                 self.signature(writer, &format!("function {name}"), &parameters, &result);
-                if self.reads.bounded[item] {
-                    writer.line("const count = reader.getVectorLength(position);");
-                }
                 self.collect_items(writer, item, bounded);
                 writer.line("return items;");
                 writer.close("}");
@@ -2636,8 +2621,7 @@ impl Generator<'_> {
     }
 
     /// Read all the items at `position`. For a vector with explicit ends
-    /// the caller supplies the checked `count`: a view the one that its
-    /// constructor read, and any other caller the one that it reads first.
+    /// the caller supplies the checked `count`.
     fn collect_items(&self, writer: &mut CodeWriter, item: usize, bounded: bool) {
         let definition = self.schema.definition(item);
         if definition.is_struct() {
@@ -3724,17 +3708,13 @@ impl Generator<'_> {
         ));
     }
 
-    /// The loop of a view's `fields()`, in its own body rather than in a
-    /// call to the shared collector, which puts the item's scalar reads
-    /// beyond `JavaScriptCore`'s inlining depth.
     fn view_vector_read(&self, writer: &mut CodeWriter, index: usize, bounded: bool) {
-        writer.line("const reader = this._reader;");
-        writer.line("const position = this._position;");
+        let mut arguments = vec![text("this._reader"), text("this._position")];
         if self.reads.bounded[index] {
-            writer.line("const count = this._length;");
+            arguments.push(text("this._length"));
         }
-        self.collect_items(writer, index, bounded);
-        writer.line("return items;");
+        let read = call(self.collection_name(index, bounded), arguments);
+        writer.statement(&STYLE, "return ", &read, ";");
     }
 
     /// One end per item and no array of offsets. Keep the loop with its
