@@ -68,6 +68,27 @@ def root_vector(reader: TableReader, index: int) -> list[bytes]:
     ]
 
 
+def vector_peak(set_vector: Callable[[TableBuilder], None]) -> tuple[int, int]:
+    """The length of a table of one vector and the peak bytes traced while
+    recording and writing it, including any values its setter creates."""
+    # Traces already started, as by python -X tracemalloc, go on after it
+    started = not tracemalloc.is_tracing()
+    if started:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    before, _ = tracemalloc.get_traced_memory()
+    try:
+        builder = TableBuilder(1)
+        set_vector(builder)
+        length = len(builder.bytes())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if started:
+            tracemalloc.stop()
+
+    return length, peak - before
+
+
 def parent_of(nested: Callable[[], TableBuilder | Buffer], length: int) -> bytes:
     """A table of a uint8[] of ``length`` zeros, which starts the next field
     at any offset from an alignment of 8, and then the table that ``nested``
@@ -660,22 +681,9 @@ class TestNestedBuilders(unittest.TestCase):
         of 8 bytes, a table of 3.6 MB"""
         items = [bytes(8)] * 100_000
 
-        # Traces already started, as by python -X tracemalloc, go on after it
-        started = not tracemalloc.is_tracing()
-        if started:
-            tracemalloc.start()
-        tracemalloc.reset_peak()
-        before, _ = tracemalloc.get_traced_memory()
-        try:
-            builder = TableBuilder(1)
-            builder.set_vector(items)
-            length = len(builder.bytes())
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
-            if started:
-                tracemalloc.stop()
+        length, peak = vector_peak(lambda builder: builder.set_vector(items))
 
-        self.assertLess(peak - before, 2 * length + 64 * 1024)
+        self.assertLess(peak, 2 * length + 64 * 1024)
 
 
 def with_offset_type(table: Description, offset_type: OffsetType) -> Description:
@@ -773,6 +781,55 @@ class TestTablesInPlace(unittest.TestCase):
     def test_writes_the_vector_of_nested_tables_as_its_builders_do(self) -> None:
         self.assertEqual(items_of(VALUES, TableBuilder(1)), items_from_builders(VALUES))
 
+    def test_holds_memory_in_proportion_to_a_vector_of_items_of_any_size(self) -> None:
+        """A long first array followed by short ones. Keeping a list and a
+        tuple per item took over 460 KB for this 42 KB table. The budget
+        includes the arrays themselves and room for free-threaded Python."""
+
+        def fill(item: TableBuilder, index: int) -> None:
+            item.set_uint8_array(bytes(10_000 if index == 0 else 4))
+
+        length, peak = vector_peak(
+            lambda builder: builder.set_vector_in_place(range(2_000), fill, fields=1)
+        )
+        self.assertEqual(length, 42_004)
+        self.assertLess(peak, 3 * length + 64 * 1024)
+
+    @given(tables(depth=1, header=False, offset_types=("uint32",)))
+    def test_one_field_items_can_use_different_setters_and_alignments(
+        self, table: Description
+    ) -> None:
+        """Give each field its own item after a long run of identical ones,
+        then return to the first setter without reordering the items."""
+        layout = table["layout"]
+        absent = {"type": "absent"}
+        fields = [absent] * 256 + table["fields"] + [absent]
+        items = [
+            {"from": "builder", "table": {"layout": layout, "fields": [field]}}
+            for field in fields
+        ]
+        vector = {"type": "vector", "items": items}
+        root = {"layout": layout, "fields": [vector, {"type": "uint8", "value": 7}]}
+
+        self.assertEqual(build_table_in_place(root).bytes(), build_table(root).bytes())
+
+    def test_retries_a_vector_whose_last_table_has_a_different_alignment(self) -> None:
+        data = bytearray(b"abcd")
+
+        def fill(item: TableBuilder, index: int) -> None:
+            item.set_table(data, 8 if index == 255 else 4)
+
+        builder = TableBuilder(1)
+        builder.set_vector_in_place(range(256), fill, fields=1)
+        data.append(0)
+        with self.assertRaisesRegex(ValueError, "The fields wrote"):
+            builder.bytes()
+
+        data[:] = b"wxyz"
+        items = root_vector(builder.finalize(), 0)
+        self.assertEqual(items[:-1], [pack("<I", 4) + data] * 255)
+        self.assertEqual(items[-1], pack("<I", 8) + bytes(4) + data)
+
     def test_an_item_that_raises_leaves_the_builder_as_it_was(self) -> None:
         def fill(item: TableBuilder, value: float) -> None:
             item.set_float32(value)
@@ -795,6 +852,13 @@ class TestTablesInPlace(unittest.TestCase):
         builder = TableBuilder(1)
         with self.assertRaisesRegex(ValueError, "Only 1 of item 1's 2 fields were set"):
             builder.set_vector_in_place(VALUES, fill, fields=2)
+
+        def fill_one(item: TableBuilder, index: int) -> None:
+            if index < 255:
+                item.set_uint8(index)
+
+        with self.assertRaisesRegex(ValueError, "Only 0 of item 255's 1 fields"):
+            builder.set_vector_in_place(range(256), fill_one, fields=1)
 
         self.assertEqual(items_of(VALUES, builder), items_from_builders(VALUES))
 
@@ -886,6 +950,11 @@ class TestTablesInPlace(unittest.TestCase):
         builder = TableBuilder(1)
         with self.assertRaisesRegex(ValueError, r"other than the 4 of len\(\)"):
             builder.set_vector_in_place(Shrinking(VALUES), set_item, fields=2)
+
+        with self.assertRaisesRegex(ValueError, r"other than the 257 of len\(\)"):
+            builder.set_vector_in_place(
+                Shrinking([1.0] * 256), TableBuilder.set_float32, fields=1
+            )
 
         self.assertEqual(items_of(VALUES, builder), items_from_builders(VALUES))
 

@@ -40,8 +40,10 @@ impl Bytes {
     /// The least capacity, which holds a small table without growing
     const MIN_CAPACITY: usize = 64;
 
-    fn zeroed(len: usize) -> PyResult<Self> {
-        let capacity = len.max(Self::MIN_CAPACITY);
+    /// Zero the `len` bytes of the header, including the field offsets.
+    /// Leave the remaining capacity uninitialized until the fields are written.
+    fn with_header(len: usize, capacity: usize) -> PyResult<Self> {
+        let capacity = capacity.max(len).max(Self::MIN_CAPACITY);
         let pointer = allocate(ptr::null_mut(), capacity)?;
         unsafe { ptr::write_bytes(pointer.as_ptr(), 0, len) };
 
@@ -305,10 +307,10 @@ pub struct TableWriter {
 }
 
 impl TableWriter {
-    fn create(shape: Shape, length: usize) -> PyResult<Self> {
+    fn create(shape: Shape, length: usize, capacity: usize) -> PyResult<Self> {
         let header_size = shape.header_size();
         let mut writer = Self {
-            data: Bytes::zeroed(length)?,
+            data: Bytes::with_header(length, capacity)?,
             header_size,
             sized: shape.sized,
             offset_type: shape.offset_type,
@@ -1183,22 +1185,28 @@ impl TableWriter {
         let shape = shape_of(layout.as_ref());
         let length = header_length(shape, fields)?;
 
-        Self::create(shape, length)
+        Self::create(shape, length, length)
     }
 
     /// Returns a writer as the constructor does, for arguments that
     /// ``TableBuilder``'s constructor checked already, without checking them
-    /// again.
+    /// again. Reserve the length the builder counted. The writer can still
+    /// grow if a buffer changed length before the builder wrote it.
     #[classmethod]
-    #[pyo3(signature = (fields, layout))]
-    fn _checked(_cls: &Bound<'_, PyType>, fields: usize, layout: Layout) -> PyResult<Self> {
+    #[pyo3(signature = (fields, layout, capacity))]
+    fn _checked(
+        _cls: &Bound<'_, PyType>,
+        fields: usize,
+        layout: Layout,
+        capacity: usize,
+    ) -> PyResult<Self> {
         let shape = layout.shape();
         let length = fields
             .checked_mul(shape.size())
             .and_then(|slots| slots.checked_add(shape.header_size()))
             .ok_or_else(memory_error)?;
 
-        Self::create(shape, length)
+        Self::create(shape, length, capacity)
     }
 
     /// Returns ``values`` as elements of ``type_code``, as
@@ -1431,7 +1439,7 @@ impl TableWriter {
 
         // The writer's calls, which raise for what doesn't fit
         let length = header_length(shape, fixed.description().fields)?;
-        let writer = Bound::new(py, Self::create(shape, length)?)?;
+        let writer = Bound::new(py, Self::create(shape, length, length)?)?;
         writer.borrow_mut().set_fields(fields, &tuple, string)?;
         let view = Self::bytes(&writer)?;
         unsafe {

@@ -166,10 +166,12 @@ class TableWriter:
             self.__length.pack_into(data, size if self.__sized else 0, version)
 
     @classmethod
-    def _checked(cls, fields: int, layout: TableLayout) -> Self:
+    def _checked(cls, fields: int, layout: TableLayout, capacity: int) -> Self:
         """Returns a writer as the constructor does, for arguments that
         ``TableBuilder``'s constructor checked already, without checking them
-        again."""
+        again. The native writer reserves ``capacity`` bytes for the table.
+        A ``bytearray`` has no reserve operation, so this one grows as it
+        writes."""
         # The constructor's assignments, repeated, since a helper that both
         # called would add a call to the public constructor, which generated
         # code makes for every message. Without the checks, the builder wrote
