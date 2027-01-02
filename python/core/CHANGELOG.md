@@ -315,6 +315,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `TableWriter.set_vector_tables()` reports an oversized item's own
+  length when the item declares the same offset type as the parent.
+  The error used to include the preceding bytes of the message.
 - The native `TableWriter` keeps a sized or versioned message's field
   offsets after its header when it writes a nested table of another offset
   type in one call. Writing the next field could overwrite an earlier

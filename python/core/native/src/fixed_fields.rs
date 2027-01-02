@@ -169,6 +169,11 @@ impl FixedFields {
         &self.description
     }
 
+    /// Whether a vector item has a layout of its own
+    pub const fn has_layout(&self) -> bool {
+        self.shape.is_some()
+    }
+
     /// The offset type of a vector item. The count and ends use the parent's.
     pub fn item_offset_type(&self, parent: OffsetType) -> PyResult<OffsetType> {
         match self.shape {

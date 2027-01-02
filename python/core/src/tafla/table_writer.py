@@ -1076,93 +1076,78 @@ class TableWriter:
         and ends are of this table's.
 
         Generated code calls it to write a vector of such tables."""
-        if fields._layout is not None:
-            size = fields._item_size(self.__size)
-            if size != self.__size:
-                self.__set_vector_tables_of(size, index, fields, items)
-                return
+        size = self.__size
+        item_size = fields._item_size(size)
+        room = fields._item_room
+        limit = MAX_LENGTHS[item_size]
 
         count = len(items)
         vector = self.set_vector(index, count)
+        pack = fields._packers[item_size]
         has_string = fields._string
-        pack = fields._packers[self.__size]
-        data = self.__data
+        encoded = b""
+        length = 0
 
-        # write_table()'s packing, inline, which saves a call for each item
-        item = -1
-        for item, values in enumerate(items):
-            if has_string:
-                table, string = values[:-1], values[-1]
-            else:
-                table, string = values, ""
+        data = self.__data
+        end = self.__length
+        slot = vector
+        for values in items:
             try:
                 if has_string:
-                    encoded = string.encode()
-                    packed = pack(*table, len(encoded))
+                    encoded = values[-1].encode()
+                    length = len(encoded)
+
+                    # Check the count before packing converts any values.
+                    if length > limit:
+                        packed = None
+                    else:
+                        packed = pack(*values[:-1], length)
                 else:
-                    encoded = b""
-                    packed = pack(*table)
-            except _FIELD_ERRORS:
-                self.write_table(fields, table, string)
-            else:
-                data += packed
-                data += encoded
-
-            self.set_item_end(vector, item)
-
-        # A sequence whose len() isn't its number of items has ends over its
-        # items, or ends left at 0, and the table is undefined
-        if item + 1 != count:
-            raise _items_error(count, item + 1)
-
-    def __set_vector_tables_of(
-        self,
-        size: OffsetSize,
-        index: int,
-        fields: FixedFields,
-        items: Sequence[tuple[Any, ...]],
-    ) -> None:
-        """Writes a vector as ``set_vector_tables()`` does, of tables of the
-        offset size ``size``, which isn't this table's"""
-        count = len(items)
-        vector = self.set_vector(index, count)
-        has_string = fields._string
-        pack = fields._packers[size]
-        max_length = MAX_LENGTHS[size]
-        data = self.__data
-
-        item = -1
-        for item, values in enumerate(items):
-            if has_string:
-                table, string = values[:-1], values[-1]
-            else:
-                table, string = values, ""
-            encoded = b""
-            try:
-                if has_string:
-                    encoded = string.encode()
-                    packed = pack(*table, len(encoded))
-                else:
-                    packed = pack(*table)
+                    packed = pack(*values)
             except _FIELD_ERRORS:
                 packed = None
 
-            if packed is not None and len(packed) + len(encoded) <= max_length:
-                data += packed
-                data += encoded
-            else:
-                # The setters raise for the value that can't be written, or
-                # for the item's length, between the calls that check it
-                parent = self.start_table_with_offset_type(
-                    fields._fields, OFFSET_TYPES[size]
+            if packed is None:
+                if has_string:
+                    values, string = values[:-1], values[-1]
+                else:
+                    string = ""
+
+                # The setters handle values that struct rejects. A declared
+                # layout needs its own origin even if the offset sizes match.
+                if room is None:
+                    parent = self.start_table(fields._fields)
+                    self.__set_each(fields, iter(values), string)
+                    self.end_table(parent)
+                else:
+                    parent = self.start_table_with_offset_type(
+                        fields._fields, OFFSET_TYPES[item_size]
+                    )
+                    self.__set_each(fields, iter(values), string)
+                    self.end_table_with_offset_type(parent)
+            elif room is not None and length > room:
+                # The fields packed successfully. Check the item's length
+                # without converting its values a second time.
+                raise BuildError.too_long(
+                    index=None,
+                    length=len(packed) + length,
+                    offset_type=OFFSET_TYPES[item_size],
                 )
-                self.__set_each(fields, iter(table), string)
-                self.end_table_with_offset_type(parent)
+            else:
+                data += packed
+                if encoded:
+                    data += encoded
 
-            self.set_item_end(vector, item)
+            # The ends use the parent's offset size and count from the
+            # vector's start, as in set_item_end().
+            slot += size
+            try:
+                end.pack_into(data, slot, len(data) - vector)
+            except _PACK_ERRORS as error:
+                raise self.__slot_error(len(data) - vector, error) from error
 
-        if item + 1 != count:
-            raise _items_error(count, item + 1)
+        if slot != vector + count * size:
+            raise _items_error(count, (slot - vector) // size)
 
     def __set_array(
         self,

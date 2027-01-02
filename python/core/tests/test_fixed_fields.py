@@ -675,6 +675,51 @@ class TestVectorTables(unittest.TestCase):
             items = reader.iter_vector_fields(4, fields, _read_by_hand, by_index=True)
             self.assertEqual(list(items), [(1, "a"), ("read", 1)])
 
+    def test_an_item_with_the_same_offset_type_reports_its_own_length(self) -> None:
+        layout = TableLayout(offset_type="uint8")
+        struct = FixedFields(1, "255s", layout=layout)
+        string = FixedFields(1, string=True, layout=layout)
+
+        # The struct has one offset. The strings have an offset and a
+        # length, and the last string's byte count itself overflows.
+        for case, fields, items, length in (
+            ("struct", struct, [(bytes(255),)], 256),
+            ("second item", string, [("a",), ("é" * 127,)], 256),
+            ("string count", string, [("é" * 128,)], 258),
+        ):
+            with self.subTest(case=case):
+                writer = TableWriter(1, layout)
+                with self.assertRaises(BuildError) as raised:
+                    writer.set_vector_tables(0, fields, items)
+
+                error = raised.exception
+                self.assertEqual((error.length, error.offset_type), (length, "uint8"))
+
+    def test_a_scalar_raises_before_an_oversized_string_in_its_item(self) -> None:
+        layout = TableLayout(offset_type="uint8")
+        fields = FixedFields(2, "B", string=True, layout=layout)
+
+        # The item overflows first, then the string's count does too.
+        for length in (252, 256):
+            with self.subTest(length=length), self.assertRaises(KeyError):
+                writer = TableWriter(1, layout)
+                writer.set_vector_tables(0, fields, [(Unconvertible(), "x" * length)])
+
+    def test_an_overflowing_vector_end_reports_the_parents_length(self) -> None:
+        layout = TableLayout(offset_type="uint8")
+
+        # A declared item fits at exactly 255 bytes. An item without a
+        # layout has no limit of its own. Both ends include the vector's
+        # count and end slot, and the parent has one field offset.
+        for item_layout, length in ((layout, 255), (None, 256)):
+            with self.subTest(item_layout=item_layout):
+                fields = FixedFields(1, string=True, layout=item_layout)
+                writer = TableWriter(1, layout)
+                with self.assertRaises(BuildError) as raised:
+                    writer.set_vector_tables(0, fields, [("x" * (length - 2),)])
+
+                self.assertEqual(raised.exception.length, length + 3)
+
     def test_a_fixed_item_must_fit_even_when_its_vector_has_wider_offsets(self) -> None:
         fields = FixedFields(
             2, "h", string=True, layout=TableLayout(offset_type="uint8")

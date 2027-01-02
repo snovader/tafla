@@ -6,7 +6,7 @@ from struct import Struct, calcsize, error as StructError
 from typing import Any, cast
 
 from .errors import describe_int
-from .layout import TableLayout
+from .layout import MAX_LENGTHS, TableLayout
 from .types import OffsetSize, TypeCode
 
 # The struct format code of each offset size
@@ -67,6 +67,7 @@ class FixedFields:
         "_fields",
         "_formats",
         "_header",
+        "_item_room",
         "_layout",
         "_packers",
         "_readers",
@@ -117,6 +118,7 @@ class FixedFields:
         sizes = (1, 2, 4) if layout is None else (layout.offset_size(),)
         packers: list[Packer | None] = [None] * 5
         readers: list[Reader | None] = [None] * 5
+        self._item_room: int | None = None
         for size in sizes:
             codes: list[str] = []
             arguments: list[int | None] = []
@@ -126,6 +128,12 @@ class FixedFields:
 
             packers[size] = _packer(struct, arguments, float16s)
             readers[size] = _reader(struct, arguments, header, string)
+
+            # Only a vector item with its own layout has a length to check.
+            # The Struct includes the string's count. The room left for its
+            # bytes is negative if the fixed fields alone are too long.
+            if layout is not None and not header:
+                self._item_room = MAX_LENGTHS[size] - struct.size
 
         self._packers = cast(tuple[Packer, ...], tuple(packers))
         self._readers = cast(tuple[Reader, ...], tuple(readers))
