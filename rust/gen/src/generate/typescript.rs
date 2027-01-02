@@ -818,7 +818,7 @@ impl Generator<'_> {
                 generated.push("reserveStructArray".to_owned());
             }
             FieldType::Table(index) => {
-                if self.schema.padding_alignment(index).is_some() {
+                if self.schema.table_may_need_padding(index) {
                     public.push("addTable".to_owned());
                 }
                 public.push("setTable".to_owned());
@@ -4128,7 +4128,7 @@ impl Generator<'_> {
                     )
                 }
                 FieldType::Table(index) => {
-                    if self.schema.padding_alignment(index).is_some() {
+                    if self.schema.table_may_need_padding(index) {
                         let table = &self.schema.definition(index).name;
                         writer.line(format!(
                             "addTable(sizer, {});",

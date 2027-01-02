@@ -1506,7 +1506,7 @@ fn size(writer: &mut CodeWriter, schema: &Schema, fixed: &FixedItems, field: &Fi
         }
         FieldType::Table(index) => {
             let table = &schema.definition(index).name;
-            if schema.padding_alignment(index).is_some() {
+            if schema.table_may_need_padding(index) {
                 writer.line(format!("sizer.addTable({table}.ALIGNMENT);"));
             }
             writer.statement(

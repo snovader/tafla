@@ -1175,7 +1175,7 @@ impl Generator<'_> {
                 )
             }
             FieldType::Table(index) => {
-                if self.schema.padding_alignment(index).is_some() {
+                if self.schema.table_may_need_padding(index) {
                     let table = &self.schema.definition(index).name;
                     let alignment = text(format!("{table}Fields::ALIGNMENT"));
                     writer.statement(&STYLE, "", &call("sizer.add_table", vec![alignment]), ";");

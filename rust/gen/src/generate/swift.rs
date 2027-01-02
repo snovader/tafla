@@ -933,7 +933,7 @@ impl Generator<'_> {
                 writer.statement(&STYLE, "", &call("sizer.addStructArray", arguments), "");
             }
             FieldType::Table(index) => {
-                if self.schema.padding_alignment(index).is_some() {
+                if self.schema.table_may_need_padding(index) {
                     let table = &self.schema.definition(index).name;
                     writer.line(format!(
                         "sizer.addTable(alignment: {table}Fields.alignment)"

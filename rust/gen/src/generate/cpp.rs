@@ -1509,6 +1509,8 @@ impl Generator<'_> {
             }
             FieldType::Table(table) => {
                 let table = self.fields_type(table, in_generic);
+                // Even at one-byte alignment, add_table() counts root fields
+                // so a length error reports the correct field index.
                 writer.line(format!("sizer_.add_table({table}::ALIGNMENT);"));
                 writer.line(format!("{};", value.member("size(sizer_)")));
             }
