@@ -27,23 +27,30 @@
     "dist"
   ],
   "engines": {
-    "node": ">=24"
+    "node": "^24.13.1 || >=26"
   },
   "exports": {
     ".": {
       "tafla-bundle": "./.bundle/index.js",
       "tafla-source": "./source/index.ts",
       "types": "./dist/index.d.ts",
+      "node": "./dist/index.node.js",
       "default": "./dist/index.js"
     },
     "./generated": {
       "tafla-bundle": "./.bundle/generated.js",
       "tafla-source": "./source/generated.ts",
       "types": "./dist/generated.d.ts",
+      "node": "./dist/generated.node.js",
       "default": "./dist/generated.js"
     }
   },
   "imports": {
+    "#platform/*": {
+      "types": "./source/*.isomorphic.ts",
+      "node": "./source/*.node.ts",
+      "default": "./source/*.isomorphic.ts"
+    },
     "#*": {
       "tafla-source": "./source/*.ts",
       "types": "./dist/*.d.ts",
@@ -54,10 +61,12 @@
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
+        "node": "./dist/index.node.js",
         "default": "./dist/index.js"
       },
       "./generated": {
         "types": "./dist/generated.d.ts",
+        "node": "./dist/generated.node.js",
         "default": "./dist/generated.js"
       }
     },
@@ -69,11 +78,12 @@
     }
   },
   "scripts": {
-    "build": "rm -rf dist && rolldown -c && tsc -p ./tsconfig.dist.json",
+    "build": "rm -rf dist && rolldown -c && tsc -p ./tsconfig.dist.json && node --no-strip-types --import @snovader/node-hooks/register prune-declarations.ts",
     "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {
     "@snovader/pack": "^0.2.0",
+    "@types/node": "^26.6.12",
     "fast-check": "^5.0.1",
     "hypotes": "^0.4.0",
     "magic-string": "^1.5.4",

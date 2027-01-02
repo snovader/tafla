@@ -126,54 +126,74 @@ const STRING = 'tafla';
 const STRINGS = ['a', 'b€', '😀'];
 const NESTED_NUMBER = 7;
 
-const bundles = new Map<string, ConsumerBundle>();
-const consumer = Consumer.create();
+await checkBuild('browser');
+await checkBuild('node');
 
-try {
-    for (const [name, entry] of Object.entries(ENTRIES)) {
-        const { exports, generated, check, minify } = entry;
-        consumer.write(
-            'entry.js',
-            `export ${exports} from 'tafla';\n${generated == null ? '' : `export ${generated} from 'tafla/generated';\n`}`
-        );
-        const bundle = await consumer.bundle('entry.js', minify);
+async function checkBuild(platform: 'browser' | 'node'): Promise<void> {
+    const bundles = new Map<string, ConsumerBundle>();
+    const consumer = Consumer.create();
 
-        checkBundle(name, await consumer.run(bundle), check);
-        bundles.set(name, bundle);
+    try {
+        for (const [name, entry] of Object.entries(ENTRIES)) {
+            const { exports, generated, check, minify } = entry;
+            consumer.write(
+                'entry.js',
+                `export ${exports} from 'tafla';\n${generated == null ? '' : `export ${generated} from 'tafla/generated';\n`}`
+            );
+            const bundle = await consumer.bundle('entry.js', {
+                platform,
+                minify
+            });
+
+            checkBundle(name, await consumer.run(bundle), check);
+            bundles.set(name, bundle);
+        }
+    } finally {
+        consumer.remove();
     }
-} finally {
-    consumer.remove();
-}
 
-const every = bundles.get(EVERY_EXPORT)!.bytes;
-console.table(
-    [...bundles].map(([entry, { bytes, gzipBytes }]) => ({
-        entry,
-        bytes,
-        gzipBytes,
-        share: (bytes / every).toFixed(2)
-    }))
-);
+    const every = bundles.get(EVERY_EXPORT)!.bytes;
+    console.table(
+        [...bundles].map(([entry, { bytes, gzipBytes }]) => ({
+            platform,
+            entry,
+            bytes,
+            gzipBytes,
+            share: (bytes / every).toFixed(2)
+        }))
+    );
 
-for (const [name, maxShare] of MAX_SHARES) {
-    const { bytes } = bundles.get(name)!;
+    for (const [name, maxShare] of MAX_SHARES) {
+        const { bytes } = bundles.get(name)!;
 
+        assert.ok(
+            bytes <= maxShare * every,
+            `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+        );
+    }
+
+    // Scalar operations and readers need none of the string writers.
+    for (const name of [
+        'SIZEOF_8',
+        'readUint32',
+        'TableReader',
+        'TableWriter',
+        'reader with strings'
+    ]) {
+        assert.doesNotMatch(bundles.get(name)!.code, /\bBuffer\b|node:/);
+    }
+
+    // A bundle for tables of the same offset type leaves out the functions of
+    // `tafla/generated`, for nested tables of another offset type and for
+    // aligned vectors. Exporting their names alone accounts for less than 1% of
+    // the larger bundle.
+    const defaults = bundles.get(DEFAULT_TABLES)!.bytes;
+    const nested = bundles.get(NESTED_OFFSET_TYPES)!.bytes;
     assert.ok(
-        bytes <= maxShare * every,
-        `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+        defaults <= 0.97 * nested,
+        `Default tables take ${defaults} of ${nested} bytes with nested offset types`
     );
 }
-
-// A bundle for tables of the same offset type leaves out the functions of
-// `tafla/generated`, for nested tables of another offset type and for
-// aligned vectors. Exporting their names alone accounts for less than 1% of
-// the larger bundle.
-const defaults = bundles.get(DEFAULT_TABLES)!.bytes;
-const nested = bundles.get(NESTED_OFFSET_TYPES)!.bytes;
-assert.ok(
-    defaults <= 0.97 * nested,
-    `Default tables take ${defaults} of ${nested} bytes with nested offset types`
-);
 
 /**
  * Runs the check of the bundle of entry `name`

@@ -23,7 +23,9 @@ vi.mock('../source/constants.ts', () => ({
     SIZEOF_16: 2,
     SIZEOF_32: 4,
     SIZEOF_64: 8,
-    IS_LITTLE_ENDIAN: false
+    IS_LITTLE_ENDIAN: false,
+    SHORT_STRING: 32,
+    MAX_CHARACTER_BYTES: 4
 }));
 
 // A table of one float array holds its offset, its count at 4, and its

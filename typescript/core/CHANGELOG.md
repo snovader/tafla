@@ -59,12 +59,11 @@ repository's first commits, for code built from its source before the release.
     reader and uses a different offset type. An index outside the vector throws
     `RangeError`, and bytes that leave the item or the table throw
     `DecodeError`.
-  - The package has a second entry, `tafla/generated`, for those functions.
-    `tafla` and `tafla/generated` are built as `dist/index.js` and
-    `dist/generated.js`, which only re-export their names from the package's one
-    module, now `dist/runtime.js`. Code that imports `tafla` is unchanged. Code
-    generated with `--runtime` imports both entries' names from the one module
-    that it names, so a vendored runtime is a copy of `dist/runtime.js`.
+  - The package has a second entry, `tafla/generated`, for those functions. Both
+    entries re-export their names from one runtime per platform. Code that
+    imports `tafla` is unchanged. Code generated with `--runtime` imports both
+    entries' names from the module it names. Use `dist/runtime.js` for a
+    portable vendored copy.
 - Aligned vectors of tables: a vector's items can be padded so that each starts
   at a multiple of an alignment from the start of the table that holds the
   vector, as `SPEC.md` describes under "Alignment of nested tables", so that the
@@ -240,6 +239,19 @@ repository's first commits, for code built from its source before the release.
 - Moving alignment error construction out of the check lets V8 inline
   `setItemEndAligned()` on Node 27 alpha. Writing 100 tables with aligned
   float64 arrays took 6.24 µs instead of 6.60 µs in a focused comparison.
+- **Breaking.** The Node build now requires `^24.13.1 || >=26`. These versions
+  support `Buffer.prototype.write` on plain `Uint8Array` instances. Both entries
+  share `dist/runtime.node.js`, which imports `Buffer` from `node:buffer` and
+  stores the constructor in a local constant. Reader-only bundles can drop the
+  import. The portable `dist/runtime.js` has no dependency on `Buffer`. Both
+  builds share the counter for long strings, which uses
+  `TextEncoder.encodeInto()` when `Buffer.byteLength()` doesn't apply. They use
+  the same generated code and return a plain `Uint8Array` from serializers such
+  as `serializeDocument()`. A separate TypeScript project checks the Node
+  companions against their portable counterparts. The package includes only the
+  declarations reachable from its two entries and needs no Node types. CI tests
+  both builds on Node and the latest stable Bun, including UTF-8 replacement of
+  lone surrogates.
 - In Node, `copyScratchStrings()` copies a run a byte at a time when the
   destination has at most 64 bytes. This avoids an extra allocation for some
   small messages that tafla-gen writes into new bytes.
@@ -289,19 +301,16 @@ repository's first commits, for code built from its source before the release.
   that the sizer counted. A struct size of 0 for an array of structs, which no
   bytes are a whole number of, throws one too. Misuse, such as a count that
   isn't an integer, still throws a `RangeError` or a `TypeError`.
-- In Node, strings are written and counted with `Buffer`, where it takes less
-  time than a loop or `TextEncoder`, and where `Buffer.prototype.write()` writes
-  into any `Uint8Array`, as it does in Node 24.14 and 26, and doesn't in Node 22
-  and 24.12: `Buffer.prototype.write()` writes ASCII of more than 32 characters,
-  a string with more than 16 UTF-16 code units after its ASCII, the first of
-  them below U+0100, and any string with more than 32 units after its ASCII, and
-  `Buffer.byteLength()` counts a string of 33 to 256 units. Tables of 16 strings
-  of 33 to 256 characters of ASCII are written in 0.49–0.70 times the time in
-  Node 26 and 27, and in 0.64–0.93 in Node 24, of 1,024 characters in 0.81–0.98,
-  and of 256 characters of 3 bytes in 0.66–0.74. Other strings of up to 32 units
-  are written as before, and so are all strings where there's no `Buffer`, as in
-  a browser, or where it's one written in JavaScript. The bytes and the errors
-  are the same.
+- In Node, strings are written and counted with `Buffer` where it takes less
+  time than a loop or `TextEncoder`. `Buffer.prototype.write()` writes ASCII of
+  more than 32 characters, a string with more than 16 UTF-16 code units after
+  its ASCII, the first of them below U+0100, and any string with more than 32
+  units after its ASCII, and `Buffer.byteLength()` counts a string of 22 to 256
+  units. Tables of 16 strings of 33 to 256 characters of ASCII are written in
+  0.49–0.70 times the time in Node 26 and 27, and in 0.64–0.93 in Node 24, of
+  1,024 characters in 0.81–0.98, and of 256 characters of 3 bytes in 0.66–0.74.
+  Other strings of up to 32 units are written as before, as are all strings in
+  the portable build. The bytes and the errors are the same.
 - The classes hold their fields as TypeScript's `private` fields, named with a
   `_`, rather than as `#` fields, which V8 holds as mutable and of any type,
   since they're defined before the constructor assigns them. Reads of nested
@@ -413,12 +422,11 @@ repository's first commits, for code built from its source before the release.
   record 0.96–0.98. A string of more than 32 bytes is still read by the decoder:
   reading ASCII of up to 40 or 48 bytes a byte at a time made strings of 33
   bytes that end in a character of 2 bytes take 1.14–1.20 times as long.
-- The package is one module, `dist/index.js`, which rolldown bundles, with the
-  value of each constant, such as `SIZEOF_64`, written where it's used. V8 loads
-  an imported binding from its module at every use, even in optimized code.
-  `StructWriter`'s setters write 100 scalars in 0.45–0.55× the time, and
-  `TableBuilder` writes the comparison suite's vector of 100 nested tables in
-  0.91–0.93×.
+- Each build is one module, which rolldown bundles with the value of each
+  constant, such as `SIZEOF_64`, written where it's used. V8 loads an imported
+  binding from its module at every use, even in optimized code. `StructWriter`'s
+  setters write 100 scalars in 0.45–0.55× the time, and `TableBuilder` writes
+  the comparison suite's vector of 100 nested tables in 0.91–0.93×.
 - Bundlers can drop unused layout, string and numeric setup from
   `dist/index.js`. With Rolldown, importing only `readUint32` takes 1,043
   minified bytes, down from 4,300. The full module grows by 436 bytes to keep

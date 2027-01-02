@@ -125,7 +125,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node_version: ["24.x", "26.x"]
+        node_version: ["24.13.1", "24.x", "26.x"]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -137,6 +137,30 @@ jobs:
 
       - name: Run tests
         run: yarn test
+
+  bun:
+    name: Test (Bun)
+    needs: changes
+    if: needs.changes.outputs.typescript == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Prepare dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Run tests
+        run: yarn test:bun
 
   # Builds the generator's WebAssembly module and @tafla/gen, and runs the
   # package's command and API from its build
@@ -213,7 +237,7 @@ jobs:
   # passed, or was skipped because the change doesn't touch TypeScript.
   checks:
     name: TypeScript checks
-    needs: [changes, verify, test, generator, benchmark]
+    needs: [changes, verify, test, bun, generator, benchmark]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

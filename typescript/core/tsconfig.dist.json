@@ -1,12 +1,11 @@
 {
     "extends": [
-        "../tsconfig.isomorphic.json",
+        "./tsconfig.json",
         "@snovader/tsconfig/dist"
     ],
     "compilerOptions": {
         "composite": false,
         "stripInternal": true,
         "target": "ES2022"
-    },
-    "include": ["./source/**/*"]
+    }
 }

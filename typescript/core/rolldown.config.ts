@@ -11,11 +11,13 @@ const RUNTIME = 'runtime';
  */
 const ENTRIES = ['index', 'generated'];
 
+type Platform = 'neutral' | 'node';
+
 /**
- * Bundles the package's modules into one module, `runtime.js` in
- * `directory`, as it's published and as its tests and benchmarks import it,
- * and writes each entry beside it as a file that only re-exports the entry's
- * names from that module.
+ * Bundles one runtime per platform. The platform selects the companions
+ * through the `#platform/` imports. Both entries re-export their names from
+ * the same runtime. Tests and benchmarks build only one platform at a time
+ * and use the same file names for either one.
  *
  * The entries share the one module rather than being bundled each on its
  * own, which would split the code that both reach into a module that they
@@ -34,19 +36,25 @@ const ENTRIES = ['index', 'generated'];
  * Comments were nearly half of the bundle, and a few en dashes in them made
  * every character take two bytes. Keep the JSDoc in the declarations and
  * only the annotations in the bundle. Without `@__PURE__`, even a consumer
- * of readUint32() keeps TableLayout.DEFAULT and the Buffer probes, and
- * with them the code for creating layouts and detecting Node's methods.
- * The package's `sideEffects: false` can't drop them: it applies to a
+ * of readUint32() keeps TableLayout.DEFAULT and the code for creating
+ * layouts. The package's `sideEffects: false` can't drop them. It applies to a
  * module that nothing is imported from, and the bundle is a single module.
  */
-export function bundleOptions(directory: string): BuildOptions[] {
-    return [runtimeOptions(directory), entryOptions(directory)];
+export function bundleOptions(
+    directory: string,
+    platform: Platform,
+    extension = '.js'
+): BuildOptions[] {
+    return [
+        runtimeOptions(join(directory, `${RUNTIME}${extension}`), platform),
+        entryOptions(directory, extension)
+    ];
 }
 
-function runtimeOptions(directory: string): BuildOptions {
+function runtimeOptions(file: string, platform: Platform): BuildOptions {
     return {
         input: join(import.meta.dirname, `source/${RUNTIME}.ts`),
-        platform: 'neutral',
+        platform,
         // Without either check, a copy is the code that would be written by
         // hand in its caller: it reads an imported constant where it's used,
         // which `inlineConst` replaces with its value, and reads no private
@@ -59,7 +67,7 @@ function runtimeOptions(directory: string): BuildOptions {
         transform: { target: 'es2022' },
         optimization: { inlineConst: { mode: 'all', pass: 1 } },
         output: {
-            file: join(directory, `${RUNTIME}.js`),
+            file,
             format: 'esm',
             comments: { annotation: true, legal: false, jsdoc: false }
         }
@@ -70,7 +78,17 @@ function runtimeOptions(directory: string): BuildOptions {
  * The entries' files: each entry's source module with what it imports left
  * external, as the one module, so that only its re-exports remain
  */
-function entryOptions(directory: string): BuildOptions {
+function entryOptions(directory: string, extension: string): BuildOptions {
+    const runtime = `./${RUNTIME}${extension}`;
+
+    /** Redirects every import of either entry to its platform's runtime */
+    function resolveToRuntime(
+        _source: string,
+        importer: string | undefined
+    ): { id: string; external: true } | undefined {
+        return importer == null ? undefined : { id: runtime, external: true };
+    }
+
     return {
         input: Object.fromEntries(
             ENTRIES.map(entry => [
@@ -80,18 +98,17 @@ function entryOptions(directory: string): BuildOptions {
         ),
         platform: 'neutral',
         plugins: [{ name: 'tafla-one-module', resolveId: resolveToRuntime }],
-        output: { dir: directory, format: 'esm', entryFileNames: '[name].js' }
+        output: {
+            dir: directory,
+            format: 'esm',
+            entryFileNames: `[name]${extension}`
+        }
     };
 }
 
-/** Resolves every module that an entry's source imports to the one module */
-function resolveToRuntime(
-    _source: string,
-    importer: string | undefined
-): { id: string; external: true } | undefined {
-    return importer == null
-        ? undefined
-        : { id: `./${RUNTIME}.js`, external: true };
-}
+const dist = join(import.meta.dirname, 'dist');
 
-export default defineConfig(bundleOptions(join(import.meta.dirname, 'dist')));
+export default defineConfig([
+    ...bundleOptions(dist, 'neutral'),
+    ...bundleOptions(dist, 'node', '.node.js')
+]);

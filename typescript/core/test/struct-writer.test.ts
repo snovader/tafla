@@ -414,14 +414,18 @@ it.each([
 );
 
 /**
- * Expects `writeUtf8()` to write `string` at `offset` in bytes that end where
- * it does, as the code that tafla-gen generates sizes them, and to throw
- * RangeError in a byte fewer
+ * Checks the UTF-8 size and the write into exactly that many bytes, as
+ * generated code does, and expects RangeError in a byte fewer.
  */
-function expectWrittenExactly(string: string, offset: number): void {
-    const encoded = ENCODER.encode(string);
-    const bytes = new Uint8Array(offset + encoded.length);
+function expectWrittenExactly(
+    string: string,
+    offset: number,
+    encoded = ENCODER.encode(string)
+): void {
+    const length = utf8Length(string);
+    expect(length).toBe(encoded.length);
 
+    const bytes = new Uint8Array(offset + length);
     expect(writeUtf8(bytes, offset, string)).toBe(encoded.length);
     expect(bytes.subarray(offset)).toStrictEqual(encoded);
     expect(() => writeUtf8(bytes.subarray(0, -1), offset, string)).toThrow(RangeError);
@@ -439,8 +443,6 @@ it.each(Object.entries(SHORTFALL_STRINGS))(
     }
 );
 
-// Short strings are written a code unit at a time, and strings of more than
-// 32 units are counted by encoding them into 4,096 bytes at a time
 it.each([
     [
         'the first and last code points of 2, 3 and 4 bytes',
@@ -453,8 +455,23 @@ it.each([
     for (const offset of [0, 3]) {
         expectWrittenExactly(string, offset);
     }
-    expect(utf8Length(string)).toBe(ENCODER.encode(string).length);
 });
+
+// Check the bytes independently of TextEncoder at the counting and writing
+// limits. The high and low surrogates on either side of the pair are lone.
+it.each([21, 22, 32, 33, 48, 49, 256, 257])(
+    'should replace each lone surrogate with U+FFFD and preserve the pair in %s UTF-16 units',
+    length => {
+        const tail = '\uD800😀\uDC00';
+        const ascii = length - tail.length;
+        const replacement = [0xef, 0xbf, 0xbd];
+        const ending = [...replacement, 0xf0, 0x9f, 0x98, 0x80, ...replacement];
+        const expected = new Uint8Array(ascii + ending.length).fill(0x61);
+        expected.set(ending, ascii);
+
+        expectWrittenExactly('a'.repeat(ascii) + tail, 3, expected);
+    }
+);
 
 // Where Node's Buffer writes a string, it stops before a character that
 // doesn't fit without throwing, so these strings end at, before and past the
@@ -518,18 +535,19 @@ it.each(Object.entries(SHORTFALL_STRINGS))(
     }
 );
 
-// The ASCII of a string of up to 48 units is written a byte at a time, or of
-// up to 32 where Node's Buffer writes the longer ones, and the rest after it
-// a unit at a time when it's no more than 32 units
+// Vary the ASCII prefix around the limits for counting and writing. A
+// surrogate pair moves the end by two UTF-16 units, a lone surrogate by one.
 it.each([
+    ['another ASCII character', 'b'],
     ['a character of 2 bytes', 'é'],
+    ['a character of 3 bytes', '漢'],
     ['a surrogate pair', '😀'],
     ['a lone surrogate', '\uD800'],
     ['16 characters of 3 bytes', '€'.repeat(16)],
     ['32 characters of 2 bytes', 'é'.repeat(32)],
     ['33 characters of 2 bytes', 'é'.repeat(33)]
-])('should write ASCII followed by %s as TextEncoder encodes it', (_, rest) => {
-    for (const ascii of [0, 1, 15, 16, 17, 31, 32, 46, 47, 48]) {
+])('should count and write ASCII followed by %s as TextEncoder encodes it', (_, rest) => {
+    for (const ascii of [0, 1, 15, 16, 17, 19, 20, 21, 22, 31, 32, 46, 47, 48]) {
         const string = 'a'.repeat(ascii) + rest;
 
         for (const offset of [0, 3]) {

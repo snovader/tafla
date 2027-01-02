@@ -5,12 +5,15 @@
     },
     "include": [
         "*.ts",
+        "core/package.json",
+        "core/prune-declarations.ts",
         "core/rolldown.config.ts",
         "gen/build-wasm.ts"
     ],
     "references": [
         { "path": "./benchmarks" },
         { "path": "./core" },
+        { "path": "./core/tsconfig.node.json" },
         { "path": "./core/test" },
         { "path": "./core/test/conformance" },
         { "path": "./core/test/generated" },

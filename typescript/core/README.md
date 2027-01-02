@@ -74,6 +74,14 @@ fields, in the same order, into bytes of that length. `TableBuilder` records its
 fields and counts their length as they're set, and then writes them through a
 `TableWriter` too, so the two write the same bytes.
 
+The same import works in Node and in a browser. The Node build requires
+[Node 24.13.1](https://nodejs.org/en/blog/release/v24.13.1) or later on the 24.x
+line, or Node 26 or later. It imports `Buffer` from `node:buffer` to count,
+write and copy UTF-8 directly in a `Uint8Array`. The portable build has no Node
+dependencies. In both builds, generated serializers such as
+`serializeDocument()` return a fresh, plain `Uint8Array` whose backing buffer
+holds exactly the serialized bytes.
+
 The sizer's `writer()` writes into new bytes. Pass an existing `Uint8Array` to
 `writer(bytes)` to reuse that storage. The writer's `bytes()` returns the view
 that holds the table. Reusing the buffer changes the view and any arrays read
@@ -120,8 +128,8 @@ Hand-written tables use `TableBuilder`, which checks every field.
 
 The entry `tafla/generated` supplies operations that depend on the generator's
 knowledge of a schema. They can change with tafla-gen. Both entries share the
-classes and scratch storage of `dist/runtime.js`. A vendored copy of that module
-exports all the names that `tafla-gen --runtime` needs.
+same classes and scratch storage on each platform. A vendored copy of
+`dist/runtime.js` exports all the names that `tafla-gen --runtime` needs.
 
 - `schemaLayout(options)` makes a private layout for a message or nested table
   from the options already checked by tafla-gen. Without options it returns the

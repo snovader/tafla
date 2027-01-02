@@ -100,7 +100,7 @@ cases:
   - workflow: typescript.yml
     name: a runtime change
     paths: [typescript/core/source/elements.ts]
-    runs: [verify, test, generator, benchmark]
+    runs: [verify, test, bun, generator, benchmark]
 
   - workflow: typescript.yml
     name: a generator change
@@ -110,7 +110,7 @@ cases:
   - workflow: typescript.yml
     name: a runtime and a generator change
     paths: [typescript/core/source/elements.ts, rust/gen/src/main.rs]
-    runs: [verify, test, generator, benchmark]
+    runs: [verify, test, bun, generator, benchmark]
 
   - workflow: java.yml
     name: a runtime change

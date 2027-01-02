@@ -15,17 +15,26 @@ import { rolldown, type OutputOptions } from 'rolldown';
 /** The directory of tafla's package */
 const PACKAGE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 
-/**
- * The build's one module, as it's published, which a consumer bundles
- * through the entries that re-export its names
- */
-const DIST = join(PACKAGE, 'dist', 'runtime.js');
+/** The runtime and entries each consumer should get from the package exports */
+const DIST = {
+    browser: files('.js'),
+    node: files('.node.js')
+};
 
-/** The build's entries, `tafla` and `tafla/generated` */
-const ENTRIES = new Set([
-    join(PACKAGE, 'dist', 'index.js'),
-    join(PACKAGE, 'dist', 'generated.js')
-]);
+function files(extension: string): { runtime: string; entries: Set<string> } {
+    return {
+        runtime: join(PACKAGE, 'dist', `runtime${extension}`),
+        entries: new Set([
+            join(PACKAGE, 'dist', `index${extension}`),
+            join(PACKAGE, 'dist', `generated${extension}`)
+        ])
+    };
+}
+
+interface BundleOptions {
+    platform?: keyof typeof DIST;
+    minify?: OutputOptions['minify'];
+}
 
 /** A consumer's bundle of an entry module, minified as a site ships it */
 export interface ConsumerBundle {
@@ -81,10 +90,12 @@ export class Consumer {
      */
     async bundle(
         input: string,
-        minify: OutputOptions['minify'] = true
+        { platform = 'browser', minify = true }: BundleOptions = {}
     ): Promise<ConsumerBundle> {
+        const { runtime, entries } = DIST[platform];
         const build = await rolldown({
             input: join(this.#directory, input),
+            platform,
             logLevel: 'warn'
         });
 
@@ -92,14 +103,15 @@ export class Consumer {
             const { output } = await build.generate({ format: 'esm', minify });
             const [chunk] = output;
             const other = chunk.moduleIds.find(
-                id => id.startsWith(PACKAGE) && id !== DIST && !ENTRIES.has(id)
+                id =>
+                    id.startsWith(PACKAGE) && id !== runtime && !entries.has(id)
             );
 
             // Without the build, a bundle that leaves tafla to be imported
             // as it runs would measure the consumer's code alone
-            if (!chunk.moduleIds.includes(DIST)) {
+            if (!chunk.moduleIds.includes(runtime)) {
                 throw new Error(
-                    `The bundle of ${input} doesn't hold tafla's build`
+                    `The bundle of ${input} doesn't hold ${runtime}`
                 );
             }
             if (other != null) {
@@ -108,10 +120,11 @@ export class Consumer {
                 );
             }
 
+            const bytes = new TextEncoder().encode(chunk.code);
             return {
                 code: chunk.code,
-                bytes: Buffer.byteLength(chunk.code),
-                gzipBytes: gzipSync(chunk.code, { level: 9 }).length
+                bytes: bytes.length,
+                gzipBytes: gzipSync(bytes, { level: 9 }).length
             };
         } finally {
             await build.close();

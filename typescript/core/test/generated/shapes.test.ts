@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { DecodeError } from 'tafla';
@@ -64,6 +65,54 @@ describe.each(TARGETS)('%s', target => {
     });
 
     describe('bytes of the caller', () => {
+        const point = { x: 1.5, y: 2.5, id: 1n, name: 'Å🦀'.repeat(16) };
+
+        it('should serialize into a fresh plain Uint8Array of exactly the table length', () => {
+            const first = shapes.serializePoint(point);
+            const second = shapes.serializePoint(point);
+
+            expect(Object.getPrototypeOf(first)).toBe(Uint8Array.prototype);
+            expect(first.byteOffset).toBe(0);
+            expect(first.buffer.byteLength).toBe(first.length);
+            expect(first.buffer).not.toBe(second.buffer);
+            first.fill(0);
+            expect(shapes.readPoint(second)).toEqual(point);
+        });
+
+        it('should replace lone surrogates and keep the last character in fresh and reused bytes', () => {
+            // Node 26's encodeInto() stops at 650 of the 651 bytes when
+            // the name fits exactly (nodejs/node#65994).
+            const fields = { ...point, name: `${'\uDFFF\uD800😀'.repeat(65)}a` };
+            const expected = { ...point, name: `${'\uFFFD\uFFFD😀'.repeat(65)}a` };
+            const table = shapes.serializePoint(fields);
+            expect(shapes.readPoint(table)).toEqual(expected);
+
+            for (const spare of [0, 256]) {
+                const bytes = new Uint8Array(table.length + spare);
+                const written = shapes.serializePointInto(fields, bytes);
+                expect(written).toStrictEqual(table);
+            }
+        });
+
+        it.each([0, 256])(
+            'should write into a slice of a Node Buffer with %s extra bytes and leave the rest untouched',
+            extra => {
+                const table = shapes.serializePoint(point);
+                const buffer = Buffer.alloc(7 + table.length + extra + 9, 0xa5);
+                const target = buffer.subarray(7, -9);
+                const expected = Buffer.from(buffer);
+                expected.set(table, 7);
+
+                const written = shapes.serializePointInto(point, target);
+
+                expect(written.buffer).toBe(target.buffer);
+                expect(written.byteOffset).toBe(target.byteOffset);
+                expect(written).toHaveLength(table.length);
+                expect(buffer).toStrictEqual(expected);
+                expect(shapes.readPoint(written)).toEqual(point);
+            }
+        );
+
         it('should return a view that the next serializeInto() into the same bytes overwrites', () => {
             const first = { x: 1.5, y: 2.5, id: 1n, name: 'a' };
             const second = { x: 3.5, y: 4.5, id: 2n, name: 'b' };

@@ -274,19 +274,34 @@ between them: the author does.
   Intentional whitespace and readable structure still require judgment after
   automatic formatting.
 - TypeScript's configurations extend the shared ones of `@snovader/tsconfig`
-  and `@snovader/oxc-config`, and keep only what is tafla's own: the paths
-  that the tools ignore, the name `tafla` that oxfmt sorts after other
-  packages, the `tafla-source` condition, and in `oxlint.config.ts`, the three
-  rules that tafla turns off, `unicorn/prefer-spread`, for `.slice()` of
-  typed arrays, `unicorn/escape-case`, and `snovader/no-readonly-types`, for
-  the readonly types that the guideline above allows, the `@__PURE__`
-  annotations that `eslint/no-inline-comments` allows inline, in the runtime
-  and in the code that tafla-gen writes, and the rules that the FlatBuffers
-  codec written in flatc's shape breaks. Each has its comment.
+  and `@snovader/oxc-config`. Local settings cover the paths the tools ignore,
+  the name `tafla` that oxfmt sorts after other packages, the `tafla-source`
+  condition and the runtime boundaries below. `oxlint.config.ts` turns off
+  `unicorn/prefer-spread` for `.slice()` of typed arrays, `unicorn/escape-case`
+  for lowercase escapes and `snovader/no-readonly-types` for the readonly
+  types allowed above.
+  It allows the runtime's `this._name` fields and inline `@__PURE__`
+  annotations, and exempts the FlatBuffers codec from the rules that its
+  flatc-style code breaks. Each exception has a comment.
   The shared base already allows the idioms above and turns off what tafla
   used to turn off itself, such as `new Array(length)`, code units, and
   awaits in loops, so don't repeat its rules here. Change a shared setting
   in those packages, rather than overriding it here.
+- In `typescript/core/source`, put platform-specific operations in matching
+  `*.node.ts` and `*.isomorphic.ts` companions. Import them through
+  `#platform/<name>` in shared code. Put code both companions use in an
+  ordinary module. Register each pair in `typescript/core/companions.ts` so
+  the Node project checks their exports against each other. The portable
+  project checks shared code and the isomorphic companions without Node types.
+  Oxlint forbids Node globals in the runtime and restricts imports to local
+  modules and the platform map. The runtime's only exception is the import
+  of `node:buffer` in `core/source/buffer.node.ts`. Use its `NodeBuffer`
+  constant in Node companions.
+- In TypeScript tests and benchmarks, use `Uint8Array`, `TextEncoder` and
+  `TextDecoder` where they handle the task cleanly. Import `Buffer` directly
+  from `node:buffer` only when needed, such as to test how `Buffer.slice()`
+  shares bytes. The global `Buffer` is forbidden throughout TypeScript,
+  including through `globalThis`.
 
 ## Repository commands
 
