@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use pyo3::exceptions::{PyIndexError, PyTypeError};
+use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyList, PyMemoryView, PySlice, PyString, PyTuple};
+use pyo3::types::{PyInt, PyList, PyMemoryView, PySlice, PyString, PyTuple};
 use pyo3::{ffi, intern};
 
 use crate::elements::check_struct_size;
@@ -16,6 +16,36 @@ use crate::python::{
 };
 use crate::string_vector::StringVector;
 use crate::values;
+
+/// Extracts a position, field index, count or size. The signed conversion
+/// handles small ints faster and calls `__index__()` itself, saving a type
+/// check through the stable ABI on every argument.
+#[inline]
+fn extract_position(object: &Bound<'_, PyAny>) -> PyResult<usize> {
+    // Both overflow and an exception return -1, which also fails the
+    // conversion to usize.
+    let mut overflow = 0;
+    let value = unsafe { ffi::PyLong_AsLongLongAndOverflow(object.as_ptr(), &raw mut overflow) };
+    if let Ok(value) = usize::try_from(value) {
+        return Ok(value);
+    }
+    position_fallback(object)
+}
+
+// Keep this out of line so the common case inlines into each PyO3 wrapper.
+#[cold]
+fn position_fallback(object: &Bound<'_, PyAny>) -> PyResult<usize> {
+    if let Some(error) = PyErr::take(object.py()) {
+        return Err(error);
+    }
+
+    // An int beyond i64 may still fit in usize. Let PyO3 handle the full
+    // range and its errors, but never call another object's __index__ twice.
+    if object.is_instance_of::<PyInt>() {
+        return object.extract();
+    }
+    Err(PyOverflowError::new_err("position out of range"))
+}
 
 /// The index of a vector's item, which callers give as any int, as they
 /// give a sequence's. One beyond an `isize` is clamped to it, which lies
@@ -353,7 +383,11 @@ macro_rules! scalar_getters {
         #[pymethods]
         impl TableReader {
             $(
-                fn $name(&self, py: Python<'_>, position: usize) -> PyResult<$type> {
+                fn $name(
+                    &self,
+                    py: Python<'_>,
+                    #[pyo3(from_py_with = extract_position)] position: usize,
+                ) -> PyResult<$type> {
                     self.core().$core(position).map_err(|error| core_error(py, &error))
                 }
             )*
@@ -380,7 +414,11 @@ macro_rules! array_getters {
             $(
                 /// Reads the array at ``position``: a view of the buffer on a
                 /// little-endian host, and a copy on a big-endian host.
-                fn $name<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyAny>> {
+                fn $name<'py>(
+                    &self,
+                    py: Python<'py>,
+                    #[pyo3(from_py_with = extract_position)] position: usize,
+                ) -> PyResult<Bound<'py, PyAny>> {
                     self.array(py, position, intern!(py, $code), $size)
                 }
             )*
@@ -514,7 +552,11 @@ impl TableReader {
     }
 
     /// Returns the position of field ``index`` of the root table.
-    fn root_offset(&self, py: Python<'_>, index: usize) -> PyResult<usize> {
+    fn root_offset(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = extract_position)] index: usize,
+    ) -> PyResult<usize> {
         // Rust's layout here has no version, whose slot the header holds
         let slot = index
             .saturating_mul(self.offset_size())
@@ -526,7 +568,12 @@ impl TableReader {
     /// no header and stores its field offsets from its own start.
     /// ``table_position`` is the nested table's position, which is the offset
     /// of the field that holds it.
-    fn field_offset(&self, py: Python<'_>, table_position: usize, index: usize) -> PyResult<usize> {
+    fn field_offset(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = extract_position)] table_position: usize,
+        #[pyo3(from_py_with = extract_position)] index: usize,
+    ) -> PyResult<usize> {
         self.core()
             .field_offset(table_position, index)
             .map_err(|error| core_error(py, &error))
@@ -534,7 +581,11 @@ impl TableReader {
 
     /// Reads the float16 at ``position``, widened exactly to a float, as
     /// ``struct`` widens it.
-    fn get_float16(&self, py: Python<'_>, position: usize) -> PyResult<f64> {
+    fn get_float16(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+    ) -> PyResult<f64> {
         let bits = self
             .core()
             .get_u16(position)
@@ -542,7 +593,11 @@ impl TableReader {
         values::read_f16(py, bits.to_le_bytes())
     }
 
-    fn get_float32(&self, py: Python<'_>, position: usize) -> PyResult<f64> {
+    fn get_float32(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+    ) -> PyResult<f64> {
         let bits = self
             .core()
             .get_u32(position)
@@ -554,7 +609,7 @@ impl TableReader {
     fn get_uint8_array<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
         let bytes = self
             .core()
@@ -571,7 +626,7 @@ impl TableReader {
     fn get_bool_array<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
     ) -> PyResult<Bound<'py, PyList>> {
         let (start, length) = self
             .core()
@@ -608,8 +663,8 @@ impl TableReader {
     fn get_struct<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
-        size: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+        #[pyo3(from_py_with = extract_position)] size: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
         let bytes = self
             .core()
@@ -628,8 +683,8 @@ impl TableReader {
     fn get_struct_array<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
-        size: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+        #[pyo3(from_py_with = extract_position)] size: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
         check_struct_size(size)?;
         let bytes = self
@@ -642,7 +697,11 @@ impl TableReader {
     }
 
     /// Raises ``DecodeError`` if the string isn't valid UTF-8.
-    fn get_string<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyAny>> {
+    fn get_string<'py>(
+        &self,
+        py: Python<'py>,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let bytes = self
             .core()
             .get_u8_array(position)
@@ -677,7 +736,7 @@ impl TableReader {
     fn get_fields<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
         fields: &Bound<'_, FixedFields>,
     ) -> PyResult<Option<Bound<'py, PyTuple>>> {
         let plan = fields.get().plan(self.offset_size())?;
@@ -689,7 +748,11 @@ impl TableReader {
     /// Raises ``DecodeError`` if the count or the ends after it don't lie
     /// within the buffer. Every item has an end, so a count that the bytes
     /// can't hold fails before anything is allocated for it.
-    pub(crate) fn get_vector_length(&self, py: Python<'_>, position: usize) -> PyResult<usize> {
+    pub(crate) fn get_vector_length(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+    ) -> PyResult<usize> {
         let vector = self
             .core()
             .get_vector(position)
@@ -707,7 +770,7 @@ impl TableReader {
     fn get_vector_offset(
         &self,
         py: Python<'_>,
-        position: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
         index: ItemIndex,
     ) -> PyResult<usize> {
         let count = self.get_vector_length(py, position)?;
@@ -725,8 +788,8 @@ impl TableReader {
     fn get_vector_item_offset(
         &self,
         py: Python<'_>,
-        position: usize,
-        count: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+        #[pyo3(from_py_with = extract_position)] count: usize,
         index: ItemIndex,
     ) -> PyResult<usize> {
         let item = self.item(py, position, count, index.0)?;
@@ -748,8 +811,8 @@ impl TableReader {
     fn get_vector_item<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
-        count: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+        #[pyo3(from_py_with = extract_position)] count: usize,
         index: ItemIndex,
     ) -> PyResult<Bound<'py, PyAny>> {
         let item = self.item(py, position, count, index.0)?;
@@ -858,7 +921,7 @@ impl TableReader {
     #[pyo3(signature = (position, fields, read, *, by_index = false))]
     fn iter_vector_fields(
         slf: &Bound<'_, Self>,
-        position: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
         fields: &Bound<'_, FixedFields>,
         read: Bound<'_, PyAny>,
         by_index: bool,
@@ -922,7 +985,10 @@ impl TableReader {
     ///
     /// Raises ``DecodeError`` if the count or the ends after it don't lie
     /// within the buffer.
-    fn get_string_vector(slf: &Bound<'_, Self>, position: usize) -> PyResult<StringVector> {
+    fn get_string_vector(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+    ) -> PyResult<StringVector> {
         StringVector::view(slf, position)
     }
 
@@ -957,8 +1023,8 @@ impl TableReader {
     fn get_string_vector_item<'py>(
         &self,
         py: Python<'py>,
-        position: usize,
-        count: usize,
+        #[pyo3(from_py_with = extract_position)] position: usize,
+        #[pyo3(from_py_with = extract_position)] count: usize,
         index: ItemIndex,
     ) -> PyResult<Bound<'py, PyAny>> {
         self.string_item(py, position, count, index.0)

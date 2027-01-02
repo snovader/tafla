@@ -198,6 +198,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The native `TableReader` converts positions and field indices faster.
+  With the abi3 wheel on CPython 3.14 and an Apple M2 Pro, the handwritten
+  codec read the benchmarks' vector of 100 nested tables in 26.3 µs, down
+  from 29.4 µs. The generated codec reads the fields in bulk and took
+  15.5 µs in both builds. Timed separately on the middle item,
+  `field_offset()` took 33.1 ns, down from 39.1 ns, and `get_float32()`
+  took 31.2 ns, down from 34.1 ns.
 - `TableBuilder.set_vector_in_place()` uses less memory for long vectors
   with one field per item. Items can still use different setters and
   alignments. The native writer also reserves the length that the builder
