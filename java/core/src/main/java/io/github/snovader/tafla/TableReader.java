@@ -758,9 +758,9 @@ public final class TableReader {
      * @throws IndexOutOfBoundsException if {@code index} is negative or not below {@code count}
      */
     public String getStringVectorItem(int position, int count, int index) {
-        var start = getVectorItemOffset(position, count, index);
-        // The end that getVectorItemOffset() read, and checked against the start and the bytes
-        var end = (int) (position + itemEnd(position, index));
+        var range = getVectorItemRange(position, count, index);
+        var start = (int) range;
+        var end = (int) (range >>> Integer.SIZE);
 
         return itemString(start, end - start);
     }
