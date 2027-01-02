@@ -924,3 +924,30 @@ bytes of the builders that they replace, moved or borrowed, or fail as they
 do when they make their parent too long, that a nested table starts at its
 alignment, and that a builder borrowed by `const` reference may be
 destroyed before its parent is written.
+
+### Chain of moved builders
+
+The [chain workload](src/moved_chain.hpp) starts with a leaf holding a
+100-byte string view. Each of 2,000 parents sets the same view and moves
+the previous builder into its second field. One call builds the chain and
+writes its 224,108 bytes. Before timing, the benchmark reads every string
+and checks that the last table is the leaf.
+
+After [building the benchmarks](#running), run these commands from `cpp/`.
+Put `--chain` first to run this C++ workload separately from the shared
+comparison.
+
+```sh
+uptime
+build/benchmarks/tafla_comparison --chain
+build/benchmarks/tafla_allocation --chain
+```
+
+The [runtime README](../README.md) reports the fastest of ten runs per
+version, alternating their order, with Apple Clang 21 in Release mode and
+`-DCMAKE_CXX_FLAGS=-falign-functions=64`. To measure the earlier builder
+with the same benchmark, use the
+[previous `table_builder.hpp`](https://github.com/snovader/tafla/blob/adf22fcc6a3d75dad9ac27fd487967717c02807f/cpp/include/tafla/table_builder.hpp)
+in a separate checkout of this revision. The allocation report sums the
+bytes requested per call, including the output. It does not measure peak
+memory.

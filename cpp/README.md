@@ -330,10 +330,11 @@ includes the whole runtime instead.
   owned values. On growth it leaves room at both ends for fields on
   either side of the child. The fields still form one sequence, which
   `to_bytes()` writes as before.
-  On an Apple M2 Pro, building and writing a table nested 2,000 levels
-  deep with a 100-byte string view at each level took 63.4 µs, down from
-  792 µs. It requested 574 KB in 28 allocations, down from 48.4 MB in
-  2,009. Both totals include the 224 KB of output.
+  On an Apple M2 Pro, building and writing the [chain of 2,000 moved
+  builders](benchmarks/README.md#chain-of-moved-builders) with a 100-byte
+  string view at each level took 65.3 µs, down from 807 µs. It requested
+  574 KB in 28 allocations, down from 48.4 MB in 2,009. Both totals
+  include the 224 KB of output.
 - **Strings are checked for ASCII in words OR-ed together, and then from
   their first byte that isn't.** A read checks that a string is UTF-8, and
   most strings are ASCII, so `valid_utf8()` ORs a string's 8-byte words
