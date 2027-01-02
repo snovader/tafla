@@ -519,6 +519,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   tests generate them: they read back their values at any address, follow
   the format's rules, read as values or decode errors cut short, overwritten
   or arbitrary, and fail with a `BuildError` where they can't be written.
+  In a chain of moved builders, `table_builder_test` compares each parent's
+  bytes, length and alignment with those of a parent that nests the
+  child's bytes between the same generated fields.
   Examples document the messages of the errors and the limits of `size_t`
   that the suite can't describe.
 - `nested_offset_types_test`: tables nested in tables of other offset

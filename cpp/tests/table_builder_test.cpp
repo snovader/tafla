@@ -273,6 +273,45 @@ RC_GTEST_PROP(TableBuilder, ATableNestedFromItsBuilderWritesTheSameParentAsFromI
     }
 }
 
+/// A vector of owned strings lets even a short chain move a large child.
+/// Grow the chain two ways, moving the child and nesting its bytes, with
+/// the same generated fields on either side of it at each level.
+RC_GTEST_PROP(TableBuilder, MovingEachChildInAChainWritesTheSameParentAsNestingItsBytes, ()) {
+    const auto offset_type = *rc::gen::element(OffsetType::uint16, OffsetType::uint32);
+    const auto count = *rc::gen::inRange<std::size_t>(0, 41);
+    const auto depth = *rc::gen::inRange<std::size_t>(2, 13);
+    const auto levels = *rc::gen::container<std::vector<Table>>(depth, strategy::table());
+
+    TableBuilder child(1, TableLayout().with_offset_type(offset_type));
+    child.set_vector(count, 1,
+                     [](std::size_t index, TableBuilder::Item& item) { item.set_string(std::string(index + 1, 's')); });
+
+    auto bytes = child.to_bytes();
+    for (const auto& level : levels) {
+        const std::span fields(level.fields);
+        const auto at = *rc::gen::inRange<std::size_t>(0, fields.size() + 1);
+        TableBuilder moved(fields.size() + 1, TableLayout());
+        TableBuilder serialized(fields.size() + 1, TableLayout());
+        const auto set_fields = [&](std::span<const Field> values) {
+            for (const auto& field : values) {
+                set_field(field, moved);
+                set_field(field, serialized);
+            }
+        };
+
+        set_fields(fields.first(at));
+        serialized.set_table(std::move(bytes), child.alignment());
+        moved.set_table(std::move(child));
+        set_fields(fields.subspan(at));
+
+        bytes = serialized.to_bytes();
+        RC_ASSERT(moved.alignment() == serialized.alignment());
+        RC_ASSERT(moved.byte_length() == bytes.size());
+        RC_ASSERT(moved.to_bytes() == bytes);
+        child = std::move(moved);
+    }
+}
+
 /// What building a table returned: its bytes, or its error
 struct Built {
     std::optional<std::vector<std::uint8_t>> bytes;
