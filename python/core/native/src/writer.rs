@@ -1798,23 +1798,25 @@ impl TableWriter {
         let vector = self.start_vector(index, length)?;
         let fields = fields.get();
         let has_string = fields.description().string;
-        // Items of another offset type than the table's, which each is
-        // checked against, as end_table_with_offset_type() checks it
-        let offset_type = fields.item_offset_type(self.offset_type)?;
-        let bounded = offset_type != self.offset_type;
 
+        // A declared layout gives each item its own length limit, even
+        // when its offset type matches the parent's.
+        let offset_type = fields.item_offset_type(self.offset_type)?;
+        let bounded = fields.has_layout();
+
+        let size = self.size();
         let mut iterated = 0;
         for (item, values) in items.try_iter()?.enumerate() {
+            let values = values?;
             iterated = item + 1;
-            if bounded {
-                let parent = self.use_offset_type(offset_type);
-                self.write_vector_item(fields, &values?, has_string)?;
+
+            let parent = bounded.then(|| self.use_offset_type(offset_type));
+            self.write_vector_item(fields, &values, has_string)?;
+            if let Some(parent) = parent {
                 self.restore_offset_type(parent)?;
-            } else {
-                self.write_vector_item(fields, &values?, has_string)?;
             }
 
-            let position = vector + (item + 1) * self.size();
+            let position = vector + (item + 1) * size;
             self.set_slot(Some(position), self.len() - vector)?;
         }
 
