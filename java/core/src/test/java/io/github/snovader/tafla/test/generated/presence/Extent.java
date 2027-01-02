@@ -29,6 +29,14 @@ public record Extent(float width, float height) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads an {@code Extent} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Extent readUnchecked(byte[] bytes, int offset) {
         return new Extent(
             (float) FLOAT32.get(bytes, offset),
             (float) FLOAT32.get(bytes, offset + 4)
@@ -49,9 +57,8 @@ public record Extent(float width, float height) {
     }
 
     /**
-     * Reads an {@code Extent} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads an {@code Extent} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Extent readUnchecked(ByteBuffer view, int offset) {
         return new Extent(view.getFloat(offset), view.getFloat(offset + 4));

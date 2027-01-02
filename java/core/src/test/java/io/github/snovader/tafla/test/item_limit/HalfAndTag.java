@@ -25,8 +25,16 @@ public record HalfAndTag(Half half, short tag) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code HalfAndTag} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static HalfAndTag readUnchecked(byte[] bytes, int offset) {
         return new HalfAndTag(
-            Half.read(bytes, offset),
+            Half.readUnchecked(bytes, offset),
             (short) Byte.toUnsignedInt(bytes[offset + 508])
         );
     }
@@ -45,9 +53,8 @@ public record HalfAndTag(Half half, short tag) {
     }
 
     /**
-     * Reads a {@code HalfAndTag} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code HalfAndTag} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static HalfAndTag readUnchecked(ByteBuffer view, int offset) {
         return new HalfAndTag(

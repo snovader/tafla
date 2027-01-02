@@ -109,6 +109,24 @@ proptest! {
         }
     }
 
+    /// A struct's size can come from its type or from the caller. Both
+    /// reads must return the same bytes or the same out-of-range error.
+    #[test]
+    fn fixed_structs_read_like_structs_of_the_same_size(
+        bytes in vec(byte(), 0..64),
+        position in position(),
+    ) {
+        let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
+        prop_assert_eq!(
+            reader.get_struct_bytes::<16>(position).map(<[u8; 16]>::as_slice),
+            reader.get_struct(position, 16)
+        );
+        prop_assert_eq!(
+            reader.get_struct_bytes::<0>(position).map(<[u8; 0]>::as_slice),
+            reader.get_struct(position, 0)
+        );
+    }
+
     /// A string's bytes, at any address, read as the string that
     /// `str::from_utf8()` reads, or fail with its error: ASCII, other UTF-8,
     /// ASCII with a byte of anything else or a character anywhere in it,

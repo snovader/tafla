@@ -29,6 +29,14 @@ public record Turn(byte direction, long mask) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Turn} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Turn readUnchecked(byte[] bytes, int offset) {
         return new Turn(bytes[offset], (long) INT64.get(bytes, offset + 1));
     }
 
@@ -46,9 +54,8 @@ public record Turn(byte direction, long mask) {
     }
 
     /**
-     * Reads a {@code Turn} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Turn} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Turn readUnchecked(ByteBuffer view, int offset) {
         return new Turn(view.get(offset), view.getLong(offset + 1));

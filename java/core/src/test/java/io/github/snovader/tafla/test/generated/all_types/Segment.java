@@ -26,7 +26,18 @@ public record Segment(Point start, Point end) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
-        return new Segment(Point.read(bytes, offset), Point.read(bytes, offset + 8));
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Segment} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Segment readUnchecked(byte[] bytes, int offset) {
+        return new Segment(
+            Point.readUnchecked(bytes, offset),
+            Point.readUnchecked(bytes, offset + 8)
+        );
     }
 
     /**
@@ -43,9 +54,8 @@ public record Segment(Point start, Point end) {
     }
 
     /**
-     * Reads a {@code Segment} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Segment} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Segment readUnchecked(ByteBuffer view, int offset) {
         return new Segment(

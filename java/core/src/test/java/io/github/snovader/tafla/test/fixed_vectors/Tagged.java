@@ -29,6 +29,14 @@ public record Tagged(long value, short tag) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Tagged} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Tagged readUnchecked(byte[] bytes, int offset) {
         return new Tagged(
             Integer.toUnsignedLong((int) INT32.get(bytes, offset)),
             (short) Byte.toUnsignedInt(bytes[offset + 4])
@@ -49,9 +57,8 @@ public record Tagged(long value, short tag) {
     }
 
     /**
-     * Reads a {@code Tagged} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Tagged} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Tagged readUnchecked(ByteBuffer view, int offset) {
         return new Tagged(

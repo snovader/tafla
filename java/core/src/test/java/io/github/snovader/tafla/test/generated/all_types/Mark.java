@@ -37,12 +37,20 @@ public record Mark(short level, short change, float weight, long extent, Turn tu
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Mark} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Mark readUnchecked(byte[] bytes, int offset) {
         return new Mark(
             (short) Byte.toUnsignedInt(bytes[offset]),
             (short) INT16.get(bytes, offset + 1),
             (float) FLOAT32.get(bytes, offset + 3),
             (long) INT64.get(bytes, offset + 7),
-            Turn.read(bytes, offset + 15)
+            Turn.readUnchecked(bytes, offset + 15)
         );
     }
 
@@ -60,9 +68,8 @@ public record Mark(short level, short change, float weight, long extent, Turn tu
     }
 
     /**
-     * Reads a {@code Mark} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Mark} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Mark readUnchecked(ByteBuffer view, int offset) {
         return new Mark(

@@ -29,6 +29,14 @@ public record Point(float x, float y) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Point} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Point readUnchecked(byte[] bytes, int offset) {
         return new Point(
             (float) FLOAT32.get(bytes, offset),
             (float) FLOAT32.get(bytes, offset + 4)
@@ -49,9 +57,8 @@ public record Point(float x, float y) {
     }
 
     /**
-     * Reads a {@code Point} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Point} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Point readUnchecked(ByteBuffer view, int offset) {
         return new Point(view.getFloat(offset), view.getFloat(offset + 4));

@@ -706,11 +706,16 @@ public readonly record struct Sample
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Sample(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Sample(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Key = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes);
         A = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
         B = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]);
@@ -774,7 +779,7 @@ public readonly ref struct Task
     /// <summary>The states that the task has been in, the oldest first</summary>
     public global::System.ReadOnlySpan<ushort> History => _reader.GetUInt16Array(_reader.RootOffset(1));
 
-    public Step Step => new(_reader.GetStruct(_reader.RootOffset(2), 7));
+    public Step Step => new(_reader.GetStruct(_reader.RootOffset(2), 7), 0);
 
     public string Name => _reader.GetString(_reader.RootOffset(3));
 }
@@ -931,11 +936,16 @@ public readonly record struct Step
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Step(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Step(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         State = (State)global::System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes);
         Priority = (Priority)unchecked((sbyte)bytes[2]);
         Seconds = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes[3..]);

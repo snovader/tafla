@@ -105,6 +105,12 @@ fn check_position(reader: &TableReader<'_>, position: usize) {
     let string = string_bytes.and_then(|bytes| std::str::from_utf8(bytes).ok());
     check_result(bytes, reader.get_str(position), string);
 
+    let expected = bytes.get(position..).and_then(|bytes| bytes.get(..13));
+    match reader.get_struct_bytes::<13>(position) {
+        Ok(read) => check_in(read, expected),
+        Err(error) => check_error(bytes, &error, expected.is_none()),
+    }
+
     let remaining = bytes.len().saturating_sub(position);
     for size in [0, 1, 2, 3, 8, 13, remaining, remaining + 1, usize::MAX] {
         let expected = bytes.get(position..).and_then(|bytes| bytes.get(..size));

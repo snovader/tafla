@@ -1208,25 +1208,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
         String::new(),
         "@throws DecodeException if `bytes` end before it does".to_owned(),
     ]));
-    writer.open(format!(
-        "public static {name} read(byte[] bytes, int offset) {{"
-    ));
-    struct_bounds_check(writer, "bytes.length");
-    let reads = fields
-        .iter()
-        .map(|(_, field_type, at)| {
-            let at = offset_expression("offset", *at);
-            text(match field_type {
-                FieldType::Scalar(scalar) => struct_read(*scalar, &at),
-                FieldType::Struct(index) => {
-                    format!("{}.read(bytes, {at})", schema.definition(*index).name)
-                }
-                _ => unreachable!("structs hold scalars and structs only"),
-            })
-        })
-        .collect();
-    writer.statement(&STYLE, "return ", &call(format!("new {name}"), reads), ";");
-    writer.close("}");
+    struct_reader(writer, schema, name, &fields, StructInput::Bytes);
     writer.blank();
 
     writer.lines(&javadoc(&[
@@ -1237,48 +1219,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
         String::new(),
         "@throws DecodeException if the view ends before it does".to_owned(),
     ]));
-    writer.open(format!(
-        "public static {name} read(ByteBuffer view, int offset) {{"
-    ));
-    struct_bounds_check(writer, "view.limit()");
-    writer.line("return readUnchecked(view, offset);");
-    writer.close("}");
-    writer.blank();
-
-    // The view of an array reads its structs without checking them again,
-    // since it checks their index, and the array's bounds hold every struct
-    // below its count. Checking each struct too made reading every struct of
-    // an array of 100 3% slower.
-    writer.lines(&javadoc(&[
-        format!(
-            "Reads {} at `offset` in a little-endian view, without checking",
-            article(name)
-        ),
-        "that the view holds it, as its caller has: `read()` by its bounds, and an array's"
-            .to_owned(),
-        "view by its index".to_owned(),
-    ]));
-    writer.open(format!(
-        "static {name} readUnchecked(ByteBuffer view, int offset) {{"
-    ));
-    let reads = fields
-        .iter()
-        .map(|(_, field_type, at)| {
-            let at = offset_expression("offset", *at);
-            text(match field_type {
-                FieldType::Scalar(scalar) => view_read(*scalar, &at),
-                FieldType::Struct(index) => {
-                    format!(
-                        "{}.readUnchecked(view, {at})",
-                        schema.definition(*index).name
-                    )
-                }
-                _ => unreachable!("structs hold scalars and structs only"),
-            })
-        })
-        .collect();
-    writer.statement(&STYLE, "return ", &call(format!("new {name}"), reads), ";");
-    writer.close("}");
+    struct_reader(writer, schema, name, &fields, StructInput::View);
     writer.blank();
 
     writer.lines(&javadoc(&[format!(
@@ -1364,6 +1305,67 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
         write_scalars(writer);
     }
     writer.close("}");
+    writer.close("}");
+}
+
+#[derive(Clone, Copy)]
+enum StructInput {
+    Bytes,
+    View,
+}
+
+/// Check the whole struct once. A nested struct lies within it, and an
+/// array view checks the index before reading an element. Checking each
+/// element again made reading an array of 100 structs 3% slower.
+fn struct_reader(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    name: &str,
+    fields: &[(String, FieldType, usize)],
+    input: StructInput,
+) {
+    let (parameter, source, length, location) = match input {
+        StructInput::Bytes => ("byte[] bytes", "bytes", "bytes.length", "`bytes`"),
+        StructInput::View => (
+            "ByteBuffer view",
+            "view",
+            "view.limit()",
+            "a little-endian view",
+        ),
+    };
+    writer.open(format!(
+        "public static {name} read({parameter}, int offset) {{"
+    ));
+    struct_bounds_check(writer, length);
+    writer.line(format!("return readUnchecked({source}, offset);"));
+    writer.close("}");
+    writer.blank();
+
+    writer.lines(&javadoc(&[
+        format!("Reads {} at `offset` in {location}.", article(name)),
+        "The caller has checked that the whole struct fits.".to_owned(),
+    ]));
+    writer.open(format!(
+        "static {name} readUnchecked({parameter}, int offset) {{"
+    ));
+    let reads = fields
+        .iter()
+        .map(|(_, field_type, at)| {
+            let at = offset_expression("offset", *at);
+            text(match field_type {
+                FieldType::Scalar(scalar) => match input {
+                    StructInput::Bytes => struct_read(*scalar, &at),
+                    StructInput::View => view_read(*scalar, &at),
+                },
+                FieldType::Struct(index) => {
+                    let nested = &schema.definition(*index).name;
+                    format!("{nested}.readUnchecked({source}, {at})")
+                }
+                _ => unreachable!("structs hold scalars and structs only"),
+            })
+        })
+        .collect();
+    writer.statement(&STYLE, "return ", &call(format!("new {name}"), reads), ";");
     writer.close("}");
 }
 
@@ -1773,13 +1775,14 @@ fn read(
         FieldType::Struct(index) => {
             let structure = &schema.definition(index).name;
             if reads == Reads::WithinItem {
-                // The item may end before the bytes do, which is all that `read()` checks
+                // The item may end before the backing array does. Its limit
+                // proves the struct fits both, so check only the item.
                 let within = call(
                     "reader.structOffset",
                     vec![text(offset), text(format!("{structure}.SIZE"))],
                 );
                 let read = call(
-                    format!("{structure}.read"),
+                    format!("{structure}.readUnchecked"),
                     vec![text("reader.bytes()"), within],
                 );
                 writer.statement(&STYLE, "return ", &read, ";");

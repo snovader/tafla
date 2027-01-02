@@ -30,6 +30,14 @@ public record Vec2(float x, float y) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Vec2} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Vec2 readUnchecked(byte[] bytes, int offset) {
         return new Vec2((float) FLOAT32.get(bytes, offset), (float) FLOAT32.get(bytes, offset + 4));
     }
 
@@ -47,9 +55,8 @@ public record Vec2(float x, float y) {
     }
 
     /**
-     * Reads a {@code Vec2} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Vec2} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Vec2 readUnchecked(ByteBuffer view, int offset) {
         return new Vec2(view.getFloat(offset), view.getFloat(offset + 4));

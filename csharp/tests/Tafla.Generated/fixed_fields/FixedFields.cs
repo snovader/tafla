@@ -21,11 +21,16 @@ public readonly record struct Vec2
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Vec2(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Vec2(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         X = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes);
         Y = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
     }
@@ -81,11 +86,16 @@ public readonly record struct Quad
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Quad(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Quad(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         A = global::System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes);
         B = global::System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes[8..]);
         C = global::System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes[16..]);
@@ -165,15 +175,20 @@ public readonly record struct Block
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Block(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
-        First = new(bytes);
-        Second = new(bytes[64..]);
-        Third = new(bytes[128..]);
-        Fourth = new(bytes[192..]);
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Block(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
+        First = new(bytes, 0);
+        Second = new(bytes, 64);
+        Third = new(bytes, 128);
+        Fourth = new(bytes, 192);
     }
 
     public required Quad First { get; init; }
@@ -324,7 +339,7 @@ public readonly ref struct Frame
         _position = position;
     }
 
-    public Vec2 Origin => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 8));
+    public Vec2 Origin => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 8), 0);
 
     public Range Range => new(_reader, _reader.FieldOffset(_position, 1));
 
@@ -491,7 +506,7 @@ public readonly ref struct Tagged
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 
-    public Vec2 Position => new(_reader.GetStruct(_reader.RootOffset(1), 8));
+    public Vec2 Position => new(_reader.GetStruct(_reader.RootOffset(1), 8), 0);
 
     public string Label => _reader.GetString(_reader.RootOffset(2));
 }
@@ -778,7 +793,7 @@ public readonly ref struct Pixel
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
         new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
 
-    public Vec2 Position => new(_reader.GetStruct(_reader.RootOffset(0), 8));
+    public Vec2 Position => new(_reader.GetStruct(_reader.RootOffset(0), 8), 0);
 
     public uint Color => _reader.GetUInt32(_reader.RootOffset(1));
 }
@@ -880,7 +895,7 @@ public readonly ref struct Strip
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 
-    public Vec2 Origin => new(_reader.GetStruct(_reader.RootOffset(1), 8));
+    public Vec2 Origin => new(_reader.GetStruct(_reader.RootOffset(1), 8), 0);
 
     public global::System.ReadOnlySpan<ushort> Values => _reader.GetUInt16Array(_reader.RootOffset(2));
 }
@@ -1009,9 +1024,9 @@ public readonly ref struct Box
     public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
         new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
 
-    public Vec2 Min => new(_reader.GetStruct(_reader.RootOffset(0), 8));
+    public Vec2 Min => new(_reader.GetStruct(_reader.RootOffset(0), 8), 0);
 
-    public Vec2 Max => new(_reader.GetStruct(_reader.RootOffset(1), 8));
+    public Vec2 Max => new(_reader.GetStruct(_reader.RootOffset(1), 8), 0);
 
     public Range Range => new(_reader, _reader.RootOffset(2));
 }
@@ -1124,7 +1139,7 @@ public readonly ref struct Track
 
     public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
 
-    public Vec2 Origin => new(_reader.GetStruct(_reader.RootOffset(1), 8));
+    public Vec2 Origin => new(_reader.GetStruct(_reader.RootOffset(1), 8), 0);
 
     public Frame Frame => new(_reader, _reader.RootOffset(2));
 
@@ -1619,7 +1634,7 @@ public readonly ref struct Overflow
 
     public byte Id => _reader.GetUInt8(_reader.RootOffset(0));
 
-    public Block Block => new(_reader.GetStruct(_reader.RootOffset(1), 256));
+    public Block Block => new(_reader.GetStruct(_reader.RootOffset(1), 256), 0);
 }
 
 /// <summary>The fields of an <see cref="Overflow"/>, to write.</summary>
@@ -1836,7 +1851,7 @@ public readonly ref struct Reading
         _position = position;
     }
 
-    public Vec2 Origin => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 8));
+    public Vec2 Origin => new(_reader.GetStruct(_reader.FieldOffset(_position, 0), 8), 0);
 
     public Range Range => new(_reader, _reader.FieldOffset(_position, 1));
 }

@@ -218,7 +218,7 @@ public readonly ref struct Record
                 return null;
             }
 
-            return new(_reader.GetStruct(offset, 8));
+            return new(_reader.GetStruct(offset, 8), 0);
         }
     }
 }
@@ -1603,11 +1603,16 @@ public readonly record struct Extent
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Extent(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Extent(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Width = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes);
         Height = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
     }

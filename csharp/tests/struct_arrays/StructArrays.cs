@@ -405,11 +405,16 @@ public readonly record struct BytePair
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public BytePair(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal BytePair(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Low = unchecked((sbyte)bytes[0]);
         High = bytes[1];
     }
@@ -485,7 +490,7 @@ public readonly ref struct BytePairArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new BytePair(_bytes.Slice(index * 2, 2));
+            return new BytePair(_bytes.Slice(index * 2, 2), 0);
         }
     }
 
@@ -494,7 +499,7 @@ public readonly ref struct BytePairArray
     {
         if (_bytes.Length == 2)
         {
-            return [new BytePair(_bytes)];
+            return [new BytePair(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -513,7 +518,7 @@ public readonly ref struct BytePairArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new BytePair(_bytes.Slice(index * 2, 2));
+            structs[index] = new BytePair(_bytes.Slice(index * 2, 2), 0);
         }
 
         return structs;
@@ -537,7 +542,7 @@ public readonly ref struct BytePairArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly BytePair Current => new(_bytes.Slice(_start, 2));
+        public readonly BytePair Current => new(_bytes.Slice(_start, 2), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()
@@ -571,11 +576,16 @@ public readonly record struct ShortTriple
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public ShortTriple(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ShortTriple(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         X = global::System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes);
         Y = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes[2..]);
         Z = global::System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bytes[4..]);
@@ -656,7 +666,7 @@ public readonly ref struct ShortTripleArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new ShortTriple(_bytes.Slice(index * 6, 6));
+            return new ShortTriple(_bytes.Slice(index * 6, 6), 0);
         }
     }
 
@@ -665,7 +675,7 @@ public readonly ref struct ShortTripleArray
     {
         if (_bytes.Length == 6)
         {
-            return [new ShortTriple(_bytes)];
+            return [new ShortTriple(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -686,7 +696,7 @@ public readonly ref struct ShortTripleArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new ShortTriple(_bytes.Slice(index * 6, 6));
+            structs[index] = new ShortTriple(_bytes.Slice(index * 6, 6), 0);
         }
 
         return structs;
@@ -710,7 +720,7 @@ public readonly ref struct ShortTripleArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly ShortTriple Current => new(_bytes.Slice(_start, 6));
+        public readonly ShortTriple Current => new(_bytes.Slice(_start, 6), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()
@@ -744,11 +754,16 @@ public readonly record struct Word
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Word(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Word(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Value = global::System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes);
     }
 
@@ -819,7 +834,7 @@ public readonly ref struct WordArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new Word(_bytes.Slice(index * 4, 4));
+            return new Word(_bytes.Slice(index * 4, 4), 0);
         }
     }
 
@@ -828,7 +843,7 @@ public readonly ref struct WordArray
     {
         if (_bytes.Length == 4)
         {
-            return [new Word(_bytes)];
+            return [new Word(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -847,7 +862,7 @@ public readonly ref struct WordArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new Word(_bytes.Slice(index * 4, 4));
+            structs[index] = new Word(_bytes.Slice(index * 4, 4), 0);
         }
 
         return structs;
@@ -871,7 +886,7 @@ public readonly ref struct WordArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly Word Current => new(_bytes.Slice(_start, 4));
+        public readonly Word Current => new(_bytes.Slice(_start, 4), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()
@@ -905,11 +920,16 @@ public readonly record struct Point
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Point(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Point(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         X = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes);
         Y = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[4..]);
         Z = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[8..]);
@@ -990,7 +1010,7 @@ public readonly ref struct PointArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new Point(_bytes.Slice(index * 12, 12));
+            return new Point(_bytes.Slice(index * 12, 12), 0);
         }
     }
 
@@ -999,7 +1019,7 @@ public readonly ref struct PointArray
     {
         if (_bytes.Length == 12)
         {
-            return [new Point(_bytes)];
+            return [new Point(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -1018,7 +1038,7 @@ public readonly ref struct PointArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new Point(_bytes.Slice(index * 12, 12));
+            structs[index] = new Point(_bytes.Slice(index * 12, 12), 0);
         }
 
         return structs;
@@ -1042,7 +1062,7 @@ public readonly ref struct PointArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly Point Current => new(_bytes.Slice(_start, 12));
+        public readonly Point Current => new(_bytes.Slice(_start, 12), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()
@@ -1076,11 +1096,16 @@ public readonly record struct Measurement
     [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
     public Measurement(global::System.ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < Size)
-        {
-            throw global::Tafla.DecodeException.OutOfRange(0, Size, bytes.Length);
-        }
+        var reader = new global::Tafla.TableReader(bytes);
+        this = new(reader.GetStruct(0, Size), 0);
+    }
 
+    // The caller has checked that the whole struct fits at offset.
+    [global::System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Measurement(global::System.ReadOnlySpan<byte> bytes, int offset)
+    {
+        bytes = bytes[offset..];
         Id = global::System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes);
         Value = global::System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes[8..]);
     }
@@ -1156,7 +1181,7 @@ public readonly ref struct MeasurementArray
             global::System.ArgumentOutOfRangeException.ThrowIfNegative(index);
             global::System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, Count);
 
-            return new Measurement(_bytes.Slice(index * 16, 16));
+            return new Measurement(_bytes.Slice(index * 16, 16), 0);
         }
     }
 
@@ -1165,7 +1190,7 @@ public readonly ref struct MeasurementArray
     {
         if (_bytes.Length == 16)
         {
-            return [new Measurement(_bytes)];
+            return [new Measurement(_bytes, 0)];
         }
 
         if (_bytes.IsEmpty)
@@ -1186,7 +1211,7 @@ public readonly ref struct MeasurementArray
 
         for (var index = 0; index < structs.Length; index++)
         {
-            structs[index] = new Measurement(_bytes.Slice(index * 16, 16));
+            structs[index] = new Measurement(_bytes.Slice(index * 16, 16), 0);
         }
 
         return structs;
@@ -1210,7 +1235,7 @@ public readonly ref struct MeasurementArray
         }
 
         /// <summary>The struct that <see cref="MoveNext"/> moved to.</summary>
-        public readonly Measurement Current => new(_bytes.Slice(_start, 16));
+        public readonly Measurement Current => new(_bytes.Slice(_start, 16), 0);
 
         /// <summary>Moves to the next struct, and returns false after the last.</summary>
         public bool MoveNext()

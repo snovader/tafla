@@ -26,11 +26,19 @@ public record Block(Quad first, Quad second, Quad third, Quad fourth) {
             throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
+        return readUnchecked(bytes, offset);
+    }
+
+    /**
+     * Reads a {@code Block} at {@code offset} in {@code bytes}.
+     * The caller has checked that the whole struct fits.
+     */
+    static Block readUnchecked(byte[] bytes, int offset) {
         return new Block(
-            Quad.read(bytes, offset),
-            Quad.read(bytes, offset + 64),
-            Quad.read(bytes, offset + 128),
-            Quad.read(bytes, offset + 192)
+            Quad.readUnchecked(bytes, offset),
+            Quad.readUnchecked(bytes, offset + 64),
+            Quad.readUnchecked(bytes, offset + 128),
+            Quad.readUnchecked(bytes, offset + 192)
         );
     }
 
@@ -48,9 +56,8 @@ public record Block(Quad first, Quad second, Quad third, Quad fourth) {
     }
 
     /**
-     * Reads a {@code Block} at {@code offset} in a little-endian view, without checking
-     * that the view holds it, as its caller has: {@code read()} by its bounds, and an array's
-     * view by its index
+     * Reads a {@code Block} at {@code offset} in a little-endian view.
+     * The caller has checked that the whole struct fits.
      */
     static Block readUnchecked(ByteBuffer view, int offset) {
         return new Block(
