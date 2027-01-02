@@ -623,14 +623,7 @@ public final class TableWriter {
      * @throws IndexOutOfBoundsException if the vector's count and ends end past the bytes
      */
     public int setVector(int index, int count) {
-        TableSizer.checkCount(count);
-        setOffset(index);
-
-        var vector = position;
-        setLength(vector, count);
-        skip((count + 1L) * offsetSize);
-
-        return vector;
+        return startVector(index, count, vectorSlotBytes(count));
     }
 
     /**
@@ -669,13 +662,16 @@ public final class TableWriter {
      * @throws IndexOutOfBoundsException if the vector's padding, count and ends end past the bytes
      */
     public int setVectorAligned(int index, int count, int alignment) {
-        var slots = (TableSizer.checkCount(count) + 1L) * offsetSize;
-        var padding = TableLayout.padding(position - table + slots, alignment);
+        long slotBytes;
         if (count != 0) {
-            pad(padding);
+            slotBytes = vectorSlotBytes(count);
+            pad(TableLayout.padding(position - table + slotBytes, alignment));
+        } else {
+            TableLayout.checkAlignment(alignment);
+            slotBytes = offsetSize;
         }
 
-        return setVector(index, count);
+        return startVector(index, count, slotBytes);
     }
 
     /**
@@ -771,6 +767,22 @@ public final class TableWriter {
         }
 
         return Utf8.encode(string);
+    }
+
+    /** Checks the count and returns the byte length of the count and item ends */
+    private long vectorSlotBytes(int count) {
+        var size = offsetSize;
+        return size + (long) TableSizer.checkCount(count) * size;
+    }
+
+    private int startVector(int index, int count, long slotBytes) {
+        setOffset(index);
+
+        var vector = position;
+        setLength(vector, count);
+        skip(slotBytes);
+
+        return vector;
     }
 
     /** Pads the array so that its elements, after the count, are aligned, and writes the count */

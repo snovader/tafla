@@ -234,6 +234,8 @@ repository's first commits, for code built from its source before the release.
 - **Breaking.** Import the string scratch, room, reservation and forward writing
   helpers from `tafla/generated`. Regenerate TypeScript and JavaScript with the
   matching tafla-gen. Both entries share the same classes and scratch storage.
+- `setVectorAligned()` in `tafla/generated` checks the count and available space
+  once per vector, before writing any padding.
 - `StringVector.get()` and `getStringVectorItem()` use the string's checked end
   to compute its length, saving one offset read per lookup.
 - The writer skips empty padding and zeros gaps of one to seven bytes in a loop.

@@ -904,23 +904,7 @@ export function setVectorAligned(
     count: number,
     alignment: ElementSize
 ): number {
-    const state = stateOf(writer);
-    assertCount(count);
-    assertAlignment(alignment);
-
-    if (count !== 0) {
-        const slots = vectorBytes(count, state._size);
-        const length = padding(
-            state._position - state._table + slots,
-            alignment
-        );
-        // Before the padding is written, so that a vector that doesn't fit
-        // leaves the writer and its bytes as they were
-        assertFits(state._bytes, state._position + length + slots);
-        pad(state, length);
-    }
-
-    return setVector(writer, index, count);
+    return startVector(writer, index, count, alignment);
 }
 
 /**
@@ -1417,17 +1401,53 @@ export function setVector(
     index: number,
     count: number
 ): number {
+    return startVector(writer, index, count, SIZEOF_8);
+}
+
+// Keep `vector += length` inside the `alignment !== 1` branch. Inlining
+// then removes all padding work from setVector(), which passes 1.
+/* @inline */
+function startVector(
+    writer: TableWriter,
+    index: number,
+    count: number,
+    alignment: ElementSize
+): number {
     const state = stateOf(writer);
     assertCount(count);
-    const vector = state._position;
-    const end = vector + vectorBytes(count, state._size);
-    assertFits(state._bytes, end);
-    setOffset(state, index);
 
+    let vector = state._position;
+    const slots = vectorBytes(count, state._size);
+    let length = 0;
+    if (alignment !== 1) {
+        length = vectorPadding(state, count, slots, alignment);
+        vector += length;
+    }
+
+    // Check the whole reservation before writing even the padding.
+    const end = vector + slots;
+    assertFits(state._bytes, end);
+    if (length !== 0) {
+        writePadding(state, length);
+    }
+
+    setOffset(state, index);
     setLength(state, vector, count);
     state._position = end;
 
     return vector;
+}
+
+function vectorPadding(
+    state: WriterState,
+    count: number,
+    slots: number,
+    alignment: ElementSize
+): number {
+    assertAlignment(alignment);
+    return count === 0
+        ? 0
+        : padding(state._position - state._table + slots, alignment);
 }
 
 /** Writes the end of item `item` of the vector, which was just written */

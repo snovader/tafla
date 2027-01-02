@@ -195,6 +195,9 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableWriter.setVectorAligned()` checks the count and computes the byte
+  length of the count and item ends once per vector. `TableBuilder.setVector()`
+  uses the first item's padding to check the alignment of a nonempty vector.
 - `StringVector.get()` and `TableReader.getStringVectorItem()` use the string's
   checked end to compute its length, saving one offset read per lookup.
 - `TableReader` wraps its bytes in a `ByteBuffer` only when a read needs

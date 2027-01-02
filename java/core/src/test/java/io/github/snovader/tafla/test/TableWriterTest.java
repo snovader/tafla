@@ -413,6 +413,18 @@ public class TableWriterTest {
     }
 
     @Example
+    void an_aligned_vector_must_fit_its_item_ends_as_well_as_its_count() {
+        var sizer = new TableSizer(1);
+        sizer.addVector(1);
+
+        // The four bytes of padding leave room for the count alone.
+        assertThrows(IndexOutOfBoundsException.class, () -> sizer.writer().setVectorAligned(0, 1, 8));
+
+        // The count and ends take 8 GiB, which would wrap to zero in an int.
+        assertThrows(IndexOutOfBoundsException.class, () -> sizer.writer().setVectorAligned(0, Integer.MAX_VALUE, 8));
+    }
+
+    @Example
     void a_vector_of_more_or_fewer_items_than_those_sized_throws() {
         Supplier<TableWriter> writerOfTwo = () -> {
             var sizer = new TableSizer(1);
