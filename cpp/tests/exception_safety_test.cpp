@@ -192,6 +192,12 @@ const std::vector<Setter> setters{
         parent.set_table(std::move(nested));
     },
     [](TableBuilder& parent, const Arm& arm) {
+        TableBuilder nested(1, TableLayout());
+        nested.set_vector(32, 1, [](std::size_t, TableBuilder::Item& item) { item.set_string(std::string(40, 's')); });
+        arm();
+        parent.set_table(std::move(nested));
+    },
+    [](TableBuilder& parent, const Arm& arm) {
         const auto nested = owning();
         arm();
         parent.set_table(nested);
@@ -220,11 +226,12 @@ const std::vector<Setter> setters{
     },
 };
 
-/// The parent of the field that `set` sets, between two others, the first
-/// of which leaves the field's padding to it
+/// The parent of the field that `set` sets, between two others. The first
+/// leaves the field's padding to it and owns a value that a failed setter
+/// must keep.
 TableBuilder parent_before() {
     TableBuilder parent(3, TableLayout());
-    parent.set_uint8(5);
+    parent.set_string(std::string(41, 'p'));
     return parent;
 }
 
@@ -366,6 +373,44 @@ public:
         bytes_left = SIZE_MAX;
     }
 };
+
+/// Each level owns a string, so copying either the fields or their owners
+/// into each new parent would take space quadratic in the depth. Count all
+/// allocations, including the strings, their owners and the output bytes.
+TEST(Allocation, AChainOfMovedBuildersAllocatesInProportionToItsTable) {
+    constexpr std::uint32_t depth = 2'000;
+    // One uint32 at the bottom, then three offsets, a string and a uint32 per level
+    constexpr std::size_t length = 8 + depth * (3 * 4 + 4 + 100 + 4);
+    constexpr std::size_t allowed = 8 * length;
+    const std::string value(100, 's');
+
+    Bytes bytes;
+    try {
+        const AllocationBudget budget(allowed);
+        TableBuilder child(1, TableLayout());
+        child.set_uint32(0);
+        for (std::uint32_t level = 1; level <= depth; ++level) {
+            TableBuilder parent(3, TableLayout());
+            parent.set_string(std::string(value));
+            parent.set_table(std::move(child));
+            parent.set_uint32(level);
+            child = std::move(parent);
+        }
+        bytes = child.to_bytes();
+    } catch (const std::bad_alloc&) {
+        FAIL() << "Recording and writing the chain allocated more than " << allowed << " bytes in all";
+    }
+
+    ASSERT_EQ(bytes.size(), length);
+    const TableReader reader(bytes, TableLayout());
+    std::size_t table = 0;
+    for (auto level = depth; level > 0; --level) {
+        ASSERT_EQ(reader.get_string(reader.field_offset(table, 0)), value);
+        ASSERT_EQ(reader.get_uint32(reader.field_offset(table, 2)), level);
+        table = reader.field_offset(table, 1);
+    }
+    EXPECT_EQ(reader.get_uint32(reader.field_offset(table, 0)), 0U);
+}
 
 /// A vector recorded in place whose first item is far longer than the
 /// others, here a vector of 5,000 strings of 200 bytes before 9,999 items of

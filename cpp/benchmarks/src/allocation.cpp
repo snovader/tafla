@@ -1,8 +1,8 @@
 // Counts what each benchmark's call allocates: the allocations and
 // reallocations, and the bytes that they ask for, over 100 calls after one,
 // divided among them. A reallocation counts its new size, and freeing isn't
-// counted. `--strings` counts the strings suite's benchmarks rather than the
-// comparison's.
+// counted. `--strings` selects the strings suite and `--chain` the chain of
+// moved builders.
 //
 // It replaces the global `operator new`, as C++ allows, which counts what the
 // libraries allocate in C++, and defines `malloc()`, `calloc()` and
@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "moved_chain.hpp"
 #include "suite.hpp"
 
 #if defined(__APPLE__)
@@ -137,18 +138,9 @@ void operator delete[](void* pointer, std::size_t) noexcept {
     free(pointer);
 }
 
-int main(int argc, char** argv) {
-    using namespace tafla::benchmarks;
+namespace {
 
-    const bool strings = argc == 2 && std::string_view(argv[1]) == "--strings";
-    if (argc > 1 && !strings) {
-        std::fprintf(stderr, "Usage: %s [--strings]\n", argv[0]);
-        return 2;
-    }
-
-    const Inputs inputs;
-    const auto workloads = strings ? string_workloads() : std::vector<StringsWorkload>();
-    const auto all = strings ? string_benchmarks(workloads) : benchmarks(inputs);
+void report(const std::vector<tafla::benchmarks::Benchmark>& all) {
     constexpr std::size_t calls = 100;
 
     std::printf("Bytes allocated per call, and the allocations and reallocations that ask for them\n");
@@ -169,6 +161,25 @@ int main(int argc, char** argv) {
                         static_cast<unsigned long long>(measured.bytes / calls),
                         static_cast<unsigned long long>(measured.allocations / calls));
         }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    using namespace tafla::benchmarks;
+
+    if (argc == 1) {
+        const Inputs inputs;
+        report(benchmarks(inputs));
+    } else if (argc == 2 && std::string_view(argv[1]) == "--strings") {
+        const auto workloads = string_workloads();
+        report(string_benchmarks(workloads));
+    } else if (argc == 2 && std::string_view(argv[1]) == "--chain") {
+        report({moved_chain_benchmark()});
+    } else {
+        std::fprintf(stderr, "Usage: %s [--strings | --chain]\n", argv[0]);
+        return 2;
     }
     return 0;
 }

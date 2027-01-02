@@ -580,6 +580,9 @@ private:
         /// The bytes of an array, string, struct or table, or the views of a
         /// vector's strings
         const void* data;
+        /// Once the fields spill, the unused inline array's first word
+        /// points to the first field, which may have room before it.
+        Word* first;
     };
 
     static_assert(sizeof(Word) == 8, "a word takes 8 bytes");
@@ -701,7 +704,11 @@ private:
         }
 
         [[nodiscard]] const Word* data() const noexcept {
-            return spilled_ ? spilled_.get() : inline_.data();
+            return spilled_ ? inline_[0].first : inline_.data();
+        }
+
+        [[nodiscard]] Word* data() noexcept {
+            return spilled_ ? inline_[0].first : inline_.data();
         }
 
         /// Appends a field's words, inline while the array or the allocated
@@ -719,7 +726,9 @@ private:
             const auto words = field.words();
             const auto size = size_;
             Word* to = nullptr;
-            if (!spilled_) {
+            // Most fields of a long vector recorded in place go into the
+            // allocated array. Keep that path straight through the loop.
+            if (!spilled_) [[unlikely]] {
                 if (size + words > Inline) [[unlikely]] {
                     return false;
                 }
@@ -728,7 +737,7 @@ private:
                 if (capacity_ - size < words) [[unlikely]] {
                     return false;
                 }
-                to = spilled_.get() + size;
+                to = inline_[0].first + size;
             }
             put(to, field, words, size);
             return true;
@@ -742,21 +751,56 @@ private:
             const auto words = field.words();
             const auto size = size_;
             reserve(size + words);
-            put(spilled_.get() + size, field, words, size);
+            put(inline_[0].first + size, field, words, size);
         }
 
-        /// Appends another builder's fields, copying them at once
-        void append(const Fields& fields) {
-            const auto size = size_ + fields.size_;
+        /// Appends a nested table's head and fields together, so that a
+        /// failed allocation leaves neither
+        void append(Head head, const Fields& fields) {
+            const auto size = size_ + 1 + fields.size_;
             reserve(size);
-            std::copy_n(fields.data(), fields.size_, (spilled_ ? spilled_.get() : inline_.data()) + size_);
+            auto* next = data() + size_;
+            next->head = head;
+            std::copy_n(fields.data(), fields.size_, next + 1);
             size_ = size;
+        }
+
+        /// A flat table needs at most three words per field, for an
+        /// array of structs. Leave room for parents only when the child
+        /// already holds nested fields and appending it would grow this
+        /// array. A vector of builders has already made room.
+        [[nodiscard]] bool can_take(Head head, const Fields& child) const noexcept {
+            return child.size_ > Inline && child.size_ > 3 * head.count && child.size_ > size_ &&
+                   size_ + 1 + child.size_ > capacity_;
+        }
+
+        /// Takes a larger child's allocated array, putting these fields
+        /// and the child's head before its fields. On growth, split the
+        /// spare room between the ends for parents that set fields on
+        /// either side of the child.
+        void take_child(Head head, Fields&& child) {
+            const auto prefix = size_ + 1;
+            const auto size = prefix + child.size_;
+            const auto before = child.inline_[0].first - child.spilled_.get();
+            if (static_cast<std::size_t>(before) < prefix) {
+                child.reallocate(2 * size, size / 2 + prefix);
+            }
+
+            auto* first = child.inline_[0].first - prefix;
+            std::copy_n(data(), size_, first);
+            first[size_].head = head;
+
+            spilled_ = std::move(child.spilled_);
+            inline_[0].first = first;
+            capacity_ = std::exchange(child.capacity_, 0) + prefix;
+            size_ = size;
+            child.size_ = 0;
         }
 
         /// Sets the alignment of the field whose head is at `index`, a table
         /// recorded in place, which is known once its fields are
         void set_alignment(std::size_t index, Alignment alignment) noexcept {
-            (spilled_ ? spilled_.get() : inline_.data())[index].head.alignment = alignment;
+            data()[index].head.alignment = alignment;
         }
 
         /// Removes the words past the first `size`, which leaves the room
@@ -770,31 +814,32 @@ private:
         /// twofold, so that fields added a few at a time take amortized
         /// constant time
         TAFLA_ALWAYS_INLINE void reserve(std::size_t size) {
-            if (size <= (spilled_ ? capacity_ : Inline)) [[likely]] {
-                return;
+            const auto capacity = spilled_ ? capacity_ : Inline;
+            if (size > capacity) [[unlikely]] {
+                reallocate((std::max)(size, 2 * capacity), 0);
             }
-            grow(size);
         }
 
-        /// Makes room for more words than the builder holds, in a new array,
-        /// to which it moves its words
-        void grow(std::size_t size) {
-            const auto capacity = (std::max)(size, 2 * (spilled_ ? capacity_ : Inline));
+    private:
+        /// Moves the fields to a new array of `capacity` words, leaving
+        /// `before` words free at its start
+        void reallocate(std::size_t capacity, std::size_t before) {
             // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): the words are written before they're read
             auto spilled = std::make_unique_for_overwrite<Word[]>(capacity);
+            auto* first = spilled.get() + before;
             if (spilled_) {
-                std::copy_n(spilled_.get(), size_, spilled.get());
+                std::copy_n(inline_[0].first, size_, first);
             } else {
                 // The inline array holds every word, so there are at most
                 // `Inline`, which the bound shows GCC, whose warnings
                 // otherwise see a copy past the array
-                std::copy_n(inline_.data(), (std::min)(size_, Inline), spilled.get());
+                std::copy_n(inline_.data(), (std::min)(size_, Inline), first);
             }
             spilled_ = std::move(spilled);
-            capacity_ = capacity;
+            inline_[0].first = first;
+            capacity_ = capacity - before;
         }
 
-    private:
         /// Writes a field's `words` words at `to`, which has room for them,
         /// after the `size` words already there. The new size is counted from
         /// `size`, rather than from `size_` again, which the compiler would
@@ -810,6 +855,7 @@ private:
         std::array<Word, Inline> inline_{};
         // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): see the class
         std::unique_ptr<Word[]> spilled_;
+        /// Words from the first in use to the end of the allocated array
         std::size_t capacity_ = 0;
         std::size_t size_ = 0;
     };
@@ -1099,11 +1145,33 @@ private:
         return header_ == 0;
     }
 
+    /// Sets either overload's table without moving its builder again
+    void set_nested(NestedTable& table, Alignment alignment);
+
+    /// Takes the child's fields and keeps the larger array of owners.
+    /// Reserve before taking the fields so that either allocation may fail.
+    void take_child(TableFields& child, Head head) {
+        const bool take_owners = child.owned_.size() > owned_.size();
+        if (take_owners) {
+            child.reserve_owned(owned_.size());
+        } else {
+            reserve_owned(child.owned_.size());
+        }
+        values_.take_child(head, std::move(child.values_));
+
+        // Fields point into their values, so the child's owners may be in
+        // any order. Keep the parent's at the front for a fill that throws.
+        // The caller appends the remaining owners, now in the smaller array.
+        if (take_owners) {
+            std::ranges::swap_ranges(owned_, child.owned_);
+            owned_.swap(child.owned_);
+        }
+    }
+
     /// Records a nested table, as a field or a vector's item: a builder
     /// written in place with its fields, whose owned values it takes or
     /// shares, and anything else as its bytes, which it keeps until the table
-    /// is written. The caller makes room for the fields, and truncates them
-    /// if it throws.
+    /// is written
     void append_nested(NestedTable&& table, Alignment alignment);
 
     /// Records a vector of `items`, which are complete, as a field that
@@ -1596,7 +1664,11 @@ TAFLA_ALWAYS_INLINE void detail::TableFields::set_table(std::size_t fields, Fill
         restore(parent);
         const std::uint64_t padding = detail::padding<std::uint64_t>(length_, table.alignment);
         const auto length = check_field(padding + table.length);
-        values_.set_alignment(values, table.alignment);
+
+        // start_in_place() already recorded an alignment of one.
+        if (table.alignment != Alignment::one) {
+            values_.set_alignment(values, table.alignment);
+        }
         set(length, table.alignment);
     } catch (...) {
         restore(parent);
@@ -1646,16 +1718,16 @@ void detail::TableFields::set_vector(std::size_t count, std::size_t fields, Fill
             // item's index too, but peeling it by hand made GCC's trees 3-7%
             // slower, by inlining `fill` twice, and its vectors no faster.
             bytes = detail::saturating_sum(bytes, length_);
-            restore(parent);
             if (bytes > limit) [[unlikely]] {
-                throw_too_long(set_, detail::saturating_sum(length_, bytes), offset_type_);
+                throw_too_long(parent.set, detail::saturating_sum(parent.length, bytes), offset_type_);
             }
             if (index == 0) {
                 reserve_items_like(values_.size() - values - 1, count, least, header, limit - bytes);
             }
         }
 
-        // Within the limit, which the count and each item checked
+        // Each item starts its own counters. Restore the parent's once.
+        restore(parent);
         set(static_cast<std::uint32_t>(length_ + bytes), Alignment::one);
     } catch (...) {
         restore(parent);
@@ -1724,18 +1796,20 @@ inline detail::TableFields& detail::TableFields::operator=(TableFields&& other) 
 inline detail::TableFields::~TableFields() = default;
 
 inline void detail::TableFields::set_table(NestedTable table) {
-    const auto alignment = table.default_alignment();
-    set_table(std::move(table), alignment);
+    set_nested(table, table.default_alignment());
 }
 
 inline void detail::TableFields::set_table(NestedTable table, Alignment alignment) {
+    set_nested(table, alignment);
+}
+
+inline void detail::TableFields::set_nested(NestedTable& table, Alignment alignment) {
     table.check_complete();
 
     // Padded from the table's length, unlike an array, since it has no count
     const std::uint64_t padding = detail::padding<std::uint64_t>(length_, alignment);
     const auto length = check_field(padding + table.byte_length());
 
-    values_.reserve(values_.size() + table.recorded_words());
     append_nested(std::move(table), alignment);
     set(length, alignment);
 }
@@ -1793,25 +1867,31 @@ inline void detail::TableFields::record_vector(std::vector<NestedTable>& items, 
 }
 
 inline void detail::TableFields::append_nested(NestedTable&& table, Alignment alignment) {
-    // Room for what a builder in place owns comes first, so that recording
-    // its fields and what it owns doesn't throw. Its fields point into what
-    // it owns, which this builder then keeps alive.
-    if (auto* owned = std::get_if<TableBuilder>(&table.table_); owned != nullptr && owned->headerless()) {
-        reserve_owned(owned->owned_.size());
-        values_.push_back(Field::table(alignment, owned->fields_, owned->offset_type_));
-        values_.append(owned->values_);
-        plain_ &= owned->plain_ && owned->offset_type_ == offset_type_;
-        owned_.append_range(owned->owned_ | std::views::as_rvalue);
+    // Make room for the owners before committing the fields.
+    if (auto* child = std::get_if<TableBuilder>(&table.table_); child != nullptr && child->headerless()) {
+        const auto head = Field::table(alignment, child->fields_, child->offset_type_).head;
+        if (values_.can_take(head, child->values_)) [[unlikely]] {
+            take_child(*child, head);
+        } else {
+            reserve_owned(child->owned_.size());
+            values_.append(head, child->values_);
+        }
+        plain_ &= child->plain_ && child->offset_type_ == offset_type_;
+        if (!child->owned_.empty()) {
+            owned_.append_range(child->owned_ | std::views::as_rvalue);
+        }
         return;
     }
 
     if (const auto* const* borrowed = std::get_if<const TableBuilder*>(&table.table_);
         borrowed != nullptr && (*borrowed)->headerless()) {
-        reserve_owned((*borrowed)->owned_.size());
-        values_.push_back(Field::table(alignment, (*borrowed)->fields_, (*borrowed)->offset_type_));
-        values_.append((*borrowed)->values_);
-        plain_ &= (*borrowed)->plain_ && (*borrowed)->offset_type_ == offset_type_;
-        owned_.append_range((*borrowed)->owned_);
+        const auto& child = **borrowed;
+        reserve_owned(child.owned_.size());
+        values_.append(Field::table(alignment, child.fields_, child.offset_type_).head, child.values_);
+        plain_ &= child.plain_ && child.offset_type_ == offset_type_;
+        if (!child.owned_.empty()) {
+            owned_.append_range(child.owned_);
+        }
         return;
     }
 

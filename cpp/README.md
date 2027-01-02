@@ -320,6 +320,21 @@ includes the whole runtime instead.
   times as long, a table of 20,000 uint32s 0.70, and arrays of 1,000
   float64s as long; the comparison's document of 100 rows and vector of
   100 nested tables took 0.70 and 0.78.
+- **A chain of moved builders reuses the larger builder's storage.**
+  When the parent's array would grow, `set_table()` can take a moved
+  child's array. The child must have no header and hold more words than
+  both the parent and the 16 held inline. A flat table uses at most three
+  words per field, for an array of structs, so only a child above that
+  count gets room for more parents. The parent puts its fields and the
+  child's head before the child's fields and keeps the larger list of
+  owned values. On growth it leaves room at both ends for fields on
+  either side of the child. The fields still form one sequence, which
+  `to_bytes()` writes as before.
+  On an Apple M2 Pro, building and writing the [chain of 2,000 moved
+  builders](benchmarks/README.md#chain-of-moved-builders) with a 100-byte
+  string view at each level took 65.3 µs, down from 807 µs. It requested
+  574 KB in 28 allocations, down from 48.4 MB in 2,009. Both totals
+  include the 224 KB of output.
 - **Strings are checked for ASCII in words OR-ed together, and then from
   their first byte that isn't.** A read checks that a string is UTF-8, and
   most strings are ASCII, so `valid_utf8()` ORs a string's 8-byte words
@@ -504,6 +519,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   tests generate them: they read back their values at any address, follow
   the format's rules, read as values or decode errors cut short, overwritten
   or arbitrary, and fail with a `BuildError` where they can't be written.
+  In a chain of moved builders, `table_builder_test` compares each parent's
+  bytes, length and alignment with those of a parent that nests the
+  child's bytes between the same generated fields.
   Examples document the messages of the errors and the limits of `size_t`
   that the suite can't describe.
 - `nested_offset_types_test`: tables nested in tables of other offset
@@ -536,7 +554,10 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   allocates in proportion to the fields that it records, rather than to its
   count of items as long as the first: the test's table of 1.15 MB is
   recorded and written within allocations of 4 times its bytes in all, a
-  budget for that table rather than a bound of the builder's.
+  budget for that table rather than a bound of the builder's. A chain of
+  2,000 moved builders, each with an owned string before the nested table
+  and a scalar after it, must fit in 8 times its output bytes in all.
+  Copying either the fields or the owners at each level exceeds that budget.
 - `nesting_test` and `macros_test`: the C++ that tafla-gen generates from the
   tests' own schemas, `nesting.tafla` and `macros.tafla`, into a directory of
   each one's name: tables nested 32 deep, each in three fields, whose code

@@ -273,6 +273,45 @@ RC_GTEST_PROP(TableBuilder, ATableNestedFromItsBuilderWritesTheSameParentAsFromI
     }
 }
 
+/// A vector of owned strings lets even a short chain move a large child.
+/// Grow the chain two ways, moving the child and nesting its bytes, with
+/// the same generated fields on either side of it at each level.
+RC_GTEST_PROP(TableBuilder, MovingEachChildInAChainWritesTheSameParentAsNestingItsBytes, ()) {
+    const auto offset_type = *rc::gen::element(OffsetType::uint16, OffsetType::uint32);
+    const auto count = *rc::gen::inRange<std::size_t>(0, 41);
+    const auto depth = *rc::gen::inRange<std::size_t>(2, 13);
+    const auto levels = *rc::gen::container<std::vector<Table>>(depth, strategy::table());
+
+    TableBuilder child(1, TableLayout().with_offset_type(offset_type));
+    child.set_vector(count, 1,
+                     [](std::size_t index, TableBuilder::Item& item) { item.set_string(std::string(index + 1, 's')); });
+
+    auto bytes = child.to_bytes();
+    for (const auto& level : levels) {
+        const std::span fields(level.fields);
+        const auto at = *rc::gen::inRange<std::size_t>(0, fields.size() + 1);
+        TableBuilder moved(fields.size() + 1, TableLayout());
+        TableBuilder serialized(fields.size() + 1, TableLayout());
+        const auto set_fields = [&](std::span<const Field> values) {
+            for (const auto& field : values) {
+                set_field(field, moved);
+                set_field(field, serialized);
+            }
+        };
+
+        set_fields(fields.first(at));
+        serialized.set_table(std::move(bytes), child.alignment());
+        moved.set_table(std::move(child));
+        set_fields(fields.subspan(at));
+
+        bytes = serialized.to_bytes();
+        RC_ASSERT(moved.alignment() == serialized.alignment());
+        RC_ASSERT(moved.byte_length() == bytes.size());
+        RC_ASSERT(moved.to_bytes() == bytes);
+        child = std::move(moved);
+    }
+}
+
 /// What building a table returned: its bytes, or its error
 struct Built {
     std::optional<std::vector<std::uint8_t>> bytes;
@@ -479,6 +518,42 @@ TEST(TableBuilder, AnItemThatFailsLeavesTheBuilderAsItWas) {
                                               }),
                  BuildError);
     expect_as_unfailed(nested_incomplete);
+}
+
+/// A failed fill must release the moved table's values and keep the
+/// parent's. Nest another such table, then keep recording past it.
+TEST(TableBuilder, AFailedFillThatMovesInALargeTableKeepsTheParentsValues) {
+    const auto nested = [] {
+        TableBuilder table(2, TableLayout().with_offset_type(OffsetType::uint16));
+        table.set_float64_array(std::vector<double>{1.5, -0.0});
+        table.set_vector(
+            31, 1, [](std::size_t index, TableBuilder::Item& item) { item.set_string(std::string(index + 1, 's')); });
+        return table;
+    };
+    const auto start = [] {
+        TableBuilder parent(3, TableLayout().sized());
+        parent.set_string(std::string(41, 'p'));
+        return parent;
+    };
+    const auto finish = [](TableBuilder& parent) {
+        parent.set_vector(100, 1, [](std::size_t index, TableBuilder::Item& item) {
+            item.set_uint32(static_cast<std::uint32_t>(index));
+        });
+        return parent.to_bytes();
+    };
+
+    auto expected = start();
+    expected.set_table(nested().to_bytes(), Alignment::eight);
+    auto parent = start();
+    struct CallerError {};
+    EXPECT_THROW(parent.set_table(1,
+                                  [&](TableBuilder::Item& item) {
+                                      item.set_table(nested());
+                                      throw CallerError();
+                                  }),
+                 CallerError);
+    parent.set_table(nested());
+    EXPECT_EQ(finish(parent), finish(expected));
 }
 
 /// A vector recorded in place whose count and items' ends alone make its

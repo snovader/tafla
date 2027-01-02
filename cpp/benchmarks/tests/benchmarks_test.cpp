@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "lists.hpp"
+#include "moved_chain.hpp"
 #include "suite.hpp"
 
 namespace tafla::benchmarks {
@@ -170,6 +171,16 @@ TEST(Series, TaflaGenReadsBackTheSeriesAndSumsThem) {
 
     const auto empty = codec.serialize(AlignedSeriesListShape{}, SeriesList{});
     EXPECT_TRUE(codec.deserialize(AlignedSeriesListShape{}, empty.span()).series.empty());
+}
+
+/// The chain run separately from the comparison writes 2,000 parents of
+/// 112 bytes and a leaf of 108, including the string at every level.
+TEST(NestedWrites, TheMovedChainReadsBackAndWritesTheReportedSize) {
+    EXPECT_EQ(moved_chain(std::string(100, 'c')).size(), 224'108U);
+    const auto chain = moved_chain_benchmark();
+    for (const auto& variant : chain.variants) {
+        variant.loop(1);
+    }
 }
 
 /// The nested writes come last, each group with tafla's writer in place
